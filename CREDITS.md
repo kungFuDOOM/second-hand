@@ -11,15 +11,20 @@
 ## Environment Maps (HDRIs)
 
 - **Source:** Poly Haven (https://polyhaven.com/)
-- **License:** CC0 1.0 Universal
-- **Assets:** Exact THEN outdoor autumn and NOW industrial HDRI slugs will be listed here when added in U3.
+- **License:** CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/)
+- **THEN Outdoor Autumn Sky:** `autumn_field_puresky` (1K HDR, `public/assets/env/autumn_field_puresky_1k.hdr`, https://polyhaven.com/a/autumn_field_puresky)
+- **NOW Industrial Interior:** `aircraft_workshop_01` (1K HDR, `public/assets/env/aircraft_workshop_01_1k.hdr`, https://polyhaven.com/a/aircraft_workshop_01)
 
 ## Architectural PBR Textures
 
 - **Source:** ambientCG (https://ambientcg.com/)
-- **License:** CC0 1.0 Universal
-- **Assets:** Exact material IDs for board-formed concrete, sandstone, asphalt, painted metal, and foliage will be listed here when added in U3.
+- **License:** CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/)
+- **Poured Concrete:** `Concrete034` (1K-JPG: Color, NormalGL, Roughness, `public/assets/textures/concrete/`, https://ambientcg.com/view?id=Concrete034)
+- **Harbourside Sandstone:** `Bricks084` (1K-JPG: Color, NormalGL, Roughness, `public/assets/textures/sandstone/`, https://ambientcg.com/view?id=Bricks084)
+- **Harbourside Brick:** `Bricks059` (1K-JPG: Color, NormalGL, Roughness, `public/assets/textures/brick/`, https://ambientcg.com/view?id=Bricks059)
+- **Street Asphalt:** `Asphalt031` (1K-JPG: Color, NormalGL, Roughness, `public/assets/textures/asphalt/`, https://ambientcg.com/view?id=Asphalt031)
+- **Painted Industrial Metal:** `PaintedMetal012` (1K-JPG: Color, NormalGL, Roughness, Metalness, `public/assets/textures/painted_metal/`, https://ambientcg.com/view?id=PaintedMetal012)
 
 ## Audio and Procedural Geometry
 
-- Authored in-repo: Web Audio procedural synthesis, Three.js Escapement mesh, and canvas stencils.
+- Authored in-repo: Web Audio procedural synthesis, Three.js architectural extrusions and Escapement mesh, and canvas-generated signage, Authority notices, and bronze plaque textures.

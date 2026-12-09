@@ -1,12 +1,17 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createLoop } from './core/loop.js';
 import { createSettings } from './core/settings.js';
 import { createInput, normalizeCommand } from './core/input.js';
 import { clamp } from './core/math.js';
-import { CollisionWorld } from './world/collision.js';
+import {
+  buildLevelMerrow,
+  LAYER_NOW,
+  LAYER_SHARED,
+  LAYER_THEN,
+} from './world/levelMerrow.js';
 import { createPlayer } from './player/player.js';
 import { createCameraRig } from './player/camera.js';
+import { createLightingRig } from './render/lighting.js';
 import { createPostStack } from './render/post.js';
 import { warmupRenderer } from './render/warmup.js';
 import { createDebugHook } from './debug/hook.js';
@@ -44,9 +49,6 @@ renderer.info.autoReset = false;
 
 // World scene and primary camera (layers: 0 shared, 1 THEN, 2 NOW).
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#27313d');
-scene.fog = new THREE.FogExp2('#27313d', 0.022);
-scene.environmentIntensity = 0.55;
 
 const camera = new THREE.PerspectiveCamera(
   settings.state.fov,
@@ -54,8 +56,9 @@ const camera = new THREE.PerspectiveCamera(
   0.1,
   180
 );
-camera.layers.enable(0);
-camera.layers.enable(1);
+camera.layers.disableAll();
+camera.layers.enable(LAYER_SHARED);
+camera.layers.enable(LAYER_THEN);
 
 // Separate viewmodel scene and camera placeholder (populated with arms in U5).
 const vmScene = new THREE.Scene();
@@ -66,209 +69,10 @@ const vmCamera = new THREE.PerspectiveCamera(
   4.0
 );
 
-// Pre-filtered PMREM RoomEnvironment so PBR materials have realistic specular IBL.
-const pmremGenerator = new THREE.PMREMGenerator(renderer);
-const roomEnv = new RoomEnvironment();
-const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
-scene.environment = envRT.texture;
-vmScene.environment = envRT.texture;
-roomEnv.dispose();
-pmremGenerator.dispose();
-
-// Active collision world (U4 swaps between THEN and NOW CollisionWorld instances).
-let activeCollision = new CollisionWorld('u2-test-room');
-
-/**
- * Lit PBR test room from U1 extended with axis-aligned step-up stairs (0.25 m risers),
- * a jumpable 0.90 m ledge box, and a 1.32 m slide-under lintel for U2 movement tests.
- * Replaced by the full Merrow street block in U3.
- */
-function buildTestRoom(targetScene, collisionWorld) {
-  const roomGroup = new THREE.Group();
-  roomGroup.name = 'u2-test-room';
-
-  const keyLight = new THREE.DirectionalLight('#ffe1b0', 2.4);
-  keyLight.position.set(6.5, 9.5, 5.5);
-  keyLight.castShadow = true;
-  const shadowSize = settings.getShadowMapSize();
-  keyLight.shadow.mapSize.set(shadowSize, shadowSize);
-  keyLight.shadow.camera.near = 1;
-  keyLight.shadow.camera.far = 28;
-  keyLight.shadow.camera.left = -10;
-  keyLight.shadow.camera.right = 10;
-  keyLight.shadow.camera.top = 10;
-  keyLight.shadow.camera.bottom = -10;
-  keyLight.shadow.bias = -0.0004;
-  targetScene.add(keyLight);
-
-  const hemiLight = new THREE.HemisphereLight('#9ec0dc', '#3d3932', 0.5);
-  targetScene.add(hemiLight);
-
-  const fillPoint = new THREE.PointLight('#ff9b42', 4.5, 14, 2);
-  fillPoint.position.set(-3.6, 2.8, -1.2);
-  targetScene.add(fillPoint);
-
-  function addSolidBox(size, pos, mat, meta = {}) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), mat);
-    mesh.position.set(...pos);
-    if (meta.rotY) mesh.rotation.y = meta.rotY;
-    mesh.castShadow = meta.castShadow ?? true;
-    mesh.receiveShadow = meta.receiveShadow ?? true;
-    roomGroup.add(mesh);
-
-    if (meta.rotY) {
-      collisionWorld.addFromMesh(mesh, meta);
-    } else {
-      collisionWorld.addFromCenterSize(
-        pos[0],
-        pos[1],
-        pos[2],
-        size[0],
-        size[1],
-        size[2],
-        { ...meta, mesh }
-      );
-    }
-    return mesh;
-  }
-
-  // Floor slab (top surface at y = 0).
-  const floorMat = new THREE.MeshStandardMaterial({
-    color: '#524e47',
-    roughness: 0.82,
-    metalness: 0.06,
-  });
-  addSolidBox([16, 0.4, 16], [0, -0.2, 0], floorMat, {
-    id: 'floor',
-    tag: 'floor',
-    castShadow: false,
-  });
-
-  // Perimeter architectural walls.
-  const wallMat = new THREE.MeshStandardMaterial({
-    color: '#6b655c',
-    roughness: 0.86,
-    metalness: 0.04,
-  });
-  addSolidBox([16, 5.2, 0.4], [0, 2.6, -6.2], wallMat, {
-    id: 'wall-back',
-    tag: 'wall',
-  });
-  addSolidBox([16, 5.2, 0.4], [0, 2.6, 7.8], wallMat, {
-    id: 'wall-front',
-    tag: 'wall',
-    castShadow: false,
-  });
-  addSolidBox([0.4, 5.2, 16], [-7.8, 2.6, 0], wallMat, {
-    id: 'wall-left',
-    tag: 'wall',
-    castShadow: false,
-  });
-  addSolidBox([0.4, 5.2, 16], [7.8, 2.6, 0], wallMat, {
-    id: 'wall-right',
-    tag: 'wall',
-    castShadow: false,
-  });
-
-  // Hero test blocks: sandstone plinth, brushed gunmetal crate, matte ceramic block.
-  const stoneMat = new THREE.MeshStandardMaterial({
-    color: '#9c8364',
-    roughness: 0.76,
-    metalness: 0.04,
-  });
-  const metalMat = new THREE.MeshStandardMaterial({
-    color: '#384049',
-    roughness: 0.3,
-    metalness: 0.88,
-  });
-  const ceramicMat = new THREE.MeshStandardMaterial({
-    color: '#999d98',
-    roughness: 0.62,
-    metalness: 0.05,
-  });
-  const oliveMat = new THREE.MeshStandardMaterial({
-    color: '#465641',
-    roughness: 0.72,
-    metalness: 0.1,
-  });
-  const stepMat = new THREE.MeshStandardMaterial({
-    color: '#7a756c',
-    roughness: 0.8,
-    metalness: 0.06,
-  });
-  const trimYellowMat = new THREE.MeshStandardMaterial({
-    color: '#d9a528',
-    roughness: 0.55,
-    metalness: 0.12,
-  });
-
-  const blocks = [
-    { id: 'block-stone-left', size: [2.2, 1.4, 2.2], pos: [-2.1, 0.7, -1.6], rotY: 0.22, mat: stoneMat },
-    { id: 'block-metal-right', size: [1.3, 2.6, 1.3], pos: [2.1, 1.3, -2.4], rotY: -0.35, mat: metalMat },
-    { id: 'block-center', size: [1.5, 0.9, 1.5], pos: [0.2, 0.45, -0.4], rotY: 0.08, mat: ceramicMat },
-    { id: 'block-cube-top', size: [0.85, 0.85, 0.85], pos: [-1.6, 1.825, -1.45], rotY: -0.42, mat: metalMat },
-    { id: 'block-olive', size: [1.1, 1.8, 1.1], pos: [-4.2, 0.9, -3.4], rotY: 0.1, mat: oliveMat },
-    { id: 'block-pillar', size: [1.0, 3.6, 1.0], pos: [4.6, 1.8, -4.0], rotY: 0.0, mat: stoneMat },
-  ];
-
-  for (const b of blocks) {
-    addSolidBox(b.size, b.pos, b.mat, { id: b.id, tag: 'block', rotY: b.rotY });
-  }
-
-  // U2 Step-up flight on the right side (0.25 m risers <= 0.35 m step-up limit).
-  addSolidBox([2.2, 0.25, 1.0], [4.5, 0.125, 2.9], stepMat, { id: 'step-1', tag: 'step' });
-  addSolidBox([2.2, 0.5, 1.0], [4.5, 0.25, 1.9], stepMat, { id: 'step-2', tag: 'step' });
-  addSolidBox([2.2, 0.75, 1.6], [4.5, 0.375, 0.6], stepMat, { id: 'step-3', tag: 'step' });
-
-  // U2 Jumpable 0.90 m ledge box on the left side (above 0.35 m step-up, below 1.12 m jump apex).
-  addSolidBox([2.2, 0.9, 1.8], [-4.6, 0.45, 2.4], stoneMat, { id: 'ledge-1', tag: 'ledge' });
-  // Non-colliding safety-yellow lip cue along the jumpable ledge front edge.
-  const ledgeTrim = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.05, 0.08), trimYellowMat);
-  ledgeTrim.position.set(-4.6, 0.88, 3.28);
-  ledgeTrim.castShadow = false;
-  ledgeTrim.receiveShadow = true;
-  roomGroup.add(ledgeTrim);
-
-  // U2 Low clearance lintel (underside at y = 1.32 m) for crouch/slide headroom testing.
-  addSolidBox([2.6, 0.48, 0.6], [-4.6, 1.56, 0.2], metalMat, { id: 'lintel-beam', tag: 'overhang' });
-  addSolidBox([0.28, 1.8, 0.6], [-6.04, 0.9, 0.2], metalMat, { id: 'lintel-post-l', tag: 'wall' });
-  addSolidBox([0.28, 1.8, 0.6], [-3.16, 0.9, 0.2], metalMat, { id: 'lintel-post-r', tag: 'wall' });
-
-  // Subtle HDR emissive marker strips to exercise UnrealBloomPass (threshold 1.05).
-  const goldBeaconMat = new THREE.MeshStandardMaterial({
-    color: '#1f2328',
-    emissive: new THREE.Color('#f4b942'),
-    emissiveIntensity: 2.2,
-    roughness: 0.35,
-    metalness: 0.5,
-  });
-  const goldStrip = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.08, 0.08), goldBeaconMat);
-  goldStrip.position.set(-2.2, 3.4, -5.95);
-  roomGroup.add(goldStrip);
-
-  const tealBeaconMat = new THREE.MeshStandardMaterial({
-    color: '#1f2328',
-    emissive: new THREE.Color('#46d8d2'),
-    emissiveIntensity: 2.0,
-    roughness: 0.35,
-    metalness: 0.5,
-  });
-  const tealStrip = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.08, 0.08), tealBeaconMat);
-  tealStrip.position.set(2.2, 3.4, -5.95);
-  roomGroup.add(tealStrip);
-
-  // Metallic reference sphere resting on the central ceramic plinth for specular IBL check.
-  const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.36, 32, 24), metalMat);
-  sphere.position.set(0.2, 1.26, -0.4);
-  sphere.castShadow = true;
-  sphere.receiveShadow = true;
-  roomGroup.add(sphere);
-
-  targetScene.add(roomGroup);
-  return { keyLight, hemiLight, fillPoint, sphere };
-}
-
-const roomRig = buildTestRoom(scene, activeCollision);
+// Runtime world references populated during async boot().
+let level = null;
+let lighting = null;
+let activeCollision = null;
 
 // Core U2 player, camera rig, and raw input controller.
 const input = createInput({
@@ -290,7 +94,7 @@ const input = createInput({
 
 const player = createPlayer({
   settings,
-  spawn: { x: 0, y: 0, z: 5.8, yaw: 0, pitch: -0.04 },
+  spawn: { x: -7.8, y: 0, z: -0.25, yaw: -1.52, pitch: 0.04 },
 });
 
 const cameraRig = createCameraRig({
@@ -312,15 +116,34 @@ const post = createPostStack({
 });
 post.setTimeline(appState.timeline);
 
-function updateShadowResolution() {
-  const size = settings.getShadowMapSize();
-  if (roomRig.keyLight.shadow.mapSize.x !== size) {
-    roomRig.keyLight.shadow.mapSize.set(size, size);
-    if (roomRig.keyLight.shadow.map) {
-      roomRig.keyLight.shadow.map.dispose();
-      roomRig.keyLight.shadow.map = null;
-    }
+/**
+ * Applies timeline state (0 = THEN 2411, 1 = NOW 2650) across camera layers,
+ * active CollisionWorld, shared fixed light pool, PMREM env, fog, and grade pass.
+ * U4 will invoke this through the shift state machine with clearance & FX.
+ */
+function applyTimeline(timeline, { renderNow = false } = {}) {
+  const next = timeline === 1 || timeline === 'NOW' ? 1 : 0;
+  appState.timeline = next;
+
+  camera.layers.disableAll();
+  camera.layers.enable(LAYER_SHARED);
+  camera.layers.enable(next === 0 ? LAYER_THEN : LAYER_NOW);
+
+  if (level) {
+    activeCollision = next === 0 ? level.collision.then : level.collision.now;
   }
+  if (lighting) {
+    lighting.setTimeline(next);
+  }
+
+  post.setTimeline(next);
+  post.resetTemporalHistory();
+
+  if (renderNow && appState.ready) {
+    post.render(1 / 60);
+  }
+
+  return next;
 }
 
 function resolveShiftStage(_dt, _cmd) {
@@ -328,6 +151,7 @@ function resolveShiftStage(_dt, _cmd) {
 }
 
 function tickPlayerStage(dt, cmd) {
+  if (!activeCollision) return;
   player.tick(dt, cmd, activeCollision);
 }
 
@@ -452,23 +276,14 @@ createDebugHook({
   player,
   cameraRig,
   getCollision: () => activeCollision,
+  getLevel: () => level,
+  getLighting: () => lighting,
   simulate,
   onTimelineChange(timeline) {
-    // Recolor key light in test room so THEN/NOW grade differences read clearly.
-    if (timeline === 0) {
-      roomRig.keyLight.color.set('#ffe1b0');
-      roomRig.keyLight.intensity = 3.0;
-      scene.background.set('#272b30');
-      scene.fog.color.set('#272b30');
-    } else {
-      roomRig.keyLight.color.set('#9ab6cc');
-      roomRig.keyLight.intensity = 1.9;
-      scene.background.set('#181f26');
-      scene.fog.color.set('#181f26');
-    }
+    return applyTimeline(timeline, { renderNow: true });
   },
   onQualityChange() {
-    updateShadowResolution();
+    lighting?.updateShadowResolution();
   },
 });
 
@@ -499,8 +314,32 @@ window.addEventListener('resize', () => {
   post.resize(width, height);
 });
 
-// Bootstrap: warm up shaders and post stack, then start rendering.
+// Bootstrap: load HDRIs, PBR textures, and Merrow block, warm both timelines, then start loop.
 async function boot() {
+  loadingStatus.textContent = 'Loading environments and Merrow block...';
+
+  const [loadedLighting, loadedLevel] = await Promise.all([
+    createLightingRig({ renderer, scene, vmScene, settings }),
+    buildLevelMerrow({ renderer, scene }),
+  ]);
+
+  lighting = loadedLighting;
+  level = loadedLevel;
+  activeCollision = level.collision.then;
+
+  player.teleport(
+    level.spawn.x,
+    level.spawn.y,
+    level.spawn.z,
+    level.spawn.yaw,
+    level.spawn.pitch,
+    activeCollision
+  );
+  cameraRig.snap(player);
+
+  // Start in THEN (2411).
+  applyTimeline(0, { renderNow: false });
+
   loadingStatus.textContent = 'Warming shaders and post pipeline...';
 
   appState.warmup = await warmupRenderer({
@@ -512,6 +351,9 @@ async function boot() {
     post,
     warmFrames: 2,
   });
+
+  // Clear warmup AO history before the first live THEN frame.
+  post.resetTemporalHistory();
 
   loadingScreen.classList.add('hidden');
   if (!appState.testMode) {

@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import { PLAYER_TUNING } from '../player/player.js';
 
 /**
  * Installs the `window.__sh` inspection and deterministic automation hook.
- * Later units (U3-U8) register real timeline, shift, combat, and Escapement
- * handlers onto this surface without breaking earlier callers.
+ * Later units (U4-U8) register real shift, combat, and Escapement handlers
+ * onto this surface without breaking earlier callers.
  */
 export function createDebugHook({
   renderer,
@@ -14,6 +15,8 @@ export function createDebugHook({
   player,
   cameraRig,
   getCollision,
+  getLevel,
+  getLighting,
   simulate,
   onTimelineChange,
   onQualityChange,
@@ -25,8 +28,20 @@ export function createDebugHook({
     return cState ? { ...pState, ...cState } : pState;
   }
 
+  function getLevelSnapshot() {
+    const lvl = getLevel ? getLevel() : null;
+    if (!lvl) return null;
+    return {
+      bounds: lvl.bounds,
+      spawn: lvl.spawn,
+      denialSpots: lvl.denialSpots,
+      vantages: lvl.vantages,
+      stats: lvl.stats,
+    };
+  }
+
   const api = {
-    version: '0.2.0-u2',
+    version: '0.3.0-u3',
 
     get ready() {
       return state.ready;
@@ -52,7 +67,12 @@ export function createDebugHook({
       return getPlayerSnapshot();
     },
 
+    get level() {
+      return getLevelSnapshot();
+    },
+
     getState() {
+      const lightRig = getLighting ? getLighting() : null;
       return {
         ready: state.ready,
         timeline: state.timeline,
@@ -63,6 +83,15 @@ export function createDebugHook({
         warmup: state.warmup,
         settings: settings.snapshot(),
         player: getPlayerSnapshot(),
+        level: getLevelSnapshot(),
+        lights: lightRig
+          ? {
+              directional: 1,
+              hemisphere: 1,
+              point: lightRig.pointLights.length,
+              total: 2 + lightRig.pointLights.length,
+            }
+          : null,
         telemetry: loop.getTelemetry(),
         render: api.getRenderInfo(),
       };
@@ -133,12 +162,39 @@ export function createDebugHook({
       };
     },
 
+    /**
+     * Tests 0.6 m shift clearance at (x, y, z) against either THEN (0) or NOW (1)
+     * CollisionWorld so level denial zones can be verified deterministically.
+     */
+    testClearance(timeline, x, y, z, maxPush = 0.6) {
+      const lvl = getLevel ? getLevel() : null;
+      if (!lvl) return null;
+      const target = timeline === 1 || timeline === 'NOW' ? lvl.collision.now : lvl.collision.then;
+      const res = target.findClearance(
+        x,
+        y,
+        z,
+        PLAYER_TUNING.radius,
+        PLAYER_TUNING.standHeight,
+        maxPush
+      );
+      return {
+        ok: res.ok,
+        x: Number(res.x.toFixed(4)),
+        y: Number(res.y.toFixed(4)),
+        z: Number(res.z.toFixed(4)),
+        blockingBoxId: res.blockingBox ? res.blockingBox.id : null,
+      };
+    },
+
     setTimeline(timeline) {
       const next = timeline === 1 || timeline === 'NOW' ? 1 : 0;
+      if (onTimelineChange) {
+        return onTimelineChange(next);
+      }
       state.timeline = next;
       post.setTimeline(next);
       post.resetTemporalHistory();
-      if (onTimelineChange) onTimelineChange(next);
       return next;
     },
 
