@@ -13,6 +13,8 @@ const SHOT_THEN = path.join(SHOTS_DIR, 'u3-then.png');
 const SHOT_NOW = path.join(SHOTS_DIR, 'u3-now.png');
 const SHOT_THEN_WIDE = path.join(SHOTS_DIR, 'u3-then-wide.png');
 const SHOT_NOW_WIDE = path.join(SHOTS_DIR, 'u3-now-wide.png');
+const SHOT_SHIFT_SWEEP = path.join(SHOTS_DIR, 'u4-shift-sweep.png');
+const SHOT_DENY = path.join(SHOTS_DIR, 'u4-deny.png');
 
 const CHROME_PATH = '/usr/bin/google-chrome';
 const CHROME_ARGS = [
@@ -199,7 +201,171 @@ async function main() {
     });
     await page.screenshot({ path: SHOT_NOW_WIDE, type: 'png' });
 
-    // 3. Verify timeline swap invariance, denial zones, and movement/collision in Merrow.
+    // 2b. Capture U4 shift mid-sweep (gold/teal clockwise edge sweep + CA spike + FOV punch)
+    // and U4 shift denial red ghost wireframe inside a NOW bulkhead.
+    const u4Shots = await page.evaluate(() => {
+      const sh = window.__sh;
+      const v = sh.level.vantages.street;
+      sh.setPaused(true);
+
+      // Shift THEN -> NOW from street vantage and advance 55 ms into the 120 ms sweep.
+      sh.setTimeline(0);
+      sh.teleport(v.x, v.y, v.z, v.yaw, v.pitch);
+      const shiftRes = sh.shift({ renderNow: false });
+      const midSweepSim = sh.simulate({}, 0.055, 1 / 60);
+      const midSweepFx = sh.getState().shiftFx;
+      const midSweepPlayer = sh.player;
+
+      return { shiftRes, midSweepSim, midSweepFx, midSweepPlayer };
+    });
+    await page.screenshot({ path: SHOT_SHIFT_SWEEP, type: 'png' });
+
+    const u4DenyShot = await page.evaluate(() => {
+      const sh = window.__sh;
+      const spot = sh.level.denialSpots[0]; // ration-17-bulkhead (x=6.2, y=0, z=-3.2)
+      sh.setTimeline(0);
+      // Look diagonally inside the NOW concrete bulkhead so interior corner + grid wireframe frame the view.
+      sh.teleport(spot.x, spot.y, spot.z, -0.88, 0.08);
+      const denyRes = sh.shift({ renderNow: true });
+      const denyState = sh.getState().shift;
+      return { denyRes, denyState };
+    });
+    await page.screenshot({ path: SHOT_DENY, type: 'png' });
+
+    // Resume live rAF loop for real-frame shift latency verification.
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      const s = sh.level.spawn;
+      sh.setTimeline(0);
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      sh.setPaused(false);
+    });
+
+    // 3. Verify U4 shift contract: 20 rapid shifts with 0 program growth, same-frame resolution,
+    // lockout + 0.2 s input buffer, state continuity, clearance push-out, denial, and audio.
+    const u4Checks = await page.evaluate(() => {
+      const sh = window.__sh;
+      const s = sh.level.spawn;
+      sh.setPaused(true);
+      sh.setTimeline(0);
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+
+      const shiftEvents = [];
+      const denyEvents = [];
+      const unsubShift = sh.onShift((ev) => shiftEvents.push(ev));
+      const unsubDeny = sh.onDeny((ev) => denyEvents.push(ev));
+
+      // A. 20 rapid __sh.shift() calls: 0 errors, 0 shader program growth after warmup.
+      const programsBefore20 = sh.programCount;
+      const rapidResults = [];
+      for (let i = 0; i < 20; i++) {
+        rapidResults.push(sh.shift({ renderNow: true }));
+      }
+      const programsAfter20 = sh.programCount;
+
+      // B. Same-frame resolution via tick input (`shiftPressed` on frame N resolves on frame N).
+      sh.setTimeline(0);
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      // Clear any residual lockout before testing clean same-frame input.
+      sh.simulate({}, 0.25, 1 / 60);
+      const frameBeforeReq = sh.getState().telemetry.frameCount;
+      const sameFrameSim = sh.simulate({ shiftPressed: true }, 1 / 60, 1 / 60);
+      const expectedFrame = frameBeforeReq + 1;
+      const sameFrameShift = sh.lastShiftFrame;
+      const sameFrameLatency = sameFrameSim.shift.lastShiftLatencyFrames;
+      const sameFrameFx = sameFrameSim.shiftFx;
+      const sameFrameTimeline = sh.timeline;
+
+      // C. Re-shift lockout (0.18 s) + 0.2 s input buffer: press shift 60 ms into lockout,
+      // confirm it stays queued during lockout and fires automatically once 0.18 s expires.
+      sh.simulate({}, 0.06, 1 / 60); // 60 ms elapsed, ~120 ms lockout left
+      const bufferedPress = sh.simulate({ shiftPressed: true }, 1 / 60, 1 / 60);
+      const timelineDuringLockout = sh.timeline;
+      const bufferAfterPress = bufferedPress.shift.bufferTimer;
+      // Advance 0.14 s so lockout finishes; buffered shift must fire automatically!
+      const afterLockout = sh.simulate({}, 0.14, 1 / 60);
+      const timelineAfterBuffer = sh.timeline;
+
+      // D. Player state continuity across shift (velocity, vy, crouch/sprint/aim never reset).
+      sh.setTimeline(0);
+      sh.teleport(-14.0, 0, 0.8, -Math.PI / 2, 0.05);
+      sh.simulate({}, 0.25, 1 / 60); // clear lockout
+      sh.simulate({ moveZ: 1, sprint: true }, 0.4, 1 / 60);
+      sh.simulate({ moveZ: 1, sprint: true, jump: true, jumpPressed: true }, 0.1, 1 / 60);
+      const preShiftPlayer = sh.player;
+      sh.simulate({ moveZ: 1, sprint: true, shiftPressed: true }, 1 / 60, 1 / 60);
+      const postShiftPlayer = sh.player;
+
+      // E. Clearance push-out <= 0.6 m: stand 0.02 m past NOW bulkhead west face (x = 4.2 -> 4.22,
+      // requiring 0.40 m push-out with 0.38 m capsule radius) while in THEN and shift -> must succeed.
+      sh.setTimeline(0);
+      sh.teleport(4.22, 0, -3.2, -Math.PI / 2, 0);
+      const pushOutRes = sh.shift({ renderNow: false });
+
+      // F. Denial deep inside NOW bulkhead while in THEN.
+      const spot = sh.level.denialSpots[0];
+      sh.setTimeline(0);
+      sh.teleport(spot.x, spot.y, spot.z, -0.88, 0.08);
+      const denyRes = sh.shift({ renderNow: true });
+      const denyStateImmediate = sh.getState().shift;
+      // Advance 0.45 s so 0.4 s wireframe and 0.35 s lockout expire cleanly.
+      const denyAfter = sh.simulate({}, 0.45, 1 / 60);
+      const programsAfterDeny = sh.programCount;
+
+      const audioState = sh.getState().audio;
+
+      unsubShift();
+      unsubDeny();
+      sh.setPaused(false);
+
+      return {
+        programsBefore20,
+        programsAfter20,
+        programsAfterDeny,
+        rapidCount: rapidResults.length,
+        rapidAllOk: rapidResults.every((r) => r.ok && !r.denied),
+        rapidAlternated: rapidResults.every((r, idx) => r.timeline === ((idx + 1) % 2)),
+        expectedFrame,
+        sameFrameShift,
+        sameFrameLatency,
+        sameFrameTimeline,
+        sameFrameFx,
+        timelineDuringLockout,
+        bufferAfterPress,
+        timelineAfterBuffer,
+        afterLockoutShift: afterLockout.shift,
+        preShiftPlayer,
+        postShiftPlayer,
+        pushOutRes,
+        denyRes,
+        denyStateImmediate,
+        denyAfterShift: denyAfter.shift,
+        shiftEventCount: shiftEvents.length,
+        denyEventCount: denyEvents.length,
+        audioState,
+      };
+    });
+
+    // Real rAF keyboard shift test (`KeyQ` resolves on the very next rAF frame with 0-frame latency).
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      const s = sh.level.spawn;
+      sh.setTimeline(0);
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      // Dispatch a synthetic KeyboardEvent synchronously after one rAF to avoid SwiftShader focus races.
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ', key: 'q', bubbles: true }));
+    });
+    await page.waitForFunction(() => window.__sh.timeline === 1, null, { timeout: 25000 });
+    await page.evaluate(() => {
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyQ', key: 'q', bubbles: true }));
+    });
+    const rafKeyShift = await page.evaluate(() => ({
+      timeline: window.__sh.timeline,
+      lastShiftFrame: window.__sh.lastShiftFrame,
+      shiftState: window.__sh.getState().shift,
+    }));
+
+    // 4. Verify timeline swap invariance, denial zones, and movement/collision in Merrow.
     const checks = await page.evaluate(() => {
       const sh = window.__sh;
 
@@ -320,6 +486,113 @@ async function main() {
       `expected THEN ray to travel well past NOW bulkhead, got then=${JSON.stringify(checks.rayThen)} vs now=${JSON.stringify(checks.rayNow)}`
     );
 
+    // U4 shift contract assertions
+    assertCheck(
+      checkFailures,
+      u4Checks.rapidCount === 20 && u4Checks.rapidAllOk && u4Checks.rapidAlternated,
+      '20 rapid __sh.shift() calls',
+      `expected 20 alternating OK shifts, got count=${u4Checks.rapidCount}, allOk=${u4Checks.rapidAllOk}, alternated=${u4Checks.rapidAlternated}`
+    );
+    assertCheck(
+      checkFailures,
+      u4Checks.programsAfter20 === u4Checks.programsBefore20 &&
+        u4Checks.programsAfterDeny === u4Checks.programsBefore20,
+      'zero shader program growth after warmup',
+      `programs changed: before=${u4Checks.programsBefore20}, after20=${u4Checks.programsAfter20}, afterDeny=${u4Checks.programsAfterDeny}`
+    );
+    assertCheck(
+      checkFailures,
+      u4Checks.sameFrameTimeline === 1 &&
+        u4Checks.sameFrameShift === u4Checks.expectedFrame &&
+        u4Checks.sameFrameLatency === 0,
+      'same-frame shift resolution',
+      `expected frame=${u4Checks.expectedFrame}, got lastShiftFrame=${u4Checks.sameFrameShift}, latency=${u4Checks.sameFrameLatency}, timeline=${u4Checks.sameFrameTimeline}`
+    );
+    assertCheck(
+      checkFailures,
+      rafKeyShift.timeline === 1 &&
+        rafKeyShift.shiftState.lastShiftLatencyFrames === 0 &&
+        rafKeyShift.lastShiftFrame > 0,
+      'rAF KeyQ same-frame shift',
+      `expected timeline=1 & latency=0, got ${JSON.stringify(rafKeyShift)}`
+    );
+    assertCheck(
+      checkFailures,
+      u4Checks.sameFrameFx.flash > 0.2 &&
+        u4Checks.sameFrameFx.flash <= 0.25 &&
+        u4Checks.sameFrameFx.sweepIntensity > 0.5 &&
+        u4Checks.sameFrameFx.chromaticFringe > u4Checks.sameFrameFx.baseChromaticFringe * 3.5,
+      'shift arrival GradePass channels',
+      `unexpected shiftFx on frame 0: ${JSON.stringify(u4Checks.sameFrameFx)}`
+    );
+    assertCheck(
+      checkFailures,
+      u4Shots.midSweepFx.sweepIntensity > 0.5 &&
+        u4Shots.midSweepFx.sweepProgress >= 0.3 &&
+        u4Shots.midSweepFx.sweepProgress <= 0.85 &&
+        u4Shots.midSweepPlayer.shiftFovView > 1.5,
+      'mid-sweep screenshot state',
+      `expected active mid-sweep + FOV spring, got fx=${JSON.stringify(u4Shots.midSweepFx)}, shiftFovView=${u4Shots.midSweepPlayer.shiftFovView}`
+    );
+    assertCheck(
+      checkFailures,
+      u4Checks.timelineDuringLockout === 1 &&
+        u4Checks.bufferAfterPress > 0.1 &&
+        u4Checks.timelineAfterBuffer === 0,
+      '0.18 s lockout + 0.2 s input buffer',
+      `expected queued during lockout then fired, got during=${u4Checks.timelineDuringLockout}, buffer=${u4Checks.bufferAfterPress}, after=${u4Checks.timelineAfterBuffer}`
+    );
+    assertCheck(
+      checkFailures,
+      Math.abs(u4Checks.postShiftPlayer.horizSpeed - u4Checks.preShiftPlayer.horizSpeed) < 0.6 &&
+        u4Checks.postShiftPlayer.sprinting === u4Checks.preShiftPlayer.sprinting &&
+        !u4Checks.postShiftPlayer.grounded &&
+        Math.abs(u4Checks.postShiftPlayer.yaw - u4Checks.preShiftPlayer.yaw) < 0.001,
+      'player continuity across shift',
+      `player state reset unexpectedly: pre=${JSON.stringify(u4Checks.preShiftPlayer)}, post=${JSON.stringify(u4Checks.postShiftPlayer)}`
+    );
+    assertCheck(
+      checkFailures,
+      u4Checks.pushOutRes.ok === true &&
+        u4Checks.pushOutRes.pushed === true &&
+        u4Checks.pushOutRes.pushDist > 0.1 &&
+        u4Checks.pushOutRes.pushDist <= 0.61,
+      '0.6 m clearance push-out',
+      `expected push-out <= 0.6 m, got ${JSON.stringify(u4Checks.pushOutRes)}`
+    );
+    assertCheck(
+      checkFailures,
+      u4Checks.denyRes.ok === false &&
+        u4Checks.denyRes.denied === true &&
+        u4Checks.denyRes.blockingBoxId === 'now-bulkhead-ration17' &&
+        u4Checks.denyStateImmediate.denialActive === true &&
+        u4Checks.denyStateImmediate.lockoutTimer >= 0.34 &&
+        u4Checks.denyAfterShift.denialActive === false &&
+        u4Checks.denyAfterShift.lockoutTimer === 0,
+      'shift denial inside NOW bulkhead',
+      `unexpected denial result: res=${JSON.stringify(u4Checks.denyRes)}, imm=${JSON.stringify(u4Checks.denyStateImmediate)}, after=${JSON.stringify(u4Checks.denyAfterShift)}`
+    );
+    assertCheck(
+      checkFailures,
+      u4DenyShot.denyRes.denied === true && u4DenyShot.denyState.denialActive === true,
+      'u4-deny screenshot state',
+      `expected active denial wireframe, got ${JSON.stringify(u4DenyShot)}`
+    );
+    assertCheck(
+      checkFailures,
+      u4Checks.shiftEventCount >= 22 && u4Checks.denyEventCount >= 1,
+      'shift and deny events emitted',
+      `expected >=22 shift events & >=1 deny event, got shift=${u4Checks.shiftEventCount}, deny=${u4Checks.denyEventCount}`
+    );
+    assertCheck(
+      checkFailures,
+      u4Checks.audioState.initialized === true &&
+        u4Checks.audioState.shiftSoundCount >= 22 &&
+        u4Checks.audioState.denySoundCount >= 1,
+      'Web Audio procedural shift & deny synthesis',
+      `unexpected audio state: ${JSON.stringify(u4Checks.audioState)}`
+    );
+
     // Core U2 movement assertions preserved on real Merrow geometry
     assertCheck(
       checkFailures,
@@ -352,11 +625,28 @@ async function main() {
       `expected stair step-up >= 1.2 m, got y=${checks.stairClimb.end.y}, steppedUpCount=${checks.stairClimb.steppedUpCount}`
     );
 
-    console.log('SECOND HAND verify summary (U3 Merrow Block):');
+    console.log('SECOND HAND verify summary (U4 Shift & Audio):');
     console.log(`  URL:            ${targetUrl}`);
-    console.log(`  Screenshots:    ${SHOT_THEN}, ${SHOT_NOW}, ${SHOT_THEN_WIDE}, ${SHOT_NOW_WIDE}`);
+    console.log(
+      `  Screenshots:    ${SHOT_SHIFT_SWEEP}, ${SHOT_DENY}, ${SHOT_THEN}, ${SHOT_NOW}`
+    );
     console.log(`  Quality:        ${bootState.quality} (GTAO=${bootState.render.gtaoEnabled}, SMAA=${bootState.render.smaaEnabled})`);
     console.log(`  Warmup:         ${bootState.warmup?.totalMs ?? 'n/a'} ms (${bootState.warmup?.programs ?? 0} programs)`);
+    console.log(
+      `  U4 20x shifts:  ok=${u4Checks.rapidAllOk}, programs ${u4Checks.programsBefore20} -> ${u4Checks.programsAfter20} -> ${u4Checks.programsAfterDeny} (delta 0)`
+    );
+    console.log(
+      `  U4 latency:     sim frame=${u4Checks.sameFrameShift} (0 frames), rAF KeyQ frame=${rafKeyShift.lastShiftFrame} (${rafKeyShift.shiftState.lastShiftLatencyFrames} frames)`
+    );
+    console.log(
+      `  U4 mid-sweep:   progress=${u4Shots.midSweepFx.sweepProgress}, intensity=${u4Shots.midSweepFx.sweepIntensity}, flash=${u4Shots.midSweepFx.flash}, fovPunch=+${u4Shots.midSweepPlayer.shiftFovView} deg`
+    );
+    console.log(
+      `  U4 clearance:   pushOut=${u4Checks.pushOutRes.pushDist} m, deny=${u4Checks.denyRes.blockingBoxId} (lockout=${u4Checks.denyRes.lockout}s, wire=${u4Checks.denyRes.wireframeDuration}s)`
+    );
+    console.log(
+      `  U4 audio:       state=${u4Checks.audioState.contextState}, shifts=${u4Checks.audioState.shiftSoundCount}, denies=${u4Checks.audioState.denySoundCount}, lastTone=${u4Checks.audioState.lastShiftTone}`
+    );
     console.log(`  Merrow meshes:  ${bootState.level?.stats?.mergedMeshCount} merged + ${bootState.level?.stats?.signMeshCount} signage`);
     console.log(`  Collision:      THEN ${bootState.level?.stats?.thenBoxCount} AABBs, NOW ${bootState.level?.stats?.nowBoxCount} AABBs`);
     console.log(`  Render THEN:    ${thenRender.calls} calls, ${thenRender.triangles} tris, ${thenRender.programs} programs`);

@@ -14,10 +14,13 @@ export function createDebugHook({
   state,
   player,
   cameraRig,
+  shift,
+  audio,
   getCollision,
   getLevel,
   getLighting,
   simulate,
+  onShift,
   onTimelineChange,
   onQualityChange,
 }) {
@@ -41,7 +44,7 @@ export function createDebugHook({
   }
 
   const api = {
-    version: '0.3.0-u3',
+    version: '0.4.0-u4',
 
     get ready() {
       return state.ready;
@@ -49,6 +52,14 @@ export function createDebugHook({
 
     get timeline() {
       return state.timeline;
+    },
+
+    get lastShiftFrame() {
+      return shift ? shift.lastShiftFrame : -1;
+    },
+
+    get programCount() {
+      return renderer.info.programs ? renderer.info.programs.length : 0;
     },
 
     get quality() {
@@ -84,6 +95,9 @@ export function createDebugHook({
         settings: settings.snapshot(),
         player: getPlayerSnapshot(),
         level: getLevelSnapshot(),
+        shift: shift ? shift.getState() : null,
+        shiftFx: post.getShiftFxState ? post.getShiftFxState() : null,
+        audio: audio ? audio.getState() : null,
         lights: lightRig
           ? {
               directional: 1,
@@ -198,6 +212,15 @@ export function createDebugHook({
       return next;
     },
 
+    setPaused(paused) {
+      if (paused) {
+        loop.stop();
+      } else {
+        loop.start();
+      }
+      return !loop.running;
+    },
+
     setQuality(tier) {
       const next = settings.setQuality(tier);
       if (onQualityChange) onQualityChange(next);
@@ -214,9 +237,23 @@ export function createDebugHook({
       return true;
     },
 
-    // Stubs wired by upcoming units (U4 shift, U6 Escapement, U7 combat).
-    shift() {
-      return { ok: false, stub: true, reason: 'Shift system lands in U4' };
+    /**
+     * Triggers a timeline shift through the full U4 shift state machine
+     * (clearance check, denial wireframe/buzz on block, or instant swap + shiftEffects).
+     */
+    shift(options = {}) {
+      if (onShift) {
+        return onShift(options);
+      }
+      return { ok: false, reason: 'Shift handler unavailable' };
+    },
+
+    onShift(callback) {
+      return shift ? shift.on('shift', callback) : () => {};
+    },
+
+    onDeny(callback) {
+      return shift ? shift.on('deny', callback) : () => {};
     },
 
     fire() {

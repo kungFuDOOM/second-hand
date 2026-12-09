@@ -1,0 +1,573 @@
+import * as THREE from 'three';
+import { LAYER_SHARED } from './levelMerrow.js';
+
+// Shift contract constants (campaign sections 4.1, 4.2, 4.4, 13.3).
+export const SHIFT_TUNING = Object.freeze({
+  inputBufferSeconds: 0.2,
+  lockoutSeconds: 0.18,
+  denialLockoutSeconds: 0.35,
+  clearanceMaxPush: 0.6,
+  denialWireframeDuration: 0.4,
+  fovPunchDeg: 5,
+  pitchBumpRad: 0.01,
+  musicDuck: 0.15,
+  shiftRumble: Object.freeze({ strong: 0.25, weak: 0.6, durationMs: 60 }),
+  denyRumble: Object.freeze({ strong: 0.6, weak: 0.2, durationMs: 120 }),
+});
+
+/**
+ * Builds a unit [-0.5, +0.5]^3 wireframe BufferGeometry with outer edges plus
+ * architectural grid ribs on all 6 faces so a blocking AABB reads clearly even
+ * when the camera is standing directly inside it.
+ */
+function createBlockingWireframeGeometry(divXZ = 4, divY = 8) {
+  const verts = [];
+  const pushSeg = (x1, y1, z1, x2, y2, z2) => {
+    verts.push(x1, y1, z1, x2, y2, z2);
+  };
+
+  // Grid lines on +/-Z faces (vertical struts + horizontal ribs).
+  for (const sz of [-0.5, 0.5]) {
+    for (let i = 0; i <= divXZ; i++) {
+      const x = -0.5 + i / divXZ;
+      pushSeg(x, -0.5, sz, x, 0.5, sz);
+    }
+    for (let j = 0; j <= divY; j++) {
+      const y = -0.5 + j / divY;
+      pushSeg(-0.5, y, sz, 0.5, y, sz);
+    }
+    // Crisp corner-to-corner hazard diagonals across each vertical face.
+    pushSeg(-0.5, -0.5, sz, 0.5, 0.5, sz);
+    pushSeg(0.5, -0.5, sz, -0.5, 0.5, sz);
+  }
+
+  // Grid lines on +/-X faces.
+  for (const sx of [-0.5, 0.5]) {
+    for (let i = 0; i <= divXZ; i++) {
+      const z = -0.5 + i / divXZ;
+      pushSeg(sx, -0.5, z, sx, 0.5, z);
+    }
+    for (let j = 0; j <= divY; j++) {
+      const y = -0.5 + j / divY;
+      pushSeg(sx, y, -0.5, sx, y, 0.5);
+    }
+    pushSeg(sx, -0.5, -0.5, sx, 0.5, 0.5);
+    pushSeg(sx, -0.5, 0.5, sx, 0.5, -0.5);
+  }
+
+  // Interior grid lines on +/-Y faces (outer edges already covered above).
+  for (const sy of [-0.5, 0.5]) {
+    for (let i = 1; i < divXZ; i++) {
+      const t = -0.5 + i / divXZ;
+      pushSeg(t, sy, -0.5, t, sy, 0.5);
+      pushSeg(-0.5, sy, t, 0.5, sy, t);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  return geometry;
+}
+
+/**
+ * Creates the prebuilt, shader-warmable red ghost AABB wireframe group used to
+ * visualize the blocking geometry for 0.4 s whenever a shift is denied.
+ */
+function createDenialGhost(scene) {
+  const group = new THREE.Group();
+  group.name = 'shift-denial-ghost';
+  group.visible = false;
+
+  const wireGeom = createBlockingWireframeGeometry(4, 8);
+  // Keep red high-chroma below the AgX desaturation knee so lines stay vivid crimson.
+  const wireMat = new THREE.LineBasicMaterial({
+    color: new THREE.Color(1.0, 0.04, 0.04),
+    transparent: true,
+    opacity: 0.96,
+    depthTest: true,
+    depthWrite: false,
+  });
+  const wireLines = new THREE.LineSegments(wireGeom, wireMat);
+  wireLines.name = 'shift-denial-wireframe';
+  wireLines.frustumCulled = false;
+  wireLines.renderOrder = 20;
+
+  const shellGeom = new THREE.BoxGeometry(1, 1, 1);
+  const shellMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0.85, 0.02, 0.02),
+    transparent: true,
+    opacity: 0.2,
+    side: THREE.DoubleSide,
+    depthTest: true,
+    depthWrite: false,
+  });
+  const shellMesh = new THREE.Mesh(shellGeom, shellMat);
+  shellMesh.name = 'shift-denial-shell';
+  shellMesh.frustumCulled = false;
+  shellMesh.renderOrder = 19;
+
+  group.add(shellMesh);
+  group.add(wireLines);
+
+  // Shared layer 0 so the ghost is visible regardless of which timeline is active.
+  group.traverse((obj) => {
+    obj.layers.set(LAYER_SHARED);
+  });
+
+  scene.add(group);
+
+  return {
+    group,
+    wireLines,
+    wireMat,
+    shellMesh,
+    shellMat,
+    setBox(box) {
+      const cx = (box.minX + box.maxX) * 0.5;
+      const cy = (box.minY + box.maxY) * 0.5;
+      const cz = (box.minZ + box.maxZ) * 0.5;
+      const sx = Math.max(0.08, box.maxX - box.minX) + 0.02;
+      const sy = Math.max(0.08, box.maxY - box.minY) + 0.02;
+      const sz = Math.max(0.08, box.maxZ - box.minZ) + 0.02;
+      group.position.set(cx, cy, cz);
+      group.scale.set(sx, sy, sz);
+    },
+    setOpacityFactor(factor) {
+      wireMat.opacity = 0.96 * factor;
+      shellMat.opacity = 0.2 * factor;
+    },
+    dispose() {
+      scene.remove(group);
+      wireGeom.dispose();
+      wireMat.dispose();
+      shellGeom.dispose();
+      shellMat.dispose();
+    },
+  };
+}
+
+/**
+ * Shift state machine implementing the full SECOND HAND shift contract
+ * (PLAN.md U4; campaign sections 4, 13.1, 13.3):
+ * - Runs at the start of the tick before movement (zero wind-up, same-frame swap)
+ * - 0.2 s input buffer and 0.18 s re-shift lockout
+ * - Nothing on the player resets on shift
+ * - 0.6 m clearance solver (horizontal push-out, short lift, 16-dir ring search)
+ * - Loud denial: 110 Hz square buzz + bandpass click, 0.35 s lockout, 0.4 s red ghost wireframe, 'deny' event
+ * - Full multi-channel `shiftEffects(to)` + 'shift' event for viewmodel and HUD
+ */
+export function createShiftSystem({
+  scene,
+  player,
+  cameraRig,
+  post,
+  audio,
+  input,
+  getLevel,
+  getFrame,
+  applyTimelineSwap,
+  initialTimeline = 0,
+}) {
+  const listeners = {
+    shift: new Set(),
+    deny: new Set(),
+  };
+
+  const denialGhost = createDenialGhost(scene);
+
+  let timeline = initialTimeline === 1 ? 1 : 0;
+  let bufferTimer = 0;
+  let lockoutTimer = 0;
+  let lockoutDuration = SHIFT_TUNING.lockoutSeconds;
+
+  let denialTimer = 0;
+  let denialFirstFrame = false;
+  let activeBlockingBoxId = null;
+
+  let shiftCount = 0;
+  let denyCount = 0;
+  let lastRequestFrame = -1;
+  let lastShiftFrame = -1;
+  let lastShiftRequestFrame = -1;
+  let lastShiftLatencyFrames = 0;
+  let lastDenyFrame = -1;
+
+  function emit(eventName, payload) {
+    const set = listeners[eventName];
+    if (!set) return;
+    for (const cb of set) {
+      cb(payload);
+    }
+  }
+
+  function on(eventName, callback) {
+    const set = listeners[eventName];
+    if (!set) {
+      throw new Error(`Unknown shift event: ${eventName}`);
+    }
+    set.add(callback);
+    return () => set.delete(callback);
+  }
+
+  function clearDenialGhost() {
+    denialTimer = 0;
+    denialFirstFrame = false;
+    activeBlockingBoxId = null;
+    denialGhost.group.visible = false;
+  }
+
+  function showDenialGhost(box) {
+    if (!box) return;
+    denialGhost.setBox(box);
+    denialGhost.setOpacityFactor(1.0);
+    denialGhost.group.visible = true;
+    denialTimer = SHIFT_TUNING.denialWireframeDuration;
+    denialFirstFrame = true;
+    activeBlockingBoxId = box.id ?? null;
+  }
+
+  /**
+   * Fires every channel of the shift arrival table together (campaign 4.2):
+   * - Grade hard-cut split tone + 1-frame flash (<= 0.25, 90 ms decay) +
+   *   120 ms clockwise edge sweep (gold THEN / teal NOW) + x4 chromatic fringe spike
+   * - Camera FOV +5 deg two-stage spring + 0.01 rad pitch bump (zero roll, zero shake)
+   * - Procedural Web Audio shift transient, escapement tick, E5/A4 tone, sub thump,
+   *   250 ms departed-timeline lowpassed tail, 25 ms equal-power ambience crossfade, music duck
+   * - Controller haptic rumble (0.25 / 0.6 / 60 ms)
+   * - 'shift' event for viewmodel (Escapement) and HUD
+   */
+  function shiftEffects(to, meta = {}) {
+    post?.triggerShiftEffects(to);
+    cameraRig?.punchFov(SHIFT_TUNING.fovPunchDeg);
+    cameraRig?.addPitchBump(SHIFT_TUNING.pitchBumpRad);
+    audio?.playShift(to);
+    audio?.duck(SHIFT_TUNING.musicDuck);
+    input?.rumble(
+      SHIFT_TUNING.shiftRumble.strong,
+      SHIFT_TUNING.shiftRumble.weak,
+      SHIFT_TUNING.shiftRumble.durationMs
+    );
+
+    const payload = {
+      type: 'shift',
+      from: meta.from ?? (1 - to),
+      to,
+      fromLabel: (meta.from ?? (1 - to)) === 0 ? 'THEN' : 'NOW',
+      toLabel: to === 0 ? 'THEN' : 'NOW',
+      pushed: Boolean(meta.pushed),
+      pushDist: meta.pushDist ?? 0,
+      lockout: SHIFT_TUNING.lockoutSeconds,
+      frame: meta.frame ?? lastShiftFrame,
+      requestFrame: meta.requestFrame ?? lastShiftRequestFrame,
+      latencyFrames: meta.latencyFrames ?? lastShiftLatencyFrames,
+      timestamp: performance.now(),
+    };
+    emit('shift', payload);
+    return payload;
+  }
+
+  /**
+   * Attempts a shift immediately on the given frame.
+   * Clearance is always tested against the destination CollisionWorld.
+   * Nothing on the player (velocity, aim, stance, timers) is reset.
+   */
+  function attemptShift({
+    targetTimeline = null,
+    frame = getFrame ? getFrame() : 0,
+    requestFrame = frame,
+    respectLockout = true,
+  } = {}) {
+    if (respectLockout && lockoutTimer > 0) {
+      return {
+        ok: false,
+        denied: false,
+        lockedOut: true,
+        lockoutRemaining: Number(lockoutTimer.toFixed(4)),
+        timeline,
+        frame,
+        lastShiftFrame,
+      };
+    }
+
+    const from = timeline;
+    const to =
+      targetTimeline === null || targetTimeline === undefined
+        ? 1 - from
+        : targetTimeline === 1 || targetTimeline === 'NOW'
+          ? 1
+          : 0;
+
+    if (to === from) {
+      return {
+        ok: true,
+        denied: false,
+        noop: true,
+        timeline,
+        from,
+        to,
+        frame,
+        requestFrame,
+        latencyFrames: 0,
+        lastShiftFrame,
+      };
+    }
+
+    const level = getLevel ? getLevel() : null;
+    const destCollision = level ? (to === 0 ? level.collision.then : level.collision.now) : null;
+
+    let pushed = false;
+    let pushDist = 0;
+
+    if (destCollision && player) {
+      const clearance = destCollision.findClearance(
+        player.pos.x,
+        player.pos.y,
+        player.pos.z,
+        player.tuning.radius,
+        player.height,
+        SHIFT_TUNING.clearanceMaxPush
+      );
+
+      if (!clearance.ok) {
+        // Denial: refuse loudly, flash blocking AABB ghost wireframe for 0.4 s, set 0.35 s lockout.
+        lockoutTimer = SHIFT_TUNING.denialLockoutSeconds;
+        lockoutDuration = SHIFT_TUNING.denialLockoutSeconds;
+        bufferTimer = 0;
+        denyCount += 1;
+        lastDenyFrame = frame;
+
+        showDenialGhost(clearance.blockingBox);
+        audio?.playDeny();
+        input?.rumble(
+          SHIFT_TUNING.denyRumble.strong,
+          SHIFT_TUNING.denyRumble.weak,
+          SHIFT_TUNING.denyRumble.durationMs
+        );
+
+        const blockingBoxId = clearance.blockingBox ? clearance.blockingBox.id : null;
+        emit('deny', {
+          type: 'deny',
+          from,
+          to,
+          fromLabel: from === 0 ? 'THEN' : 'NOW',
+          toLabel: to === 0 ? 'THEN' : 'NOW',
+          blockingBox: clearance.blockingBox,
+          blockingBoxId,
+          duration: SHIFT_TUNING.denialWireframeDuration,
+          lockout: SHIFT_TUNING.denialLockoutSeconds,
+          frame,
+          requestFrame,
+          timestamp: performance.now(),
+        });
+
+        return {
+          ok: false,
+          denied: true,
+          lockedOut: false,
+          timeline: from,
+          from,
+          to,
+          blockingBoxId,
+          lockout: SHIFT_TUNING.denialLockoutSeconds,
+          wireframeDuration: SHIFT_TUNING.denialWireframeDuration,
+          frame,
+          requestFrame,
+          lastShiftFrame,
+        };
+      }
+
+      // Apply minimal clearance push-out to position only; preserve all player motion/state.
+      const dx = clearance.x - player.pos.x;
+      const dy = clearance.y - player.pos.y;
+      const dz = clearance.z - player.pos.z;
+      pushDist = Math.hypot(dx, dy, dz);
+      if (pushDist > 1e-6) {
+        player.pos.set(clearance.x, clearance.y, clearance.z);
+        pushed = true;
+      }
+    }
+
+    // Success: commit timeline swap immediately on this frame.
+    clearDenialGhost();
+    timeline = to;
+    lockoutTimer = SHIFT_TUNING.lockoutSeconds;
+    lockoutDuration = SHIFT_TUNING.lockoutSeconds;
+    bufferTimer = 0;
+    shiftCount += 1;
+    lastShiftFrame = frame;
+    lastShiftRequestFrame = requestFrame;
+    lastShiftLatencyFrames = Math.max(0, frame - requestFrame);
+
+    // Layer flip + active CollisionWorld swap + lighting.setTimeline + fog/env + AO reset.
+    if (applyTimelineSwap) {
+      applyTimelineSwap(to);
+    }
+
+    // Fire all post-swap visual, camera, audio, haptic, and event channels.
+    shiftEffects(to, {
+      from,
+      to,
+      pushed,
+      pushDist: Number(pushDist.toFixed(4)),
+      frame,
+      requestFrame,
+      latencyFrames: lastShiftLatencyFrames,
+    });
+
+    return {
+      ok: true,
+      denied: false,
+      lockedOut: false,
+      timeline: to,
+      from,
+      to,
+      pushed,
+      pushDist: Number(pushDist.toFixed(4)),
+      lockout: SHIFT_TUNING.lockoutSeconds,
+      frame,
+      requestFrame,
+      latencyFrames: lastShiftLatencyFrames,
+      lastShiftFrame,
+    };
+  }
+
+  /**
+   * Called at the very start of every tick BEFORE player movement.
+   * Buffers shift presses for 0.2 s and fires immediately when lockout is 0.
+   */
+  function tick(dt, cmd, frame = getFrame ? getFrame() : 0) {
+    if (dt > 0) {
+      if (lockoutTimer > 0) {
+        lockoutTimer = Math.max(0, lockoutTimer - dt);
+      }
+      if (bufferTimer > 0) {
+        bufferTimer = Math.max(0, bufferTimer - dt);
+      }
+    }
+
+    if (cmd && cmd.shiftPressed) {
+      bufferTimer = SHIFT_TUNING.inputBufferSeconds;
+      lastRequestFrame = frame;
+    }
+
+    if (bufferTimer > 0 && lockoutTimer <= 0) {
+      const reqFrame = lastRequestFrame >= 0 ? lastRequestFrame : frame;
+      bufferTimer = 0;
+      return attemptShift({
+        targetTimeline: 1 - timeline,
+        frame,
+        requestFrame: reqFrame,
+        respectLockout: true,
+      });
+    }
+
+    return null;
+  }
+
+  /**
+   * Advances time-based denial wireframe decay during the presentation stage.
+   * Preserves full intensity on the exact frame of denial.
+   */
+  function tickEffects(dt) {
+    if (denialTimer <= 0) return;
+
+    if (denialFirstFrame) {
+      denialFirstFrame = false;
+      return;
+    }
+
+    if (dt <= 0) return;
+    denialTimer = Math.max(0, denialTimer - dt);
+    if (denialTimer <= 0) {
+      clearDenialGhost();
+      return;
+    }
+
+    const norm = denialTimer / SHIFT_TUNING.denialWireframeDuration;
+    // Hold crisp readability for the first half of the 0.4 s window, then fade out cleanly.
+    const fade = norm > 0.5 ? 1.0 : norm * 2.0;
+    const pulse = 0.88 + 0.12 * Math.sin(norm * Math.PI * 10);
+    denialGhost.setOpacityFactor(fade * pulse);
+  }
+
+  /**
+   * Keeps shift state synced when debug `setTimeline()` forces a silent swap.
+   */
+  function syncTimeline(nextTimeline) {
+    timeline = nextTimeline === 1 || nextTimeline === 'NOW' ? 1 : 0;
+    clearDenialGhost();
+  }
+
+  /**
+   * Temporarily shows the denial ghost inside the camera frustum during startup
+   * shader warmup so its wireframe and shell materials compile before gameplay.
+   */
+  function setWarmupVisible(visible, camera) {
+    if (visible && camera) {
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+      denialGhost.group.position.copy(camera.position).addScaledVector(forward, 3.0);
+      denialGhost.group.scale.set(1.0, 1.0, 1.0);
+      denialGhost.setOpacityFactor(0.5);
+      denialGhost.group.visible = true;
+    } else {
+      denialGhost.group.visible = false;
+      denialGhost.setOpacityFactor(1.0);
+    }
+  }
+
+  function getState() {
+    return {
+      timeline,
+      timelineLabel: timeline === 0 ? 'THEN' : 'NOW',
+      bufferTimer: Number(bufferTimer.toFixed(4)),
+      lockoutTimer: Number(lockoutTimer.toFixed(4)),
+      lockoutDuration: Number(lockoutDuration.toFixed(4)),
+      lockoutProgress:
+        lockoutDuration > 0 ? Number((1 - lockoutTimer / lockoutDuration).toFixed(4)) : 1,
+      denialActive: denialTimer > 0,
+      denialTimer: Number(denialTimer.toFixed(4)),
+      activeBlockingBoxId,
+      shiftCount,
+      denyCount,
+      lastShiftFrame,
+      lastShiftRequestFrame,
+      lastShiftLatencyFrames,
+      lastDenyFrame,
+    };
+  }
+
+  function dispose() {
+    listeners.shift.clear();
+    listeners.deny.clear();
+    denialGhost.dispose();
+  }
+
+  return {
+    tuning: SHIFT_TUNING,
+    denialGhost,
+    get timeline() {
+      return timeline;
+    },
+    get lastShiftFrame() {
+      return lastShiftFrame;
+    },
+    get lastShiftLatencyFrames() {
+      return lastShiftLatencyFrames;
+    },
+    get lockoutTimer() {
+      return lockoutTimer;
+    },
+    get bufferTimer() {
+      return bufferTimer;
+    },
+    on,
+    tick,
+    tickEffects,
+    attemptShift,
+    shiftEffects,
+    syncTimeline,
+    setWarmupVisible,
+    getState,
+    dispose,
+  };
+}

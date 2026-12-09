@@ -10,6 +10,9 @@ export async function warmupRenderer({
   vmScene,
   vmCamera,
   post,
+  lighting = null,
+  beforeWarmup = null,
+  afterWarmup = null,
   warmFrames = 2,
 }) {
   const startMs = performance.now();
@@ -30,11 +33,15 @@ export async function warmupRenderer({
     );
   }
 
-  // Temporarily enable shared (0), THEN (1), and NOW (2) layers during compile.
+  // Temporarily enable shared (0), THEN (1), and NOW (2) layers and reveal
+  // prebuilt transient meshes (e.g. shift denial wireframe) during compile & warmup.
   const savedLayerMask = camera.layers.mask;
+  const savedTimeline = lighting ? lighting.timeline : 0;
   camera.layers.enable(0);
   camera.layers.enable(1);
   camera.layers.enable(2);
+
+  if (beforeWarmup) beforeWarmup();
 
   renderer.compile(scene, camera);
   if (vmScene && vmCamera) {
@@ -43,21 +50,32 @@ export async function warmupRenderer({
 
   const compileMs = performance.now() - startMs;
 
-  // Render hidden warmup frames through the full post-processing stack.
+  // Render hidden warmup frames across both timeline lighting/env states through the full composer.
   const warmStartMs = performance.now();
-  for (let i = 0; i < warmFrames; i++) {
+  const totalFrames = Math.max(2, warmFrames);
+  for (let i = 0; i < totalFrames; i++) {
+    if (lighting) {
+      const t = i % 2;
+      lighting.setTimeline(t);
+      post.setTimeline(t);
+    }
     post.render(1 / 60);
   }
   const warmMs = performance.now() - warmStartMs;
 
-  // Restore original active timeline layer mask.
+  // Restore original active timeline, lighting, and transient mesh visibility.
+  if (afterWarmup) afterWarmup();
+  if (lighting) {
+    lighting.setTimeline(savedTimeline);
+    post.setTimeline(savedTimeline);
+  }
   camera.layers.mask = savedLayerMask;
 
   return {
     compileMs: Number(compileMs.toFixed(1)),
     warmMs: Number(warmMs.toFixed(1)),
     totalMs: Number((performance.now() - startMs).toFixed(1)),
-    warmFrames,
+    warmFrames: totalFrames,
     programs: renderer.info.programs ? renderer.info.programs.length : 0,
   };
 }

@@ -9,6 +9,8 @@ import {
   LAYER_SHARED,
   LAYER_THEN,
 } from './world/levelMerrow.js';
+import { createShiftSystem } from './world/shift.js';
+import { createAudioEngine } from './fx/audio.js';
 import { createPlayer } from './player/player.js';
 import { createCameraRig } from './player/camera.js';
 import { createLightingRig } from './render/lighting.js';
@@ -116,12 +118,14 @@ const post = createPostStack({
 });
 post.setTimeline(appState.timeline);
 
+// Procedural Web Audio engine (shift transient/tick, E5/A4 tones, sub, tail, dual ambience beds).
+const audio = createAudioEngine({ initialTimeline: appState.timeline });
+
 /**
- * Applies timeline state (0 = THEN 2411, 1 = NOW 2650) across camera layers,
- * active CollisionWorld, shared fixed light pool, PMREM env, fog, and grade pass.
- * U4 will invoke this through the shift state machine with clearance & FX.
+ * Performs the instant world swap (no load, no compile):
+ * camera layer flip + active CollisionWorld swap + shared light pool + fog/env + AO history reset.
  */
-function applyTimeline(timeline, { renderNow = false } = {}) {
+function applyTimelineSwap(timeline) {
   const next = timeline === 1 || timeline === 'NOW' ? 1 : 0;
   appState.timeline = next;
 
@@ -136,8 +140,35 @@ function applyTimeline(timeline, { renderNow = false } = {}) {
     lighting.setTimeline(next);
   }
 
-  post.setTimeline(next);
   post.resetTemporalHistory();
+  return next;
+}
+
+let loop = null;
+
+// U4 shift state machine (buffer, lockout, 0.6 m clearance, denial ghost wireframe, shiftEffects).
+const shift = createShiftSystem({
+  scene,
+  player,
+  cameraRig,
+  post,
+  audio,
+  input,
+  getLevel: () => level,
+  getFrame: () => (loop ? loop.telemetry.frameCount : 0),
+  applyTimelineSwap,
+  initialTimeline: appState.timeline,
+});
+
+/**
+ * Silent timeline jump for boot and debug vantage switches (`window.__sh.setTimeline`).
+ * Does not fire shift arrival flash/sweep/audio SFX.
+ */
+function applyTimeline(timeline, { renderNow = false } = {}) {
+  const next = applyTimelineSwap(timeline);
+  post.setTimeline(next);
+  shift.syncTimeline(next);
+  audio.setTimelineImmediate(next);
 
   if (renderNow && appState.ready) {
     post.render(1 / 60);
@@ -146,8 +177,9 @@ function applyTimeline(timeline, { renderNow = false } = {}) {
   return next;
 }
 
-function resolveShiftStage(_dt, _cmd) {
-  // Shift state machine lands in U4 (always runs before player movement).
+function resolveShiftStage(dt, cmd) {
+  // Always handled FIRST in the tick before player movement (PLAN.md section 2).
+  shift.tick(dt, cmd, loop ? loop.telemetry.frameCount : 0);
 }
 
 function tickPlayerStage(dt, cmd) {
@@ -161,10 +193,13 @@ function tickCombatStage(_dt, _cmd) {
 
 function tickPresentationStage(dt, _cmd) {
   cameraRig.tick(dt, player);
+  post.tickEffects(dt);
+  shift.tickEffects(dt);
+  audio.tick(dt);
 }
 
 // Fixed-order rAF loop (PLAN.md section 2).
-const loop = createLoop({
+loop = createLoop({
   sampleInput(dt) {
     return input.sample(dt);
   },
@@ -227,6 +262,10 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60) {
       }
     }
 
+    loop.telemetry.frameCount += 1;
+    loop.telemetry.elapsedSeconds += dt;
+    loop.telemetry.lastDt = dt;
+
     resolveShiftStage(dt, scratchCmd);
     tickPlayerStage(dt, scratchCmd);
     tickCombatStage(dt, scratchCmd);
@@ -263,6 +302,9 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60) {
     landedCount,
     hitWallCount,
     steppedUpCount,
+    timeline: appState.timeline,
+    shift: shift.getState(),
+    shiftFx: post.getShiftFxState(),
   };
 }
 
@@ -275,10 +317,25 @@ createDebugHook({
   state: appState,
   player,
   cameraRig,
+  shift,
+  audio,
   getCollision: () => activeCollision,
   getLevel: () => level,
   getLighting: () => lighting,
   simulate,
+  onShift(options = {}) {
+    const frame = loop.telemetry.frameCount;
+    const result = shift.attemptShift({
+      targetTimeline: options.targetTimeline ?? null,
+      frame,
+      requestFrame: frame,
+      respectLockout: Boolean(options.respectLockout),
+    });
+    if (options.renderNow !== false && appState.ready) {
+      post.render(0);
+    }
+    return result;
+  },
   onTimelineChange(timeline) {
     return applyTimeline(timeline, { renderNow: true });
   },
@@ -287,8 +344,16 @@ createDebugHook({
   },
 });
 
+// Unlock Web Audio on first user interaction in interactive browsers.
+function unlockAudioOnce() {
+  audio.unlock();
+}
+window.addEventListener('pointerdown', unlockAudioOnce, { once: true });
+window.addEventListener('keydown', unlockAudioOnce, { once: true });
+
 // Pointer lock overlay wiring (skipped automatically when ?test=1).
 function requestLock() {
+  audio.unlock();
   if (appState.testMode || !appState.ready) return;
   input.requestLock();
 }
@@ -349,11 +414,23 @@ async function boot() {
     vmScene,
     vmCamera,
     post,
+    lighting,
+    beforeWarmup() {
+      shift.setWarmupVisible(true, camera);
+      post.uniforms.uSweepIntensity.value = 0.5;
+      post.uniforms.uSweepProgress.value = 0.5;
+    },
+    afterWarmup() {
+      shift.setWarmupVisible(false, camera);
+      post.uniforms.uSweepIntensity.value = 0.0;
+      post.uniforms.uSweepProgress.value = 0.0;
+    },
     warmFrames: 2,
   });
 
   // Clear warmup AO history before the first live THEN frame.
   post.resetTemporalHistory();
+  audio.unlock();
 
   loadingScreen.classList.add('hidden');
   if (!appState.testMode) {

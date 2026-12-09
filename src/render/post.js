@@ -12,6 +12,14 @@ import { QUALITY_TIERS } from '../core/settings.js';
 const THEN_ACCENT = new THREE.Color('#f4b942');
 const NOW_ACCENT = new THREE.Color('#46d8d2');
 
+const BASE_CA = 0.0024;
+const SHIFT_FLASH_PEAK = 0.25;
+const SHIFT_FLASH_DURATION = 0.09; // 90 ms decay
+const SHIFT_SWEEP_DURATION = 0.12; // 120 ms clockwise edge sweep
+const SHIFT_CA_DURATION = 0.12; // 120 ms x4 edge CA spike
+const SHIFT_CA_MULTIPLIER = 4.0;
+const REDUCED_FLASH_CA_MULTIPLIER = 1.5;
+
 /**
  * Half-resolution GTAOPass wrapper so world ambient occlusion stays fast
  * while full-res color is preserved by the blend pass.
@@ -93,7 +101,7 @@ const GradeShader = {
     uSweepProgress: { value: 0.0 },
     uSweepIntensity: { value: 0.0 },
     uSweepColor: { value: THEN_ACCENT.clone() },
-    uChromaticFringe: { value: 0.0012 },
+    uChromaticFringe: { value: BASE_CA },
     uVignette: { value: 0.24 },
     uFlashScale: { value: 1.0 },
     uCaScale: { value: 1.0 },
@@ -150,15 +158,21 @@ const GradeShader = {
       float gradedLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
       color = mix(color, vec3(gradedLuma), nowDesat);
 
-      // Clockwise screen-edge sweep (starts at 12 o'clock and sweeps 360 deg).
+      // Clockwise screen-edge sweep (starts at 12 o'clock and sweeps 360 deg over 120 ms).
       if (uSweepIntensity > 0.001) {
         float angle = atan(centered.x, centered.y); // 0 at top, clockwise positive
         float cwNorm = fract(angle / TWO_PI);
-        float headDist = fract(uSweepProgress - cwNorm);
-        float arcBand = smoothstep(0.28, 0.0, headDist) * step(headDist, 0.28);
+        float headDist = uSweepProgress - cwNorm;
+        float trailLen = 0.34;
+        float inArc = step(0.0, headDist) * step(headDist, trailLen);
+        float arcTail = smoothstep(trailLen, 0.0, headDist) * inArc;
+        float arcHead = smoothstep(0.04, 0.0, headDist) * inArc;
         float edgeDist = max(abs(centered.x), abs(centered.y)) * 2.0;
-        float borderMask = smoothstep(0.76, 0.99, edgeDist);
-        color += uSweepColor * (arcBand * borderMask * uSweepIntensity * uFlashScale * 0.65);
+        float borderMask = smoothstep(0.72, 0.985, edgeDist);
+        float outerRim = smoothstep(0.92, 0.995, edgeDist);
+        float sweepMask = arcTail * borderMask * 0.78 + arcHead * (borderMask * 0.65 + outerRim * 0.85);
+        float sweepGain = max(uFlashScale, 0.35);
+        color += uSweepColor * (sweepMask * uSweepIntensity * sweepGain);
       }
 
       // Arrival flash capped at <= 0.25 and scaled by photosensitivity setting.
@@ -248,14 +262,17 @@ export function createPostStack({
   let currentWidth = width;
   let currentHeight = height;
 
+  // Shift arrival GradePass envelope state (flash 90 ms, sweep 120 ms, CA x4 120 ms).
+  let shiftFxActive = false;
+  let shiftFxElapsed = 0;
+  let shiftFxFirstFrame = false;
+
   function applySettings() {
     const isLow = settings.quality === QUALITY_TIERS.LOW;
     gtaoPass.enabled = !isLow;
     smaaPass.enabled = !isLow;
 
-    const flashScale = settings.state.reducedFlash
-      ? settings.state.flashIntensity * 0.35
-      : settings.state.flashIntensity;
+    const flashScale = settings.state.reducedFlash ? 0.0 : settings.state.flashIntensity;
     gradePass.uniforms.uFlashScale.value = flashScale;
     gradePass.uniforms.uCaScale.value = settings.state.caIntensity;
 
@@ -286,6 +303,97 @@ export function createPostStack({
     const accent = t >= 0.5 ? NOW_ACCENT : THEN_ACCENT;
     gradePass.uniforms.uFlashColor.value.copy(accent);
     gradePass.uniforms.uSweepColor.value.copy(accent);
+  }
+
+  /**
+   * Fires the GradePass shift arrival channels (campaign 4.2 & 13.3):
+   * - Hard-cut split tone + arrival gold/teal accent
+   * - 1-frame flash <= 0.25 decaying over 90 ms
+   * - 120 ms clockwise screen-edge sweep
+   * - x4 edge chromatic fringe spike decaying over 120 ms
+   */
+  function triggerShiftEffects(toTimeline) {
+    setTimeline(toTimeline);
+    shiftFxActive = true;
+    shiftFxElapsed = 0;
+    shiftFxFirstFrame = true;
+
+    const caMult = settings.state.reducedFlash
+      ? REDUCED_FLASH_CA_MULTIPLIER
+      : SHIFT_CA_MULTIPLIER;
+
+    gradePass.uniforms.uFlash.value = SHIFT_FLASH_PEAK;
+    gradePass.uniforms.uSweepProgress.value = 0.06;
+    gradePass.uniforms.uSweepIntensity.value = 1.0;
+    gradePass.uniforms.uChromaticFringe.value = BASE_CA * caMult;
+  }
+
+  /**
+   * Advances GradePass shift arrival envelopes by `dt` seconds.
+   * Preserves the full 1-frame peak on the shift arrival frame itself.
+   */
+  function tickEffects(dt) {
+    if (!shiftFxActive) return;
+
+    if (shiftFxFirstFrame) {
+      shiftFxFirstFrame = false;
+      return;
+    }
+
+    if (dt <= 0) return;
+    shiftFxElapsed += dt;
+
+    // 1. Flash: 0.25 -> 0 over 90 ms.
+    if (shiftFxElapsed < SHIFT_FLASH_DURATION) {
+      const u = 1.0 - shiftFxElapsed / SHIFT_FLASH_DURATION;
+      gradePass.uniforms.uFlash.value = SHIFT_FLASH_PEAK * u * u;
+    } else {
+      gradePass.uniforms.uFlash.value = 0.0;
+    }
+
+    // 2. Clockwise edge sweep: 0 -> 1.18 over 120 ms so the arc clears cleanly past 12 o'clock.
+    if (shiftFxElapsed < SHIFT_SWEEP_DURATION) {
+      const p = shiftFxElapsed / SHIFT_SWEEP_DURATION;
+      gradePass.uniforms.uSweepProgress.value = 0.06 + p * 1.12;
+      const tailFade = p > 0.72 ? 1.0 - (p - 0.72) / 0.28 : 1.0;
+      gradePass.uniforms.uSweepIntensity.value = Math.max(0, tailFade);
+    } else {
+      gradePass.uniforms.uSweepProgress.value = 0.0;
+      gradePass.uniforms.uSweepIntensity.value = 0.0;
+    }
+
+    // 3. Edge chromatic fringe spike: x4 -> x1 over 120 ms.
+    const caMult = settings.state.reducedFlash
+      ? REDUCED_FLASH_CA_MULTIPLIER
+      : SHIFT_CA_MULTIPLIER;
+    if (shiftFxElapsed < SHIFT_CA_DURATION) {
+      const u = 1.0 - shiftFxElapsed / SHIFT_CA_DURATION;
+      gradePass.uniforms.uChromaticFringe.value =
+        BASE_CA * (1.0 + (caMult - 1.0) * Math.pow(u, 1.5));
+    } else {
+      gradePass.uniforms.uChromaticFringe.value = BASE_CA;
+    }
+
+    const maxDuration = Math.max(SHIFT_FLASH_DURATION, SHIFT_SWEEP_DURATION, SHIFT_CA_DURATION);
+    if (shiftFxElapsed >= maxDuration) {
+      shiftFxActive = false;
+      gradePass.uniforms.uFlash.value = 0.0;
+      gradePass.uniforms.uSweepProgress.value = 0.0;
+      gradePass.uniforms.uSweepIntensity.value = 0.0;
+      gradePass.uniforms.uChromaticFringe.value = BASE_CA;
+    }
+  }
+
+  function getShiftFxState() {
+    return {
+      active: shiftFxActive,
+      elapsed: Number(shiftFxElapsed.toFixed(4)),
+      flash: Number(gradePass.uniforms.uFlash.value.toFixed(4)),
+      sweepProgress: Number(gradePass.uniforms.uSweepProgress.value.toFixed(4)),
+      sweepIntensity: Number(gradePass.uniforms.uSweepIntensity.value.toFixed(4)),
+      chromaticFringe: Number(gradePass.uniforms.uChromaticFringe.value.toFixed(5)),
+      baseChromaticFringe: BASE_CA,
+    };
   }
 
   /**
@@ -343,6 +451,9 @@ export function createPostStack({
     uniforms: gradePass.uniforms,
     resize,
     setTimeline,
+    triggerShiftEffects,
+    tickEffects,
+    getShiftFxState,
     resetTemporalHistory,
     applySettings,
     render,

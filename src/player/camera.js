@@ -168,16 +168,17 @@ export function createCameraRig({ camera, settings }) {
 
   /**
    * Shift FOV punch hook for U4 (campaign 4.2: +5 deg, rate 9 / 24).
+   * Clamped so rapid debug shifting never pushes FOV out of bounds.
    */
   function punchFov(degrees = 5) {
-    shiftFovTarget += degrees;
+    shiftFovTarget = clamp(shiftFovTarget + degrees, -8, 8);
   }
 
   /**
-   * Subtle pitch bump hook for U4 shift arrival (campaign 4.2: 0.01 rad).
+   * Subtle pitch bump hook for U4 shift arrival (campaign 4.2: 0.01 rad, no roll, no shake).
    */
   function addPitchBump(radians = 0.01) {
-    pitchBump += radians;
+    pitchBump = clamp(pitchBump + radians, -0.025, 0.025);
   }
 
   function getState() {
@@ -188,6 +189,9 @@ export function createCameraRig({ camera, settings }) {
       dipView: Number(dipView.toFixed(4)),
       moveFovOffset: Number(moveFovOffset.toFixed(3)),
       adsFovOffset: Number(adsFovOffset.toFixed(3)),
+      shiftFovTarget: Number(shiftFovTarget.toFixed(3)),
+      shiftFovView: Number(shiftFovView.toFixed(3)),
+      pitchBump: Number(pitchBump.toFixed(5)),
       roll: Number(roll.toFixed(4)),
     };
   }
