@@ -15,13 +15,13 @@ const SHOT_THEN_WIDE = path.join(SHOTS_DIR, 'u3-then-wide.png');
 const SHOT_NOW_WIDE = path.join(SHOTS_DIR, 'u3-now-wide.png');
 const SHOT_SHIFT_SWEEP = path.join(SHOTS_DIR, 'u4-shift-sweep.png');
 const SHOT_DENY = path.join(SHOTS_DIR, 'u4-deny.png');
-const SHOT_U5_IDLE = path.join(SHOTS_DIR, 'u5-idle.png');
-const SHOT_U5_ADS = path.join(SHOTS_DIR, 'u5-ads.png');
-const SHOT_U5_SPRINT = path.join(SHOTS_DIR, 'u5-sprint.png');
-const SHOT_U5_RELOAD_EMPTY_04 = path.join(SHOTS_DIR, 'u5-reload-empty-0.4.png');
-const SHOT_U5_RELOAD_EMPTY_10 = path.join(SHOTS_DIR, 'u5-reload-empty-1.0.png');
-const SHOT_U5_RELOAD_EMPTY_17 = path.join(SHOTS_DIR, 'u5-reload-empty-1.7.png');
-const SHOT_U5_RELOAD_TAC_08 = path.join(SHOTS_DIR, 'u5-reload-tac-0.8.png');
+const SHOT_U5B_IDLE = path.join(SHOTS_DIR, 'u5b-idle.png');
+const SHOT_U5B_ADS = path.join(SHOTS_DIR, 'u5b-ads.png');
+const SHOT_U5B_SPRINT = path.join(SHOTS_DIR, 'u5b-sprint.png');
+const SHOT_U5B_RELOAD_EMPTY_04 = path.join(SHOTS_DIR, 'u5b-reload-empty-0.4.png');
+const SHOT_U5B_RELOAD_10 = path.join(SHOTS_DIR, 'u5b-reload-1.0.png');
+const SHOT_U5B_RELOAD_EMPTY_17 = path.join(SHOTS_DIR, 'u5b-reload-empty-1.7.png');
+const SHOT_U5B_RELOAD_TAC_08 = path.join(SHOTS_DIR, 'u5b-reload-tac-0.8.png');
 
 const CHROME_PATH = '/usr/bin/google-chrome';
 const CHROME_ARGS = [
@@ -62,7 +62,7 @@ function startPreviewServer(port) {
   const viteBin = path.join(REPO_ROOT, 'node_modules', '.bin', 'vite');
   const child = spawn(
     viteBin,
-    ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
+    ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort', '--bypass-lock'],
     {
       cwd: REPO_ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -196,7 +196,7 @@ async function main() {
     await page.screenshot({ path: SHOT_NOW, type: 'png' });
     const nowRender = await page.evaluate(() => window.__sh.getRenderInfo());
 
-    // 1b. Capture all 7 U5 viewmodel screenshots at the Merrow street vantage (THEN 2411).
+    // 1b. Capture all 7 U5b viewmodel framing screenshots at the Merrow street vantage (THEN 2411).
     await page.evaluate(() => {
       const sh = window.__sh;
       const v = sh.level.vantages.street;
@@ -205,46 +205,46 @@ async function main() {
       sh.vm.seek('idle', 0.0, { renderNow: false });
       sh.vm.setPose('idle', { renderNow: true });
     });
-    await page.screenshot({ path: SHOT_U5_IDLE, type: 'png' });
+    await page.screenshot({ path: SHOT_U5B_IDLE, type: 'png' });
 
     await page.evaluate(() => {
       const sh = window.__sh;
       sh.vm.seek('idle', 0.0, { renderNow: false });
       sh.vm.setPose('ads', { renderNow: true });
     });
-    await page.screenshot({ path: SHOT_U5_ADS, type: 'png' });
+    await page.screenshot({ path: SHOT_U5B_ADS, type: 'png' });
 
     await page.evaluate(() => {
       const sh = window.__sh;
       sh.vm.seek('idle', 0.0, { renderNow: false });
       sh.vm.setPose('sprint', { renderNow: true });
     });
-    await page.screenshot({ path: SHOT_U5_SPRINT, type: 'png' });
+    await page.screenshot({ path: SHOT_U5B_SPRINT, type: 'png' });
 
     await page.evaluate(() => {
       const sh = window.__sh;
       sh.vm.setPose('idle', { renderNow: false });
       sh.vm.seek('reload_empty', 0.4, { renderNow: true });
     });
-    await page.screenshot({ path: SHOT_U5_RELOAD_EMPTY_04, type: 'png' });
+    await page.screenshot({ path: SHOT_U5B_RELOAD_EMPTY_04, type: 'png' });
 
     await page.evaluate(() => {
       const sh = window.__sh;
       sh.vm.seek('reload_empty', 1.0, { renderNow: true });
     });
-    await page.screenshot({ path: SHOT_U5_RELOAD_EMPTY_10, type: 'png' });
+    await page.screenshot({ path: SHOT_U5B_RELOAD_10, type: 'png' });
 
     await page.evaluate(() => {
       const sh = window.__sh;
       sh.vm.seek('reload_empty', 1.7, { renderNow: true });
     });
-    await page.screenshot({ path: SHOT_U5_RELOAD_EMPTY_17, type: 'png' });
+    await page.screenshot({ path: SHOT_U5B_RELOAD_EMPTY_17, type: 'png' });
 
     await page.evaluate(() => {
       const sh = window.__sh;
       sh.vm.seek('reload_tac', 0.8, { renderNow: true });
     });
-    await page.screenshot({ path: SHOT_U5_RELOAD_TAC_08, type: 'png' });
+    await page.screenshot({ path: SHOT_U5B_RELOAD_TAC_08, type: 'png' });
 
     // Restore live viewmodel state for subsequent wide/shift/denial shots and checks.
     await page.evaluate(() => {
@@ -842,10 +842,10 @@ async function main() {
       `expected stair step-up >= 1.2 m, got y=${checks.stairClimb.end.y}, steppedUpCount=${checks.stairClimb.steppedUpCount}`
     );
 
-    console.log('SECOND HAND verify summary (U5 Authored Arms & Viewmodel):');
+    console.log('SECOND HAND verify summary (U5b Viewmodel Framing Pass):');
     console.log(`  URL:            ${targetUrl}`);
     console.log(
-      `  U5 Shots:       ${SHOT_U5_IDLE}, ${SHOT_U5_ADS}, ${SHOT_U5_SPRINT}, ${SHOT_U5_RELOAD_EMPTY_04}, ${SHOT_U5_RELOAD_EMPTY_10}, ${SHOT_U5_RELOAD_EMPTY_17}, ${SHOT_U5_RELOAD_TAC_08}`
+      `  U5b Shots:      ${SHOT_U5B_IDLE}, ${SHOT_U5B_ADS}, ${SHOT_U5B_SPRINT}, ${SHOT_U5B_RELOAD_EMPTY_04}, ${SHOT_U5B_RELOAD_10}, ${SHOT_U5B_RELOAD_EMPTY_17}, ${SHOT_U5B_RELOAD_TAC_08}`
     );
     console.log(
       `  U5 Clips:       ${Object.entries(u5Checks.clips).map(([k, v]) => `${k}(${v.duration}s)`).join(', ')}`

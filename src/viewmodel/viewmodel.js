@@ -45,31 +45,44 @@ export const RELOAD_BEATS = Object.freeze({
 });
 
 /**
- * Framing poses in vmCamera space (FOV 54 deg, near 0.02, far 4.0).
+ * Viewmodel camera vertical FOV (degrees) blended smoothly between hip and ADS.
+ * Keeping hip and ADS at the same 68 deg FOV eliminates perspective warp across the
+ * hip-to-ADS blend while framing the Sexton-45 compactly in both stances.
+ */
+export const VM_FOV = Object.freeze({
+  hip: 68,
+  ads: 68,
+});
+
+/**
+ * Framing poses in vmCamera space (near 0.02, far 4.0).
  * Applied strictly to parent transform nodes above the GLB root; bones are never hand-posed.
  *
  * Model orientation: scale 0.01 (cm -> m), rotated Math.PI around Y so muzzle aims down -Z.
  * In scaled rotated model space at neutral idle:
- *   - Rear sight aperture center: (0, +0.202, -0.072)
- *   - Front sight post tip:       (0, +0.204, -0.430)
+ *   - Rear sight U-notch:         (0, +0.196..+0.211, -0.068)
+ *   - Front sight post tip:       (0, +0.2099, -0.434)
  *   - Muzzle tip:                 (0, +0.137, -0.494)
  */
 export const VM_POSES = {
-  // Classic modern shooter hip pose: gun lower right, both hands clearly visible,
-  // sleeves exit cleanly below the bottom edge with no open sleeve ends or arm stumps.
+  // Modern AAA hip-fire framing (lower-right third): weapon pushed forward and lower right,
+  // muzzle angled slightly inward toward screen center, both full gloved hands clearly visible,
+  // forearms/sleeves exiting cleanly off the bottom edge, folding stock tucked off bottom-right.
   hip: {
-    pos: new THREE.Vector3(0.145, -0.228, -0.35),
-    rot: new THREE.Euler(-0.015, 0.065, -0.02, 'YXZ'),
+    pos: new THREE.Vector3(0.295, -0.292, -0.44),
+    rot: new THREE.Euler(0.025, 0.125, -0.055, 'YXZ'),
   },
-  // Iron sights centered precisely at screen center (0, 0) down -Z with crisp sight picture.
+  // Clean modern iron-sight ADS: rear sight held a short distance in front of the eye,
+  // front sight post tip aligned dead-center on screen center inside the rear U-notch,
+  // with the narrow receiver centered below and open peripheral world visibility around it.
   ads: {
-    pos: new THREE.Vector3(0.0, -0.208, -0.135),
+    pos: new THREE.Vector3(0.0, -0.2096, -0.155),
     rot: new THREE.Euler(0.0, 0.0, 0.0, 'YXZ'),
   },
   // Tactical low-ready sprint offset layered on top of hip pose (lowered + canted inward).
   sprintOffset: {
-    pos: new THREE.Vector3(-0.075, -0.048, 0.02),
-    rot: new THREE.Euler(-0.105, 0.46, 0.23, 'YXZ'),
+    pos: new THREE.Vector3(-0.115, -0.052, 0.025),
+    rot: new THREE.Euler(-0.095, 0.36, 0.2, 'YXZ'),
   },
 };
 
@@ -624,6 +637,15 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   }
 
   function applyRigTransforms() {
+    // 0. Viewmodel camera FOV blend between hip and ADS.
+    if (vmCamera) {
+      const targetVmFov = lerp(VM_FOV.hip, VM_FOV.ads, adsBlend);
+      if (Math.abs(vmCamera.fov - targetVmFov) > 0.001) {
+        vmCamera.fov = targetVmFov;
+        vmCamera.updateProjectionMatrix();
+      }
+    }
+
     // 1. Hip <-> ADS blend on adsOffset.
     adsOffset.position.lerpVectors(VM_POSES.hip.pos, VM_POSES.ads.pos, adsBlend);
     adsOffset.rotation.set(
