@@ -1,14 +1,21 @@
 import { clamp } from './math.js';
+import { detectTouchDevice } from './settings.js';
+import { createTouchControls } from '../ui/touchControls.js';
+
+export { detectTouchDevice };
 
 // Raw mouse radians per pixel at sensitivity 1.0 (unsmoothed 1:1 look).
 const MOUSE_RAD_PER_PX = 0.0022;
+// Touch right-half drag radians per pixel at sensitivity 1.0.
+const TOUCH_RAD_PER_PX = 0.0055;
 // Gamepad right-stick angular speed (rad/s) at full deflection and sensitivity 1.0.
-const GAMEPAD_LOOK_SPEED = 2.4;
+const GAMEPAD_LOOK_SPEED = 2.8;
 const STICK_DEADZONE = 0.15;
+const PAD_BUTTON_THRESHOLD = 0.25;
 // Guard only against pathological OS/browser pointer-lock focus spikes.
 const MAX_RAW_MOUSE_DELTA = 400;
 
-const ACTIONS = [
+export const ACTIONS = Object.freeze([
   'jump',
   'crouch',
   'sprint',
@@ -17,7 +24,8 @@ const ACTIONS = [
   'reload',
   'shift',
   'melee',
-];
+  'pause',
+]);
 
 const KEY_TO_ACTION = {
   Space: 'jump',
@@ -29,6 +37,7 @@ const KEY_TO_ACTION = {
   KeyR: 'reload',
   KeyQ: 'shift',
   KeyV: 'melee',
+  Escape: 'pause',
 };
 
 const MOUSE_TO_ACTION = {
@@ -37,17 +46,27 @@ const MOUSE_TO_ACTION = {
   3: 'shift', // Mouse4 side button
 };
 
+// PointerEvent.buttons bitmask -> standard MouseEvent.button index.
+const MOUSE_MASK_ENTRIES = [
+  [1, 0], // Primary (LMB)
+  [2, 2], // Secondary (RMB)
+  [8, 3], // Back (Mouse4)
+];
+
 // Standard W3C gamepad button mapping.
 const PAD_BUTTON_TO_ACTION = {
   0: 'jump',   // A / Cross
-  1: 'crouch', // B / Circle
+  1: 'melee',  // B / Circle
   2: 'reload', // X / Square
-  4: 'shift',  // LB / L1
-  5: 'melee',  // RB / R1
-  6: 'ads',    // LT / L2
+  3: 'shift',  // Y / Triangle
+  4: 'shift',  // LB / L1 (alternate shift)
+  5: 'crouch', // RB / R1
+  6: 'ads',    // LT / L2 (aim)
   7: 'fire',   // RT / R2
+  9: 'pause',  // Start / Options
   10: 'sprint', // L3
   11: 'melee',  // R3
+  13: 'crouch', // D-pad Down
 };
 
 const MOVE_KEYS = new Set([
@@ -61,11 +80,52 @@ const MOVE_KEYS = new Set([
   'ArrowRight',
 ]);
 
-function applyDeadzone(value, deadzone = STICK_DEADZONE) {
-  const abs = Math.abs(value);
-  if (abs <= deadzone) return 0;
-  const scaled = (abs - deadzone) / (1 - deadzone);
-  return Math.sign(value) * clamp(scaled, 0, 1);
+const DEVICE_PROMPTS = Object.freeze({
+  kbm: Object.freeze({
+    cta: 'CLICK TO PLAY',
+    status: 'Pointer lock required for first-person look',
+    controls:
+      'WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | Space Jump | Shift Sprint | C Crouch | V Melee | Esc Pause',
+    shiftPrompt: 'SHIFT: Q',
+  }),
+  gamepad: Object.freeze({
+    cta: 'PRESS ANY BUTTON TO PLAY',
+    status: 'Controller active',
+    controls:
+      'L-Stick Move | R-Stick Look | RT Fire | LT Aim | Y / LB Shift | X Reload | A Jump | L3 Sprint | R3 / B Melee | Start Pause',
+    shiftPrompt: 'SHIFT: Y',
+  }),
+  touch: Object.freeze({
+    cta: 'TAP TO PLAY',
+    status: 'Touch controls ready',
+    controls:
+      'Left Stick Move | Drag Right to Look | On-screen Fire, Aim, Shift, Reload, Jump, Sprint',
+    shiftPrompt: 'SHIFT: TOUCH BUTTON',
+  }),
+});
+
+/**
+ * Returns device-appropriate UI prompts and control hints.
+ */
+export function getControlPrompts(device = 'kbm') {
+  return DEVICE_PROMPTS[device] || DEVICE_PROMPTS.kbm;
+}
+
+/**
+ * Radial deadzone with rescaled response curve (exponent 1 = linear, 2 = squared).
+ */
+function applyStickCurve(x, y, deadzone = STICK_DEADZONE, exponent = 1.0) {
+  const mag = Math.hypot(x, y);
+  if (mag <= deadzone) {
+    return { x: 0, y: 0 };
+  }
+  const rescaled = clamp((mag - deadzone) / (1 - deadzone), 0, 1);
+  const curved = exponent === 1.0 ? rescaled : Math.pow(rescaled, exponent);
+  const scale = curved / mag;
+  return {
+    x: clamp(x * scale, -1, 1),
+    y: clamp(y * scale, -1, 1),
+  };
 }
 
 function createEmptyCommand() {
@@ -80,18 +140,22 @@ function createEmptyCommand() {
     crouch: false,
     sprint: false,
     ads: false,
+    aim: false,
     fire: false,
     reload: false,
     shift: false,
     melee: false,
+    pause: false,
     jumpPressed: false,
     crouchPressed: false,
     sprintPressed: false,
     adsPressed: false,
+    aimPressed: false,
     firePressed: false,
     reloadPressed: false,
     shiftPressed: false,
     meleePressed: false,
+    pausePressed: false,
     shiftReleased: false,
   };
 }
@@ -113,41 +177,93 @@ export function normalizeCommand(partial = {}, out = createEmptyCommand()) {
     out[action] = Boolean(partial[action]);
     out[`${action}Pressed`] = Boolean(partial[`${action}Pressed`]);
   }
+  if (partial.aim !== undefined && partial.ads === undefined) {
+    out.ads = Boolean(partial.aim);
+  }
+  if (partial.aimPressed !== undefined && partial.adsPressed === undefined) {
+    out.adsPressed = Boolean(partial.aimPressed);
+  }
+  out.aim = out.ads;
+  out.aimPressed = out.adsPressed;
   out.shiftReleased = Boolean(partial.shiftReleased);
   return out;
 }
 
 /**
- * Raw 1:1 mouse/keyboard/gamepad input sampler with pointer lock and
- * latched edge triggers so fast single-frame taps are never dropped.
+ * Unified input layer feeding one action map from keyboard/mouse, standard
+ * Gamepad API controllers, and multi-touch mobile controls. Tracks the last
+ * used device ('kbm' | 'gamepad' | 'touch'); last used always wins.
  */
 export function createInput({
   canvas,
+  touchContainer = document.getElementById('touch-controls'),
   onLockChange = null,
   onLockError = null,
+  onDeviceChange = null,
+  onGamepadStart = null,
   isTestMode = false,
 } = {}) {
+  const isTouchDevice = detectTouchDevice();
+  let activeDevice = isTouchDevice ? 'touch' : 'kbm';
+  let gameplayActive = Boolean(isTestMode);
   let pointerLocked = false;
   let accumMouseX = 0;
   let accumMouseY = 0;
+  let lastTouchEventTime = -Infinity;
 
   const keysDown = new Set();
   const mouseDown = new Set();
   const padHeld = Object.create(null);
   const prevPadHeld = Object.create(null);
+  const prevRawPadButtons = [];
   const latchedPress = Object.create(null);
   const latchedRelease = Object.create(null);
+  const actionCounts = Object.create(null);
 
   for (const action of ACTIONS) {
     padHeld[action] = false;
     prevPadHeld[action] = false;
     latchedPress[action] = false;
     latchedRelease[action] = false;
+    actionCounts[action] = 0;
   }
 
   const cmd = createEmptyCommand();
 
-  function clearHeldInputs() {
+  const touchControls = createTouchControls({
+    container: touchContainer,
+    onActionPress(action) {
+      if (action in latchedPress) {
+        latchedPress[action] = true;
+      }
+    },
+    onActionRelease(action) {
+      if (action in latchedRelease) {
+        latchedRelease[action] = true;
+      }
+    },
+  });
+
+  function syncTouchUIVisibility() {
+    touchControls.setVisible(gameplayActive && activeDevice === 'touch');
+  }
+
+  syncTouchUIVisibility();
+
+  function setActiveDevice(nextDevice) {
+    if (nextDevice !== 'kbm' && nextDevice !== 'gamepad' && nextDevice !== 'touch') {
+      return activeDevice;
+    }
+    if (activeDevice === nextDevice) return activeDevice;
+    activeDevice = nextDevice;
+    syncTouchUIVisibility();
+    if (onDeviceChange) {
+      onDeviceChange(activeDevice);
+    }
+    return activeDevice;
+  }
+
+  function clearHeldInputs({ clearTouch = true } = {}) {
     keysDown.clear();
     mouseDown.clear();
     accumMouseX = 0;
@@ -158,6 +274,27 @@ export function createInput({
       latchedPress[action] = false;
       latchedRelease[action] = false;
     }
+    if (clearTouch) {
+      touchControls.clear();
+    }
+  }
+
+  function clearCmd(target = cmd) {
+    target.moveX = 0;
+    target.moveZ = 0;
+    target.lookX = 0;
+    target.lookY = 0;
+    target.mouseDx = 0;
+    target.mouseDy = 0;
+    for (let i = 0; i < ACTIONS.length; i++) {
+      const action = ACTIONS[i];
+      target[action] = false;
+      target[`${action}Pressed`] = false;
+    }
+    target.aim = false;
+    target.aimPressed = false;
+    target.shiftReleased = false;
+    return target;
   }
 
   function isActionHeldByKey(action) {
@@ -174,24 +311,97 @@ export function createInput({
     return false;
   }
 
+  function syncMouseButtonsFromMask(buttonsMask) {
+    if (typeof buttonsMask !== 'number') return;
+    for (let i = 0; i < MOUSE_MASK_ENTRIES.length; i++) {
+      const [bit, btnIndex] = MOUSE_MASK_ENTRIES[i];
+      const action = MOUSE_TO_ACTION[btnIndex];
+      const isDown = (buttonsMask & bit) !== 0;
+      const wasDown = mouseDown.has(btnIndex);
+      if (isDown && !wasDown) {
+        mouseDown.add(btnIndex);
+        if (action) latchedPress[action] = true;
+      } else if (!isDown && wasDown) {
+        mouseDown.delete(btnIndex);
+        if (action) latchedRelease[action] = true;
+      }
+    }
+  }
+
+  function isOverlayTarget(target) {
+    if (!target || typeof target.closest !== 'function') return false;
+    return Boolean(target.closest('#play-overlay, #loading-screen'));
+  }
+
   function onPointerLockChange() {
     pointerLocked = Boolean(canvas && document.pointerLockElement === canvas);
     if (!pointerLocked) {
-      clearHeldInputs();
+      clearHeldInputs({ clearTouch: activeDevice !== 'touch' });
     }
     if (onLockChange) onLockChange(pointerLocked);
   }
 
   function onPointerLockError() {
     pointerLocked = false;
-    clearHeldInputs();
     if (onLockError) onLockError();
   }
 
-  function onMouseMove(event) {
+  function onPointerDown(event) {
+    if (event.pointerType === 'touch') {
+      lastTouchEventTime = performance.now();
+      setActiveDevice('touch');
+      if (!gameplayActive || isOverlayTarget(event.target)) return;
+      touchControls.handlePointerDown(event);
+      return;
+    }
+
+    // Mouse / pen input via shared Pointer Events.
+    if (performance.now() - lastTouchEventTime > 400 || pointerLocked) {
+      setActiveDevice('kbm');
+    }
+
     if (!pointerLocked) return;
+
+    if (event.button === 2 || event.button === 3) {
+      event.preventDefault();
+    }
+
+    if (typeof event.buttons === 'number' && event.buttons !== 0) {
+      syncMouseButtonsFromMask(event.buttons);
+    } else {
+      const action = MOUSE_TO_ACTION[event.button];
+      if (action && !mouseDown.has(event.button)) {
+        mouseDown.add(event.button);
+        latchedPress[action] = true;
+      }
+    }
+  }
+
+  function onPointerMove(event) {
+    if (event.pointerType === 'touch') {
+      lastTouchEventTime = performance.now();
+      if (!gameplayActive) return;
+      touchControls.handlePointerMove(event);
+      return;
+    }
+
     const dx = event.movementX || 0;
     const dy = event.movementY || 0;
+
+    if (
+      (pointerLocked || Math.hypot(dx, dy) >= 2) &&
+      (performance.now() - lastTouchEventTime > 400 || pointerLocked)
+    ) {
+      setActiveDevice('kbm');
+    }
+
+    if (!pointerLocked) return;
+
+    // Handle chorded mouse button presses/releases (e.g. holding RMB then pressing LMB).
+    if (typeof event.buttons === 'number') {
+      syncMouseButtonsFromMask(event.buttons);
+    }
+
     if (Math.abs(dx) > MAX_RAW_MOUSE_DELTA || Math.abs(dy) > MAX_RAW_MOUSE_DELTA) {
       return;
     }
@@ -199,21 +409,16 @@ export function createInput({
     accumMouseY += dy;
   }
 
-  function onMouseDown(event) {
-    if (!pointerLocked) return;
-    const action = MOUSE_TO_ACTION[event.button];
-    if (!action) return;
-    // Prevent browser back navigation on Mouse4 or context menu on RMB.
-    if (event.button === 2 || event.button === 3) {
-      event.preventDefault();
+  function onPointerUpOrCancel(event) {
+    if (event.pointerType === 'touch') {
+      lastTouchEventTime = performance.now();
+      touchControls.handlePointerUpOrCancel(event);
+      return;
     }
-    if (!mouseDown.has(event.button)) {
-      mouseDown.add(event.button);
-      latchedPress[action] = true;
-    }
-  }
 
-  function onMouseUp(event) {
+    if (typeof event.buttons === 'number') {
+      syncMouseButtonsFromMask(event.buttons);
+    }
     const action = MOUSE_TO_ACTION[event.button];
     if (mouseDown.has(event.button)) {
       mouseDown.delete(event.button);
@@ -224,13 +429,14 @@ export function createInput({
   }
 
   function onContextMenu(event) {
-    if (pointerLocked || event.target === canvas) {
+    if (pointerLocked || event.target === canvas || activeDevice === 'touch') {
       event.preventDefault();
     }
   }
 
   function onKeyDown(event) {
-    if (!pointerLocked && !isTestMode) return;
+    setActiveDevice('kbm');
+    if (!gameplayActive && !pointerLocked && !isTestMode) return;
     const code = event.code;
     const action = KEY_TO_ACTION[code];
     if (action || MOVE_KEYS.has(code)) {
@@ -259,18 +465,30 @@ export function createInput({
     clearHeldInputs();
   }
 
+  function preventBrowserGesture(event) {
+    event.preventDefault();
+  }
+
+  function onTouchMoveGuard(event) {
+    if (gameplayActive || event.target === canvas) {
+      event.preventDefault();
+    }
+  }
+
   function pollGamepad(dt) {
     let padMoveX = 0;
     let padMoveZ = 0;
     let padLookX = 0;
     let padLookY = 0;
+    let anyButtonPressedEdge = false;
+    let anyActivity = false;
 
     for (const action of ACTIONS) {
       padHeld[action] = false;
     }
 
     if (typeof navigator === 'undefined' || !navigator.getGamepads) {
-      return { padMoveX, padMoveZ, padLookX, padLookY };
+      return { padMoveX, padMoveZ, padLookX, padLookY, anyButtonPressedEdge };
     }
 
     const pads = navigator.getGamepads();
@@ -286,18 +504,77 @@ export function createInput({
 
     if (activePad) {
       const axes = activePad.axes || [];
-      padMoveX = applyDeadzone(axes[0] || 0);
-      padMoveZ = -applyDeadzone(axes[1] || 0); // stick up is -1, forward is +1
-      padLookX = applyDeadzone(axes[2] || 0) * GAMEPAD_LOOK_SPEED * dt;
-      padLookY = applyDeadzone(axes[3] || 0) * GAMEPAD_LOOK_SPEED * dt;
+      const rawMoveX = axes[0] || 0;
+      const rawMoveY = axes[1] || 0;
+      const rawLookX = axes[2] || 0;
+      const rawLookY = axes[3] || 0;
+
+      if (
+        Math.hypot(rawMoveX, rawMoveY) > STICK_DEADZONE ||
+        Math.hypot(rawLookX, rawLookY) > STICK_DEADZONE
+      ) {
+        anyActivity = true;
+      }
+
+      // Left stick: radial deadzone 0.15, linear rescaled.
+      const leftStick = applyStickCurve(rawMoveX, rawMoveY, STICK_DEADZONE, 1.0);
+      padMoveX = leftStick.x;
+      padMoveZ = -leftStick.y; // stick up is -1, forward is +1
+
+      // Right stick: radial deadzone 0.15, squared response curve rescaled.
+      const rightStick = applyStickCurve(rawLookX, rawLookY, STICK_DEADZONE, 2.0);
+      padLookX = rightStick.x * GAMEPAD_LOOK_SPEED * dt;
+      padLookY = rightStick.y * GAMEPAD_LOOK_SPEED * dt;
 
       const buttons = activePad.buttons || [];
+      for (let i = 0; i < buttons.length; i++) {
+        const btn = buttons[i];
+        const pressed = Boolean(btn && (btn.pressed || btn.value > PAD_BUTTON_THRESHOLD));
+        if (pressed) {
+          anyActivity = true;
+          if (!prevRawPadButtons[i]) {
+            anyButtonPressedEdge = true;
+          }
+        }
+        prevRawPadButtons[i] = pressed;
+      }
+      if (prevRawPadButtons.length > buttons.length) {
+        prevRawPadButtons.length = buttons.length;
+      }
+
       for (const [indexStr, action] of Object.entries(PAD_BUTTON_TO_ACTION)) {
         const btn = buttons[Number(indexStr)];
-        if (btn && (btn.pressed || btn.value > 0.35)) {
+        if (btn && (btn.pressed || btn.value > PAD_BUTTON_THRESHOLD)) {
           padHeld[action] = true;
         }
       }
+    } else {
+      prevRawPadButtons.length = 0;
+    }
+
+    if (anyActivity) {
+      setActiveDevice('gamepad');
+    }
+
+    // If the play overlay is active, any gamepad button starts the game cleanly
+    // without leaking that button press into gameplay actions on the same frame.
+    if (!gameplayActive && !isTestMode && anyButtonPressedEdge) {
+      for (const action of ACTIONS) {
+        prevPadHeld[action] = padHeld[action];
+        latchedPress[action] = false;
+        latchedRelease[action] = false;
+      }
+      if (onGamepadStart) {
+        onGamepadStart();
+      }
+      return {
+        padMoveX: 0,
+        padMoveZ: 0,
+        padLookX: 0,
+        padLookY: 0,
+        anyButtonPressedEdge: true,
+        startedFromOverlay: true,
+      };
     }
 
     for (const action of ACTIONS) {
@@ -309,22 +586,66 @@ export function createInput({
       prevPadHeld[action] = padHeld[action];
     }
 
-    return { padMoveX, padMoveZ, padLookX, padLookY };
+    return { padMoveX, padMoveZ, padLookX, padLookY, anyButtonPressedEdge, startedFromOverlay: false };
   }
 
   document.addEventListener('pointerlockchange', onPointerLockChange);
   document.addEventListener('pointerlockerror', onPointerLockError);
-  window.addEventListener('mousemove', onMouseMove);
-  window.addEventListener('mousedown', onMouseDown);
-  window.addEventListener('mouseup', onMouseUp);
+  window.addEventListener('pointerdown', onPointerDown);
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUpOrCancel);
+  window.addEventListener('pointercancel', onPointerUpOrCancel);
   window.addEventListener('contextmenu', onContextMenu);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onWindowBlur);
+  window.addEventListener('gesturestart', preventBrowserGesture, { passive: false });
+  window.addEventListener('gesturechange', preventBrowserGesture, { passive: false });
+  window.addEventListener('gestureend', preventBrowserGesture, { passive: false });
+  document.addEventListener('touchmove', onTouchMoveGuard, { passive: false });
+  if (canvas) {
+    canvas.addEventListener('dblclick', preventBrowserGesture);
+  }
 
   return {
     get pointerLocked() {
       return pointerLocked;
+    },
+
+    get activeDevice() {
+      return activeDevice;
+    },
+
+    get isTouchDevice() {
+      return isTouchDevice;
+    },
+
+    get touchUIVisible() {
+      return touchControls.visible;
+    },
+
+    get gameplayActive() {
+      return gameplayActive;
+    },
+
+    setActiveDevice,
+
+    setGameplayActive(active) {
+      const next = Boolean(active);
+      if (gameplayActive === next) {
+        syncTouchUIVisibility();
+        return gameplayActive;
+      }
+      gameplayActive = next;
+      if (!gameplayActive) {
+        clearHeldInputs();
+      }
+      syncTouchUIVisibility();
+      return gameplayActive;
+    },
+
+    getPrompts() {
+      return getControlPrompts(activeDevice);
     },
 
     requestLock() {
@@ -336,7 +657,7 @@ export function createInput({
             result.catch(() => {});
           }
         } catch {
-          // Ignore pointer lock rejection when not triggered by a user gesture.
+          // Ignore pointer lock rejection when unsupported or denied.
         }
       }
     },
@@ -370,10 +691,22 @@ export function createInput({
     },
 
     /**
-     * Sample current frame input with raw 1:1 mouse deltas and latched edge triggers.
+     * Sample current frame input across keyboard/mouse, gamepad, and touch into
+     * one unified command object with latched edge triggers.
      */
     sample(dt = 1 / 60) {
-      const { padMoveX, padMoveZ, padLookX, padLookY } = pollGamepad(dt);
+      const pad = pollGamepad(dt);
+
+      if ((!gameplayActive && !isTestMode) || pad.startedFromOverlay) {
+        accumMouseX = 0;
+        accumMouseY = 0;
+        touchControls.consumeLookDelta();
+        for (let i = 0; i < ACTIONS.length; i++) {
+          latchedPress[ACTIONS[i]] = false;
+          latchedRelease[ACTIONS[i]] = false;
+        }
+        return clearCmd(cmd);
+      }
 
       const keyMoveX =
         (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0) -
@@ -382,8 +715,11 @@ export function createInput({
         (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0) -
         (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0);
 
-      cmd.moveX = clamp(keyMoveX + padMoveX, -1, 1);
-      cmd.moveZ = clamp(keyMoveZ + padMoveZ, -1, 1);
+      const touchMove = touchControls.getMove();
+      const touchLook = touchControls.consumeLookDelta();
+
+      cmd.moveX = clamp(keyMoveX + pad.padMoveX + touchMove.x, -1, 1);
+      cmd.moveZ = clamp(keyMoveZ + pad.padMoveZ + touchMove.z, -1, 1);
 
       // Raw 1:1 mouse deltas consumed once per frame (no smoothing).
       cmd.mouseDx = accumMouseX;
@@ -391,20 +727,27 @@ export function createInput({
       accumMouseX = 0;
       accumMouseY = 0;
 
-      cmd.lookX = cmd.mouseDx * MOUSE_RAD_PER_PX + padLookX;
-      cmd.lookY = cmd.mouseDy * MOUSE_RAD_PER_PX + padLookY;
+      cmd.lookX = cmd.mouseDx * MOUSE_RAD_PER_PX + pad.padLookX + touchLook.dx * TOUCH_RAD_PER_PX;
+      cmd.lookY = cmd.mouseDy * MOUSE_RAD_PER_PX + pad.padLookY + touchLook.dy * TOUCH_RAD_PER_PX;
 
       for (let i = 0; i < ACTIONS.length; i++) {
         const action = ACTIONS[i];
         cmd[action] =
           isActionHeldByKey(action) ||
           isActionHeldByMouse(action) ||
-          padHeld[action];
+          padHeld[action] ||
+          touchControls.isActionHeld(action);
         cmd[`${action}Pressed`] = latchedPress[action];
+        if (latchedPress[action]) {
+          actionCounts[action] += 1;
+        }
         latchedPress[action] = false;
       }
 
+      cmd.aim = cmd.ads;
+      cmd.aimPressed = cmd.adsPressed;
       cmd.shiftReleased = latchedRelease.shift;
+
       for (let i = 0; i < ACTIONS.length; i++) {
         latchedRelease[ACTIONS[i]] = false;
       }
@@ -412,16 +755,66 @@ export function createInput({
       return cmd;
     },
 
+    getState() {
+      return {
+        activeDevice,
+        isTouchDevice,
+        touchUIVisible: touchControls.visible,
+        gameplayActive,
+        pointerLocked,
+        actions: {
+          moveX: Number(cmd.moveX.toFixed(4)),
+          moveZ: Number(cmd.moveZ.toFixed(4)),
+          lookX: Number(cmd.lookX.toFixed(5)),
+          lookY: Number(cmd.lookY.toFixed(5)),
+          fire: cmd.fire,
+          aim: cmd.ads,
+          ads: cmd.ads,
+          reload: cmd.reload,
+          shift: cmd.shift,
+          jump: cmd.jump,
+          sprint: cmd.sprint,
+          crouch: cmd.crouch,
+          melee: cmd.melee,
+          pause: cmd.pause,
+          firePressed: cmd.firePressed,
+          aimPressed: cmd.adsPressed,
+          adsPressed: cmd.adsPressed,
+          reloadPressed: cmd.reloadPressed,
+          shiftPressed: cmd.shiftPressed,
+          jumpPressed: cmd.jumpPressed,
+          sprintPressed: cmd.sprintPressed,
+          crouchPressed: cmd.crouchPressed,
+          meleePressed: cmd.meleePressed,
+          pausePressed: cmd.pausePressed,
+        },
+        counts: {
+          ...actionCounts,
+          aim: actionCounts.ads,
+        },
+        prompts: getControlPrompts(activeDevice),
+      };
+    },
+
     dispose() {
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       document.removeEventListener('pointerlockerror', onPointerLockError);
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mousedown', onMouseDown);
-      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUpOrCancel);
+      window.removeEventListener('pointercancel', onPointerUpOrCancel);
       window.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
+      window.removeEventListener('gesturestart', preventBrowserGesture);
+      window.removeEventListener('gesturechange', preventBrowserGesture);
+      window.removeEventListener('gestureend', preventBrowserGesture);
+      document.removeEventListener('touchmove', onTouchMoveGuard);
+      if (canvas) {
+        canvas.removeEventListener('dblclick', preventBrowserGesture);
+      }
+      touchControls.dispose();
       clearHeldInputs();
     },
   };

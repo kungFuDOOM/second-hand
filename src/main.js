@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createLoop } from './core/loop.js';
 import { createSettings } from './core/settings.js';
-import { createInput, normalizeCommand } from './core/input.js';
+import { createInput, getControlPrompts, normalizeCommand } from './core/input.js';
 import { clamp } from './core/math.js';
 import {
   buildLevelMerrow,
@@ -26,6 +26,10 @@ const canvas = document.getElementById('viewport');
 const loadingScreen = document.getElementById('loading-screen');
 const loadingStatus = document.getElementById('loading-status');
 const playOverlay = document.getElementById('play-overlay');
+const playCta = document.getElementById('play-cta');
+const playStatus = document.getElementById('play-status');
+const playControls = document.getElementById('play-controls');
+const touchContainer = document.getElementById('touch-controls');
 
 const settings = createSettings(window.location.search);
 
@@ -33,7 +37,9 @@ const appState = {
   ready: false,
   timeline: 0, // 0 = THEN (2411), 1 = NOW (2650)
   testMode: isTestMode,
+  playing: isTestMode,
   pointerLocked: false,
+  activeDevice: 'kbm',
   warmup: null,
 };
 
@@ -78,23 +84,100 @@ let lighting = null;
 let viewmodel = null;
 let activeCollision = null;
 
-// Core U2 player, camera rig, and raw input controller.
+function updatePlayOverlayCopy(device) {
+  const prompts = getControlPrompts(device);
+  if (playCta) playCta.textContent = prompts.cta;
+  if (playStatus) playStatus.textContent = prompts.status;
+  if (playControls) playControls.textContent = prompts.controls;
+}
+
+function tryFullscreenLandscape() {
+  try {
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (typeof req === 'function' && !document.fullscreenElement) {
+      const result = req.call(el);
+      if (result && typeof result.catch === 'function') {
+        result.catch(() => {});
+      }
+    }
+  } catch {
+    // Silently ignore unsupported or blocked fullscreen requests.
+  }
+
+  try {
+    if (screen.orientation && typeof screen.orientation.lock === 'function') {
+      const result = screen.orientation.lock('landscape');
+      if (result && typeof result.catch === 'function') {
+        result.catch(() => {});
+      }
+    }
+  } catch {
+    // Silently ignore unsupported or blocked orientation lock requests.
+  }
+}
+
+// Unified input controller (keyboard/mouse, standard gamepad, and multi-touch).
 const input = createInput({
   canvas,
+  touchContainer,
   isTestMode,
   onLockChange(locked) {
+    const wasLocked = appState.pointerLocked;
     appState.pointerLocked = locked;
-    if (!appState.testMode && appState.ready) {
-      playOverlay.classList.toggle('hidden', locked);
+    if (locked) {
+      appState.playing = true;
+      input.setGameplayActive(true);
+      if (!appState.testMode && appState.ready) {
+        playOverlay.classList.add('hidden');
+      }
+    } else if (wasLocked || input.activeDevice === 'kbm') {
+      appState.playing = false;
+      input.setGameplayActive(false);
+      if (!appState.testMode && appState.ready) {
+        updatePlayOverlayCopy(input.activeDevice);
+        playOverlay.classList.remove('hidden');
+      }
     }
   },
   onLockError() {
     appState.pointerLocked = false;
-    if (!appState.testMode && appState.ready) {
+    if (input.activeDevice === 'kbm' && !appState.testMode && appState.ready) {
+      appState.playing = false;
+      input.setGameplayActive(false);
+      updatePlayOverlayCopy(input.activeDevice);
       playOverlay.classList.remove('hidden');
     }
   },
+  onDeviceChange(device) {
+    appState.activeDevice = device;
+    updatePlayOverlayCopy(device);
+  },
+  onGamepadStart() {
+    if (!appState.ready || appState.testMode) return;
+    audio.unlock();
+    appState.playing = true;
+    input.setActiveDevice('gamepad');
+    input.setGameplayActive(true);
+    playOverlay.classList.add('hidden');
+    // Try pointer lock for desktop browser parity, but continue seamlessly if denied.
+    input.requestLock();
+  },
 });
+
+appState.activeDevice = input.activeDevice;
+updatePlayOverlayCopy(input.activeDevice);
+
+function pauseGameplay() {
+  if (appState.testMode || !appState.ready) return;
+  appState.playing = false;
+  input.setGameplayActive(false);
+  if (input.pointerLocked) {
+    input.exitLock();
+  }
+  updatePlayOverlayCopy(input.activeDevice);
+  playOverlay.classList.remove('hidden');
+}
 
 const player = createPlayer({
   settings,
@@ -222,7 +305,11 @@ function tickPresentationStage(dt, cmd) {
 // Fixed-order rAF loop (PLAN.md section 2).
 loop = createLoop({
   sampleInput(dt) {
-    return input.sample(dt);
+    const cmd = input.sample(dt);
+    if (cmd.pausePressed && appState.playing && !appState.testMode && appState.ready) {
+      pauseGameplay();
+    }
+    return cmd;
   },
   resolveShift: resolveShiftStage,
   tickPlayer: tickPlayerStage,
@@ -335,6 +422,7 @@ createDebugHook({
   post,
   loop,
   settings,
+  input,
   state: appState,
   player,
   cameraRig,
@@ -373,18 +461,45 @@ function unlockAudioOnce() {
 window.addEventListener('pointerdown', unlockAudioOnce, { once: true });
 window.addEventListener('keydown', unlockAudioOnce, { once: true });
 
-// Pointer lock overlay wiring (skipped automatically when ?test=1).
-function requestLock() {
+// Play overlay wiring: touch starts directly without pointer lock; desktop uses pointer lock.
+let lastOverlayPointerType = null;
+
+playOverlay.addEventListener('pointerdown', (event) => {
+  lastOverlayPointerType = event.pointerType || null;
+  event.stopPropagation();
+});
+
+function handleOverlayActivate() {
   audio.unlock();
   if (appState.testMode || !appState.ready) return;
+
+  const isTouchTap =
+    lastOverlayPointerType === 'touch' ||
+    (lastOverlayPointerType !== 'mouse' && input.isTouchDevice);
+  lastOverlayPointerType = null;
+
+  if (isTouchTap) {
+    appState.playing = true;
+    input.setActiveDevice('touch');
+    input.setGameplayActive(true);
+    playOverlay.classList.add('hidden');
+    tryFullscreenLandscape();
+    return;
+  }
+
+  input.setActiveDevice('kbm');
   input.requestLock();
 }
 
-playOverlay.addEventListener('click', requestLock);
+playOverlay.addEventListener('click', (event) => {
+  event.stopPropagation();
+  handleOverlayActivate();
+});
 playOverlay.addEventListener('keydown', (event) => {
   if (event.code === 'Enter' || event.code === 'Space') {
     event.preventDefault();
-    requestLock();
+    lastOverlayPointerType = 'mouse';
+    handleOverlayActivate();
   }
 });
 
@@ -461,7 +576,13 @@ async function boot() {
 
   loadingScreen.classList.add('hidden');
   if (!appState.testMode) {
+    appState.playing = false;
+    input.setGameplayActive(false);
+    updatePlayOverlayCopy(input.activeDevice);
     playOverlay.classList.remove('hidden');
+  } else {
+    appState.playing = true;
+    input.setGameplayActive(true);
   }
 
   loop.start();

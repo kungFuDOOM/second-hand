@@ -11,6 +11,7 @@ export function createDebugHook({
   post,
   loop,
   settings,
+  input,
   state,
   player,
   cameraRig,
@@ -144,6 +145,10 @@ export function createDebugHook({
       return state.pointerLocked;
     },
 
+    get input() {
+      return input ? input.getState() : null;
+    },
+
     get player() {
       return getPlayerSnapshot();
     },
@@ -160,9 +165,11 @@ export function createDebugHook({
         timelineLabel: state.timeline === 0 ? 'THEN' : 'NOW',
         quality: settings.quality,
         testMode: state.testMode,
+        playing: Boolean(state.playing),
         pointerLocked: state.pointerLocked,
         warmup: state.warmup,
         settings: settings.snapshot(),
+        input: input ? input.getState() : null,
         player: getPlayerSnapshot(),
         level: getLevelSnapshot(),
         shift: shift ? shift.getState() : null,

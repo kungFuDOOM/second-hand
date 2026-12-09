@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
     <title>SECOND HAND</title>
     <link
       rel="icon"
@@ -23,11 +26,15 @@
         width: 100%;
         height: 100%;
         overflow: hidden;
+        overscroll-behavior: none;
+        touch-action: none;
         background: #0b0d10;
         color: #e6e8ea;
         font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
         user-select: none;
         -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
       }
 
       #viewport {
@@ -37,6 +44,7 @@
         width: 100vw;
         height: 100vh;
         outline: none;
+        touch-action: none;
       }
 
       #hud {
@@ -111,6 +119,192 @@
         text-transform: uppercase;
       }
 
+      .play-controls {
+        max-width: min(680px, 90vw);
+        margin-top: 4px;
+        font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+        font-size: 11px;
+        line-height: 1.6;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: #8f9aa5;
+      }
+
+      /* Touch UI layer (visible only when activeDevice === 'touch' during play) */
+      .touch-controls {
+        position: fixed;
+        inset: 0;
+        z-index: 15;
+        pointer-events: none;
+        touch-action: none;
+      }
+
+      .touch-controls.hidden {
+        display: none;
+      }
+
+      .touch-stick-base {
+        position: fixed;
+        left: calc(22px + env(safe-area-inset-left, 0px));
+        bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+        width: 116px;
+        height: 116px;
+        border-radius: 50%;
+        border: 1.5px solid rgba(230, 232, 234, 0.28);
+        background: radial-gradient(
+          circle at center,
+          rgba(16, 20, 26, 0.18) 0%,
+          rgba(16, 20, 26, 0.42) 100%
+        );
+        box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.35);
+        pointer-events: none;
+        touch-action: none;
+        transition: border-color 120ms ease;
+      }
+
+      .touch-stick-base.active {
+        border-color: rgba(70, 216, 210, 0.65);
+      }
+
+      .touch-stick-knob {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 48px;
+        height: 48px;
+        margin-left: -24px;
+        margin-top: -24px;
+        border-radius: 50%;
+        border: 1.5px solid rgba(242, 244, 246, 0.55);
+        background: rgba(24, 30, 38, 0.62);
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+        pointer-events: none;
+      }
+
+      .touch-stick-base.active .touch-stick-knob {
+        border-color: rgba(70, 216, 210, 0.9);
+        background: rgba(70, 216, 210, 0.28);
+      }
+
+      .touch-btn {
+        position: fixed;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 50%;
+        border: 1.5px solid rgba(230, 232, 234, 0.36);
+        background: rgba(14, 18, 24, 0.48);
+        color: rgba(242, 244, 246, 0.9);
+        font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        pointer-events: auto;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        backdrop-filter: blur(2px);
+        transition: transform 60ms ease, background 90ms ease, border-color 90ms ease,
+          color 90ms ease;
+      }
+
+      .touch-btn.pressed {
+        transform: scale(0.93);
+        background: rgba(242, 244, 246, 0.24);
+        border-color: rgba(242, 244, 246, 0.85);
+      }
+
+      .touch-btn.toggled {
+        background: rgba(70, 216, 210, 0.28);
+        border-color: rgba(70, 216, 210, 0.9);
+        color: #9ff5f0;
+      }
+
+      .touch-btn-fire {
+        right: calc(22px + env(safe-area-inset-right, 0px));
+        bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+        width: 78px;
+        height: 78px;
+        font-size: 12px;
+        border-color: rgba(244, 185, 66, 0.72);
+        background: rgba(244, 185, 66, 0.16);
+        color: #f8d27c;
+      }
+
+      .touch-btn-fire.pressed {
+        background: rgba(244, 185, 66, 0.42);
+        border-color: #f4b942;
+        color: #ffffff;
+      }
+
+      .touch-btn-shift {
+        right: calc(114px + env(safe-area-inset-right, 0px));
+        bottom: calc(30px + env(safe-area-inset-bottom, 0px));
+        width: 64px;
+        height: 64px;
+        border-color: rgba(70, 216, 210, 0.72);
+        background: rgba(70, 216, 210, 0.14);
+        color: #82ece6;
+      }
+
+      .touch-btn-shift.pressed {
+        background: rgba(70, 216, 210, 0.42);
+        border-color: #46d8d2;
+        color: #ffffff;
+      }
+
+      .touch-btn-aim {
+        right: calc(28px + env(safe-area-inset-right, 0px));
+        bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+        width: 54px;
+        height: 54px;
+      }
+
+      .touch-btn-jump {
+        right: calc(96px + env(safe-area-inset-right, 0px));
+        bottom: calc(108px + env(safe-area-inset-bottom, 0px));
+        width: 54px;
+        height: 54px;
+      }
+
+      .touch-btn-reload {
+        right: calc(164px + env(safe-area-inset-right, 0px));
+        bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+        width: 48px;
+        height: 48px;
+        font-size: 10px;
+      }
+
+      .touch-btn-pill {
+        border-radius: 18px;
+        height: 36px;
+        padding: 0 12px;
+        font-size: 10px;
+      }
+
+      .touch-btn-sprint {
+        left: calc(22px + env(safe-area-inset-left, 0px));
+        bottom: calc(150px + env(safe-area-inset-bottom, 0px));
+        min-width: 64px;
+      }
+
+      .touch-btn-crouch {
+        left: calc(94px + env(safe-area-inset-left, 0px));
+        bottom: calc(150px + env(safe-area-inset-bottom, 0px));
+        min-width: 64px;
+      }
+
+      .touch-btn-pause {
+        top: calc(12px + env(safe-area-inset-top, 0px));
+        right: calc(16px + env(safe-area-inset-right, 0px));
+        width: 44px;
+        height: 34px;
+        border-radius: 6px;
+        font-size: 11px;
+        letter-spacing: 0.08em;
+      }
+
       .loading-bar {
         width: 220px;
         height: 2px;
@@ -140,11 +334,16 @@
 
     <div id="hud" aria-live="off"></div>
 
+    <div id="touch-controls" class="touch-controls hidden" aria-hidden="true"></div>
+
     <div id="play-overlay" class="overlay hidden" role="button" tabindex="0">
       <div class="brand-kicker">MERROW ARC / 2411 : 2650</div>
       <div class="brand-title">SECOND HAND</div>
-      <div class="play-cta">CLICK TO PLAY</div>
-      <div class="overlay-status">Pointer lock required for first-person look</div>
+      <div id="play-cta" class="play-cta">CLICK TO PLAY</div>
+      <div id="play-status" class="overlay-status">Pointer lock required for first-person look</div>
+      <div id="play-controls" class="play-controls">
+        WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | Space Jump | Shift Sprint | Esc Pause
+      </div>
     </div>
 
     <div id="loading-screen" class="overlay">

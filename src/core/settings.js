@@ -7,6 +7,20 @@ export const QUALITY_TIERS = Object.freeze({
   LOW: 'Low',
 });
 
+/**
+ * Detects touch-first devices via coarse pointer media query or touch capability.
+ */
+export function detectTouchDevice() {
+  if (typeof window === 'undefined') return false;
+  const coarse =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  const hasTouchStart = 'ontouchstart' in window;
+  const maxTouchPoints =
+    typeof navigator !== 'undefined' ? Number(navigator.maxTouchPoints) || 0 : 0;
+  return Boolean(coarse || (hasTouchStart && maxTouchPoints > 0));
+}
+
 const DEFAULTS = Object.freeze({
   quality: QUALITY_TIERS.HIGH,
   sensitivity: 1.0,
@@ -51,13 +65,15 @@ export function createSettings(search = window.location.search) {
 
   const urlForcesLow = params.get('low') === '1' || params.get('quality')?.toLowerCase() === 'low';
   const urlForcesHigh = params.get('low') === '0' || params.get('quality')?.toLowerCase() === 'high';
+  const isTouchDevice = detectTouchDevice();
+  const defaultQuality = isTouchDevice ? QUALITY_TIERS.LOW : DEFAULTS.quality;
 
   const state = {
     quality: urlForcesLow
       ? QUALITY_TIERS.LOW
       : urlForcesHigh
         ? QUALITY_TIERS.HIGH
-        : normalizeQuality(stored.quality ?? DEFAULTS.quality),
+        : normalizeQuality(stored.quality ?? defaultQuality),
     sensitivity: clamp(Number(stored.sensitivity ?? DEFAULTS.sensitivity) || DEFAULTS.sensitivity, 0.1, 5.0),
     adsSensitivityScale: clamp(
       Number(stored.adsSensitivityScale ?? DEFAULTS.adsSensitivityScale) || DEFAULTS.adsSensitivityScale,
