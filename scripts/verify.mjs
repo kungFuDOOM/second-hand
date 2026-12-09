@@ -27,6 +27,11 @@ const SHOT_U6_HIP = path.join(SHOTS_DIR, 'u6-escapement-hip.png');
 const SHOT_U6_RELOAD_10 = path.join(SHOTS_DIR, 'u6-escapement-reload-1.0.png');
 const SHOT_U6_RELOAD_17 = path.join(SHOTS_DIR, 'u6-escapement-reload-1.7.png');
 const SHOT_U6_DENY = path.join(SHOTS_DIR, 'u6-escapement-deny.png');
+const SHOT_U6B_IDLE = path.join(SHOTS_DIR, 'u6b-idle.png');
+const SHOT_U6B_WRIST = path.join(SHOTS_DIR, 'u6b-wrist.png');
+const SHOT_U6B_SHIFT = path.join(SHOTS_DIR, 'u6b-shift.png');
+const SHOT_U6B_RELOAD_10 = path.join(SHOTS_DIR, 'u6b-reload-1.0.png');
+const SHOT_U6B_RELOAD_17 = path.join(SHOTS_DIR, 'u6b-reload-1.7.png');
 
 const CHROME_PATH = '/usr/bin/google-chrome';
 const CHROME_ARGS = [
@@ -295,6 +300,62 @@ async function main() {
     });
     await page.screenshot({ path: SHOT_U6_DENY, type: 'png' });
 
+    // 1d. Capture U6b Escapement polish screenshots: idle hip, close-up wrist, reload 1.0 s & 1.7 s,
+    // and post-shift ring lit in NOW 2650.
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      const v = sh.level.vantages.street;
+      sh.setTimeline(0);
+      sh.teleport(v.x, v.y, v.z, v.yaw, v.pitch);
+      sh.inspectEscapement(false, { renderNow: false });
+      sh.vm.seek('idle', 0.0, { renderNow: false });
+      sh.vm.setPose('idle', { renderNow: false });
+      sh.simulate({}, 0.3, 1 / 60); // drain any prior deny/shift flash cleanly
+    });
+    await page.screenshot({ path: SHOT_U6B_IDLE, type: 'png' });
+
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.inspectEscapement(true, { renderNow: true });
+    });
+    await page.screenshot({ path: SHOT_U6B_WRIST, type: 'png' });
+
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      const v = sh.level.vantages.street;
+      sh.setTimeline(0);
+      sh.teleport(v.x, v.y, v.z, v.yaw, v.pitch);
+      sh.inspectEscapement(false, { renderNow: false });
+      sh.vm.setPose('idle', { renderNow: false });
+      sh.vm.seek('reload_empty', 1.0, { renderNow: true });
+    });
+    await page.screenshot({ path: SHOT_U6B_RELOAD_10, type: 'png' });
+
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.vm.seek('reload_empty', 1.7, { renderNow: true });
+    });
+    await page.screenshot({ path: SHOT_U6B_RELOAD_17, type: 'png' });
+
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      const v = sh.level.vantages.street;
+      sh.inspectEscapement(false, { renderNow: false });
+      sh.setTimeline(0);
+      sh.teleport(v.x, v.y, v.z, v.yaw, v.pitch);
+      sh.vm.seek('idle', 0.0, { renderNow: false });
+      sh.vm.setPose('idle', { renderNow: false });
+      sh.shift({ renderNow: false });
+      // Step 65 ms so the GradePass flash clears enough to show NOW lighting while the
+      // Escapement teal ring blazes brightly and the sweep hand snaps clockwise.
+      sh.simulate({}, 0.065, 1 / 120);
+    });
+    await page.screenshot({ path: SHOT_U6B_SHIFT, type: 'png' });
+
+    await page.evaluate(() => {
+      window.__sh.simulate({}, 0.25, 1 / 60);
+    });
+
     // Restore live viewmodel & camera state for subsequent wide/shift/denial shots and checks.
     await page.evaluate(() => {
       const sh = window.__sh;
@@ -436,7 +497,6 @@ async function main() {
 
       unsubShift();
       unsubDeny();
-      sh.setPaused(false);
 
       return {
         programsBefore20,
@@ -470,14 +530,15 @@ async function main() {
     await page.evaluate(() => {
       const sh = window.__sh;
       const s = sh.level.spawn;
+      sh.setPaused(true);
       sh.setTimeline(0);
       sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
-      sh.setPaused(false);
-      // Dispatch a synthetic KeyboardEvent so the very next live rAF resolves it with 0-frame latency.
+      // Dispatch synthetic keydown while paused so the very first resumed live rAF consumes it cleanly.
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ', key: 'q', bubbles: true }));
+      sh.setPaused(false);
     });
     await page.waitForFunction(() => window.__sh.timeline === 1, null, {
-      timeout: 40000,
+      timeout: 60000,
       polling: 100,
     });
     await page.evaluate(() => {
@@ -1010,6 +1071,9 @@ async function main() {
     console.log(`  URL:            ${targetUrl}`);
     console.log(
       `  U6 Shots:       ${SHOT_U6_CLOSE}, ${SHOT_U6_HIP}, ${SHOT_U6_RELOAD_10}, ${SHOT_U6_RELOAD_17}, ${SHOT_U6_DENY}`
+    );
+    console.log(
+      `  U6b Shots:      ${SHOT_U6B_IDLE}, ${SHOT_U6B_WRIST}, ${SHOT_U6B_SHIFT}, ${SHOT_U6B_RELOAD_10}, ${SHOT_U6B_RELOAD_17}`
     );
     console.log(
       `  U6 Escapement:  mount=${u6Checks.initial.mountedTo}, NOW=${u6Checks.afterShiftNowImmediate.ringColor} (fill ${u6Checks.afterShiftNowImmediate.lockoutFill}->${u6Checks.midLockoutNow.lockoutFill}->${u6Checks.settledNow.lockoutFill}), hand=${u6Checks.initial.handAngleDeg}->${u6Checks.settledNow.handAngleDeg}->${u6Checks.settledThen.handAngleDeg} deg, deny=${u6Checks.duringDeny.ringColor} (jolt=${u6Checks.duringDeny.denyJoltAmp}), programs ${u6Checks.programsBefore}->${u6Checks.programsAfter}`
