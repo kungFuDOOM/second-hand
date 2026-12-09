@@ -22,6 +22,11 @@ const SHOT_U5B_RELOAD_EMPTY_04 = path.join(SHOTS_DIR, 'u5b-reload-empty-0.4.png'
 const SHOT_U5B_RELOAD_10 = path.join(SHOTS_DIR, 'u5b-reload-1.0.png');
 const SHOT_U5B_RELOAD_EMPTY_17 = path.join(SHOTS_DIR, 'u5b-reload-empty-1.7.png');
 const SHOT_U5B_RELOAD_TAC_08 = path.join(SHOTS_DIR, 'u5b-reload-tac-0.8.png');
+const SHOT_U6_CLOSE = path.join(SHOTS_DIR, 'u6-escapement-close.png');
+const SHOT_U6_HIP = path.join(SHOTS_DIR, 'u6-escapement-hip.png');
+const SHOT_U6_RELOAD_10 = path.join(SHOTS_DIR, 'u6-escapement-reload-1.0.png');
+const SHOT_U6_RELOAD_17 = path.join(SHOTS_DIR, 'u6-escapement-reload-1.7.png');
+const SHOT_U6_DENY = path.join(SHOTS_DIR, 'u6-escapement-deny.png');
 
 const CHROME_PATH = '/usr/bin/google-chrome';
 const CHROME_ARGS = [
@@ -246,9 +251,54 @@ async function main() {
     });
     await page.screenshot({ path: SHOT_U5B_RELOAD_TAC_08, type: 'png' });
 
-    // Restore live viewmodel state for subsequent wide/shift/denial shots and checks.
+    // 1c. Capture U6 Escapement (LONGCASE ESC-2) screenshots: hip, close-up, reload 1.0, reload 1.7, deny.
     await page.evaluate(() => {
       const sh = window.__sh;
+      const v = sh.level.vantages.street;
+      sh.setTimeline(0);
+      sh.teleport(v.x, v.y, v.z, v.yaw, v.pitch);
+      sh.inspectEscapement(false, { renderNow: false });
+      sh.vm.seek('idle', 0.0, { renderNow: false });
+      sh.vm.setPose('idle', { renderNow: true });
+    });
+    await page.screenshot({ path: SHOT_U6_HIP, type: 'png' });
+
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.inspectEscapement(true, { renderNow: true });
+    });
+    await page.screenshot({ path: SHOT_U6_CLOSE, type: 'png' });
+
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.inspectEscapement(false, { renderNow: false });
+      sh.vm.setPose('idle', { renderNow: false });
+      sh.vm.seek('reload_empty', 1.0, { renderNow: true });
+    });
+    await page.screenshot({ path: SHOT_U6_RELOAD_10, type: 'png' });
+
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.vm.seek('reload_empty', 1.7, { renderNow: true });
+    });
+    await page.screenshot({ path: SHOT_U6_RELOAD_17, type: 'png' });
+
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      const spot = sh.level.denialSpots[0];
+      sh.setTimeline(0);
+      sh.teleport(spot.x, spot.y, spot.z, -0.88, 0.08);
+      sh.vm.seek('idle', 0.0, { renderNow: false });
+      sh.vm.setPose('idle', { renderNow: false });
+      sh.inspectEscapement(true, { renderNow: false });
+      sh.shift({ renderNow: true });
+    });
+    await page.screenshot({ path: SHOT_U6_DENY, type: 'png' });
+
+    // Restore live viewmodel & camera state for subsequent wide/shift/denial shots and checks.
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.inspectEscapement(false, { renderNow: false });
       sh.vm.resume();
       sh.vm.play('idle', { fade: 0, renderNow: false });
       sh.setPaused(false);
@@ -517,6 +567,69 @@ async function main() {
         preCommitCancel,
         postCommitCancel,
         afterRecoil,
+      };
+    });
+
+    // 3c. Verify U6 Escapement (LONGCASE ESC-2) mount, sweep hand overshoot, lockout fill,
+    // timeline colors, red deny jolt, inspect camera toggle, and 0 shader program growth.
+    const u6Checks = await page.evaluate(() => {
+      const sh = window.__sh;
+      const s = sh.level.spawn;
+      sh.setPaused(true);
+      sh.setTimeline(0);
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      sh.vm.resume();
+      sh.vm.play('idle', { fade: 0, renderNow: false });
+      sh.simulate({}, 0.4, 1 / 60); // settle springs and lockout
+
+      const programsBefore = sh.programCount;
+      const initial = sh.getState().escapement;
+
+      // Shift THEN -> NOW: teal ring, hand target steps -30 deg, lockout fill resets, kick spikes.
+      sh.shift({ renderNow: true });
+      const afterShiftNowImmediate = sh.getState().escapement;
+      sh.simulate({}, 0.09, 1 / 60); // halfway through 0.18 s lockout
+      const midLockoutNow = sh.getState().escapement;
+      sh.simulate({}, 0.25, 1 / 60); // past lockout, hand settled
+      const settledNow = sh.getState().escapement;
+
+      // Shift NOW -> THEN: gold ring, hand target steps another -30 deg.
+      sh.shift({ renderNow: true });
+      const afterShiftThenImmediate = sh.getState().escapement;
+      sh.simulate({}, 0.3, 1 / 60);
+      const settledThen = sh.getState().escapement;
+
+      // Deny inside NOW bulkhead: ring flashes vivid red (#ff3535), lateral jolt spikes, shiftIndex unchanged.
+      const spot = sh.level.denialSpots[0];
+      sh.teleport(spot.x, spot.y, spot.z, -0.88, 0.08);
+      const preDenyIndex = sh.getState().escapement.shiftIndex;
+      sh.shift({ renderNow: true });
+      const duringDeny = sh.getState().escapement;
+      sh.simulate({}, 0.5, 1 / 60);
+      const afterDeny = sh.getState().escapement;
+
+      // Inspect camera toggle on/off.
+      const inspectOn = sh.inspectEscapement(true, { renderNow: true });
+      const inspectOff = sh.inspectEscapement(false, { renderNow: true });
+      const programsAfter = sh.programCount;
+
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      sh.setPaused(false);
+
+      return {
+        programsBefore,
+        programsAfter,
+        initial,
+        afterShiftNowImmediate,
+        midLockoutNow,
+        settledNow,
+        afterShiftThenImmediate,
+        settledThen,
+        preDenyIndex,
+        duringDeny,
+        afterDeny,
+        inspectOn,
+        inspectOff,
       };
     });
 
@@ -810,6 +923,57 @@ async function main() {
       `recoilZ=${u5Checks.afterRecoil.recoilZ}, programs ${u5Checks.programsBefore} -> ${u5Checks.programsAfter}`
     );
 
+    // U6 Escapement assertions
+    assertCheck(
+      checkFailures,
+      u6Checks.initial?.mountedTo === 'L_wrist_03' && u6Checks.initial?.ringColor === '#f4b942',
+      'U6 Escapement mounted on L_wrist_03 with THEN gold ring',
+      `got initial=${JSON.stringify(u6Checks.initial)}`
+    );
+    assertCheck(
+      checkFailures,
+      u6Checks.afterShiftNowImmediate.ringColor === '#46d8d2' &&
+        u6Checks.afterShiftNowImmediate.ringIntensity > 2.0 &&
+        u6Checks.afterShiftNowImmediate.lockoutFill < 0.2 &&
+        u6Checks.afterShiftNowImmediate.kickValue > 0.1 &&
+        u6Checks.midLockoutNow.lockoutFill > 0.3 &&
+        u6Checks.midLockoutNow.lockoutFill < 0.85 &&
+        u6Checks.settledNow.lockoutFill >= 0.99 &&
+        Math.abs(
+          u6Checks.settledNow.handAngleDeg - (u6Checks.initial.handTargetDeg - 30)
+        ) < 1.5,
+      'U6 shift to NOW teal flash, 0.18 s lockout fill, kick & sweep hand step',
+      `imm=${JSON.stringify(u6Checks.afterShiftNowImmediate)}, mid=${JSON.stringify(u6Checks.midLockoutNow)}, settled=${JSON.stringify(u6Checks.settledNow)}`
+    );
+    assertCheck(
+      checkFailures,
+      u6Checks.afterShiftThenImmediate.ringColor === '#f4b942' &&
+        Math.abs(
+          u6Checks.settledThen.handAngleDeg - (u6Checks.initial.handTargetDeg - 60)
+        ) < 1.5,
+      'U6 shift back to THEN gold flash & second sweep hand step',
+      `imm=${JSON.stringify(u6Checks.afterShiftThenImmediate)}, settled=${JSON.stringify(u6Checks.settledThen)}`
+    );
+    assertCheck(
+      checkFailures,
+      u6Checks.duringDeny.denyActive === true &&
+        u6Checks.duringDeny.ringColor === '#ff3535' &&
+        u6Checks.duringDeny.denyJoltAmp > 0.5 &&
+        u6Checks.duringDeny.shiftIndex === u6Checks.preDenyIndex &&
+        u6Checks.afterDeny.denyActive === false,
+      'U6 deny red ring flash, lateral jolt, no hand step, clean settle',
+      `during=${JSON.stringify(u6Checks.duringDeny)}, after=${JSON.stringify(u6Checks.afterDeny)}`
+    );
+    assertCheck(
+      checkFailures,
+      u6Checks.inspectOn?.ok === true &&
+        u6Checks.inspectOn?.enabled === true &&
+        u6Checks.inspectOff?.enabled === false &&
+        u6Checks.programsAfter === u6Checks.programsBefore,
+      'U6 inspectEscapement toggle & 0 shader program growth',
+      `inspectOn=${JSON.stringify(u6Checks.inspectOn)}, inspectOff=${JSON.stringify(u6Checks.inspectOff)}, programs ${u6Checks.programsBefore}->${u6Checks.programsAfter}`
+    );
+
     // Core U2 movement assertions preserved on real Merrow geometry
     assertCheck(
       checkFailures,
@@ -842,8 +1006,14 @@ async function main() {
       `expected stair step-up >= 1.2 m, got y=${checks.stairClimb.end.y}, steppedUpCount=${checks.stairClimb.steppedUpCount}`
     );
 
-    console.log('SECOND HAND verify summary (U5b Viewmodel Framing Pass):');
+    console.log('SECOND HAND verify summary (U6 Escapement LONGCASE ESC-2):');
     console.log(`  URL:            ${targetUrl}`);
+    console.log(
+      `  U6 Shots:       ${SHOT_U6_CLOSE}, ${SHOT_U6_HIP}, ${SHOT_U6_RELOAD_10}, ${SHOT_U6_RELOAD_17}, ${SHOT_U6_DENY}`
+    );
+    console.log(
+      `  U6 Escapement:  mount=${u6Checks.initial.mountedTo}, NOW=${u6Checks.afterShiftNowImmediate.ringColor} (fill ${u6Checks.afterShiftNowImmediate.lockoutFill}->${u6Checks.midLockoutNow.lockoutFill}->${u6Checks.settledNow.lockoutFill}), hand=${u6Checks.initial.handAngleDeg}->${u6Checks.settledNow.handAngleDeg}->${u6Checks.settledThen.handAngleDeg} deg, deny=${u6Checks.duringDeny.ringColor} (jolt=${u6Checks.duringDeny.denyJoltAmp}), programs ${u6Checks.programsBefore}->${u6Checks.programsAfter}`
+    );
     console.log(
       `  U5b Shots:      ${SHOT_U5B_IDLE}, ${SHOT_U5B_ADS}, ${SHOT_U5B_SPRINT}, ${SHOT_U5B_RELOAD_EMPTY_04}, ${SHOT_U5B_RELOAD_10}, ${SHOT_U5B_RELOAD_EMPTY_17}, ${SHOT_U5B_RELOAD_TAC_08}`
     );

@@ -112,7 +112,7 @@ export function createDebugHook({
   };
 
   const api = {
-    version: '0.5.0-u5',
+    version: '0.6.0-u6',
 
     vm: vmApi,
 
@@ -168,6 +168,10 @@ export function createDebugHook({
         shift: shift ? shift.getState() : null,
         shiftFx: post.getShiftFxState ? post.getShiftFxState() : null,
         viewmodel: getViewmodel && getViewmodel() ? getViewmodel().getState() : null,
+        escapement:
+          getViewmodel && getViewmodel() && getViewmodel().escapement
+            ? getViewmodel().escapement.getState()
+            : null,
         audio: audio ? audio.getState() : null,
         lights: lightRig
           ? {
@@ -335,8 +339,14 @@ export function createDebugHook({
       return { ok: false, stub: true, reason: 'Weapon reload lands in U7' };
     },
 
-    inspectEscapement() {
-      return { ok: false, stub: true, reason: 'Escapement viewmodel lands in U6' };
+    inspectEscapement(enabled = true, options = {}) {
+      const vm = getViewmodel ? getViewmodel() : null;
+      if (!vm) return { ok: false, reason: 'Viewmodel unavailable' };
+      const result = vm.inspectEscapement(enabled, options);
+      if (options.renderNow !== false && state.ready) {
+        post.render(0);
+      }
+      return { ok: true, ...result };
     },
   };
 

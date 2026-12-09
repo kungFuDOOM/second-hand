@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clamp, damp, lerp, TwoStageSpring } from '../core/math.js';
 import { PLAYER_TUNING } from '../player/player.js';
+import { createEscapement } from './escapement.js';
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
 
@@ -381,6 +382,23 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   ejectAnchor.position.set(-2.2, 8.31, 13.76);
   baseNode.add(ejectAnchor);
 
+  // Mount LONGCASE ESC-2 Escapement directly onto L_wrist_03 (PLAN.md section 4).
+  const wristBone = nodesByName.get('L_wrist_03');
+  if (!wristBone) {
+    throw new Error('Viewmodel GLB is missing left wrist bone `L_wrist_03`.');
+  }
+  const escapement = createEscapement({
+    wristBone,
+    renderer,
+    initialTimeline,
+  });
+  let activeTimeline = initialTimeline === 1 || initialTimeline === 'NOW' ? 1 : 0;
+  const inspectState = {
+    enabled: false,
+    options: {},
+    lastCamera: null,
+  };
+
   // Extract all 7 subclips from `allanims` with pop-free boundary sampling.
   const sourceClip =
     gltf.animations.find((c) => c.name === 'allanims') || gltf.animations[0];
@@ -606,15 +624,24 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     recoilRoll.kick(roll * adsScale);
   }
 
-  function triggerShiftKick() {
+  function triggerShiftKick(payload = {}) {
     // Campaign 4.2: +0.4 kick, decay 18.
     shiftKickSpring.kick(0.4);
+    const nextTimeline =
+      payload && payload.to !== undefined ? payload.to : activeTimeline;
+    activeTimeline = nextTimeline === 1 || nextTimeline === 'NOW' ? 1 : 0;
+    escapement.onShift(activeTimeline, {
+      lockout: payload?.lockout ?? 0.18,
+    });
   }
 
-  function triggerDenyJolt() {
+  function triggerDenyJolt(payload = {}) {
     denyJoltSpring.kick(0.55);
     denyJoltAmp = 1.0;
     denyJoltPhase = 0;
+    escapement.onDeny({
+      lockout: payload?.lockout ?? 0.35,
+    });
   }
 
   function resetProceduralOffsets() {
@@ -637,8 +664,8 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   }
 
   function applyRigTransforms() {
-    // 0. Viewmodel camera FOV blend between hip and ADS.
-    if (vmCamera) {
+    // 0. Viewmodel camera FOV blend between hip and ADS (suspended during macro Escapement inspect).
+    if (vmCamera && !inspectState.enabled) {
       const targetVmFov = lerp(VM_FOV.hip, VM_FOV.ads, adsBlend);
       if (Math.abs(vmCamera.fov - targetVmFov) > 0.001) {
         vmCamera.fov = targetVmFov;
@@ -708,12 +735,16 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   }
 
   function updateHierarchyMatrices() {
+    escapement.syncForearmBasis();
     vmAnchor.updateMatrixWorld(true);
     assetRoot.traverse((obj) => {
       if (obj.isSkinnedMesh && obj.skeleton) {
         obj.skeleton.update();
       }
     });
+    if (inspectState.enabled && vmCamera) {
+      inspectState.lastCamera = escapement.applyInspectCamera(vmCamera, inspectState.options);
+    }
   }
 
   function tick(dt, player, cmd) {
@@ -804,6 +835,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       }
     }
 
+    escapement.tick(dt);
     applyRigTransforms();
     updateHierarchyMatrices();
   }
@@ -891,7 +923,44 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   }
 
   function setTimeline(timeline) {
-    vmLights.applyTimeline(timeline);
+    activeTimeline = timeline === 1 || timeline === 'NOW' ? 1 : 0;
+    vmLights.applyTimeline(activeTimeline);
+    escapement.setTimeline(activeTimeline);
+  }
+
+  /**
+   * Moves `vmCamera` to a crisp macro close-up aimed at the left-wrist Escapement
+   * (`enabled = true`) or restores the standard first-person viewmodel camera (`enabled = false`).
+   */
+  function inspectEscapement(enabled = true, options = {}) {
+    const nextEnabled = Boolean(enabled);
+    inspectState.enabled = nextEnabled;
+    inspectState.options = options || {};
+
+    if (nextEnabled) {
+      updateHierarchyMatrices();
+      return {
+        enabled: true,
+        camera: inspectState.lastCamera,
+        escapement: escapement.getState(),
+      };
+    }
+
+    inspectState.lastCamera = null;
+    if (vmCamera) {
+      vmCamera.position.set(0, 0, 0);
+      vmCamera.up.set(0, 1, 0);
+      vmCamera.quaternion.identity();
+      vmCamera.near = 0.02;
+      vmCamera.fov = lerp(VM_FOV.hip, VM_FOV.ads, adsBlend);
+      vmCamera.updateProjectionMatrix();
+      vmCamera.updateMatrixWorld(true);
+    }
+    return {
+      enabled: false,
+      camera: null,
+      escapement: escapement.getState(),
+    };
   }
 
   function getBone(name) {
@@ -934,6 +1003,8 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
         y: Number(adsOffset.position.y.toFixed(4)),
         z: Number(adsOffset.position.z.toFixed(4)),
       },
+      inspectingEscapement: inspectState.enabled,
+      escapement: escapement.getState(),
       materials,
     };
   }
@@ -942,6 +1013,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     beatListeners.clear();
     reloadListeners.clear();
     mixer.stopAllAction();
+    escapement.dispose();
     vmScene.remove(vmAnchor);
     vmScene.remove(vmLights.group);
     assetRoot.traverse((obj) => {
@@ -976,6 +1048,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     assetRoot,
     muzzleAnchor,
     ejectAnchor,
+    escapement,
     mixer,
     clips,
     actions,
@@ -992,6 +1065,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     seek,
     resume,
     setTimeline,
+    inspectEscapement,
     triggerRecoil,
     triggerShiftKick,
     triggerDenyJolt,

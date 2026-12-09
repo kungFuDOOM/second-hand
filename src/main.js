@@ -165,12 +165,12 @@ const shift = createShiftSystem({
   initialTimeline: appState.timeline,
 });
 
-// Wire shift/deny feedback onto the viewmodel rig (never resets reload or clips).
-shift.on('shift', () => {
-  viewmodel?.triggerShiftKick();
+// Wire shift/deny feedback onto the viewmodel rig & Escapement (never resets reload or clips).
+shift.on('shift', (payload) => {
+  viewmodel?.triggerShiftKick(payload);
 });
-shift.on('deny', () => {
-  viewmodel?.triggerDenyJolt();
+shift.on('deny', (payload) => {
+  viewmodel?.triggerDenyJolt(payload);
 });
 
 /**
