@@ -2,7 +2,11 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createLoop } from './core/loop.js';
 import { createSettings } from './core/settings.js';
-import { TwoStageSpring, damp } from './core/math.js';
+import { createInput, normalizeCommand } from './core/input.js';
+import { clamp } from './core/math.js';
+import { CollisionWorld } from './world/collision.js';
+import { createPlayer } from './player/player.js';
+import { createCameraRig } from './player/camera.js';
 import { createPostStack } from './render/post.js';
 import { warmupRenderer } from './render/warmup.js';
 import { createDebugHook } from './debug/hook.js';
@@ -50,8 +54,6 @@ const camera = new THREE.PerspectiveCamera(
   0.1,
   180
 );
-camera.position.set(0, 1.72, 6.2);
-camera.lookAt(0, 1.35, -1.5);
 camera.layers.enable(0);
 camera.layers.enable(1);
 
@@ -73,14 +75,17 @@ vmScene.environment = envRT.texture;
 roomEnv.dispose();
 pmremGenerator.dispose();
 
+// Active collision world (U4 swaps between THEN and NOW CollisionWorld instances).
+let activeCollision = new CollisionWorld('u2-test-room');
+
 /**
- * Simple lit PBR test room for U1 so GTAO contact shadows, shadows, bloom,
- * GradePass split-tone, AgX tone mapping, and SMAA are visually verifiable.
+ * Lit PBR test room from U1 extended with axis-aligned step-up stairs (0.25 m risers),
+ * a jumpable 0.90 m ledge box, and a 1.32 m slide-under lintel for U2 movement tests.
  * Replaced by the full Merrow street block in U3.
  */
-function buildTestRoom(targetScene) {
+function buildTestRoom(targetScene, collisionWorld) {
   const roomGroup = new THREE.Group();
-  roomGroup.name = 'u1-test-room';
+  roomGroup.name = 'u2-test-room';
 
   const keyLight = new THREE.DirectionalLight('#ffe1b0', 2.4);
   keyLight.position.set(6.5, 9.5, 5.5);
@@ -89,10 +94,10 @@ function buildTestRoom(targetScene) {
   keyLight.shadow.mapSize.set(shadowSize, shadowSize);
   keyLight.shadow.camera.near = 1;
   keyLight.shadow.camera.far = 28;
-  keyLight.shadow.camera.left = -9;
-  keyLight.shadow.camera.right = 9;
-  keyLight.shadow.camera.top = 9;
-  keyLight.shadow.camera.bottom = -9;
+  keyLight.shadow.camera.left = -10;
+  keyLight.shadow.camera.right = 10;
+  keyLight.shadow.camera.top = 10;
+  keyLight.shadow.camera.bottom = -10;
   keyLight.shadow.bias = -0.0004;
   targetScene.add(keyLight);
 
@@ -103,40 +108,69 @@ function buildTestRoom(targetScene) {
   fillPoint.position.set(-3.6, 2.8, -1.2);
   targetScene.add(fillPoint);
 
-  // Floor slab
+  function addSolidBox(size, pos, mat, meta = {}) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), mat);
+    mesh.position.set(...pos);
+    if (meta.rotY) mesh.rotation.y = meta.rotY;
+    mesh.castShadow = meta.castShadow ?? true;
+    mesh.receiveShadow = meta.receiveShadow ?? true;
+    roomGroup.add(mesh);
+
+    if (meta.rotY) {
+      collisionWorld.addFromMesh(mesh, meta);
+    } else {
+      collisionWorld.addFromCenterSize(
+        pos[0],
+        pos[1],
+        pos[2],
+        size[0],
+        size[1],
+        size[2],
+        { ...meta, mesh }
+      );
+    }
+    return mesh;
+  }
+
+  // Floor slab (top surface at y = 0).
   const floorMat = new THREE.MeshStandardMaterial({
     color: '#524e47',
     roughness: 0.82,
     metalness: 0.06,
   });
-  const floor = new THREE.Mesh(new THREE.BoxGeometry(16, 0.4, 16), floorMat);
-  floor.position.set(0, -0.2, 0);
-  floor.receiveShadow = true;
-  roomGroup.add(floor);
+  addSolidBox([16, 0.4, 16], [0, -0.2, 0], floorMat, {
+    id: 'floor',
+    tag: 'floor',
+    castShadow: false,
+  });
 
-  // Back and side architectural walls to bounce AO and ground depth
+  // Perimeter architectural walls.
   const wallMat = new THREE.MeshStandardMaterial({
     color: '#6b655c',
     roughness: 0.86,
     metalness: 0.04,
   });
-  const backWall = new THREE.Mesh(new THREE.BoxGeometry(16, 5.2, 0.4), wallMat);
-  backWall.position.set(0, 2.6, -6.2);
-  backWall.receiveShadow = true;
-  backWall.castShadow = true;
-  roomGroup.add(backWall);
+  addSolidBox([16, 5.2, 0.4], [0, 2.6, -6.2], wallMat, {
+    id: 'wall-back',
+    tag: 'wall',
+  });
+  addSolidBox([16, 5.2, 0.4], [0, 2.6, 7.8], wallMat, {
+    id: 'wall-front',
+    tag: 'wall',
+    castShadow: false,
+  });
+  addSolidBox([0.4, 5.2, 16], [-7.8, 2.6, 0], wallMat, {
+    id: 'wall-left',
+    tag: 'wall',
+    castShadow: false,
+  });
+  addSolidBox([0.4, 5.2, 16], [7.8, 2.6, 0], wallMat, {
+    id: 'wall-right',
+    tag: 'wall',
+    castShadow: false,
+  });
 
-  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 5.2, 16), wallMat);
-  leftWall.position.set(-7.8, 2.6, 0);
-  leftWall.receiveShadow = true;
-  roomGroup.add(leftWall);
-
-  const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 5.2, 16), wallMat);
-  rightWall.position.set(7.8, 2.6, 0);
-  rightWall.receiveShadow = true;
-  roomGroup.add(rightWall);
-
-  // Hero test blocks: sandstone plinth, brushed gunmetal crate, matte ceramic block
+  // Hero test blocks: sandstone plinth, brushed gunmetal crate, matte ceramic block.
   const stoneMat = new THREE.MeshStandardMaterial({
     color: '#9c8364',
     roughness: 0.76,
@@ -157,24 +191,48 @@ function buildTestRoom(targetScene) {
     roughness: 0.72,
     metalness: 0.1,
   });
+  const stepMat = new THREE.MeshStandardMaterial({
+    color: '#7a756c',
+    roughness: 0.8,
+    metalness: 0.06,
+  });
+  const trimYellowMat = new THREE.MeshStandardMaterial({
+    color: '#d9a528',
+    roughness: 0.55,
+    metalness: 0.12,
+  });
 
   const blocks = [
-    { size: [2.2, 1.4, 2.2], pos: [-2.1, 0.7, -1.6], rotY: 0.22, mat: stoneMat },
-    { size: [1.3, 2.6, 1.3], pos: [2.1, 1.3, -2.4], rotY: -0.35, mat: metalMat },
-    { size: [1.5, 0.9, 1.5], pos: [0.2, 0.45, -0.4], rotY: 0.08, mat: ceramicMat },
-    { size: [0.85, 0.85, 0.85], pos: [-1.6, 1.825, -1.45], rotY: -0.42, mat: metalMat },
-    { size: [1.1, 1.8, 1.1], pos: [-4.2, 0.9, -3.4], rotY: 0.1, mat: oliveMat },
-    { size: [1.0, 3.6, 1.0], pos: [4.6, 1.8, -4.0], rotY: 0.0, mat: stoneMat },
+    { id: 'block-stone-left', size: [2.2, 1.4, 2.2], pos: [-2.1, 0.7, -1.6], rotY: 0.22, mat: stoneMat },
+    { id: 'block-metal-right', size: [1.3, 2.6, 1.3], pos: [2.1, 1.3, -2.4], rotY: -0.35, mat: metalMat },
+    { id: 'block-center', size: [1.5, 0.9, 1.5], pos: [0.2, 0.45, -0.4], rotY: 0.08, mat: ceramicMat },
+    { id: 'block-cube-top', size: [0.85, 0.85, 0.85], pos: [-1.6, 1.825, -1.45], rotY: -0.42, mat: metalMat },
+    { id: 'block-olive', size: [1.1, 1.8, 1.1], pos: [-4.2, 0.9, -3.4], rotY: 0.1, mat: oliveMat },
+    { id: 'block-pillar', size: [1.0, 3.6, 1.0], pos: [4.6, 1.8, -4.0], rotY: 0.0, mat: stoneMat },
   ];
 
   for (const b of blocks) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(...b.size), b.mat);
-    mesh.position.set(...b.pos);
-    mesh.rotation.y = b.rotY;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    roomGroup.add(mesh);
+    addSolidBox(b.size, b.pos, b.mat, { id: b.id, tag: 'block', rotY: b.rotY });
   }
+
+  // U2 Step-up flight on the right side (0.25 m risers <= 0.35 m step-up limit).
+  addSolidBox([2.2, 0.25, 1.0], [4.5, 0.125, 2.9], stepMat, { id: 'step-1', tag: 'step' });
+  addSolidBox([2.2, 0.5, 1.0], [4.5, 0.25, 1.9], stepMat, { id: 'step-2', tag: 'step' });
+  addSolidBox([2.2, 0.75, 1.6], [4.5, 0.375, 0.6], stepMat, { id: 'step-3', tag: 'step' });
+
+  // U2 Jumpable 0.90 m ledge box on the left side (above 0.35 m step-up, below 1.12 m jump apex).
+  addSolidBox([2.2, 0.9, 1.8], [-4.6, 0.45, 2.4], stoneMat, { id: 'ledge-1', tag: 'ledge' });
+  // Non-colliding safety-yellow lip cue along the jumpable ledge front edge.
+  const ledgeTrim = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.05, 0.08), trimYellowMat);
+  ledgeTrim.position.set(-4.6, 0.88, 3.28);
+  ledgeTrim.castShadow = false;
+  ledgeTrim.receiveShadow = true;
+  roomGroup.add(ledgeTrim);
+
+  // U2 Low clearance lintel (underside at y = 1.32 m) for crouch/slide headroom testing.
+  addSolidBox([2.6, 0.48, 0.6], [-4.6, 1.56, 0.2], metalMat, { id: 'lintel-beam', tag: 'overhang' });
+  addSolidBox([0.28, 1.8, 0.6], [-6.04, 0.9, 0.2], metalMat, { id: 'lintel-post-l', tag: 'wall' });
+  addSolidBox([0.28, 1.8, 0.6], [-3.16, 0.9, 0.2], metalMat, { id: 'lintel-post-r', tag: 'wall' });
 
   // Subtle HDR emissive marker strips to exercise UnrealBloomPass (threshold 1.05).
   const goldBeaconMat = new THREE.MeshStandardMaterial({
@@ -210,7 +268,36 @@ function buildTestRoom(targetScene) {
   return { keyLight, hemiLight, fillPoint, sphere };
 }
 
-const roomRig = buildTestRoom(scene);
+const roomRig = buildTestRoom(scene, activeCollision);
+
+// Core U2 player, camera rig, and raw input controller.
+const input = createInput({
+  canvas,
+  isTestMode,
+  onLockChange(locked) {
+    appState.pointerLocked = locked;
+    if (!appState.testMode && appState.ready) {
+      playOverlay.classList.toggle('hidden', locked);
+    }
+  },
+  onLockError() {
+    appState.pointerLocked = false;
+    if (!appState.testMode && appState.ready) {
+      playOverlay.classList.remove('hidden');
+    }
+  },
+});
+
+const player = createPlayer({
+  settings,
+  spawn: { x: 0, y: 0, z: 5.8, yaw: 0, pitch: -0.04 },
+});
+
+const cameraRig = createCameraRig({
+  camera,
+  settings,
+});
+cameraRig.snap(player);
 
 // Build post-processing composer stack.
 const post = createPostStack({
@@ -225,10 +312,6 @@ const post = createPostStack({
 });
 post.setTimeline(appState.timeline);
 
-// Subtle camera settle spring ready for U2/U4 integration.
-const idleBreathSpring = new TwoStageSpring({ attackDecay: 16, settleRate: 8 });
-let baseCameraY = camera.position.y;
-
 function updateShadowResolution() {
   const size = settings.getShadowMapSize();
   if (roomRig.keyLight.shadow.mapSize.x !== size) {
@@ -240,30 +323,124 @@ function updateShadowResolution() {
   }
 }
 
+function resolveShiftStage(_dt, _cmd) {
+  // Shift state machine lands in U4 (always runs before player movement).
+}
+
+function tickPlayerStage(dt, cmd) {
+  player.tick(dt, cmd, activeCollision);
+}
+
+function tickCombatStage(_dt, _cmd) {
+  // Weapon firing and target logic land in U7.
+}
+
+function tickPresentationStage(dt, _cmd) {
+  cameraRig.tick(dt, player);
+}
+
 // Fixed-order rAF loop (PLAN.md section 2).
 const loop = createLoop({
-  sampleInput() {
-    return null;
+  sampleInput(dt) {
+    return input.sample(dt);
   },
-  resolveShift() {
-    // Shift state machine lands in U4.
-  },
-  tickPlayer() {
-    // Player movement and collision land in U2.
-  },
-  tickCombat() {
-    // Weapon firing and target logic land in U7.
-  },
-  tickPresentation(dt) {
-    const breathTarget = Math.sin(loop.telemetry.elapsedSeconds * 1.35) * 0.012;
-    idleBreathSpring.setTarget(breathTarget);
-    const offset = idleBreathSpring.step(dt);
-    camera.position.y = damp(camera.position.y, baseCameraY + offset, 12, dt);
-  },
+  resolveShift: resolveShiftStage,
+  tickPlayer: tickPlayerStage,
+  tickCombat: tickCombatStage,
+  tickPresentation: tickPresentationStage,
   render(dt) {
     post.render(dt);
   },
 });
+
+/**
+ * Deterministic fixed-step simulation driver for automated movement tests
+ * (`window.__sh.simulate(cmd, seconds)`). Runs the exact frame order without
+ * waiting on wall-clock rAF timing, then renders one frame so screenshots match.
+ */
+function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60) {
+  const dt = clamp(Number(stepDt) || 1 / 60, 1 / 240, 0.05);
+  const totalSeconds = Math.max(0, Number(seconds) || 0);
+  const steps = Math.max(1, Math.round(totalSeconds / dt));
+  const isFn = typeof cmdOrFn === 'function';
+  const scratchCmd = normalizeCommand();
+
+  const start = { ...player.getState(), ...cameraRig.getState() };
+  let maxY = player.pos.y;
+  let minY = player.pos.y;
+  let maxHorizSpeed = player.horizSpeed;
+  let maxSpeed = player.speed;
+  let maxFov = camera.fov;
+  let minFov = camera.fov;
+  let landedCount = 0;
+  let hitWallCount = 0;
+  let steppedUpCount = 0;
+  let elapsed = 0;
+
+  for (let i = 0; i < steps; i++) {
+    const raw = isFn ? cmdOrFn(elapsed, i) || {} : cmdOrFn || {};
+    normalizeCommand(raw, scratchCmd);
+
+    if (!isFn) {
+      // Static command object: edge triggers fire on step 0 only.
+      if (i === 0) {
+        if (raw.jump && raw.jumpPressed !== false) scratchCmd.jumpPressed = true;
+        if (raw.crouch && raw.crouchPressed !== false) scratchCmd.crouchPressed = true;
+        if (raw.shift && raw.shiftPressed !== false) scratchCmd.shiftPressed = true;
+        if (raw.reload && raw.reloadPressed !== false) scratchCmd.reloadPressed = true;
+        if (raw.melee && raw.meleePressed !== false) scratchCmd.meleePressed = true;
+        if (raw.fire && raw.firePressed !== false) scratchCmd.firePressed = true;
+      } else {
+        scratchCmd.jumpPressed = false;
+        scratchCmd.crouchPressed = false;
+        scratchCmd.sprintPressed = false;
+        scratchCmd.adsPressed = false;
+        scratchCmd.firePressed = false;
+        scratchCmd.reloadPressed = false;
+        scratchCmd.shiftPressed = false;
+        scratchCmd.meleePressed = false;
+        scratchCmd.shiftReleased = false;
+      }
+    }
+
+    resolveShiftStage(dt, scratchCmd);
+    tickPlayerStage(dt, scratchCmd);
+    tickCombatStage(dt, scratchCmd);
+    tickPresentationStage(dt, scratchCmd);
+
+    elapsed += dt;
+    if (player.pos.y > maxY) maxY = player.pos.y;
+    if (player.pos.y < minY) minY = player.pos.y;
+    const hSpeed = player.horizSpeed;
+    const fSpeed = player.speed;
+    if (hSpeed > maxHorizSpeed) maxHorizSpeed = hSpeed;
+    if (fSpeed > maxSpeed) maxSpeed = fSpeed;
+    if (camera.fov > maxFov) maxFov = camera.fov;
+    if (camera.fov < minFov) minFov = camera.fov;
+    if (player.lastLanded) landedCount += 1;
+    if (player.lastHitWall) hitWallCount += 1;
+    if (player.lastSteppedUp) steppedUpCount += 1;
+  }
+
+  post.render(dt);
+
+  const end = { ...player.getState(), ...cameraRig.getState() };
+  return {
+    steps,
+    elapsed: Number(elapsed.toFixed(4)),
+    start,
+    end,
+    maxY: Number(maxY.toFixed(4)),
+    minY: Number(minY.toFixed(4)),
+    maxHorizSpeed: Number(maxHorizSpeed.toFixed(4)),
+    maxSpeed: Number(maxSpeed.toFixed(4)),
+    maxFov: Number(maxFov.toFixed(3)),
+    minFov: Number(minFov.toFixed(3)),
+    landedCount,
+    hitWallCount,
+    steppedUpCount,
+  };
+}
 
 // Expose window.__sh debug and verification hook.
 createDebugHook({
@@ -272,6 +449,10 @@ createDebugHook({
   loop,
   settings,
   state: appState,
+  player,
+  cameraRig,
+  getCollision: () => activeCollision,
+  simulate,
   onTimelineChange(timeline) {
     // Recolor key light in test room so THEN/NOW grade differences read clearly.
     if (timeline === 0) {
@@ -294,9 +475,7 @@ createDebugHook({
 // Pointer lock overlay wiring (skipped automatically when ?test=1).
 function requestLock() {
   if (appState.testMode || !appState.ready) return;
-  if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
-    canvas.requestPointerLock();
-  }
+  input.requestLock();
 }
 
 playOverlay.addEventListener('click', requestLock);
@@ -304,20 +483,6 @@ playOverlay.addEventListener('keydown', (event) => {
   if (event.code === 'Enter' || event.code === 'Space') {
     event.preventDefault();
     requestLock();
-  }
-});
-
-document.addEventListener('pointerlockchange', () => {
-  appState.pointerLocked = document.pointerLockElement === canvas;
-  if (!appState.testMode && appState.ready) {
-    playOverlay.classList.toggle('hidden', appState.pointerLocked);
-  }
-});
-
-document.addEventListener('pointerlockerror', () => {
-  appState.pointerLocked = false;
-  if (!appState.testMode && appState.ready) {
-    playOverlay.classList.remove('hidden');
   }
 });
 

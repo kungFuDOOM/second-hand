@@ -1,6 +1,8 @@
+import * as THREE from 'three';
+
 /**
  * Installs the `window.__sh` inspection and deterministic automation hook.
- * Later units (U2-U8) register real shift, movement, combat, and Escapement
+ * Later units (U3-U8) register real timeline, shift, combat, and Escapement
  * handlers onto this surface without breaking earlier callers.
  */
 export function createDebugHook({
@@ -9,11 +11,22 @@ export function createDebugHook({
   loop,
   settings,
   state,
+  player,
+  cameraRig,
+  getCollision,
+  simulate,
   onTimelineChange,
   onQualityChange,
 }) {
+  function getPlayerSnapshot() {
+    if (!player) return null;
+    const pState = player.getState();
+    const cState = cameraRig ? cameraRig.getState() : null;
+    return cState ? { ...pState, ...cState } : pState;
+  }
+
   const api = {
-    version: '0.1.0-u1',
+    version: '0.2.0-u2',
 
     get ready() {
       return state.ready;
@@ -35,6 +48,10 @@ export function createDebugHook({
       return state.pointerLocked;
     },
 
+    get player() {
+      return getPlayerSnapshot();
+    },
+
     getState() {
       return {
         ready: state.ready,
@@ -45,6 +62,7 @@ export function createDebugHook({
         pointerLocked: state.pointerLocked,
         warmup: state.warmup,
         settings: settings.snapshot(),
+        player: getPlayerSnapshot(),
         telemetry: loop.getTelemetry(),
         render: api.getRenderInfo(),
       };
@@ -61,6 +79,57 @@ export function createDebugHook({
         pixelRatio: renderer.getPixelRatio(),
         gtaoEnabled: post.passes.gtaoPass.enabled,
         smaaEnabled: post.passes.smaaPass.enabled,
+      };
+    },
+
+    /**
+     * Teleport player to (x, y, z) with optional (yaw, pitch) radians,
+     * snapping the camera rig and re-rendering one frame.
+     */
+    teleport(x, y, z, yaw = null, pitch = null) {
+      if (!player) return null;
+      const collision = getCollision ? getCollision() : null;
+      player.teleport(x, y, z, yaw, pitch, collision);
+      if (cameraRig) cameraRig.snap(player);
+      post.render(1 / 60);
+      return getPlayerSnapshot();
+    },
+
+    /**
+     * Deterministically simulate `seconds` of movement using `cmd` (plain object
+     * or `(elapsed, stepIndex) => cmd` function) at fixed `stepDt` (default 1/60 s).
+     */
+    simulate(cmd = {}, seconds = 0.5, stepDt = 1 / 60) {
+      if (!simulate) {
+        return { ok: false, reason: 'Simulation driver unavailable' };
+      }
+      return simulate(cmd, seconds, stepDt);
+    },
+
+    /**
+     * Raycast against the active CollisionWorld AABBs for inspection and testing.
+     */
+    raycast(origin, dir, maxDist = 100) {
+      const collision = getCollision ? getCollision() : null;
+      if (!collision) return null;
+      const o = new THREE.Vector3(origin.x, origin.y, origin.z);
+      const d = new THREE.Vector3(dir.x, dir.y, dir.z).normalize();
+      const hit = collision.raycast(o, d, maxDist);
+      if (!hit) return null;
+      return {
+        hit: true,
+        distance: Number(hit.distance.toFixed(4)),
+        point: {
+          x: Number(hit.point.x.toFixed(4)),
+          y: Number(hit.point.y.toFixed(4)),
+          z: Number(hit.point.z.toFixed(4)),
+        },
+        normal: {
+          x: hit.normal.x,
+          y: hit.normal.y,
+          z: hit.normal.z,
+        },
+        boxId: hit.box.id,
       };
     },
 
