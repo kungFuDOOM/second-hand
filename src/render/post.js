@@ -73,12 +73,18 @@ class ViewmodelPass extends Pass {
   }
 
   render(renderer, _writeBuffer, readBuffer) {
-    if (!this.vmScene || !this.vmCamera) return;
+    if (!this.vmScene || !this.vmCamera || this.vmScene.children.length === 0) return;
     const prevAutoClear = renderer.autoClear;
+    const prevShadowAutoUpdate = renderer.shadowMap.autoUpdate;
+
     renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
     renderer.autoClear = false;
+    renderer.shadowMap.autoUpdate = false;
     renderer.clearDepth();
+    this.vmCamera.updateMatrixWorld();
     renderer.render(this.vmScene, this.vmCamera);
+
+    renderer.shadowMap.autoUpdate = prevShadowAutoUpdate;
     renderer.autoClear = prevAutoClear;
   }
 }

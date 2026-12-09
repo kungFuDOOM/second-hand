@@ -19,6 +19,7 @@ export function createDebugHook({
   getCollision,
   getLevel,
   getLighting,
+  getViewmodel,
   simulate,
   onShift,
   onTimelineChange,
@@ -43,8 +44,77 @@ export function createDebugHook({
     };
   }
 
+  const vmApi = {
+    play(name, options = {}) {
+      const vm = getViewmodel ? getViewmodel() : null;
+      if (!vm) return null;
+      const result = vm.play(name, options);
+      if (options.renderNow !== false && state.ready) {
+        post.render(0);
+      }
+      return result;
+    },
+    setPose(pose, { renderNow = true } = {}) {
+      const vm = getViewmodel ? getViewmodel() : null;
+      if (!vm) return null;
+      const result = vm.setPose(pose);
+      if (renderNow && state.ready) {
+        post.render(0);
+      }
+      return result;
+    },
+    seek(name, seconds = 0, { renderNow = true } = {}) {
+      const vm = getViewmodel ? getViewmodel() : null;
+      if (!vm) return null;
+      const result = vm.seek(name, seconds);
+      if (renderNow && state.ready) {
+        post.render(0);
+      }
+      return result;
+    },
+    resume() {
+      const vm = getViewmodel ? getViewmodel() : null;
+      return vm ? vm.resume() : null;
+    },
+    startReload(kind = 'tac') {
+      const vm = getViewmodel ? getViewmodel() : null;
+      if (!vm) return null;
+      const result = vm.startReload(kind);
+      if (state.ready) post.render(0);
+      return result;
+    },
+    cancelReloadForSprint() {
+      const vm = getViewmodel ? getViewmodel() : null;
+      return vm ? vm.cancelReloadForSprint() : null;
+    },
+    triggerRecoil(options = {}) {
+      const vm = getViewmodel ? getViewmodel() : null;
+      if (!vm) return null;
+      vm.triggerRecoil(options);
+      return vm.getState();
+    },
+    getClips() {
+      const vm = getViewmodel ? getViewmodel() : null;
+      return vm ? vm.getClips() : null;
+    },
+    getState() {
+      const vm = getViewmodel ? getViewmodel() : null;
+      return vm ? vm.getState() : null;
+    },
+    onBeat(callback) {
+      const vm = getViewmodel ? getViewmodel() : null;
+      return vm ? vm.onBeat(callback) : () => {};
+    },
+    onReload(callback) {
+      const vm = getViewmodel ? getViewmodel() : null;
+      return vm ? vm.onReload(callback) : () => {};
+    },
+  };
+
   const api = {
-    version: '0.4.0-u4',
+    version: '0.5.0-u5',
+
+    vm: vmApi,
 
     get ready() {
       return state.ready;
@@ -97,6 +167,7 @@ export function createDebugHook({
         level: getLevelSnapshot(),
         shift: shift ? shift.getState() : null,
         shiftFx: post.getShiftFxState ? post.getShiftFxState() : null,
+        viewmodel: getViewmodel && getViewmodel() ? getViewmodel().getState() : null,
         audio: audio ? audio.getState() : null,
         lights: lightRig
           ? {

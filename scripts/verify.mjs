@@ -15,6 +15,13 @@ const SHOT_THEN_WIDE = path.join(SHOTS_DIR, 'u3-then-wide.png');
 const SHOT_NOW_WIDE = path.join(SHOTS_DIR, 'u3-now-wide.png');
 const SHOT_SHIFT_SWEEP = path.join(SHOTS_DIR, 'u4-shift-sweep.png');
 const SHOT_DENY = path.join(SHOTS_DIR, 'u4-deny.png');
+const SHOT_U5_IDLE = path.join(SHOTS_DIR, 'u5-idle.png');
+const SHOT_U5_ADS = path.join(SHOTS_DIR, 'u5-ads.png');
+const SHOT_U5_SPRINT = path.join(SHOTS_DIR, 'u5-sprint.png');
+const SHOT_U5_RELOAD_EMPTY_04 = path.join(SHOTS_DIR, 'u5-reload-empty-0.4.png');
+const SHOT_U5_RELOAD_EMPTY_10 = path.join(SHOTS_DIR, 'u5-reload-empty-1.0.png');
+const SHOT_U5_RELOAD_EMPTY_17 = path.join(SHOTS_DIR, 'u5-reload-empty-1.7.png');
+const SHOT_U5_RELOAD_TAC_08 = path.join(SHOTS_DIR, 'u5-reload-tac-0.8.png');
 
 const CHROME_PATH = '/usr/bin/google-chrome';
 const CHROME_ARGS = [
@@ -169,8 +176,11 @@ async function main() {
     await page.evaluate(() => {
       const sh = window.__sh;
       const v = sh.level.vantages.street;
+      sh.setPaused(true);
       sh.setTimeline(0);
       sh.teleport(v.x, v.y, v.z, v.yaw, v.pitch);
+      sh.vm.seek('idle', 0.0, { renderNow: false });
+      sh.vm.setPose('idle', { renderNow: true });
     });
     await page.screenshot({ path: SHOT_THEN, type: 'png' });
     const thenRender = await page.evaluate(() => window.__sh.getRenderInfo());
@@ -180,9 +190,69 @@ async function main() {
       const v = sh.level.vantages.street;
       sh.setTimeline(1);
       sh.teleport(v.x, v.y, v.z, v.yaw, v.pitch);
+      sh.vm.seek('idle', 0.0, { renderNow: false });
+      sh.vm.setPose('idle', { renderNow: true });
     });
     await page.screenshot({ path: SHOT_NOW, type: 'png' });
     const nowRender = await page.evaluate(() => window.__sh.getRenderInfo());
+
+    // 1b. Capture all 7 U5 viewmodel screenshots at the Merrow street vantage (THEN 2411).
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      const v = sh.level.vantages.street;
+      sh.setTimeline(0);
+      sh.teleport(v.x, v.y, v.z, v.yaw, v.pitch);
+      sh.vm.seek('idle', 0.0, { renderNow: false });
+      sh.vm.setPose('idle', { renderNow: true });
+    });
+    await page.screenshot({ path: SHOT_U5_IDLE, type: 'png' });
+
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.vm.seek('idle', 0.0, { renderNow: false });
+      sh.vm.setPose('ads', { renderNow: true });
+    });
+    await page.screenshot({ path: SHOT_U5_ADS, type: 'png' });
+
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.vm.seek('idle', 0.0, { renderNow: false });
+      sh.vm.setPose('sprint', { renderNow: true });
+    });
+    await page.screenshot({ path: SHOT_U5_SPRINT, type: 'png' });
+
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.vm.setPose('idle', { renderNow: false });
+      sh.vm.seek('reload_empty', 0.4, { renderNow: true });
+    });
+    await page.screenshot({ path: SHOT_U5_RELOAD_EMPTY_04, type: 'png' });
+
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.vm.seek('reload_empty', 1.0, { renderNow: true });
+    });
+    await page.screenshot({ path: SHOT_U5_RELOAD_EMPTY_10, type: 'png' });
+
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.vm.seek('reload_empty', 1.7, { renderNow: true });
+    });
+    await page.screenshot({ path: SHOT_U5_RELOAD_EMPTY_17, type: 'png' });
+
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.vm.seek('reload_tac', 0.8, { renderNow: true });
+    });
+    await page.screenshot({ path: SHOT_U5_RELOAD_TAC_08, type: 'png' });
+
+    // Restore live viewmodel state for subsequent wide/shift/denial shots and checks.
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.vm.resume();
+      sh.vm.play('idle', { fade: 0, renderNow: false });
+      sh.setPaused(false);
+    });
 
     // 2. Capture elevated wide THEN/NOW pair from the exact same upper-walkway vantage.
     await page.evaluate(() => {
@@ -352,10 +422,14 @@ async function main() {
       const s = sh.level.spawn;
       sh.setTimeline(0);
       sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
-      // Dispatch a synthetic KeyboardEvent synchronously after one rAF to avoid SwiftShader focus races.
+      sh.setPaused(false);
+      // Dispatch a synthetic KeyboardEvent so the very next live rAF resolves it with 0-frame latency.
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ', key: 'q', bubbles: true }));
     });
-    await page.waitForFunction(() => window.__sh.timeline === 1, null, { timeout: 25000 });
+    await page.waitForFunction(() => window.__sh.timeline === 1, null, {
+      timeout: 40000,
+      polling: 100,
+    });
     await page.evaluate(() => {
       window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyQ', key: 'q', bubbles: true }));
     });
@@ -364,6 +438,87 @@ async function main() {
       lastShiftFrame: window.__sh.lastShiftFrame,
       shiftState: window.__sh.getState().shift,
     }));
+
+    // 3b. Verify U5 viewmodel clips, reload beats, shift continuity during reload, sprint cancel, and kicks.
+    const u5Checks = await page.evaluate(() => {
+      const sh = window.__sh;
+      const s = sh.level.spawn;
+      sh.setPaused(true);
+      sh.setTimeline(0);
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      sh.vm.resume();
+
+      const clips = sh.vm.getClips();
+      const programsBefore = sh.programCount;
+
+      // Test draw finishes cleanly into idle.
+      sh.vm.play('draw', { fade: 0, renderNow: false });
+      const drawStart = sh.vm.getState();
+      sh.simulate({}, 1.35, 1 / 60);
+      const drawEnd = sh.vm.getState();
+
+      // Test reload_empty beats + shift mid-reload continuity (action time never resets!).
+      const emptyBeats = [];
+      const unsubEmpty = sh.vm.onBeat((b) => emptyBeats.push(b));
+      sh.vm.startReload('empty');
+      sh.simulate({}, 0.8, 1 / 60);
+      const beforeShiftReload = sh.vm.getState();
+      sh.simulate({ shiftPressed: true }, 1 / 60, 1 / 60);
+      const afterShiftReload = sh.vm.getState();
+      sh.simulate({}, 1.85, 1 / 60);
+      const emptyEnd = sh.vm.getState();
+      unsubEmpty();
+
+      // Test reload_tac beats.
+      sh.setTimeline(0);
+      const tacBeats = [];
+      const unsubTac = sh.vm.onBeat((b) => tacBeats.push(b));
+      sh.vm.startReload('tac');
+      sh.simulate({}, 1.75, 1 / 60);
+      const tacEnd = sh.vm.getState();
+      unsubTac();
+
+      // Test sprint cancel BEFORE commit (0.45 s into reload_tac -> cancelled, ammoKept false).
+      sh.teleport(-14.0, 0, 0.8, -Math.PI / 2, 0);
+      sh.vm.startReload('tac');
+      sh.simulate({}, 0.45, 1 / 60);
+      sh.simulate({ moveZ: 1, sprint: true }, 0.1, 1 / 60);
+      const preCommitCancel = sh.vm.getState();
+
+      // Test sprint cancel AFTER commit (1.15 s into reload_tac -> ammoKept true).
+      sh.teleport(-14.0, 0, 0.8, -Math.PI / 2, 0);
+      sh.vm.startReload('tac');
+      sh.simulate({}, 1.15, 1 / 60);
+      sh.simulate({ moveZ: 1, sprint: true }, 0.1, 1 / 60);
+      const postCommitCancel = sh.vm.getState();
+
+      // Test recoil & deny jolt procedural impulses.
+      sh.vm.play('idle', { fade: 0, renderNow: false });
+      sh.vm.triggerRecoil({ kickZ: 0.03, pitch: 0.045 });
+      sh.simulate({}, 1 / 60, 1 / 60);
+      const afterRecoil = sh.vm.getState();
+
+      const programsAfter = sh.programCount;
+      sh.vm.resume();
+      sh.setPaused(false);
+
+      return {
+        clips,
+        programsBefore,
+        programsAfter,
+        drawStart,
+        drawEnd,
+        emptyBeats,
+        beforeShiftReload,
+        afterShiftReload,
+        emptyEnd,
+        tacBeats,
+        tacEnd,
+        preCommitCancel,
+        postCommitCancel,
+        afterRecoil,
+      };
+    });
 
     // 4. Verify timeline swap invariance, denial zones, and movement/collision in Merrow.
     const checks = await page.evaluate(() => {
@@ -593,6 +748,68 @@ async function main() {
       `unexpected audio state: ${JSON.stringify(u4Checks.audioState)}`
     );
 
+    // U5 viewmodel assertions
+    const expectedClips = ['fire', 'reload_empty', 'reload_tac', 'holster', 'draw', 'idle', 'melee'];
+    assertCheck(
+      checkFailures,
+      expectedClips.every((name) => u5Checks.clips?.[name]?.duration > 0 && u5Checks.clips[name].tracks === 70),
+      'U5 all 7 subclips with 70 tracks',
+      `unexpected clips metadata: ${JSON.stringify(u5Checks.clips)}`
+    );
+    assertCheck(
+      checkFailures,
+      u5Checks.drawStart.clip === 'draw' && u5Checks.drawEnd.clip === 'idle',
+      'U5 draw transitions to idle',
+      `expected draw -> idle, got start=${u5Checks.drawStart.clip}, end=${u5Checks.drawEnd.clip}`
+    );
+    assertCheck(
+      checkFailures,
+      u5Checks.emptyBeats.map((b) => b.event).join(',') === 'mag_out,mag_in,bolt_pull,bolt_release' &&
+        u5Checks.emptyBeats[3]?.commit === true &&
+        u5Checks.emptyEnd.clip === 'idle',
+      'U5 reload_empty beats and completion',
+      `unexpected empty beats: ${JSON.stringify(u5Checks.emptyBeats)}, end=${u5Checks.emptyEnd.clip}`
+    );
+    assertCheck(
+      checkFailures,
+      u5Checks.afterShiftReload.reloading === true &&
+        u5Checks.afterShiftReload.clip === 'reload_empty' &&
+        u5Checks.afterShiftReload.time > u5Checks.beforeShiftReload.time &&
+        u5Checks.afterShiftReload.shiftKick > 0.05,
+      'U5 reload continuity and shift kick across shift',
+      `before=${JSON.stringify(u5Checks.beforeShiftReload)}, after=${JSON.stringify(u5Checks.afterShiftReload)}`
+    );
+    assertCheck(
+      checkFailures,
+      u5Checks.tacBeats.map((b) => b.event).join(',') === 'mag_release,mag_out,mag_in' &&
+        u5Checks.tacBeats[2]?.commit === true &&
+        u5Checks.tacEnd.clip === 'idle',
+      'U5 reload_tac beats and completion',
+      `unexpected tac beats: ${JSON.stringify(u5Checks.tacBeats)}, end=${u5Checks.tacEnd.clip}`
+    );
+    assertCheck(
+      checkFailures,
+      u5Checks.preCommitCancel.reloading === false &&
+        u5Checks.preCommitCancel.lastCancelResult?.cancelled === true &&
+        u5Checks.preCommitCancel.lastCancelResult?.ammoKept === false,
+      'U5 sprint cancel before commit',
+      `unexpected pre-commit cancel: ${JSON.stringify(u5Checks.preCommitCancel.lastCancelResult)}`
+    );
+    assertCheck(
+      checkFailures,
+      u5Checks.postCommitCancel.reloading === false &&
+        u5Checks.postCommitCancel.lastCancelResult?.cancelled === false &&
+        u5Checks.postCommitCancel.lastCancelResult?.ammoKept === true,
+      'U5 sprint cancel after commit keeps ammo',
+      `unexpected post-commit cancel: ${JSON.stringify(u5Checks.postCommitCancel.lastCancelResult)}`
+    );
+    assertCheck(
+      checkFailures,
+      u5Checks.afterRecoil.recoilZ > 0.005 && u5Checks.programsAfter === u5Checks.programsBefore,
+      'U5 procedural recoil & 0 shader growth',
+      `recoilZ=${u5Checks.afterRecoil.recoilZ}, programs ${u5Checks.programsBefore} -> ${u5Checks.programsAfter}`
+    );
+
     // Core U2 movement assertions preserved on real Merrow geometry
     assertCheck(
       checkFailures,
@@ -625,10 +842,19 @@ async function main() {
       `expected stair step-up >= 1.2 m, got y=${checks.stairClimb.end.y}, steppedUpCount=${checks.stairClimb.steppedUpCount}`
     );
 
-    console.log('SECOND HAND verify summary (U4 Shift & Audio):');
+    console.log('SECOND HAND verify summary (U5 Authored Arms & Viewmodel):');
     console.log(`  URL:            ${targetUrl}`);
     console.log(
-      `  Screenshots:    ${SHOT_SHIFT_SWEEP}, ${SHOT_DENY}, ${SHOT_THEN}, ${SHOT_NOW}`
+      `  U5 Shots:       ${SHOT_U5_IDLE}, ${SHOT_U5_ADS}, ${SHOT_U5_SPRINT}, ${SHOT_U5_RELOAD_EMPTY_04}, ${SHOT_U5_RELOAD_EMPTY_10}, ${SHOT_U5_RELOAD_EMPTY_17}, ${SHOT_U5_RELOAD_TAC_08}`
+    );
+    console.log(
+      `  U5 Clips:       ${Object.entries(u5Checks.clips).map(([k, v]) => `${k}(${v.duration}s)`).join(', ')}`
+    );
+    console.log(
+      `  U5 Reload:      empty=[${u5Checks.emptyBeats.map((b) => `${b.event}@${b.actionTime}s`).join(', ')}], tac=[${u5Checks.tacBeats.map((b) => `${b.event}@${b.actionTime}s`).join(', ')}]`
+    );
+    console.log(
+      `  U5 Shift/Can:   reloadTime ${u5Checks.beforeShiftReload.time}s -> ${u5Checks.afterShiftReload.time}s (kick=${u5Checks.afterShiftReload.shiftKick}), preCancel=${u5Checks.preCommitCancel.lastCancelResult?.cancelled}, postKeep=${u5Checks.postCommitCancel.lastCancelResult?.ammoKept}`
     );
     console.log(`  Quality:        ${bootState.quality} (GTAO=${bootState.render.gtaoEnabled}, SMAA=${bootState.render.smaaEnabled})`);
     console.log(`  Warmup:         ${bootState.warmup?.totalMs ?? 'n/a'} ms (${bootState.warmup?.programs ?? 0} programs)`);

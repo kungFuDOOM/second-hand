@@ -16,6 +16,7 @@ import { createCameraRig } from './player/camera.js';
 import { createLightingRig } from './render/lighting.js';
 import { createPostStack } from './render/post.js';
 import { warmupRenderer } from './render/warmup.js';
+import { createViewmodel } from './viewmodel/viewmodel.js';
 import { createDebugHook } from './debug/hook.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -62,7 +63,7 @@ camera.layers.disableAll();
 camera.layers.enable(LAYER_SHARED);
 camera.layers.enable(LAYER_THEN);
 
-// Separate viewmodel scene and camera placeholder (populated with arms in U5).
+// Separate viewmodel scene and camera (FOV 54 deg, near 0.02, far 4.0 per PLAN.md section 5).
 const vmScene = new THREE.Scene();
 const vmCamera = new THREE.PerspectiveCamera(
   54,
@@ -74,6 +75,7 @@ const vmCamera = new THREE.PerspectiveCamera(
 // Runtime world references populated during async boot().
 let level = null;
 let lighting = null;
+let viewmodel = null;
 let activeCollision = null;
 
 // Core U2 player, camera rig, and raw input controller.
@@ -139,6 +141,9 @@ function applyTimelineSwap(timeline) {
   if (lighting) {
     lighting.setTimeline(next);
   }
+  if (viewmodel) {
+    viewmodel.setTimeline(next);
+  }
 
   post.resetTemporalHistory();
   return next;
@@ -158,6 +163,14 @@ const shift = createShiftSystem({
   getFrame: () => (loop ? loop.telemetry.frameCount : 0),
   applyTimelineSwap,
   initialTimeline: appState.timeline,
+});
+
+// Wire shift/deny feedback onto the viewmodel rig (never resets reload or clips).
+shift.on('shift', () => {
+  viewmodel?.triggerShiftKick();
+});
+shift.on('deny', () => {
+  viewmodel?.triggerDenyJolt();
 });
 
 /**
@@ -191,8 +204,16 @@ function tickCombatStage(_dt, _cmd) {
   // Weapon firing and target logic land in U7.
 }
 
-function tickPresentationStage(dt, _cmd) {
+function tickPresentationStage(dt, cmd) {
   cameraRig.tick(dt, player);
+  if (viewmodel) {
+    if (cmd?.reloadPressed && !viewmodel.getState().reloading) {
+      viewmodel.startReload('tac');
+    } else if (cmd?.meleePressed) {
+      viewmodel.playMelee();
+    }
+    viewmodel.tick(dt, player, cmd);
+  }
   post.tickEffects(dt);
   shift.tickEffects(dt);
   audio.tick(dt);
@@ -322,6 +343,7 @@ createDebugHook({
   getCollision: () => activeCollision,
   getLevel: () => level,
   getLighting: () => lighting,
+  getViewmodel: () => viewmodel,
   simulate,
   onShift(options = {}) {
     const frame = loop.telemetry.frameCount;
@@ -379,17 +401,19 @@ window.addEventListener('resize', () => {
   post.resize(width, height);
 });
 
-// Bootstrap: load HDRIs, PBR textures, and Merrow block, warm both timelines, then start loop.
+// Bootstrap: load HDRIs, PBR textures, Merrow block, and authored arms GLB, warm shaders, then start loop.
 async function boot() {
-  loadingStatus.textContent = 'Loading environments and Merrow block...';
+  loadingStatus.textContent = 'Loading environments, Merrow block, and arms...';
 
-  const [loadedLighting, loadedLevel] = await Promise.all([
+  const [loadedLighting, loadedLevel, loadedViewmodel] = await Promise.all([
     createLightingRig({ renderer, scene, vmScene, settings }),
     buildLevelMerrow({ renderer, scene }),
+    createViewmodel({ vmScene, vmCamera, renderer, initialTimeline: appState.timeline }),
   ]);
 
   lighting = loadedLighting;
   level = loadedLevel;
+  viewmodel = loadedViewmodel;
   activeCollision = level.collision.then;
 
   player.teleport(
@@ -431,6 +455,9 @@ async function boot() {
   // Clear warmup AO history before the first live THEN frame.
   post.resetTemporalHistory();
   audio.unlock();
+
+  // Play authored weapon draw animation on start.
+  viewmodel.playDraw();
 
   loadingScreen.classList.add('hidden');
   if (!appState.testMode) {
