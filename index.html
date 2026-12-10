@@ -1355,22 +1355,30 @@
         font-size: 10px;
       }
 
-      /* Vertical stance stack near left edge, kept well above the move stick zone. */
-      .touch-stance-stack {
-        position: fixed;
-        left: calc(18px + env(safe-area-inset-left, 0px));
-        top: calc(min(68px, 16vh) + env(safe-area-inset-top, 0px));
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-        pointer-events: none;
-        touch-action: none;
+      /* Crouch sits in the right edge cluster above AIM. Sprint is the stick pushed fully forward. */
+      .touch-btn-crouch {
+        right: calc(28px + env(safe-area-inset-right, 0px));
+        bottom: calc(182px + env(safe-area-inset-bottom, 0px));
+        width: 54px;
+        height: 54px;
+        font-size: 9px;
+        letter-spacing: 0.06em;
       }
 
-      .touch-stance-stack .touch-btn-sprint,
-      .touch-stance-stack .touch-btn-crouch {
-        position: static;
-        min-width: 72px;
+      .touch-stick-base.sprint {
+        border-color: rgba(244, 185, 66, 0.9);
+        box-shadow: 0 0 16px rgba(244, 185, 66, 0.55);
+      }
+
+      /* Short landscape phones: shrink the right cluster and push it toward the edge. */
+      @media (max-height: 420px) {
+        .touch-btn-fire { width: 68px; height: 68px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+        .touch-btn-shift { width: 56px; height: 56px; right: calc(100px + env(safe-area-inset-right, 0px)); bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+        .touch-btn-aim { width: 48px; height: 48px; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+        .touch-btn-jump { width: 48px; height: 48px; right: calc(88px + env(safe-area-inset-right, 0px)); bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+        .touch-btn-reload { width: 44px; height: 44px; right: calc(150px + env(safe-area-inset-right, 0px)); bottom: calc(82px + env(safe-area-inset-bottom, 0px)); }
+        .touch-btn-crouch { width: 48px; height: 48px; bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
+        #hud.device-touch .hud-health { bottom: calc(144px + env(safe-area-inset-bottom, 0px)); }
       }
 
       .touch-btn-pause {

@@ -5,9 +5,12 @@ const STICK_DEADZONE = 0.08;
 const MAX_TOUCH_LOOK_STEP = 400;
 const AMMO_INSPECT_HOLD_MS = 500;
 const AMMO_INSPECT_MOVE_TOLERANCE_PX = 20;
+// Sprint is the stick pushed fully forward, with hysteresis so a wobbling thumb does not flicker.
+const SPRINT_ON_THRESHOLD = 0.93;
+const SPRINT_OFF_THRESHOLD = 0.78;
 
 const HOLD_ACTIONS = ['fire', 'shift', 'jump', 'reload', 'pause'];
-const TOGGLE_ACTIONS = ['ads', 'sprint', 'crouch'];
+const TOGGLE_ACTIONS = ['ads', 'crouch'];
 
 const BUTTON_SPECS = [
   { action: 'fire', label: 'FIRE', className: 'touch-btn touch-btn-fire', toggle: false },
@@ -15,26 +18,13 @@ const BUTTON_SPECS = [
   { action: 'ads', label: 'AIM', className: 'touch-btn touch-btn-aim', toggle: true, alias: 'aim' },
   { action: 'jump', label: 'JUMP', className: 'touch-btn touch-btn-jump', toggle: false },
   { action: 'reload', label: 'RLD', className: 'touch-btn touch-btn-reload', toggle: false },
-  {
-    action: 'sprint',
-    label: 'SPRINT',
-    className: 'touch-btn touch-btn-pill touch-btn-sprint',
-    toggle: true,
-    group: 'stance',
-  },
-  {
-    action: 'crouch',
-    label: 'CROUCH',
-    className: 'touch-btn touch-btn-pill touch-btn-crouch',
-    toggle: true,
-    group: 'stance',
-  },
+  { action: 'crouch', label: 'CROUCH', className: 'touch-btn touch-btn-crouch', toggle: true },
   { action: 'pause', label: 'II', className: 'touch-btn touch-btn-pause', toggle: false, ariaLabel: 'Pause' },
 ];
 
 /**
  * Multi-touch mobile HUD controls:
- * - Left-half floating virtual thumbstick (resting bottom-left)
+ * - Left-half floating virtual thumbstick (resting bottom-left); pushed fully forward it sprints
  * - Right-half direct drag look (zero jump on finger land)
  * - Safe-area aware semi-transparent action buttons with independent pointerId tracking
  */
@@ -61,6 +51,7 @@ export function createTouchControls({
   let stickOriginY = 0;
   let moveX = 0;
   let moveZ = 0;
+  let stickSprint = false;
 
   // Look drag state (right half).
   let lookPointerId = null;
@@ -93,7 +84,6 @@ export function createTouchControls({
   // Build DOM elements inside #touch-controls.
   let stickBaseEl = null;
   let stickKnobEl = null;
-  let stanceStackEl = null;
 
   if (root) {
     root.innerHTML = '';
@@ -108,11 +98,6 @@ export function createTouchControls({
     stickBaseEl.appendChild(stickKnobEl);
     root.appendChild(stickBaseEl);
 
-    stanceStackEl = document.createElement('div');
-    stanceStackEl.id = 'touch-stance-stack';
-    stanceStackEl.className = 'touch-stance-stack';
-    root.appendChild(stanceStackEl);
-
     for (const spec of BUTTON_SPECS) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -124,11 +109,7 @@ export function createTouchControls({
       }
       btn.setAttribute('aria-label', spec.ariaLabel || spec.label);
       btn.setAttribute('tabindex', '-1');
-      if (spec.group === 'stance') {
-        stanceStackEl.appendChild(btn);
-      } else {
-        root.appendChild(btn);
-      }
+      root.appendChild(btn);
       buttonEls[spec.action] = btn;
     }
   }
@@ -148,13 +129,7 @@ export function createTouchControls({
     const vw = window.innerWidth || 844;
     const vh = window.innerHeight || 390;
     const maxY = Math.max(halfSize + 8, vh - halfSize - 8);
-    let minY = halfSize + 8;
-    if (stanceStackEl) {
-      const stackRect = stanceStackEl.getBoundingClientRect();
-      if (stackRect.height > 0) {
-        minY = Math.min(maxY, Math.max(minY, stackRect.bottom + halfSize + 10));
-      }
-    }
+    const minY = halfSize + 8;
     const clampedX = clamp(originX, halfSize + 8, Math.max(halfSize + 8, vw * 0.5 - halfSize));
     const clampedY = clamp(originY, minY, maxY);
 
@@ -210,13 +185,9 @@ export function createTouchControls({
         const next = !toggles[action];
         setToggleState(action, next);
         // Keep mutually exclusive stances ergonomic on touch.
-        if (action === 'ads' && next) {
-          setToggleState('sprint', false);
-        } else if (action === 'sprint' && next) {
-          setToggleState('ads', false);
-          setToggleState('crouch', false);
-        } else if (action === 'crouch' && next) {
-          setToggleState('sprint', false);
+        if (action === 'crouch' && next) {
+          stickSprint = false;
+          stickBaseEl?.classList.remove('sprint');
         }
         return true;
       }
@@ -311,6 +282,8 @@ export function createTouchControls({
         moveX = clamp(nx * scaled, -1, 1);
         moveZ = clamp(-ny * scaled, -1, 1); // dragging up (-Y) moves forward (+Z)
       }
+      stickSprint = !toggles.crouch && moveZ > (stickSprint ? SPRINT_OFF_THRESHOLD : SPRINT_ON_THRESHOLD);
+      stickBaseEl?.classList.toggle('sprint', stickSprint);
 
       updateStickVisual(true, stickOriginX, stickOriginY, knobDx, knobDy);
       return true;
@@ -344,6 +317,8 @@ export function createTouchControls({
       movePointerId = null;
       moveX = 0;
       moveZ = 0;
+      stickSprint = false;
+      stickBaseEl?.classList.remove('sprint');
       updateStickVisual(false);
       handled = true;
     }
@@ -374,6 +349,8 @@ export function createTouchControls({
     movePointerId = null;
     moveX = 0;
     moveZ = 0;
+    stickSprint = false;
+    stickBaseEl?.classList.remove('sprint');
     updateStickVisual(false);
 
     lookPointerId = null;
@@ -437,6 +414,7 @@ export function createTouchControls({
     },
 
     isActionHeld(action) {
+      if (action === 'sprint') return stickSprint;
       if (holdSets[action]) return holdSets[action].size > 0;
       if (action in toggles) return Boolean(toggles[action]);
       return false;
