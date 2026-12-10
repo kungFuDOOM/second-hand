@@ -30,8 +30,16 @@ const COLOR_THEN = new THREE.Color('#f4b942'); // Gold (THEN 2411)
 const COLOR_NOW = new THREE.Color('#46d8d2'); // Teal (NOW 2650)
 const COLOR_DENY = new THREE.Color('#ff3535'); // Vivid red (Shift Denied)
 
-const SWEEP_STEP_RAD = -(Math.PI * 2) / 12; // Clockwise 1 index mark (30 deg) per shift
+const SWEEP_FULL_TURN_RAD = -(Math.PI * 2); // Clockwise one fast full turn per shift (U13)
+const HAND_SPIN_DURATION_S = 0.28; // Fast full turn with eased mechanical stop
+const HAND_SPIN_BACK_C1 = 1.05;
+const HAND_SPIN_BACK_C3 = HAND_SPIN_BACK_C1 + 1.0;
 const DEFAULT_LOCKOUT_S = 0.18;
+
+function easeOutBackHand(t) {
+  const u = t - 1;
+  return 1 + HAND_SPIN_BACK_C3 * u * u * u + HAND_SPIN_BACK_C1 * u * u;
+}
 
 /**
  * Deterministic LCG PRNG for repeatable procedural surface detail at load time.
@@ -1927,7 +1935,9 @@ export function createEscapement({ wristBone, renderer = null, initialTimeline =
 
   let handTargetAngle = 0;
   let handAngle = 0;
-  let handVelocity = 0;
+  let handSpinActive = false;
+  let handSpinElapsed = 0;
+  let handSpinStartAngle = 0;
 
   let kickValue = 0;
   let kickTarget = 0;
@@ -1939,6 +1949,7 @@ export function createEscapement({ wristBone, renderer = null, initialTimeline =
   let lockoutDuration = DEFAULT_LOCKOUT_S;
   let denyTimer = 0;
   let denyDuration = 0.38;
+  let denyElapsed = 0;
 
   const scratchColor = new THREE.Color();
   const scratchBaseColor = new THREE.Color();
@@ -1960,28 +1971,29 @@ export function createEscapement({ wristBone, renderer = null, initialTimeline =
 
     if (denyTimer > 0) {
       const denyNorm = clamp(denyTimer / denyDuration, 0, 1);
-      const redWeight = denyNorm > 0.3 ? 1.0 : denyNorm / 0.3;
+      const redWeight = denyNorm > 0.28 ? 1.0 : denyNorm / 0.28;
+      // Distinct red ring pulse on shift denial (2 rapid pulses over the 0.38 s denial).
+      const pulse = 0.72 + 0.28 * Math.sin(denyElapsed * 30.0);
       scratchColor.copy(scratchBaseColor).lerp(COLOR_DENY, redWeight);
       materials.statusRing.uniforms.uColor.value.copy(scratchColor);
       // Keep crimson intensity in AgX's vivid-red sweet spot (above bloom 1.05, below salmon knee).
-      materials.statusRing.uniforms.uIntensity.value = 1.35 + redWeight * 0.65;
-      materials.statusRing.uniforms.uTrackBrightness.value = 0.24 + redWeight * 1.3;
+      materials.statusRing.uniforms.uIntensity.value = (1.35 + redWeight * 0.75) * pulse;
+      materials.statusRing.uniforms.uTrackBrightness.value = 0.24 + redWeight * 1.4 * pulse;
       materials.statusRing.uniforms.uFill.value = 1.0;
       materials.sweepTip.emissive.copy(scratchColor);
-      materials.sweepTip.emissiveIntensity = 1.15 + redWeight * 0.7;
+      materials.sweepTip.emissiveIntensity = (1.15 + redWeight * 0.8) * pulse;
     } else {
       materials.statusRing.uniforms.uColor.value.copy(scratchBaseColor);
-      materials.statusRing.uniforms.uIntensity.value = 1.48 + ringFlash * 1.15;
-      // Full-ring arrival flash on shift so the whole ring lights vividly immediately on arrival,
-      // then drops smoothly into the clockwise 0.18 s lockout progress track.
-      materials.statusRing.uniforms.uTrackBrightness.value = 0.24 + ringFlash * 1.45;
+      materials.statusRing.uniforms.uIntensity.value = 1.48 + ringFlash * 1.35;
+      // Full-ring glow spike on shift arrival, settling smoothly into the timeline color.
+      materials.statusRing.uniforms.uTrackBrightness.value = 0.24 + ringFlash * 1.55;
       const fill =
         lockoutDuration > 0 && lockoutTimer > 0
           ? clamp(1.0 - lockoutTimer / lockoutDuration, 0.02, 1.0)
           : 1.0;
       materials.statusRing.uniforms.uFill.value = fill;
       materials.sweepTip.emissive.copy(scratchBaseColor);
-      materials.sweepTip.emissiveIntensity = 1.25 + ringFlash * 0.85;
+      materials.sweepTip.emissiveIntensity = 1.25 + ringFlash * 0.95;
     }
 
     const denyHandJitter = denyJoltAmp > 0.01 ? Math.sin(denyJoltPhase * 1.35) * 0.09 * denyJoltAmp : 0;
@@ -2010,12 +2022,16 @@ export function createEscapement({ wristBone, renderer = null, initialTimeline =
     timeline = toTimeline === 1 || toTimeline === 'NOW' ? 1 : 0;
     shiftIndex += 1;
 
-    handTargetAngle += SWEEP_STEP_RAD;
-    handVelocity += SWEEP_STEP_RAD * 7.5;
+    // Spin one fast clockwise full turn (-360 deg) with an eased mechanical stop.
+    handSpinStartAngle = handAngle;
+    handTargetAngle += SWEEP_FULL_TURN_RAD;
+    handSpinElapsed = 0;
+    handSpinActive = true;
 
     denyTimer = 0;
+    denyElapsed = 0;
     denyJoltAmp = 0;
-    ringFlash = 1.0;
+    ringFlash = 1.35;
     lockoutDuration = Math.max(0.01, lockout);
     lockoutTimer = lockoutDuration;
 
@@ -2029,6 +2045,7 @@ export function createEscapement({ wristBone, renderer = null, initialTimeline =
   function onDeny({ lockout = 0.35 } = {}) {
     denyDuration = Math.max(0.25, lockout + 0.05);
     denyTimer = denyDuration;
+    denyElapsed = 0;
     ringFlash = 1.0;
 
     denyJoltAmp = 1.0;
@@ -2041,9 +2058,12 @@ export function createEscapement({ wristBone, renderer = null, initialTimeline =
   function setTimeline(nextTimeline) {
     timeline = nextTimeline === 1 || nextTimeline === 'NOW' ? 1 : 0;
     denyTimer = 0;
+    denyElapsed = 0;
     denyJoltAmp = 0;
     ringFlash = 0;
     lockoutTimer = 0;
+    handSpinActive = false;
+    handAngle = handTargetAngle;
     applyVisualState();
   }
 
@@ -2051,15 +2071,16 @@ export function createEscapement({ wristBone, renderer = null, initialTimeline =
     syncForearmBasis();
 
     if (dt > 0) {
-      const stiffness = 320;
-      const damping = 21;
-      const err = handTargetAngle - handAngle;
-      const accel = err * stiffness - handVelocity * damping;
-      handVelocity += accel * dt;
-      handAngle += handVelocity * dt;
-      if (Math.abs(err) < 0.0005 && Math.abs(handVelocity) < 0.002) {
-        handAngle = handTargetAngle;
-        handVelocity = 0;
+      if (handSpinActive) {
+        handSpinElapsed += dt;
+        const p = clamp(handSpinElapsed / HAND_SPIN_DURATION_S, 0, 1);
+        if (p >= 1) {
+          handAngle = handTargetAngle;
+          handSpinActive = false;
+        } else {
+          handAngle =
+            handSpinStartAngle + (handTargetAngle - handSpinStartAngle) * easeOutBackHand(p);
+        }
       }
 
       kickTarget = damp(kickTarget, 0, 18, dt);
@@ -2073,7 +2094,7 @@ export function createEscapement({ wristBone, renderer = null, initialTimeline =
       }
 
       if (ringFlash > 0.001) {
-        ringFlash = damp(ringFlash, 0, 11, dt);
+        ringFlash = damp(ringFlash, 0, 6.8, dt);
       } else {
         ringFlash = 0;
       }
@@ -2082,6 +2103,7 @@ export function createEscapement({ wristBone, renderer = null, initialTimeline =
         lockoutTimer = Math.max(0, lockoutTimer - dt);
       }
       if (denyTimer > 0) {
+        denyElapsed += dt;
         denyTimer = Math.max(0, denyTimer - dt);
       }
     }

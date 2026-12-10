@@ -35,6 +35,8 @@ const DEFAULTS = Object.freeze({
   reducedFlash: false,
   flashIntensity: 1.0,
   caIntensity: 1.0,
+  screenShake: 1.0,
+  haptics: true,
   fov: 80,
 });
 
@@ -112,11 +114,18 @@ export function createSettings(search = window.location.search) {
       0.0,
       1.0
     ),
+    screenShake: clamp(
+      Number(stored.screenShake ?? DEFAULTS.screenShake),
+      0.0,
+      1.0
+    ),
+    haptics: stored.haptics !== undefined ? Boolean(stored.haptics) : DEFAULTS.haptics,
     fov: clamp(Number(stored.fov ?? DEFAULTS.fov) || DEFAULTS.fov, 60, 110),
   };
 
   if (Number.isNaN(state.flashIntensity)) state.flashIntensity = DEFAULTS.flashIntensity;
   if (Number.isNaN(state.caIntensity)) state.caIntensity = DEFAULTS.caIntensity;
+  if (Number.isNaN(state.screenShake)) state.screenShake = DEFAULTS.screenShake;
 
   const listeners = new Set();
 
@@ -204,6 +213,24 @@ export function createSettings(search = window.location.search) {
       state.caIntensity = next;
       persist();
       notify('caIntensity');
+      return next;
+    },
+
+    setScreenShake(value) {
+      const next = clamp(Number(value), 0.0, 1.0);
+      if (Number.isNaN(next) || state.screenShake === next) return state.screenShake;
+      state.screenShake = next;
+      persist();
+      notify('screenShake');
+      return next;
+    },
+
+    setHaptics(enabled) {
+      const next = Boolean(enabled);
+      if (state.haptics === next) return next;
+      state.haptics = next;
+      persist();
+      notify('haptics');
       return next;
     },
 

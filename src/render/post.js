@@ -11,15 +11,20 @@ import { QUALITY_TIERS } from '../core/settings.js';
 
 const THEN_ACCENT = new THREE.Color('#f4b942');
 const NOW_ACCENT = new THREE.Color('#46d8d2');
+const _scratchClearColor = new THREE.Color();
 
 const BASE_CA = 0.0024;
-const SHIFT_FLASH_PEAK = 0.12;
-const SHIFT_FLASH_DURATION = 0.09; // 90 ms decay
-const SHIFT_SWEEP_PEAK = 0.48;
-const SHIFT_SWEEP_DURATION = 0.12; // 120 ms clockwise edge sweep
-const SHIFT_CA_DURATION = 0.12; // 120 ms x4 edge CA spike
+const SHIFT_EDGE_TINT_PEAK = 0.12;
+const SHIFT_EDGE_TINT_DURATION = 0.28; // edge-only destination tint decay
+const SHIFT_SHOCKWAVE_DURATION = 0.35; // expanding radial shockwave ring
+const SHIFT_SURGE_DURATION = 0.5; // full 0.5 s shift surge (4 hard clockwise tick steps)
+const SHIFT_SWEEP_PEAK = 0.42;
+const SHIFT_SWEEP_DURATION = 0.12;
+const SHIFT_CA_DURATION = 0.35; // CA spike follows the shockwave ring
 const SHIFT_CA_MULTIPLIER = 4.0;
 const REDUCED_FLASH_CA_MULTIPLIER = 1.5;
+const EXIT_CA_SNAP_MULTIPLIER = 2.6;
+const LOCKOUT_CA_SNAP_MULTIPLIER = 1.75;
 
 /**
  * Half-resolution GTAOPass wrapper so world ambient occlusion stays fast
@@ -91,23 +96,34 @@ class ViewmodelPass extends Pass {
 }
 
 /**
- * HDR color grade shader:
- * - Hard-cut THEN (0) / NOW (1) split-tone
- * - Shift arrival flash (<= 0.25, scaled by photosensitivity settings)
- * - Clockwise screen-edge shift sweep in THEN gold / NOW teal
- * - Radial edge chromatic fringe
- * - Subtle edge vignette
+ * HDR color grade + shift surge optical shader (single pass, zero extra render targets):
+ * - Hard-cut THEN (0) / NOW (1) split-tone + persistent NOW cold desaturation, soft vignette,
+ *   and very faint static screen-edge clock ticks
+ * - Radial shockwave ring expanding from center over 0.35 s (refracts UVs on High; CA-only
+ *   with fewer taps on Low)
+ * - Chromatic aberration spike following the ring + 1-frame CA snap on surge exit
+ * - 12 thin radial screen-edge clock tick marks flicking clockwise in 4 hard steps during the 0.5 s surge
+ * - Edge-only destination timeline tint (peak alpha 0.12; zero full-screen flash)
+ * - NaN-safe GLSL (no unsafe pow(), guarded normalize/divisions)
  */
 const GradeShader = {
   name: 'SecondHandGradeShader',
   uniforms: {
     tDiffuse: { value: null },
     uTimeline: { value: 0.0 },
+    uAspect: { value: 16.0 / 9.0 },
+    uLowQuality: { value: 0.0 },
     uFlash: { value: 0.0 },
     uFlashColor: { value: THEN_ACCENT.clone() },
     uSweepProgress: { value: 0.0 },
     uSweepIntensity: { value: 0.0 },
     uSweepColor: { value: THEN_ACCENT.clone() },
+    uShockwaveProgress: { value: 0.0 },
+    uShockwaveStrength: { value: 0.0 },
+    uSurgeProgress: { value: 0.0 },
+    uSurgeIntensity: { value: 0.0 },
+    uTickStep: { value: 0.0 },
+    uTickStepDecay: { value: 0.0 },
     uChromaticFringe: { value: BASE_CA },
     uVignette: { value: 0.24 },
     uFlashScale: { value: 1.0 },
@@ -125,11 +141,19 @@ const GradeShader = {
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
     uniform float uTimeline;
+    uniform float uAspect;
+    uniform float uLowQuality;
     uniform float uFlash;
     uniform vec3 uFlashColor;
     uniform float uSweepProgress;
     uniform float uSweepIntensity;
     uniform vec3 uSweepColor;
+    uniform float uShockwaveProgress;
+    uniform float uShockwaveStrength;
+    uniform float uSurgeProgress;
+    uniform float uSurgeIntensity;
+    uniform float uTickStep;
+    uniform float uTickStepDecay;
     uniform float uChromaticFringe;
     uniform float uVignette;
     uniform float uFlashScale;
@@ -140,65 +164,159 @@ const GradeShader = {
     varying vec2 vUv;
 
     const float TWO_PI = 6.28318530718;
+    const float TICK_SECTOR = 0.523598775598; // TWO_PI / 12.0 (30 deg)
 
     void main() {
       vec2 centered = vUv - 0.5;
+      float safeAspect = max(uAspect, 0.25);
+      vec2 aspectCentered = vec2(centered.x * safeAspect, centered.y);
+      float aspectRadius = length(aspectCentered);
+      vec2 radialDir = aspectRadius > 1e-4 ? (aspectCentered / aspectRadius) : vec2(0.0, 1.0);
+      vec2 radialUvDir = vec2(radialDir.x / safeAspect, radialDir.y);
       float distSq = dot(centered, centered);
 
-      // Edge-weighted radial chromatic fringe (spikes on shift in U4).
-      vec2 caOffset = centered * distSq * (uChromaticFringe * uCaScale);
-      float r = texture2D(tDiffuse, clamp(vUv + caOffset, 0.0, 1.0)).r;
-      vec4 centerSample = texture2D(tDiffuse, vUv);
-      float g = centerSample.g;
-      float b = texture2D(tDiffuse, clamp(vUv - caOffset, 0.0, 1.0)).b;
-      vec3 color = vec3(r, g, b);
+      // Expanding radial shockwave ring (0 -> 1 over 0.35 s, Gaussian ring band).
+      float maxRadius = length(vec2(0.5 * safeAspect, 0.5));
+      float waveR = mix(0.04, maxRadius * 1.04, clamp(uShockwaveProgress, 0.0, 1.0));
+      float ringDist = (aspectRadius - waveR) / 0.068;
+      float ringBand = uShockwaveStrength > 0.001
+        ? exp(-(ringDist * ringDist)) * uShockwaveStrength
+        : 0.0;
+      float ringRimDist = (aspectRadius - waveR) / 0.014;
+      float ringRim = uShockwaveStrength > 0.001
+        ? exp(-(ringRimDist * ringRimDist)) * uShockwaveStrength
+        : 0.0;
+
+      // Chromatic aberration: base radial edge CA + shockwave ring CA spike.
+      float ringCa = ringBand * 0.015 * uCaScale;
+      vec2 caOffset = centered * distSq * (uChromaticFringe * uCaScale) + radialUvDir * ringCa;
+
+      vec3 color;
+      float alpha;
+
+      if (uLowQuality > 0.5) {
+        // Low tier: no refraction, fewer texture taps (1 tap at rest, 2 taps during CA spike).
+        vec4 centerSample = texture2D(tDiffuse, vUv);
+        alpha = centerSample.a;
+        float caMag = abs(caOffset.x) + abs(caOffset.y);
+        if (caMag > 0.0012) {
+          float rShift = texture2D(tDiffuse, clamp(vUv + caOffset, 0.001, 0.999)).r;
+          color = vec3(rShift, centerSample.g, centerSample.b);
+        } else {
+          color = centerSample.rgb;
+        }
+      } else {
+        // High tier: subtle radial refraction inside the expanding shockwave ring + 3-tap CA.
+        float refractGain = max(uFlashScale, 0.25);
+        vec2 refractOffset = radialUvDir * (ringBand * 0.022 * refractGain);
+        vec2 sampleUv = clamp(vUv - refractOffset, 0.001, 0.999);
+        float r = texture2D(tDiffuse, clamp(sampleUv + caOffset, 0.001, 0.999)).r;
+        vec4 centerSample = texture2D(tDiffuse, sampleUv);
+        float b = texture2D(tDiffuse, clamp(sampleUv - caOffset, 0.001, 0.999)).b;
+        color = vec3(r, centerSample.g, b);
+        alpha = centerSample.a;
+      }
 
       // Hard-cut THEN (0.0) vs NOW (1.0) split-tone in HDR linear space.
       float isNow = step(0.5, uTimeline);
       float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
       float hiMask = smoothstep(0.08, 0.85, luma);
 
-      // THEN: sunlit autumn warmth in highlights, cool green-slate shadow balance.
+      // THEN: warm sunlit autumn highlights, cool green-slate shadows.
       vec3 thenTint = mix(vec3(0.95, 1.00, 0.98), vec3(1.07, 1.01, 0.91), hiMask);
-      // NOW: cool concrete/steel shadows, desaturated industrial highlights.
-      vec3 nowTint = mix(vec3(0.89, 0.96, 1.06), vec3(0.96, 1.00, 1.03), hiMask);
+      // NOW: cool concrete/steel shadows, crisp cold highlights (stays within 10% brightness of baseline).
+      vec3 nowTint = mix(vec3(0.88, 0.96, 1.07), vec3(0.95, 1.00, 1.04), hiMask);
       color *= mix(thenTint, nowTint, isNow);
 
-      // Trim saturation slightly in NOW and softly desaturate at low health (no heartbeat pulse).
-      float nowDesat = mix(0.0, 0.14, isNow);
+      // Persistent subtle cold desaturation in NOW + low-health desaturation.
+      float nowDesat = mix(0.0, 0.19, isNow);
       float lowHealthDesat = clamp(uLowHealth, 0.0, 1.0) * 0.30;
       float gradedLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-      color = mix(color, vec3(gradedLuma), clamp(nowDesat + lowHealthDesat, 0.0, 0.44));
+      color = mix(color, vec3(gradedLuma), clamp(nowDesat + lowHealthDesat, 0.0, 0.48));
 
-      // Clockwise screen-edge sweep (thin perimeter accent, 360 deg over 120 ms).
+      // Crisp optical rim highlight along the expanding shockwave ring crest (never blinds center).
+      if (ringRim > 0.001) {
+        float rimGain = max(uFlashScale, 0.35);
+        color += mix(vec3(0.92, 0.96, 1.0), uSweepColor, 0.65) * (ringRim * 0.28 * rimGain);
+      }
+
+      // Screen-edge geometry metrics:
+      // - edgeDist: 0 at center, 1 at viewport border (for edge tint & perimeter sweep)
+      // - distFromEdge: uniform inward distance from nearest border in screen-height units
+      float edgeDist = max(abs(centered.x), abs(centered.y)) * 2.0;
+      float distFromEdge = min((0.5 - abs(centered.x)) * safeAspect, 0.5 - abs(centered.y));
+
+      // 12 thin radial clock tick marks at the screen edge:
+      // - Uniform screen-space length on all 4 borders regardless of aspect ratio
+      // - Flick clockwise in 4 hard mechanical steps during the 0.5 s shift surge
+      // - Very faint static edge ticks persist while in NOW (0 in THEN when idle)
+      if (uSurgeIntensity > 0.001 || isNow > 0.5) {
+        float tickAngle = atan(aspectCentered.x, aspectCentered.y); // 0 at 12 o'clock, +clockwise
+        float steppedAngle = tickAngle - uTickStep;
+        float shifted = steppedAngle + TICK_SECTOR * 0.5;
+        float sectorIdx = mod(floor(shifted / TICK_SECTOR), 12.0);
+        float localAngle = mod(shifted, TICK_SECTOR) - TICK_SECTOR * 0.5;
+        float isCardinal = 1.0 - step(0.5, mod(sectorIdx + 0.1, 3.0));
+
+        float perpDist = abs(localAngle) * max(aspectRadius, 0.001);
+        float tickMargin = 0.010;
+        float tickMaxDepth = mix(0.052, 0.074, isCardinal);
+        float radialSpan = smoothstep(tickMargin - 0.004, tickMargin + 0.004, distFromEdge) *
+                           (1.0 - smoothstep(tickMaxDepth - 0.006, tickMaxDepth + 0.006, distFromEdge));
+
+        float lineHalfW = mix(0.0022, 0.0034, isCardinal);
+        float tickCore = (1.0 - smoothstep(lineHalfW * 0.45, lineHalfW * 1.45, perpDist)) * radialSpan;
+
+        // Motion-smear tail trailing slightly counter-clockwise right after each hard clockwise flick.
+        float trailSpan = step(localAngle, 0.0) * step(-0.075, localAngle);
+        float trailFade = smoothstep(-0.075, 0.0, localAngle) * trailSpan * radialSpan;
+        float stepStreak = trailFade * uTickStepDecay * 0.42;
+
+        if (uSurgeIntensity > 0.001) {
+          float tickGain = max(uFlashScale, 0.35);
+          vec3 surgeTickCol = mix(uSweepColor, vec3(1.0, 0.98, 0.92), 0.25);
+          color += surgeTickCol * ((tickCore * 0.72 + stepStreak) * uSurgeIntensity * tickGain);
+        }
+
+        // Very faint static edge ticks persist in NOW timeline (rest angle = 0 when surge ends).
+        if (isNow > 0.5 && uSurgeIntensity <= 0.001) {
+          float staticTick = tickCore * 0.05;
+          color += vec3(0.54, 0.82, 0.84) * staticTick;
+        }
+      }
+
+      // Subtle perimeter accent sweep (outer border only, keeps center 100% clear).
       if (uSweepIntensity > 0.001) {
-        float angle = atan(centered.x, centered.y); // 0 at top, clockwise positive
+        float angle = atan(centered.x, centered.y);
         float cwNorm = fract(angle / TWO_PI);
         float headDist = uSweepProgress - cwNorm;
-        float trailLen = 0.24;
+        float trailLen = 0.22;
         float inArc = step(0.0, headDist) * step(headDist, trailLen);
         float arcTail = smoothstep(trailLen, 0.0, headDist) * inArc;
         float arcHead = smoothstep(0.035, 0.0, headDist) * inArc;
-        float edgeDist = max(abs(centered.x), abs(centered.y)) * 2.0;
-        float borderMask = smoothstep(0.94, 0.995, edgeDist);
-        float outerRim = smoothstep(0.975, 0.998, edgeDist);
-        float sweepMask = arcTail * borderMask * 0.42 + arcHead * (borderMask * 0.35 + outerRim * 0.65);
+        float borderMask = smoothstep(0.945, 0.995, edgeDist);
+        float outerRim = smoothstep(0.978, 0.998, edgeDist);
+        float sweepMask = arcTail * borderMask * 0.36 + arcHead * (borderMask * 0.30 + outerRim * 0.55);
         float sweepGain = max(uFlashScale, 0.35);
         color += uSweepColor * (sweepMask * uSweepIntensity * sweepGain);
       }
 
-      // Subtle arrival flash scaled by photosensitivity setting.
-      float flashAmount = clamp(uFlash, 0.0, 0.15) * uFlashScale;
-      color += uFlashColor * flashAmount;
+      // Destination timeline tint at screen edges ONLY (peak alpha 0.12, zero full-screen wash).
+      if (uFlash > 0.0005) {
+        float edgeBand = smoothstep(0.64, 1.0, edgeDist);
+        float edgeTintAlpha = clamp(uFlash, 0.0, 0.12) * uFlashScale * edgeBand;
+        color = mix(color, color + uFlashColor * 0.9, edgeTintAlpha);
+      }
 
-      // Subtle vignette grounding frame corners.
-      float vig = 1.0 - smoothstep(0.18, 0.72, distSq) * uVignette;
+      // Subtle vignette grounding frame corners (slightly deeper soft edge vignette in NOW).
+      float activeVignette = mix(uVignette, uVignette + 0.06, isNow);
+      float vig = 1.0 - smoothstep(0.18, 0.72, distSq) * activeVignette;
       color *= vig;
 
       // Death camera drop fade to black (0 during alive gameplay).
       color *= (1.0 - clamp(uDeathFade, 0.0, 1.0));
 
-      gl_FragColor = vec4(max(color, 0.0), centerSample.a);
+      gl_FragColor = vec4(max(color, 0.0), alpha);
     }
   `,
 };
@@ -262,8 +380,9 @@ export function createPostStack({
   );
   composer.addPass(bloomPass);
 
-  // 5. Split-tone grade + shift flash/sweep/CA + vignette
+  // 5. Split-tone grade + shift surge shockwave/ticks/edge-tint/CA + vignette
   const gradePass = new ShaderPass(GradeShader);
+  gradePass.uniforms.uAspect.value = width / Math.max(1, height);
   composer.addPass(gradePass);
 
   // 6. Tone mapping (AgX) + linear-to-sRGB output conversion
@@ -277,15 +396,17 @@ export function createPostStack({
   let currentWidth = width;
   let currentHeight = height;
 
-  // Shift arrival GradePass envelope state (flash 90 ms, sweep 120 ms, CA x4 120 ms).
+  // Shift surge GradePass envelope state (0.5 s surge, 0.35 s shockwave + CA, 4 hard tick steps).
   let shiftFxActive = false;
   let shiftFxElapsed = 0;
   let shiftFxFirstFrame = false;
+  let exitCaSnapFrames = 0;
 
   function applySettings() {
     const isLow = settings.quality === QUALITY_TIERS.LOW;
     gtaoPass.enabled = !isLow;
     smaaPass.enabled = !isLow;
+    gradePass.uniforms.uLowQuality.value = isLow ? 1.0 : 0.0;
 
     const flashScale = settings.state.reducedFlash ? 0.0 : settings.state.flashIntensity;
     gradePass.uniforms.uFlashScale.value = flashScale;
@@ -310,6 +431,7 @@ export function createPostStack({
     composer.setPixelRatio(pr);
     composer.setSize(currentWidth, currentHeight);
     bloomPass.resolution.set(currentWidth, currentHeight);
+    gradePass.uniforms.uAspect.value = currentWidth / Math.max(1, currentHeight);
   }
 
   function setTimeline(timeline) {
@@ -329,34 +451,75 @@ export function createPostStack({
   }
 
   /**
-   * Fires the GradePass shift arrival channels (campaign 4.2 & 13.3):
-   * - Hard-cut split tone + arrival gold/teal accent
-   * - 1-frame flash <= 0.25 decaying over 90 ms
-   * - 120 ms clockwise screen-edge sweep
-   * - x4 edge chromatic fringe spike decaying over 120 ms
+   * Fires the 0.5 s GradePass shift surge channels (U13):
+   * - Hard-cut split tone + arrival gold/teal edge accent (peak 0.12 at edges only)
+   * - Radial shockwave ring expanding 0 -> 1 over 0.35 s (refraction on High, CA-only on Low)
+   * - Chromatic aberration spike following the ring
+   * - 12 edge clock ticks flicking clockwise in 4 hard steps over 0.5 s
    */
   function triggerShiftEffects(toTimeline) {
     setTimeline(toTimeline);
     shiftFxActive = true;
     shiftFxElapsed = 0;
     shiftFxFirstFrame = true;
+    exitCaSnapFrames = 0;
 
     const caMult = settings.state.reducedFlash
       ? REDUCED_FLASH_CA_MULTIPLIER
       : SHIFT_CA_MULTIPLIER;
 
-    gradePass.uniforms.uFlash.value = SHIFT_FLASH_PEAK;
+    gradePass.uniforms.uFlash.value = SHIFT_EDGE_TINT_PEAK;
     gradePass.uniforms.uSweepProgress.value = 0.06;
     gradePass.uniforms.uSweepIntensity.value = SHIFT_SWEEP_PEAK;
+    gradePass.uniforms.uShockwaveProgress.value = 0.0;
+    gradePass.uniforms.uShockwaveStrength.value = 1.0;
+    gradePass.uniforms.uSurgeProgress.value = 0.0;
+    gradePass.uniforms.uSurgeIntensity.value = 1.0;
+    gradePass.uniforms.uTickStep.value = (Math.PI * 2) / 48.0; // Step 1 of 4
+    gradePass.uniforms.uTickStepDecay.value = 1.0;
     gradePass.uniforms.uChromaticFringe.value = BASE_CA * caMult;
   }
 
   /**
-   * Advances GradePass shift arrival envelopes by `dt` seconds.
-   * Preserves the full 1-frame peak on the shift arrival frame itself.
+   * Snaps the clock ticks cleanly to rest and fires a crisp 1-frame CA snap
+   * when the 0.5 s shift surge ends (or a softer micro-snap when lockout clears).
+   */
+  function triggerExitCue(isFullSurgeEnd = true) {
+    const mult = settings.state.reducedFlash
+      ? 1.25
+      : isFullSurgeEnd
+        ? EXIT_CA_SNAP_MULTIPLIER
+        : LOCKOUT_CA_SNAP_MULTIPLIER;
+    if (isFullSurgeEnd) {
+      shiftFxActive = false;
+      gradePass.uniforms.uFlash.value = 0.0;
+      gradePass.uniforms.uSweepProgress.value = 0.0;
+      gradePass.uniforms.uSweepIntensity.value = 0.0;
+      gradePass.uniforms.uShockwaveProgress.value = 0.0;
+      gradePass.uniforms.uShockwaveStrength.value = 0.0;
+      gradePass.uniforms.uSurgeProgress.value = 0.0;
+      gradePass.uniforms.uSurgeIntensity.value = 0.0;
+      gradePass.uniforms.uTickStep.value = 0.0;
+      gradePass.uniforms.uTickStepDecay.value = 0.0;
+    }
+    gradePass.uniforms.uChromaticFringe.value = BASE_CA * mult;
+    exitCaSnapFrames = 1;
+  }
+
+  /**
+   * Advances GradePass shift surge envelopes by real `dt` seconds.
+   * Preserves the full frame-0 arrival state on the exact shift frame itself.
    */
   function tickEffects(dt) {
-    if (!shiftFxActive) return;
+    if (!shiftFxActive) {
+      if (exitCaSnapFrames > 0 && dt > 0) {
+        exitCaSnapFrames -= 1;
+        if (exitCaSnapFrames <= 0) {
+          gradePass.uniforms.uChromaticFringe.value = BASE_CA;
+        }
+      }
+      return;
+    }
 
     if (shiftFxFirstFrame) {
       shiftFxFirstFrame = false;
@@ -366,44 +529,79 @@ export function createPostStack({
     if (dt <= 0) return;
     shiftFxElapsed += dt;
 
-    // 1. Flash: SHIFT_FLASH_PEAK -> 0 over 90 ms.
-    if (shiftFxElapsed < SHIFT_FLASH_DURATION) {
-      const u = 1.0 - shiftFxElapsed / SHIFT_FLASH_DURATION;
-      gradePass.uniforms.uFlash.value = SHIFT_FLASH_PEAK * u * u;
+    // 1. Edge-only destination tint: 0.12 -> 0 over 0.28 s.
+    if (shiftFxElapsed < SHIFT_EDGE_TINT_DURATION) {
+      const u = 1.0 - shiftFxElapsed / SHIFT_EDGE_TINT_DURATION;
+      gradePass.uniforms.uFlash.value = SHIFT_EDGE_TINT_PEAK * u * u;
     } else {
       gradePass.uniforms.uFlash.value = 0.0;
     }
 
-    // 2. Clockwise edge sweep: 0 -> 1.18 over 120 ms so the arc clears cleanly past 12 o'clock.
+    // 2. Perimeter sweep accent: 0.06 -> 1.18 over 0.16 s.
     if (shiftFxElapsed < SHIFT_SWEEP_DURATION) {
       const p = shiftFxElapsed / SHIFT_SWEEP_DURATION;
       gradePass.uniforms.uSweepProgress.value = 0.06 + p * 1.12;
-      const tailFade = p > 0.72 ? 1.0 - (p - 0.72) / 0.28 : 1.0;
+      const tailFade = p > 0.7 ? 1.0 - (p - 0.7) / 0.3 : 1.0;
       gradePass.uniforms.uSweepIntensity.value = SHIFT_SWEEP_PEAK * Math.max(0, tailFade);
     } else {
       gradePass.uniforms.uSweepProgress.value = 0.0;
       gradePass.uniforms.uSweepIntensity.value = 0.0;
     }
 
-    // 3. Edge chromatic fringe spike: x4 -> x1 over 120 ms.
-    const caMult = settings.state.reducedFlash
-      ? REDUCED_FLASH_CA_MULTIPLIER
-      : SHIFT_CA_MULTIPLIER;
-    if (shiftFxElapsed < SHIFT_CA_DURATION) {
-      const u = 1.0 - shiftFxElapsed / SHIFT_CA_DURATION;
-      gradePass.uniforms.uChromaticFringe.value =
-        BASE_CA * (1.0 + (caMult - 1.0) * Math.pow(u, 1.5));
+    // 3. Radial shockwave ring: progress 0 -> 1 over 0.35 s, fast attack + smooth fade.
+    if (shiftFxElapsed < SHIFT_SHOCKWAVE_DURATION) {
+      const p = shiftFxElapsed / SHIFT_SHOCKWAVE_DURATION;
+      // Ease-out radial expansion so the shockwave bursts outward briskly then glides past corners.
+      const easedP = 1.0 - (1.0 - p) * (1.0 - p);
+      gradePass.uniforms.uShockwaveProgress.value = easedP;
+      const strength = Math.pow(Math.max(0.0, 1.0 - p), 1.15);
+      gradePass.uniforms.uShockwaveStrength.value = strength;
     } else {
-      gradePass.uniforms.uChromaticFringe.value = BASE_CA;
+      gradePass.uniforms.uShockwaveProgress.value = 1.0;
+      gradePass.uniforms.uShockwaveStrength.value = 0.0;
     }
 
-    const maxDuration = Math.max(SHIFT_FLASH_DURATION, SHIFT_SWEEP_DURATION, SHIFT_CA_DURATION);
-    if (shiftFxElapsed >= maxDuration) {
+    // 4. Edge chromatic fringe spike following the ring over 0.35 s (or 1-frame lockout snap).
+    if (exitCaSnapFrames > 0) {
+      exitCaSnapFrames -= 1;
+    } else {
+      const caMult = settings.state.reducedFlash
+        ? REDUCED_FLASH_CA_MULTIPLIER
+        : SHIFT_CA_MULTIPLIER;
+      if (shiftFxElapsed < SHIFT_CA_DURATION) {
+        const u = 1.0 - shiftFxElapsed / SHIFT_CA_DURATION;
+        gradePass.uniforms.uChromaticFringe.value =
+          BASE_CA * (1.0 + (caMult - 1.0) * Math.pow(u, 1.4));
+      } else {
+        gradePass.uniforms.uChromaticFringe.value = BASE_CA;
+      }
+    }
+
+    // 5. 12 screen-edge clock ticks flicking clockwise in 4 hard mechanical steps over 0.5 s.
+    if (shiftFxElapsed < SHIFT_SURGE_DURATION) {
+      const surgeNorm = shiftFxElapsed / SHIFT_SURGE_DURATION;
+      const stepFloat = surgeNorm * 4.0;
+      const stepIndex = Math.min(3, Math.floor(stepFloat));
+      const stepLocal = stepFloat - stepIndex; // 0..1 within current hard step
+      gradePass.uniforms.uSurgeProgress.value = surgeNorm;
+      gradePass.uniforms.uTickStep.value = ((stepIndex + 1) * (Math.PI * 2)) / 48.0;
+      gradePass.uniforms.uTickStepDecay.value = Math.max(0.0, 1.0 - stepLocal * 2.4);
+      const fadeOut = surgeNorm > 0.8 ? 1.0 - (surgeNorm - 0.8) / 0.2 : 1.0;
+      gradePass.uniforms.uSurgeIntensity.value = Math.max(0.0, fadeOut);
+    } else {
       shiftFxActive = false;
       gradePass.uniforms.uFlash.value = 0.0;
       gradePass.uniforms.uSweepProgress.value = 0.0;
       gradePass.uniforms.uSweepIntensity.value = 0.0;
-      gradePass.uniforms.uChromaticFringe.value = BASE_CA;
+      gradePass.uniforms.uShockwaveProgress.value = 0.0;
+      gradePass.uniforms.uShockwaveStrength.value = 0.0;
+      gradePass.uniforms.uSurgeProgress.value = 0.0;
+      gradePass.uniforms.uSurgeIntensity.value = 0.0;
+      gradePass.uniforms.uTickStep.value = 0.0;
+      gradePass.uniforms.uTickStepDecay.value = 0.0;
+      if (exitCaSnapFrames <= 0) {
+        gradePass.uniforms.uChromaticFringe.value = BASE_CA;
+      }
     }
   }
 
@@ -414,8 +612,15 @@ export function createPostStack({
       flash: Number(gradePass.uniforms.uFlash.value.toFixed(4)),
       sweepProgress: Number(gradePass.uniforms.uSweepProgress.value.toFixed(4)),
       sweepIntensity: Number(gradePass.uniforms.uSweepIntensity.value.toFixed(4)),
+      shockwaveProgress: Number(gradePass.uniforms.uShockwaveProgress.value.toFixed(4)),
+      shockwaveStrength: Number(gradePass.uniforms.uShockwaveStrength.value.toFixed(4)),
+      surgeProgress: Number(gradePass.uniforms.uSurgeProgress.value.toFixed(4)),
+      surgeIntensity: Number(gradePass.uniforms.uSurgeIntensity.value.toFixed(4)),
+      tickStep: Number(gradePass.uniforms.uTickStep.value.toFixed(4)),
       chromaticFringe: Number(gradePass.uniforms.uChromaticFringe.value.toFixed(5)),
       baseChromaticFringe: BASE_CA,
+      exitCaSnapActive: exitCaSnapFrames > 0,
+      lowQuality: gradePass.uniforms.uLowQuality.value > 0.5,
     };
   }
 
@@ -426,8 +631,7 @@ export function createPostStack({
   function resetTemporalHistory() {
     if (!gtaoPass.enabled) return;
     const prevTarget = renderer.getRenderTarget();
-    const prevClearColor = new THREE.Color();
-    renderer.getClearColor(prevClearColor);
+    renderer.getClearColor(_scratchClearColor);
     const prevClearAlpha = renderer.getClearAlpha();
 
     renderer.setClearColor(0xffffff, 1.0);
@@ -436,7 +640,7 @@ export function createPostStack({
     renderer.setRenderTarget(gtaoPass.pdRenderTarget);
     renderer.clear(true, false, false);
 
-    renderer.setClearColor(prevClearColor, prevClearAlpha);
+    renderer.setClearColor(_scratchClearColor, prevClearAlpha);
     renderer.setRenderTarget(prevTarget);
   }
 
@@ -477,6 +681,7 @@ export function createPostStack({
     setLowHealth,
     setDeathFade,
     triggerShiftEffects,
+    triggerExitCue,
     tickEffects,
     getShiftFxState,
     resetTemporalHistory,

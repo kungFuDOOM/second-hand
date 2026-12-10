@@ -35,6 +35,7 @@ const SHOT_U6B_RELOAD_17 = path.join(SHOTS_DIR, 'u6b-reload-1.7.png');
 const SHOT_U7_TELEGRAPH = path.join(SHOTS_DIR, 'u7-enemy-telegraph.png');
 const SHOT_U7_COMBAT = path.join(SHOTS_DIR, 'u7-combat.png');
 const SHOT_U8_HUD = path.join(SHOTS_DIR, 'u8-hud.png');
+const SHOT_U13_SURGE = path.join(SHOTS_DIR, 'u13-shift-surge.png');
 
 const CHROME_PATH = '/usr/bin/google-chrome';
 const CHROME_ARGS = [
@@ -1334,6 +1335,203 @@ async function main() {
       sh.setPaused(false);
     });
 
+    // 3g. Capture U13 mid-surge screenshot (radial shockwave ring + 12 edge clock ticks visible,
+    // readable, not blinding, no full-screen teal wash) and run U13 shift surge assertions.
+    const u13ShotMeta = await page.evaluate(() => {
+      const sh = window.__sh;
+      const v = sh.level.vantages.street;
+      sh.setPaused(true);
+      sh.setTimeline(0);
+      sh.teleport(v.x, v.y, v.z, v.yaw, v.pitch);
+      sh.vm.seek('idle', 0.0, { renderNow: false });
+      sh.vm.setPose('idle', { renderNow: false });
+      sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
+      sh.shift({ renderNow: false });
+      // Advance ~0.11 s into the 0.35 s shockwave & 0.5 s surge so ring is mid-screen and ticks are crisp.
+      sh.simulate({}, 0.11, 1 / 60, { renderNow: true });
+      return {
+        shiftFx: sh.getState().shiftFx,
+        timeScale: sh.timeScale,
+        player: sh.player,
+      };
+    });
+    await page.screenshot({ path: SHOT_U13_SURGE, type: 'png', timeout: 60000 });
+
+    // Trigger a trusted pointer gesture so navigator.vibrate gesture guard passes realistically.
+    await page.mouse.click(640, 360);
+
+    const u13Checks = await page.evaluate(() => {
+      const sh = window.__sh;
+      const s = sh.level.spawn;
+      sh.setPaused(true);
+      sh.vm.resume();
+      sh.vm.play('idle', { fade: 0, renderNow: false });
+      sh.setTimeline(0);
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      sh.simulate({}, 0.55, 1 / 60, { renderNow: false });
+
+      const programsBefore = sh.programCount;
+      const audioBefore = sh.getState().audio;
+
+      // Stub navigator.vibrate and a connected gamepad vibrationActuator.playEffect.
+      const origVibrate = navigator.vibrate;
+      const origGetGamepads = navigator.getGamepads;
+      const vibrateCalls = [];
+      const rumbleCalls = [];
+      navigator.vibrate = (pattern) => {
+        vibrateCalls.push(Array.isArray(pattern) ? [...pattern] : pattern);
+        return true;
+      };
+      const fakePad = {
+        id: 'U13 Verify Controller',
+        index: 0,
+        connected: true,
+        mapping: 'standard',
+        axes: [0, 0, 0, 0],
+        buttons: [],
+        vibrationActuator: {
+          playEffect(type, params) {
+            rumbleCalls.push({ type, params: { ...params } });
+            return Promise.resolve('complete');
+          },
+        },
+      };
+      navigator.getGamepads = () => [fakePad];
+
+      // 1. Shift and trace timeScale, FOV punch, shockwave uniform, and audio world bus over 0.55 s.
+      const shiftRes = sh.shift({ renderNow: false });
+      const tsImmediate = sh.timeScale;
+      const shockStart = sh.getState().shiftFx.shockwaveProgress;
+      const audioAtHitstop = sh.getState().audio;
+
+      const tsFrames = [];
+      const fovSamples = [sh.player.shiftFovView];
+      const shockSamples = [shockStart];
+      let tsAt015 = null;
+      let audioAtSlow = null;
+      let tsAt040 = null;
+      let fovAt040 = null;
+      let shockMax = shockStart;
+
+      // Step 33 frames (~0.55 s) at 1/60 s each.
+      for (let i = 1; i <= 33; i++) {
+        sh.simulate({}, 1 / 60, 1 / 60, { renderNow: false });
+        const ts = sh.timeScale;
+        const fov = sh.player.shiftFovView;
+        const sw = sh.getState().shiftFx.shockwaveProgress;
+        tsFrames.push(ts);
+        fovSamples.push(fov);
+        shockSamples.push(sw);
+        if (sw > shockMax) shockMax = sw;
+        if (i === 9) {
+          tsAt015 = ts;
+          audioAtSlow = sh.getState().audio;
+        }
+        if (i === 24) {
+          tsAt040 = ts;
+          fovAt040 = fov;
+        }
+      }
+
+      const audioAfterSurge = sh.getState().audio;
+      const maxShiftFov = Math.max(...fovSamples);
+      const minShiftFov = Math.min(...fovSamples);
+
+      const shiftVibrateCalls = [...vibrateCalls];
+      const shiftRumbleCalls = [...rumbleCalls];
+      vibrateCalls.length = 0;
+      rumbleCalls.length = 0;
+
+      // 2. Denial haptics check inside NOW bulkhead.
+      const spot = sh.level.denialSpots[0];
+      sh.setTimeline(0);
+      sh.teleport(spot.x, spot.y, spot.z, -0.88, 0.08);
+      const denyRes = sh.shift({ renderNow: false });
+      const denyVibrateCalls = [...vibrateCalls];
+      const denyRumbleCalls = [...rumbleCalls];
+
+      // 3. Settings UI check: Screen shake slider & Haptics toggle (turning Haptics off suppresses calls).
+      const toggleBtn = document.getElementById('settings-toggle');
+      const panelEl = document.getElementById('settings-panel');
+      toggleBtn?.click();
+      const shakeSlider = document.getElementById('settings-shake-slider');
+      if (shakeSlider) {
+        shakeSlider.value = '40';
+        shakeSlider.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      const shakeAfterSlider = sh.getState().settings.screenShake;
+      const hapticsOffBtn = panelEl?.querySelector('[data-haptics="off"]');
+      hapticsOffBtn?.click();
+      const hapticsAfterOff = sh.getState().settings.haptics;
+
+      vibrateCalls.length = 0;
+      rumbleCalls.length = 0;
+      sh.setTimeline(0);
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      sh.shift({ renderNow: false });
+      const vibrateCountWhenOff = vibrateCalls.length;
+      const rumbleCountWhenOff = rumbleCalls.length;
+
+      // Restore defaults in settings UI.
+      if (shakeSlider) {
+        shakeSlider.value = '100';
+        shakeSlider.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      const hapticsOnBtn = panelEl?.querySelector('[data-haptics="on"]');
+      hapticsOnBtn?.click();
+      document.getElementById('settings-close')?.click();
+
+      // Restore navigator APIs.
+      navigator.vibrate = origVibrate;
+      navigator.getGamepads = origGetGamepads;
+
+      // 4. Verify 20 rapid shifts keep shader program count completely flat.
+      sh.setTimeline(0);
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      const programsBefore20 = sh.programCount;
+      for (let i = 0; i < 20; i++) {
+        sh.shift({ renderNow: true });
+      }
+      const programsAfter20 = sh.programCount;
+
+      sh.setTimeline(0);
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      sh.simulate({}, 0.55, 1 / 60, { renderNow: false });
+      sh.setPaused(false);
+
+      return {
+        programsBefore,
+        programsBefore20,
+        programsAfter20,
+        shiftOk: shiftRes.ok,
+        denyBlocked: denyRes.denied,
+        tsImmediate,
+        tsFrame1: tsFrames[0],
+        tsFrame2: tsFrames[1],
+        tsFrame3: tsFrames[2],
+        tsAt015,
+        tsAt040,
+        maxShiftFov,
+        minShiftFov,
+        fovAt040,
+        shockStart,
+        shockMid: shockSamples[6],
+        shockMax,
+        audioBefore,
+        audioAtHitstop,
+        audioAtSlow,
+        audioAfterSurge,
+        shiftVibrateCalls,
+        shiftRumbleCalls,
+        denyVibrateCalls,
+        denyRumbleCalls,
+        shakeAfterSlider,
+        hapticsAfterOff,
+        vibrateCountWhenOff,
+        rumbleCountWhenOff,
+      };
+    });
+
     // 4. Verify timeline swap invariance, denial zones, and movement/collision in Merrow.
     const checks = await page.evaluate(() => {
       const sh = window.__sh;
@@ -1654,18 +1852,18 @@ async function main() {
         u6Checks.midLockoutNow.lockoutFill < 0.85 &&
         u6Checks.settledNow.lockoutFill >= 0.99 &&
         Math.abs(
-          u6Checks.settledNow.handAngleDeg - (u6Checks.initial.handTargetDeg - 30)
-        ) < 1.5,
-      'U6 shift to NOW teal flash, 0.18 s lockout fill, kick & sweep hand step',
+          u6Checks.settledNow.handAngleDeg - (u6Checks.initial.handTargetDeg - 360)
+        ) < 2.0,
+      'U6 shift to NOW teal flash, 0.18 s lockout fill, kick & full-turn sweep hand spin',
       `imm=${JSON.stringify(u6Checks.afterShiftNowImmediate)}, mid=${JSON.stringify(u6Checks.midLockoutNow)}, settled=${JSON.stringify(u6Checks.settledNow)}`
     );
     assertCheck(
       checkFailures,
       u6Checks.afterShiftThenImmediate.ringColor === '#f4b942' &&
         Math.abs(
-          u6Checks.settledThen.handAngleDeg - (u6Checks.initial.handTargetDeg - 60)
-        ) < 1.5,
-      'U6 shift back to THEN gold flash & second sweep hand step',
+          u6Checks.settledThen.handAngleDeg - (u6Checks.initial.handTargetDeg - 720)
+        ) < 2.0,
+      'U6 shift back to THEN gold flash & second full-turn sweep hand spin',
       `imm=${JSON.stringify(u6Checks.afterShiftThenImmediate)}, settled=${JSON.stringify(u6Checks.settledThen)}`
     );
     assertCheck(
@@ -1955,6 +2153,86 @@ async function main() {
       `open=${u8Checks.settingsOpened}, low=${u8Checks.qualityAfterLowClick}, auto=${u8Checks.qualityModeAfterAutoClick}/${u8Checks.qualityAfterAutoClick}, flash=${u8Checks.flashAfterSlider}, closed=${u8Checks.settingsClosed}`
     );
 
+    // U13 Shift Surge assertions
+    assertCheck(
+      checkFailures,
+      u13Checks.tsImmediate === 0 &&
+        u13Checks.tsFrame1 === 0 &&
+        u13Checks.tsFrame2 === 0 &&
+        Math.abs(u13Checks.tsFrame3 - 0.35) < 0.02 &&
+        u13Checks.tsAt015 > 0.35 &&
+        u13Checks.tsAt015 < 1.0 &&
+        u13Checks.tsAt040 === 1.0,
+      'U13 shift hitstop (3 frames at 0) then 0.35x ramping to 1.0 within 0.4 s',
+      `imm=${u13Checks.tsImmediate}, f1=${u13Checks.tsFrame1}, f2=${u13Checks.tsFrame2}, f3=${u13Checks.tsFrame3}, t0.15=${u13Checks.tsAt015}, t0.40=${u13Checks.tsAt040}`
+    );
+    assertCheck(
+      checkFailures,
+      u13Checks.maxShiftFov >= 5.0 &&
+        u13Checks.maxShiftFov <= 7.0 &&
+        Math.abs(u13Checks.fovAt040) < 0.1,
+      'U13 FOV punch peaks (~+6 deg) and returns within 0.4 s',
+      `max=${u13Checks.maxShiftFov}, min=${u13Checks.minShiftFov}, at0.40=${u13Checks.fovAt040}`
+    );
+    assertCheck(
+      checkFailures,
+      u13Checks.shockStart === 0 &&
+        u13Checks.shockMid > 0.2 &&
+        u13Checks.shockMid < 0.9 &&
+        u13Checks.shockMax >= 0.98 &&
+        u13ShotMeta.shiftFx.shockwaveProgress > 0.3 &&
+        u13ShotMeta.shiftFx.surgeIntensity > 0.5,
+      'U13 shockwave uniform runs 0 -> 1 and mid-surge shot captures ring + ticks',
+      `start=${u13Checks.shockStart}, mid=${u13Checks.shockMid}, max=${u13Checks.shockMax}, shotFx=${JSON.stringify(u13ShotMeta.shiftFx)}`
+    );
+    assertCheck(
+      checkFailures,
+      u13Checks.audioAfterSurge.ambThenLoaded === true &&
+        u13Checks.audioAfterSurge.ambNowLoaded === true &&
+        u13Checks.audioAtHitstop.worldLowpassHz <= 950 &&
+        Math.abs(u13Checks.audioAtHitstop.worldPlaybackRate - 0.85) < 0.02 &&
+        u13Checks.audioAfterSurge.worldLowpassHz >= 19500 &&
+        Math.abs(u13Checks.audioAfterSurge.worldPlaybackRate - 1.0) < 0.01 &&
+        u13Checks.audioAfterSurge.surgeExitTockCount > u13Checks.audioBefore.surgeExitTockCount &&
+        u13Checks.audioAfterSurge.lockoutTickCount > u13Checks.audioBefore.lockoutTickCount,
+      'U13 ambience loops loaded, world bus lowpass/pitch follow timeScale, and exit/lockout cues fire',
+      `hitstop=${JSON.stringify({ lp: u13Checks.audioAtHitstop.worldLowpassHz, rate: u13Checks.audioAtHitstop.worldPlaybackRate })}, after=${JSON.stringify({ ambThen: u13Checks.audioAfterSurge.ambThenLoaded, ambNow: u13Checks.audioAfterSurge.ambNowLoaded, lp: u13Checks.audioAfterSurge.worldLowpassHz, rate: u13Checks.audioAfterSurge.worldPlaybackRate, tocks: u13Checks.audioAfterSurge.surgeExitTockCount, ticks: u13Checks.audioAfterSurge.lockoutTickCount })}`
+    );
+    const shiftVibOk =
+      u13Checks.shiftVibrateCalls.length >= 1 &&
+      JSON.stringify(u13Checks.shiftVibrateCalls[0]) === '[18,30,40]';
+    const denyVibOk =
+      u13Checks.denyVibrateCalls.length >= 1 &&
+      JSON.stringify(u13Checks.denyVibrateCalls[0]) === '[10,20,10,20,10]';
+    const shiftRumbleOk =
+      u13Checks.shiftRumbleCalls.length >= 1 &&
+      u13Checks.shiftRumbleCalls[0].type === 'dual-rumble' &&
+      u13Checks.shiftRumbleCalls[0].params.duration === 140 &&
+      Math.abs(u13Checks.shiftRumbleCalls[0].params.strongMagnitude - 0.7) < 0.01 &&
+      Math.abs(u13Checks.shiftRumbleCalls[0].params.weakMagnitude - 0.4) < 0.01;
+    const denyRumbleOk =
+      u13Checks.denyRumbleCalls.length >= 1 &&
+      u13Checks.denyRumbleCalls[0].type === 'dual-rumble';
+    assertCheck(
+      checkFailures,
+      shiftVibOk &&
+        denyVibOk &&
+        shiftRumbleOk &&
+        denyRumbleOk &&
+        Math.abs(u13Checks.shakeAfterSlider - 0.4) < 0.01 &&
+        u13Checks.hapticsAfterOff === false &&
+        u13Checks.vibrateCountWhenOff === 0 &&
+        u13Checks.rumbleCountWhenOff === 0,
+      'U13 haptics (vibrate + gamepad dual-rumble) on shift & denial, plus Screen shake and Haptics settings',
+      `shiftVib=${JSON.stringify(u13Checks.shiftVibrateCalls)}, denyVib=${JSON.stringify(u13Checks.denyVibrateCalls)}, shiftRumble=${JSON.stringify(u13Checks.shiftRumbleCalls)}, denyRumble=${JSON.stringify(u13Checks.denyRumbleCalls)}, shake=${u13Checks.shakeAfterSlider}, offCounts=${u13Checks.vibrateCountWhenOff}/${u13Checks.rumbleCountWhenOff}`
+    );
+    assertCheck(
+      checkFailures,
+      u13Checks.programsAfter20 === u13Checks.programsBefore20,
+      'U13 program count flat across 20 rapid shifts',
+      `programs ${u13Checks.programsBefore20} -> ${u13Checks.programsAfter20}`
+    );
+
     // Core U2 movement assertions preserved on real Merrow geometry
     assertCheck(
       checkFailures,
@@ -1987,7 +2265,10 @@ async function main() {
       `expected stair step-up >= 1.2 m, got y=${checks.stairClimb.end.y}, steppedUpCount=${checks.stairClimb.steppedUpCount}`
     );
 
-    console.log('SECOND HAND verify summary (U8 HUD, Settings & Combat Verification):');
+    console.log('SECOND HAND verify summary (U13 Shift Surge, HUD, Settings & Combat Verification):');
+    console.log(
+      `  U13 Surge:      timeScale=${u13Checks.tsImmediate}/${u13Checks.tsFrame1}/${u13Checks.tsFrame2}->${u13Checks.tsFrame3}->${u13Checks.tsAt015}->${u13Checks.tsAt040}, fovPeak=+${u13Checks.maxShiftFov.toFixed(2)}deg->${u13Checks.fovAt040.toFixed(2)}deg, shockwave=${u13Checks.shockStart}->${u13Checks.shockMid}->${u13Checks.shockMax}, worldAudio=${u13Checks.audioAtHitstop.worldLowpassHz}Hz@${u13Checks.audioAtHitstop.worldPlaybackRate}x->${u13Checks.audioAfterSurge.worldLowpassHz}Hz@${u13Checks.audioAfterSurge.worldPlaybackRate}x, ambLoaded=${u13Checks.audioAfterSurge.ambThenLoaded}/${u13Checks.audioAfterSurge.ambNowLoaded}, haptics=shift(${shiftVibOk}/${shiftRumbleOk})/deny(${denyVibOk}/${denyRumbleOk}), programs=${u13Checks.programsBefore20}->${u13Checks.programsAfter20}, shot=${SHOT_U13_SURGE}`
+    );
     console.log(
       `  U8 HUD:         timeline=${u8Checks.thenTag}->${u8Checks.nowTag}, ammo=${u8Checks.ammoBefore}->${u8Checks.ammoAfter3}->${u8Checks.ammoEmpty} (${u8Checks.reloadPromptText}), hp=${u8Checks.healthBefore}->${u8Checks.healthAfter30}, hitmarker=${u8Checks.hitmarkerVisibleOnHit}/kill=${u8Checks.killmarkerVisible}, areaClear=${u8Checks.areaClearVisible}, death=${u8Checks.deathScreenVisible}->${u8Checks.deathScreenAfterRespawn}, denyVig=${u8Checks.denyVigOpacity}, shot=${SHOT_U8_HUD}`
     );

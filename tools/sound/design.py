@@ -79,3 +79,25 @@ h = from_onset(load('hit_kLzr.mp3'))
 h = mix((h, 0, 1.0), (sub(0.09, 140, 70, 0.03, 0.6), 0, 1.0))
 h = fx(h, Pedalboard([Compressor(threshold_db=-14, ratio=4, attack_ms=0.5, release_ms=60), PeakFilter(2500, 3, 1.0)]))
 finish(h, 0.28, 120, 'body-hit')
+
+# ---- Reload foley: transient on frame 0, tight compression, small room so it sits near the hands
+for src, name, length in [('magout_HxeYY.mp3', 'reload-mag-out', 0.5), ('magin_4c5cQ.mp3', 'reload-mag-in', 0.45),
+                          ('bolt_qjZFr.mp3', 'reload-bolt', 0.5)]:
+    y = from_onset(load(src))
+    y = fx(y, Pedalboard([HighpassFilter(140), Compressor(threshold_db=-18, ratio=3, attack_ms=1, release_ms=60),
+                          Reverb(room_size=0.12, damping=0.6, wet_level=0.06, dry_level=1.0, width=0.0)]))
+    finish(y, min(length, len(y) / SR), 80, name)
+
+# ---- Ambience loops: gentle EQ and level, equal power crossfade of tail into head for a seamless loop
+def loop_amb(src, name, board, level_db):
+    y = fx(load(src), board)
+    xf = int(0.5 * SR); t = np.linspace(0, np.pi / 2, xf)
+    head = y[:xf] * np.sin(t) + y[-xf:] * np.cos(t)
+    y = np.concatenate([head, y[xf:-xf]]).astype(np.float32)
+    y = y / (np.sqrt(np.mean(y ** 2)) + 1e-9) * 10 ** (level_db / 20)
+    sf.write(f'out/{name}.wav', y, SR)
+    subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', f'out/{name}.wav', '-ac', '1', '-ar', '48000',
+                    '-c:a', 'libmp3lame', '-b:a', '80k', f'out/{name}.mp3'], check=True)
+    print(f'{name}: {len(y)/SR:.2f}s loop')
+loop_amb('ambthen_lkFNa.mp3', 'amb-then', Pedalboard([HighpassFilter(60), LowpassFilter(11000)]), -26)
+loop_amb('ambnow_09Jff.mp3', 'amb-now', Pedalboard([HighpassFilter(40), LowShelfFilter(120, 2), LowpassFilter(8000)]), -25)

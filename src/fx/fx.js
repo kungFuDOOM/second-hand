@@ -22,6 +22,7 @@ const _dir = new THREE.Vector3();
 const _tangent = new THREE.Vector3();
 const _bitangent = new THREE.Vector3();
 const _rollQuat = new THREE.Quaternion();
+const _billQuat = new THREE.Quaternion();
 const _vmLocal = new THREE.Vector3();
 const _worldMuzzle = new THREE.Vector3();
 const _camForward = new THREE.Vector3();
@@ -627,9 +628,9 @@ export function createCombatFx({ scene, vmScene, camera, lighting, viewmodel }) 
       const s = (d.startScale + (d.endScale - d.startScale) * p) * Math.max(0.1, envelope);
 
       _rollQuat.setFromAxisAngle(_zAxis, d.roll + p * 0.6);
-      const billQuat = _quat.clone().multiply(_rollQuat);
+      _billQuat.copy(_quat).multiply(_rollQuat);
       _scale.set(s, s, 1);
-      _mat.compose(d.pos, billQuat, _scale);
+      _mat.compose(d.pos, _billQuat, _scale);
       bank.dustMesh.setMatrixAt(i, _mat);
       bank.dustDirty = true;
     }
@@ -639,25 +640,25 @@ export function createCombatFx({ scene, vmScene, camera, lighting, viewmodel }) 
     }
   }
 
-  function tick(dt) {
-    if (dt > 0) {
-      if (muzzleTimer > 0) {
-        muzzleTimer = Math.max(0, muzzleTimer - dt);
-        const alpha = muzzleTimer / MUZZLE_FLASH_DURATION;
-        if (alpha > 0.01) {
-          muzzleSprite.visible = true;
-          muzzleMat.opacity = alpha;
-          const muzzlePos = getWorldMuzzlePosition(_worldMuzzle);
-          lighting?.setMuzzleFlashLight?.(muzzlePos, alpha);
-        } else {
-          muzzleSprite.visible = false;
-          muzzleMat.opacity = 0;
-          lighting?.setMuzzleFlashLight?.(null, 0);
-        }
+  function tick(worldDt, realDt = worldDt) {
+    if (realDt > 0 && muzzleTimer > 0) {
+      muzzleTimer = Math.max(0, muzzleTimer - realDt);
+      const alpha = muzzleTimer / MUZZLE_FLASH_DURATION;
+      if (alpha > 0.01) {
+        muzzleSprite.visible = true;
+        muzzleMat.opacity = alpha;
+        const muzzlePos = getWorldMuzzlePosition(_worldMuzzle);
+        lighting?.setMuzzleFlashLight?.(muzzlePos, alpha);
+      } else {
+        muzzleSprite.visible = false;
+        muzzleMat.opacity = 0;
+        lighting?.setMuzzleFlashLight?.(null, 0);
       }
+    }
 
+    if (worldDt > 0) {
       for (let i = 0; i < banks.length; i++) {
-        updateBank(banks[i], dt);
+        updateBank(banks[i], worldDt);
       }
     }
   }

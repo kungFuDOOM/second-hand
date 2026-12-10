@@ -27,5 +27,5 @@
 
 ## Audio and Procedural Geometry
 
-- Time shift, SMG shot, enemy shot and body hit sounds: source takes generated with ElevenLabs Sound Effects v3 for SECOND HAND, then sound designed offline with spotify/pedalboard (layering, distortion, compression, room reverb, limiting) and librosa (transient aligned to frame 0). Script: `tools/sound/design.py`.
+- Time shift, SMG shot, enemy shot, body hit, reload foley, and THEN/NOW ambience loops (`amb-then.mp3`, `amb-now.mp3`): source takes generated with ElevenLabs Sound Effects v3 for SECOND HAND, then sound designed offline with spotify/pedalboard (layering, distortion, compression, room reverb, limiting, seamless equal-power loop crossfades) and librosa (transient aligned to frame 0). Script: `tools/sound/design.py`.
 - Authored in-repo: Web Audio procedural synthesis, Three.js architectural extrusions and Escapement mesh, and canvas-generated signage, Authority notices, and bronze plaque textures.

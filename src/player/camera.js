@@ -16,14 +16,39 @@ const ADS_FOV_DELTA_DEG = -14;
 const MOVE_FOV_RATE = 8;
 const FALL_FOV_RATE = 5;
 const ADS_FOV_RATE = 14;
-const SHIFT_FOV_TARGET_RATE = 9;
-const SHIFT_FOV_VIEW_RATE = 24;
+const SHIFT_FOV_ATTACK_S = 0.055; // fast burst out to peak (+6 deg)
+const SHIFT_FOV_DURATION_S = 0.3; // returns with eased overshoot over 0.3 s
+const SHIFT_FOV_BACK_C1 = 1.25;
+const SHIFT_FOV_BACK_C3 = SHIFT_FOV_BACK_C1 + 1.0;
 const PITCH_BUMP_RATE = 18;
+const SHIFT_DIP_RATE = 16;
 const RECOIL_KICK_TARGET_RATE = 16;
 const RECOIL_KICK_VIEW_RATE = 34;
 const ROLL_RATE = 10;
 
+// Trauma-based screenshake (game-feel.md pattern: trauma^2 curve, deterministic noise, hard cap).
+const SHAKE_TRAUMA_MAX = 1.0;
+const SHAKE_TRAUMA_DECAY = 2.5; // 0.62 trauma decays over ~0.25 s
+const SHAKE_NOISE_FREQ = 38.0;
+const SHAKE_MAX_POS = 0.026;
+const SHAKE_MAX_PITCH = 0.011;
+const SHAKE_MAX_YAW = 0.009;
+const SHAKE_MAX_ROLL = 0.015;
+
 const _aimEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+/**
+ * Deterministic value noise in [-1, 1] keyed by accumulated game time and axis seed.
+ */
+function pseudoNoise(t, seed) {
+  const x = Math.sin(t * 12.9898 + seed * 78.233) * 43758.5453;
+  return (x - Math.floor(x)) * 2 - 1;
+}
+
+function easeOutBack(t) {
+  const u = t - 1;
+  return 1 + SHIFT_FOV_BACK_C3 * u * u * u + SHIFT_FOV_BACK_C1 * u * u;
+}
 
 /**
  * First-person camera rig driving damped eye height, step-up smoothing,
@@ -47,11 +72,20 @@ export function createCameraRig({ camera, settings }) {
   let moveFovOffset = 0;
   let fallFovOffset = 0;
   let adsFovOffset = 0;
+  let shiftFovActive = false;
+  let shiftFovElapsed = 0;
+  let shiftFovPeak = 0;
   let shiftFovTarget = 0;
   let shiftFovView = 0;
 
-  // Subtle shift pitch bump, weapon camera recoil kick, damage flinch, & slide/strafe roll.
+  // Shift downward kick, trauma-based noise shake, weapon recoil kick, damage flinch, & roll.
   let pitchBump = 0;
+  let shiftDip = 0;
+  let shakeTrauma = 0;
+  let shakeTime = 0;
+  let lastShakePitch = 0;
+  let lastShakeYaw = 0;
+  let lastShakeRoll = 0;
   let recoilPitchTarget = 0;
   let recoilPitchView = 0;
   let recoilYawTarget = 0;
@@ -59,6 +93,15 @@ export function createCameraRig({ camera, settings }) {
   let damagePitch = 0;
   let damageRoll = 0;
   let roll = 0;
+
+  function getShakeScale() {
+    if (!settings?.state) return 1.0;
+    const slider = clamp(Number(settings.state.screenShake ?? 1.0), 0, 1);
+    const photoScale = settings.state.reducedFlash
+      ? 0.0
+      : clamp(Number(settings.state.flashIntensity ?? 1.0), 0, 1);
+    return slider * photoScale;
+  }
 
   function applyTransform(player) {
     const baseFov = settings?.state?.fov ?? 80;
@@ -78,28 +121,60 @@ export function createCameraRig({ camera, settings }) {
     const rightX = Math.cos(player.yaw);
     const rightZ = -Math.sin(player.yaw);
 
-    const dipOffset = dipView * LAND_DIP_HEIGHT_SCALE;
+    const dipOffset = dipView * LAND_DIP_HEIGHT_SCALE + shiftDip;
     const dipPitch = dipView * LAND_DIP_PITCH_SCALE;
+
+    // Trauma^2 deterministic camera shake (scaled by screenShake slider & photosensitivity).
+    let shakePosX = 0;
+    let shakePosY = 0;
+    lastShakePitch = 0;
+    lastShakeYaw = 0;
+    lastShakeRoll = 0;
+    if (shakeTrauma > 0.001) {
+      const intensity = shakeTrauma * shakeTrauma * getShakeScale();
+      if (intensity > 1e-5) {
+        const freq = shakeTime * SHAKE_NOISE_FREQ;
+        shakePosX = SHAKE_MAX_POS * intensity * pseudoNoise(freq, 1.0);
+        shakePosY = SHAKE_MAX_POS * intensity * pseudoNoise(freq, 2.0);
+        lastShakePitch = SHAKE_MAX_PITCH * intensity * pseudoNoise(freq, 3.0);
+        lastShakeYaw = SHAKE_MAX_YAW * intensity * pseudoNoise(freq, 4.0);
+        lastShakeRoll = SHAKE_MAX_ROLL * intensity * pseudoNoise(freq, 5.0);
+      }
+    }
 
     // Slow camera drop and side collapse roll during the 1.2 s death sequence.
     const deathP = player.dead ? clamp(player.deathProgress || 0, 0, 1) : 0;
     const deathEase = deathP * deathP * (3 - 2 * deathP);
-    const activeEyeY = lerp(eyeHeight + stepSmoothOffset + bobVert - dipOffset, 0.24, deathEase);
+    const activeEyeY = lerp(
+      eyeHeight + stepSmoothOffset + bobVert - dipOffset + shakePosY,
+      0.24,
+      deathEase
+    );
     const deathPitchOffset = -0.26 * deathEase;
     const deathRollOffset = 0.54 * deathEase;
 
     camera.position.set(
-      player.pos.x + rightX * bobSide,
+      player.pos.x + rightX * (bobSide + shakePosX),
       player.pos.y + activeEyeY,
-      player.pos.z + rightZ * bobSide
+      player.pos.z + rightZ * (bobSide + shakePosX)
     );
 
     const finalPitch = clamp(
-      player.pitch - dipPitch + pitchBump + recoilPitchView + damagePitch + deathPitchOffset,
+      player.pitch -
+        dipPitch +
+        pitchBump +
+        recoilPitchView +
+        damagePitch +
+        lastShakePitch +
+        deathPitchOffset,
       -PLAYER_TUNING.maxPitch,
       PLAYER_TUNING.maxPitch
     );
-    camera.rotation.set(finalPitch, player.yaw + recoilYawView, roll + damageRoll + deathRollOffset);
+    camera.rotation.set(
+      finalPitch,
+      player.yaw + recoilYawView + lastShakeYaw,
+      roll + damageRoll + lastShakeRoll + deathRollOffset
+    );
   }
 
   function snap(player) {
@@ -111,9 +186,17 @@ export function createCameraRig({ camera, settings }) {
     moveFovOffset = 0;
     fallFovOffset = 0;
     adsFovOffset = player.ads ? ADS_FOV_DELTA_DEG : 0;
+    shiftFovActive = false;
+    shiftFovElapsed = 0;
+    shiftFovPeak = 0;
     shiftFovTarget = 0;
     shiftFovView = 0;
     pitchBump = 0;
+    shiftDip = 0;
+    shakeTrauma = 0;
+    lastShakePitch = 0;
+    lastShakeYaw = 0;
+    lastShakeRoll = 0;
     recoilPitchTarget = 0;
     recoilPitchView = 0;
     recoilYawTarget = 0;
@@ -177,10 +260,39 @@ export function createCameraRig({ camera, settings }) {
 
     adsFovOffset = damp(adsFovOffset, player.ads ? ADS_FOV_DELTA_DEG : 0, ADS_FOV_RATE, dt);
 
-    shiftFovTarget = damp(shiftFovTarget, 0, SHIFT_FOV_TARGET_RATE, dt);
-    shiftFovView = damp(shiftFovView, shiftFovTarget, SHIFT_FOV_VIEW_RATE, dt);
+    // Analytical +6 deg shift FOV punch: rapid burst out (~55 ms) then eased overshoot settle over 0.3 s.
+    if (shiftFovActive) {
+      shiftFovElapsed += dt;
+      if (shiftFovElapsed < SHIFT_FOV_ATTACK_S) {
+        const u = clamp(shiftFovElapsed / SHIFT_FOV_ATTACK_S, 0, 1);
+        const eased = 1 - (1 - u) * (1 - u);
+        shiftFovView = shiftFovPeak * (0.28 + 0.72 * eased);
+        shiftFovTarget = shiftFovPeak;
+      } else if (shiftFovElapsed < SHIFT_FOV_DURATION_S) {
+        const r = clamp(
+          (shiftFovElapsed - SHIFT_FOV_ATTACK_S) / (SHIFT_FOV_DURATION_S - SHIFT_FOV_ATTACK_S),
+          0,
+          1
+        );
+        shiftFovView = shiftFovPeak * (1 - easeOutBack(r));
+        shiftFovTarget = 0;
+      } else {
+        shiftFovActive = false;
+        shiftFovElapsed = 0;
+        shiftFovPeak = 0;
+        shiftFovTarget = 0;
+        shiftFovView = 0;
+      }
+    }
+
+    // Trauma-based screenshake decay (real time).
+    shakeTime += dt;
+    if (shakeTrauma > 0) {
+      shakeTrauma = Math.max(0, shakeTrauma - SHAKE_TRAUMA_DECAY * dt);
+    }
 
     pitchBump = damp(pitchBump, 0, PITCH_BUMP_RATE, dt);
+    shiftDip = damp(shiftDip, 0, SHIFT_DIP_RATE, dt);
     recoilPitchTarget = damp(recoilPitchTarget, 0, RECOIL_KICK_TARGET_RATE, dt);
     recoilPitchView = damp(recoilPitchView, recoilPitchTarget, RECOIL_KICK_VIEW_RATE, dt);
     recoilYawTarget = damp(recoilYawTarget, 0, RECOIL_KICK_TARGET_RATE, dt);
@@ -197,18 +309,49 @@ export function createCameraRig({ camera, settings }) {
   }
 
   /**
-   * Shift FOV punch hook for U4 (campaign 4.2: +5 deg, rate 9 / 24).
-   * Clamped so rapid debug shifting never pushes FOV out of bounds.
+   * Shift FOV punch (+6 deg out then back with an eased overshoot over 0.3 s, world camera only).
    */
-  function punchFov(degrees = 5) {
-    shiftFovTarget = clamp(shiftFovTarget + degrees, -8, 8);
+  function punchFov(degrees = 6) {
+    shiftFovActive = true;
+    shiftFovElapsed = 0;
+    shiftFovPeak = clamp(degrees, -10, 10);
+    shiftFovTarget = shiftFovPeak;
+    shiftFovView = shiftFovPeak * 0.28;
+  }
+
+  function settleShiftFov() {
+    shiftFovActive = false;
+    shiftFovElapsed = 0;
+    shiftFovPeak = 0;
+    shiftFovTarget = 0;
+    shiftFovView = 0;
   }
 
   /**
-   * Subtle pitch bump hook for U4 shift arrival (campaign 4.2: 0.01 rad, no roll, no shake).
+   * Adds trauma to the deterministic camera shake rig (capped at 1.0).
    */
-  function addPitchBump(radians = 0.01) {
-    pitchBump = clamp(pitchBump + radians, -0.025, 0.025);
+  function addShakeTrauma(amount = 0.62) {
+    shakeTrauma = clamp(shakeTrauma + amount, 0, SHAKE_TRAUMA_MAX);
+  }
+
+  /**
+   * Fires the full U13 shift camera feel channels: +6 deg FOV punch (0.3 s with eased overshoot),
+   * short trauma-based noise shake (~0.25 s, scaled by Screen shake & photosensitivity),
+   * and a downward camera kick.
+   */
+  function triggerShiftSurge({ fovDeg = 6, trauma = 0.62, downPitchRad = -0.022, downDipM = 0.036 } = {}) {
+    punchFov(fovDeg);
+    addShakeTrauma(trauma);
+    const kickScale = 0.35 + 0.65 * getShakeScale();
+    pitchBump = clamp(pitchBump + downPitchRad * kickScale, -0.045, 0.03);
+    shiftDip = clamp(shiftDip + downDipM * kickScale, 0, 0.065);
+  }
+
+  /**
+   * Subtle pitch bump hook.
+   */
+  function addPitchBump(radians = -0.018) {
+    pitchBump = clamp(pitchBump + radians, -0.045, 0.03);
   }
 
   /**
@@ -266,7 +409,9 @@ export function createCameraRig({ camera, settings }) {
       adsFovOffset: Number(adsFovOffset.toFixed(3)),
       shiftFovTarget: Number(shiftFovTarget.toFixed(3)),
       shiftFovView: Number(shiftFovView.toFixed(3)),
+      shakeTrauma: Number(shakeTrauma.toFixed(4)),
       pitchBump: Number(pitchBump.toFixed(5)),
+      shiftDip: Number(shiftDip.toFixed(5)),
       recoilPitch: Number(recoilPitchView.toFixed(5)),
       recoilYaw: Number(recoilYawView.toFixed(5)),
       roll: Number(roll.toFixed(4)),
@@ -277,6 +422,9 @@ export function createCameraRig({ camera, settings }) {
     snap,
     tick,
     punchFov,
+    settleShiftFov,
+    addShakeTrauma,
+    triggerShiftSurge,
     addPitchBump,
     addRecoilKick,
     addDamageKick,

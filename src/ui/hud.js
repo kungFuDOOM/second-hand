@@ -253,6 +253,10 @@ export function createHud({
   let flashValueEl = null;
   let caSliderEl = null;
   let caValueEl = null;
+  let shakeSliderEl = null;
+  let shakeValueEl = null;
+  let hapticsButtons = [];
+  let hapticsValueEl = null;
   let sensSliderEl = null;
   let sensValueEl = null;
 
@@ -344,6 +348,25 @@ export function createHud({
 
           <div class="settings-group">
             <div class="settings-row">
+              <label for="settings-shake-slider" class="settings-label">SCREEN SHAKE</label>
+              <span id="settings-shake-value" class="settings-value">100%</span>
+            </div>
+            <input id="settings-shake-slider" class="settings-slider" type="range" min="0" max="100" step="5" value="100" />
+          </div>
+
+          <div class="settings-group">
+            <div class="settings-row">
+              <span class="settings-label">HAPTICS</span>
+              <span id="settings-haptics-value" class="settings-value">ON</span>
+            </div>
+            <div class="settings-segmented settings-segmented-2" role="radiogroup" aria-label="Haptics">
+              <button type="button" class="settings-seg-btn" data-haptics="on">ON</button>
+              <button type="button" class="settings-seg-btn" data-haptics="off">OFF</button>
+            </div>
+          </div>
+
+          <div class="settings-group">
+            <div class="settings-row">
               <label for="settings-sens-slider" class="settings-label">LOOK SENSITIVITY</label>
               <span id="settings-sens-value" class="settings-value">1.00x</span>
             </div>
@@ -360,6 +383,10 @@ export function createHud({
     flashValueEl = settingsPanel.querySelector('#settings-flash-value');
     caSliderEl = settingsPanel.querySelector('#settings-ca-slider');
     caValueEl = settingsPanel.querySelector('#settings-ca-value');
+    shakeSliderEl = settingsPanel.querySelector('#settings-shake-slider');
+    shakeValueEl = settingsPanel.querySelector('#settings-shake-value');
+    hapticsButtons = Array.from(settingsPanel.querySelectorAll('[data-haptics]'));
+    hapticsValueEl = settingsPanel.querySelector('#settings-haptics-value');
     sensSliderEl = settingsPanel.querySelector('#settings-sens-slider');
     sensValueEl = settingsPanel.querySelector('#settings-sens-value');
     const closeBtn = settingsPanel.querySelector('#settings-close');
@@ -401,6 +428,20 @@ export function createHud({
       syncSettingsControls();
     });
 
+    shakeSliderEl.addEventListener('input', () => {
+      const pct = clamp(Number(shakeSliderEl.value) || 0, 0, 100);
+      settings?.setScreenShake?.(pct / 100);
+      syncSettingsControls();
+    });
+
+    for (const btn of hapticsButtons) {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        settings?.setHaptics?.(btn.dataset.haptics === 'on');
+        syncSettingsControls();
+      });
+    }
+
     sensSliderEl.addEventListener('input', () => {
       const val = clamp(Number(sensSliderEl.value) || 1.0, 0.2, 3.0);
       settings?.setSensitivity?.(val);
@@ -432,6 +473,18 @@ export function createHud({
     const caPct = Math.round(clamp(snap.caIntensity, 0, 1) * 100);
     if (caSliderEl) caSliderEl.value = String(caPct);
     if (caValueEl) caValueEl.textContent = `${caPct}%`;
+
+    const shakePct = Math.round(clamp(snap.screenShake ?? 1, 0, 1) * 100);
+    if (shakeSliderEl) shakeSliderEl.value = String(shakePct);
+    if (shakeValueEl) shakeValueEl.textContent = `${shakePct}%`;
+
+    const hapticsOn = snap.haptics !== false;
+    if (hapticsValueEl) hapticsValueEl.textContent = hapticsOn ? 'ON' : 'OFF';
+    for (const btn of hapticsButtons) {
+      const active = (btn.dataset.haptics === 'on') === hapticsOn;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
 
     const sens = clamp(Number(snap.sensitivity) || 1.0, 0.2, 3.0);
     if (sensSliderEl) sensSliderEl.value = sens.toFixed(2);
