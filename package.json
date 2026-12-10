@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "verify": "node scripts/verify.mjs"
+    "verify": "node scripts/verify.mjs",
+    "verify:jump": "node scripts/verify-jump.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"
