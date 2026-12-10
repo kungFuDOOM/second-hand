@@ -17,11 +17,16 @@ export function createDebugHook({
   cameraRig,
   shift,
   audio,
+  weapon,
   getCollision,
   getLevel,
   getLighting,
   getViewmodel,
+  getTargets,
+  getFx,
   simulate,
+  onFire,
+  onReload,
   onShift,
   onTimelineChange,
   onQualityChange,
@@ -113,7 +118,7 @@ export function createDebugHook({
   };
 
   const api = {
-    version: '0.6.0-u6',
+    version: '0.7.0-u7a',
 
     vm: vmApi,
 
@@ -157,6 +162,14 @@ export function createDebugHook({
       return getLevelSnapshot();
     },
 
+    get weapon() {
+      return weapon ? weapon.getState() : null;
+    },
+
+    get targets() {
+      return getTargets && getTargets() ? getTargets().getState() : null;
+    },
+
     getState() {
       const lightRig = getLighting ? getLighting() : null;
       return {
@@ -180,6 +193,9 @@ export function createDebugHook({
             ? getViewmodel().escapement.getState()
             : null,
         audio: audio ? audio.getState() : null,
+        weapon: weapon ? weapon.getState() : null,
+        targets: getTargets && getTargets() ? getTargets().getState() : null,
+        fx: getFx && getFx() ? getFx().getState() : null,
         lights: lightRig
           ? {
               directional: 1,
@@ -338,12 +354,27 @@ export function createDebugHook({
       return shift ? shift.on('deny', callback) : () => {};
     },
 
-    fire() {
-      return { ok: false, stub: true, reason: 'Weapon combat lands in U7' };
+    fire(n = 1, options = {}) {
+      if (onFire) {
+        return onFire(n, options);
+      }
+      return { ok: false, reason: 'Weapon handler unavailable' };
     },
 
-    reload() {
-      return { ok: false, stub: true, reason: 'Weapon reload lands in U7' };
+    reload(options = {}) {
+      if (onReload) {
+        return onReload(options);
+      }
+      return { ok: false, reason: 'Weapon reload handler unavailable' };
+    },
+
+    resetCombat() {
+      if (weapon) weapon.reset();
+      if (getTargets && getTargets()) getTargets().resetAll();
+      return {
+        weapon: weapon ? weapon.getState() : null,
+        targets: getTargets && getTargets() ? getTargets().getState() : null,
+      };
     },
 
     inspectEscapement(enabled = true, options = {}) {

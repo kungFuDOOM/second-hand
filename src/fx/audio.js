@@ -144,6 +144,10 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
   // Telemetry counters for verification and debugging.
   let shiftSoundCount = 0;
   let denySoundCount = 0;
+  let shotSoundCount = 0;
+  let dryClickCount = 0;
+  let targetHitSoundCount = 0;
+  let reloadBeatSoundCount = 0;
   let lastShiftTone = null;
   let lastDuckAmount = 0;
 
@@ -745,6 +749,318 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
   }
 
   /**
+   * Plays a grounded, weighty Sexton-45 gunshot:
+   * 1) Sharp high-frequency transient crack (14 ms)
+   * 2) Mid-body mechanical punch (65 ms)
+   * 3) Low chest thump (80 ms)
+   * 4) Short acoustic tail (darker enclosed tail in NOW, drier open air in THEN)
+   */
+  function playGunshot({ timeline = activeTimeline } = {}) {
+    shotSoundCount += 1;
+    if (!unlock() || !ctx) return;
+
+    const now = ctx.currentTime;
+    const isNow = timeline === 1 || timeline === 'NOW';
+    const pitchJitter = 0.96 + Math.random() * 0.08;
+
+    // 1. Sharp transient crack (14 ms highpassed white noise).
+    {
+      const dur = 0.014;
+      const src = ctx.createBufferSource();
+      src.buffer = whiteNoiseBuffer;
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(2200 * pitchJitter, now);
+      hp.Q.value = 0.7;
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.24, now);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      src.connect(hp);
+      hp.connect(env);
+      env.connect(sfxBus);
+      src.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.004);
+      src.onended = () => {
+        src.disconnect();
+        hp.disconnect();
+        env.disconnect();
+      };
+    }
+
+    // 2. Mid body punch (65 ms bandpass noise bark).
+    {
+      const dur = 0.065;
+      const src = ctx.createBufferSource();
+      src.buffer = whiteNoiseBuffer;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(860 * pitchJitter, now);
+      bp.frequency.exponentialRampToValueAtTime(340 * pitchJitter, now + dur);
+      bp.Q.value = 0.95;
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(0.32, now + 0.003);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      src.connect(bp);
+      bp.connect(env);
+      env.connect(sfxBus);
+      src.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.006);
+      src.onended = () => {
+        src.disconnect();
+        bp.disconnect();
+        env.disconnect();
+      };
+    }
+
+    // 3. Low thump (80 ms punchy sub drop 150 -> 46 Hz).
+    {
+      const dur = 0.082;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(150 * pitchJitter, now);
+      osc.frequency.exponentialRampToValueAtTime(46, now + dur);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(360, now);
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(0.30, now + 0.004);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      osc.connect(lp);
+      lp.connect(env);
+      env.connect(sfxBus);
+      osc.start(now);
+      osc.stop(now + dur + 0.01);
+      osc.onended = () => {
+        osc.disconnect();
+        lp.disconnect();
+        env.disconnect();
+      };
+    }
+
+    // 4. Short acoustic tail (165 ms open THEN, 225 ms enclosed NOW concrete decay).
+    {
+      const dur = isNow ? 0.225 : 0.165;
+      const src = ctx.createBufferSource();
+      src.buffer = pinkNoiseBuffer;
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(isNow ? 960 : 1250, now);
+      lp.frequency.exponentialRampToValueAtTime(isNow ? 260 : 380, now + dur);
+      lp.Q.value = isNow ? 1.1 : 0.7;
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now + 0.012);
+      env.gain.linearRampToValueAtTime(isNow ? 0.13 : 0.095, now + 0.024);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      src.connect(lp);
+      lp.connect(env);
+      env.connect(sfxBus);
+      src.start(now, randomNoiseOffset(pinkNoiseBuffer, dur), dur + 0.01);
+      src.onended = () => {
+        src.disconnect();
+        lp.disconnect();
+        env.disconnect();
+      };
+    }
+  }
+
+  /**
+   * Plays a crisp dry-fire trigger/hammer click at 0 magazine rounds.
+   */
+  function playDryClick() {
+    dryClickCount += 1;
+    if (!unlock() || !ctx) return;
+
+    const now = ctx.currentTime;
+
+    // Metallic sear click (bandpass noise burst, 9 ms).
+    {
+      const dur = 0.009;
+      const src = ctx.createBufferSource();
+      src.buffer = whiteNoiseBuffer;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2650, now);
+      bp.Q.value = 4.5;
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.24, now);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      src.connect(bp);
+      bp.connect(env);
+      env.connect(sfxBus);
+      src.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.004);
+      src.onended = () => {
+        src.disconnect();
+        bp.disconnect();
+        env.disconnect();
+      };
+    }
+
+    // Subtle receiver tap (7 ms ping).
+    {
+      const dur = 0.007;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1420, now);
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.11, now);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      osc.connect(env);
+      env.connect(sfxBus);
+      osc.start(now);
+      osc.stop(now + dur + 0.005);
+      osc.onended = () => {
+        osc.disconnect();
+        env.disconnect();
+      };
+    }
+  }
+
+  /**
+   * Plays a crisp steel range-plate ring on target hit (static metallic partials,
+   * quiet and well-mixed, no sweeping whines).
+   */
+  function playTargetHit(isHead = false) {
+    targetHitSoundCount += 1;
+    if (!unlock() || !ctx) return;
+
+    const now = ctx.currentTime;
+    const jitter = 0.985 + Math.random() * 0.03;
+
+    // Brief steel impact clack (8 ms).
+    {
+      const dur = 0.008;
+      const src = ctx.createBufferSource();
+      src.buffer = whiteNoiseBuffer;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(isHead ? 3600 : 2800, now);
+      bp.Q.value = 3.2;
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.18, now);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      src.connect(bp);
+      bp.connect(env);
+      env.connect(sfxBus);
+      src.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.004);
+      src.onended = () => {
+        src.disconnect();
+        bp.disconnect();
+        env.disconnect();
+      };
+    }
+
+    // Inharmonic steel plate partials.
+    const partials = isHead
+      ? [
+          { freq: 1520 * jitter, amp: 0.11, dur: 0.30 },
+          { freq: 2390 * jitter, amp: 0.065, dur: 0.21 },
+          { freq: 3420 * jitter, amp: 0.035, dur: 0.13 },
+        ]
+      : [
+          { freq: 1120 * jitter, amp: 0.11, dur: 0.26 },
+          { freq: 1790 * jitter, amp: 0.06, dur: 0.18 },
+          { freq: 2680 * jitter, amp: 0.032, dur: 0.11 },
+        ];
+
+    for (const p of partials) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(p.freq, now);
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(p.amp, now + 0.003);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + p.dur);
+
+      osc.connect(env);
+      env.connect(sfxBus);
+      osc.start(now);
+      osc.stop(now + p.dur + 0.01);
+      osc.onended = () => {
+        osc.disconnect();
+        env.disconnect();
+      };
+    }
+  }
+
+  /**
+   * Plays compact mechanical foley synchronized to authored viewmodel reload beats.
+   */
+  function playReloadBeat(eventName) {
+    reloadBeatSoundCount += 1;
+    if (!unlock() || !ctx) return;
+
+    const now = ctx.currentTime;
+    const profiles = {
+      mag_release: { freq: 2400, q: 4.0, dur: 0.018, amp: 0.14, tone: 980 },
+      mag_out: { freq: 1100, q: 1.8, dur: 0.048, amp: 0.13, tone: 420 },
+      mag_in: { freq: 1550, q: 2.6, dur: 0.036, amp: 0.19, tone: 580 },
+      bolt_pull: { freq: 1900, q: 2.4, dur: 0.052, amp: 0.15, tone: 760 },
+      bolt_release: { freq: 2250, q: 3.4, dur: 0.032, amp: 0.21, tone: 1180 },
+    };
+    const cfg = profiles[eventName] || profiles.mag_release;
+
+    const src = ctx.createBufferSource();
+    src.buffer = whiteNoiseBuffer;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(cfg.freq, now);
+    bp.Q.value = cfg.q;
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(cfg.amp, now + 0.003);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + cfg.dur);
+
+    src.connect(bp);
+    bp.connect(env);
+    env.connect(sfxBus);
+    src.start(now, randomNoiseOffset(whiteNoiseBuffer, cfg.dur), cfg.dur + 0.006);
+    src.onended = () => {
+      src.disconnect();
+      bp.disconnect();
+      env.disconnect();
+    };
+
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(cfg.tone, now);
+    const toneEnv = ctx.createGain();
+    toneEnv.gain.setValueAtTime(0.07, now);
+    toneEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.018);
+
+    osc.connect(toneEnv);
+    toneEnv.connect(sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.022);
+    osc.onended = () => {
+      osc.disconnect();
+      toneEnv.disconnect();
+    };
+  }
+
+  /**
    * Snap ambience beds without playing shift SFX (used for silent debug timeline jumps).
    */
   function setTimelineImmediate(timeline) {
@@ -799,6 +1115,10 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
       nowBedGain: nowBedGain ? Number(nowBedGain.gain.value.toFixed(3)) : activeTimeline === 1 ? 1 : 0,
       shiftSoundCount,
       denySoundCount,
+      shotSoundCount,
+      dryClickCount,
+      targetHitSoundCount,
+      reloadBeatSoundCount,
       lastShiftTone,
       lastDuckAmount,
     };
@@ -830,6 +1150,10 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
     unlock,
     playShift,
     playDeny,
+    playGunshot,
+    playDryClick,
+    playTargetHit,
+    playReloadBeat,
     setTimelineImmediate,
     duck,
     tick,

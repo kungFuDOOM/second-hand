@@ -203,6 +203,38 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   pmrem.dispose();
 
   let currentTimeline = 0;
+  let muzzleLightActive = false;
+
+  // Dedicated slot in the existing 4-light pool reused momentarily for muzzle flashes
+  // so no light is ever added to or removed from the scene.
+  const MUZZLE_POOL_INDEX = 3;
+
+  function restorePointLightSlot(index) {
+    const src = TIMELINE_PRESETS[currentTimeline].points[index];
+    const dst = pointLights[index];
+    if (!src || !dst) return;
+    dst.position.set(src.position[0], src.position[1], src.position[2]);
+    dst.color.set(src.color);
+    dst.intensity = src.intensity;
+    dst.distance = src.distance;
+    dst.decay = src.decay;
+  }
+
+  function setMuzzleFlashLight(worldPos, strength = 0) {
+    const dst = pointLights[MUZZLE_POOL_INDEX];
+    if (!dst) return;
+    if (strength > 0.01 && worldPos) {
+      muzzleLightActive = true;
+      dst.position.set(worldPos.x, worldPos.y, worldPos.z);
+      dst.color.set('#ffd08a');
+      dst.intensity = 22.0 * strength;
+      dst.distance = 11.0;
+      dst.decay = 2;
+    } else if (muzzleLightActive) {
+      muzzleLightActive = false;
+      restorePointLightSlot(MUZZLE_POOL_INDEX);
+    }
+  }
 
   function setTimeline(timeline) {
     const t = timeline === 1 || timeline === 'NOW' ? 1 : 0;
@@ -230,15 +262,10 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     hemiLight.groundColor.set(preset.hemi.groundColor);
     hemiLight.intensity = preset.hemi.intensity;
 
-    // Swap the 4 pooled point lights in place.
+    // Swap the 4 pooled point lights in place (also cancels any transient muzzle flash borrow).
+    muzzleLightActive = false;
     for (let i = 0; i < pointLights.length; i++) {
-      const src = preset.points[i];
-      const dst = pointLights[i];
-      dst.position.set(src.position[0], src.position[1], src.position[2]);
-      dst.color.set(src.color);
-      dst.intensity = src.intensity;
-      dst.distance = src.distance;
-      dst.decay = src.decay;
+      restorePointLightSlot(i);
     }
 
     // Swap PMREM environment, sky background, and fog uniforms.
@@ -301,6 +328,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
       return preset.points.map((p) => [...p.position]);
     },
     setTimeline,
+    setMuzzleFlashLight,
     updateShadowResolution,
     dispose,
   };

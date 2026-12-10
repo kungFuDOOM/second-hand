@@ -12,6 +12,7 @@ const TOUCH_RAD_PER_PX = 0.0055;
 const GAMEPAD_LOOK_SPEED = 2.8;
 const STICK_DEADZONE = 0.15;
 const PAD_BUTTON_THRESHOLD = 0.25;
+const PAD_TRIGGER_THRESHOLD = 0.5;
 // Guard only against pathological OS/browser pointer-lock focus spikes.
 const MAX_RAW_MOUSE_DELTA = 400;
 
@@ -337,6 +338,12 @@ export function createInput({
     pointerLocked = Boolean(canvas && document.pointerLockElement === canvas);
     if (!pointerLocked) {
       clearHeldInputs({ clearTouch: activeDevice !== 'touch' });
+    } else {
+      // Clear any residual button/delta state from the play-overlay click so the
+      // very next mouse-down fires cleanly after pointer lock engages.
+      mouseDown.clear();
+      accumMouseX = 0;
+      accumMouseY = 0;
     }
     if (onLockChange) onLockChange(pointerLocked);
   }
@@ -360,7 +367,8 @@ export function createInput({
       setActiveDevice('kbm');
     }
 
-    if (!pointerLocked) return;
+    const canUseMouse = pointerLocked || (isTestMode && gameplayActive);
+    if (!canUseMouse || isOverlayTarget(event.target)) return;
 
     if (event.button === 2 || event.button === 3) {
       event.preventDefault();
@@ -543,10 +551,22 @@ export function createInput({
       }
 
       for (const [indexStr, action] of Object.entries(PAD_BUTTON_TO_ACTION)) {
-        const btn = buttons[Number(indexStr)];
-        if (btn && (btn.pressed || btn.value > PAD_BUTTON_THRESHOLD)) {
+        const index = Number(indexStr);
+        const btn = buttons[index];
+        const threshold = index === 6 || index === 7 ? PAD_TRIGGER_THRESHOLD : PAD_BUTTON_THRESHOLD;
+        if (btn && (btn.pressed || btn.value > threshold)) {
           padHeld[action] = true;
         }
+      }
+
+      // Support controllers that expose analog RT/LT on axes[5]/axes[4] (> 0.5).
+      if (axes.length > 5 && axes[5] > PAD_TRIGGER_THRESHOLD) {
+        padHeld.fire = true;
+        anyActivity = true;
+      }
+      if (axes.length > 4 && axes[4] > PAD_TRIGGER_THRESHOLD) {
+        padHeld.ads = true;
+        anyActivity = true;
       }
     } else {
       prevRawPadButtons.length = 0;
