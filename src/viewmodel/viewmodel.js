@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clamp, damp, lerp, TwoStageSpring } from '../core/math.js';
 import { PLAYER_TUNING } from '../player/player.js';
 import { createEscapement } from './escapement.js';
@@ -574,8 +575,9 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   recoilShiftKick.add(modelRoot);
   vmScene.add(vmAnchor);
 
-  // Load authored GLB asset.
+  // Load authored GLB asset (meshopt-compressed with WebP textures).
   const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
   const gltf = await loader.loadAsync(assetUrl('assets/models/fps_animated_smg.glb'));
   const assetRoot = gltf.scene;
   assetRoot.name = 'fps_animated_smg';

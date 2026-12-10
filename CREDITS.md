@@ -29,3 +29,7 @@
 
 - Time shift (`shift-impact.mp3`), SMG shot (`smg-shot.mp3`), enemy shot (`enemy-shot.mp3`), body hit (`body-hit.mp3`), reload foley (`reload-mag-out.mp3`, `reload-mag-in.mp3`, `reload-bolt.mp3`), and THEN/NOW ambience loops (`amb-then.mp3`, `amb-now.mp3`): source takes generated with ElevenLabs Sound Effects v3 for SECOND HAND, then sound designed offline with spotify/pedalboard (layering, distortion, compression, room reverb, limiting, seamless equal-power loop crossfades) and librosa (transient aligned to frame 0). Script: `tools/sound/design.py`.
 - Authored in-repo: Web Audio procedural synthesis, Three.js architectural extrusions and Escapement mesh, and canvas-generated signage, Authority notices, and bronze plaque textures.
+
+## Asset Compression
+
+- The first person arms model is compressed with gltfpack (zeux/meshoptimizer, MIT): meshopt geometry and animation, quantized, WebP textures (22 MB to 2.9 MB). Loaded with three's MeshoptDecoder. WebP textures need a modern browser.
