@@ -3,6 +3,8 @@ import { clamp } from '../core/math.js';
 const STICK_RADIUS = 46;
 const STICK_DEADZONE = 0.08;
 const MAX_TOUCH_LOOK_STEP = 400;
+const AMMO_INSPECT_HOLD_MS = 500;
+const AMMO_INSPECT_MOVE_TOLERANCE_PX = 20;
 
 const HOLD_ACTIONS = ['fire', 'shift', 'jump', 'reload', 'pause'];
 const TOGGLE_ACTIONS = ['ads', 'sprint', 'crouch'];
@@ -66,6 +68,13 @@ export function createTouchControls({
   let lookLastY = 0;
   let accumLookDx = 0;
   let accumLookDy = 0;
+
+  // Long-press (0.5 s) on HUD ammo readout triggers weapon inspect on touch.
+  let ammoPressPointerId = null;
+  let ammoPressStartX = 0;
+  let ammoPressStartY = 0;
+  let ammoPressTimerId = 0;
+  let ammoPressEl = null;
 
   // Multi-touch button tracking by pointerId.
   const pointerToHoldAction = new Map();
@@ -172,6 +181,18 @@ export function createTouchControls({
     }
   }
 
+  function cancelAmmoLongPress() {
+    if (ammoPressTimerId) {
+      clearTimeout(ammoPressTimerId);
+      ammoPressTimerId = 0;
+    }
+    if (ammoPressEl) {
+      ammoPressEl.classList.remove('is-inspect-hold');
+      ammoPressEl = null;
+    }
+    ammoPressPointerId = null;
+  }
+
   function findActionButton(target) {
     if (!target || typeof target.closest !== 'function') return null;
     const btn = target.closest('[data-touch-action]');
@@ -213,6 +234,32 @@ export function createTouchControls({
       }
     }
 
+    // Long press (0.5 s) on the HUD ammo readout triggers weapon inspect.
+    const ammoArea =
+      event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('#hud-ammo')
+        : null;
+    if (ammoArea && ammoPressPointerId === null) {
+      event.preventDefault();
+      ammoPressPointerId = event.pointerId;
+      ammoPressStartX = event.clientX;
+      ammoPressStartY = event.clientY;
+      ammoPressEl = ammoArea;
+      ammoArea.classList.add('is-inspect-hold');
+      ammoPressTimerId = window.setTimeout(() => {
+        ammoPressTimerId = 0;
+        if (ammoPressEl) {
+          ammoPressEl.classList.remove('is-inspect-hold');
+          ammoPressEl = null;
+        }
+        ammoPressPointerId = null;
+        if (onActionPress) {
+          onActionPress('inspect');
+        }
+      }, AMMO_INSPECT_HOLD_MS);
+      return true;
+    }
+
     const vw = window.innerWidth || 844;
     const isLeftHalf = event.clientX < vw * 0.5;
 
@@ -237,6 +284,14 @@ export function createTouchControls({
   }
 
   function handlePointerMove(event) {
+    if (event.pointerId === ammoPressPointerId) {
+      const moved = Math.hypot(event.clientX - ammoPressStartX, event.clientY - ammoPressStartY);
+      if (moved > AMMO_INSPECT_MOVE_TOLERANCE_PX) {
+        cancelAmmoLongPress();
+      }
+      return true;
+    }
+
     if (event.pointerId === movePointerId) {
       const dx = event.clientX - stickOriginX;
       const dy = event.clientY - stickOriginY;
@@ -280,6 +335,11 @@ export function createTouchControls({
   function handlePointerUpOrCancel(event) {
     let handled = false;
 
+    if (event.pointerId === ammoPressPointerId) {
+      cancelAmmoLongPress();
+      handled = true;
+    }
+
     if (event.pointerId === movePointerId) {
       movePointerId = null;
       moveX = 0;
@@ -310,6 +370,7 @@ export function createTouchControls({
   }
 
   function clear() {
+    cancelAmmoLongPress();
     movePointerId = null;
     moveX = 0;
     moveZ = 0;

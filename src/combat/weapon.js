@@ -142,7 +142,7 @@ export function createWeapon({
     if (!vm) return;
 
     unsubBeat = vm.onBeat((beat) => {
-      audio?.playReloadBeat?.(beat.event);
+      audio?.playReloadBeat?.(beat.event, beat.clip);
       if (reloading && beat.commit && !reloadCommitted) {
         commitReloadAmmo();
       }
@@ -325,6 +325,7 @@ export function createWeapon({
         vm.cancelReloadForFire();
       }
     }
+    audio?.stopReloadFoley?.();
 
     reloading = false;
     reloadType = null;

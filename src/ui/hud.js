@@ -67,6 +67,7 @@ export function createHud({
   getTimeline = () => 0,
   isPlaying = () => true,
   onSettingsOpenChange = null,
+  onInspect = null,
 } = {}) {
   const root = container;
   if (!root) {
@@ -243,8 +244,9 @@ export function createHud({
   }
   let nextArcIndex = 0;
 
-  // Build settings toggle button on the play/pause overlay and the settings modal drawer.
+  // Build settings & inspect toggle buttons on the play/pause overlay and the settings modal drawer.
   let settingsToggleBtn = null;
+  let inspectToggleBtn = null;
   let settingsPanel = null;
   let settingsOpen = false;
   let qualityButtons = [];
@@ -294,6 +296,25 @@ export function createHud({
         ev.stopPropagation();
         ev.preventDefault();
         setSettingsOpen(!settingsOpen);
+      });
+
+      const existingInspectBtn = document.getElementById('inspect-toggle');
+      if (existingInspectBtn) existingInspectBtn.remove();
+
+      inspectToggleBtn = document.createElement('button');
+      inspectToggleBtn.id = 'inspect-toggle';
+      inspectToggleBtn.type = 'button';
+      inspectToggleBtn.className = 'pause-inspect-btn';
+      inspectToggleBtn.setAttribute('aria-label', 'Inspect weapon');
+      inspectToggleBtn.textContent = 'INSPECT';
+      playOverlay.appendChild(inspectToggleBtn);
+
+      inspectToggleBtn.addEventListener('pointerdown', stopOverlayBubble);
+      inspectToggleBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        setSettingsOpen(false);
+        if (onInspect) onInspect();
       });
     }
 
@@ -985,6 +1006,9 @@ export function createHud({
     unsubs.length = 0;
     if (settingsToggleBtn && settingsToggleBtn.parentNode) {
       settingsToggleBtn.parentNode.removeChild(settingsToggleBtn);
+    }
+    if (inspectToggleBtn && inspectToggleBtn.parentNode) {
+      inspectToggleBtn.parentNode.removeChild(inspectToggleBtn);
     }
     if (settingsPanel && settingsPanel.parentNode) {
       settingsPanel.parentNode.removeChild(settingsPanel);

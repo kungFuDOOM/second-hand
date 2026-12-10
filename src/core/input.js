@@ -25,6 +25,7 @@ export const ACTIONS = Object.freeze([
   'reload',
   'shift',
   'melee',
+  'inspect',
   'pause',
 ]);
 
@@ -38,6 +39,7 @@ const KEY_TO_ACTION = {
   KeyR: 'reload',
   KeyQ: 'shift',
   KeyV: 'melee',
+  KeyF: 'inspect',
   Escape: 'pause',
 };
 
@@ -65,10 +67,12 @@ const PAD_BUTTON_TO_ACTION = {
   6: 'ads',    // LT / L2 (aim)
   7: 'fire',   // RT / R2
   9: 'pause',  // Start / Options
-  10: 'sprint', // L3
-  11: 'melee',  // R3
-  13: 'crouch', // D-pad Down
+  10: 'sprint',  // L3
+  11: 'melee',   // R3
+  13: 'inspect', // D-pad Down
 };
+
+const PAD_Y_INSPECT_HOLD_S = 0.4;
 
 const MOVE_KEYS = new Set([
   'KeyW',
@@ -86,21 +90,21 @@ const DEVICE_PROMPTS = Object.freeze({
     cta: 'CLICK TO PLAY',
     status: 'Pointer lock required for first-person look',
     controls:
-      'WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | Space Jump | Shift Sprint | C Crouch | V Melee | Esc Pause',
+      'WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | F Inspect | Space Jump | Shift Sprint | C Crouch | V Melee | Esc Pause',
     shiftPrompt: 'SHIFT: Q',
   }),
   gamepad: Object.freeze({
     cta: 'PRESS ANY BUTTON TO PLAY',
     status: 'Controller active',
     controls:
-      'L-Stick Move | R-Stick Look | RT Fire | LT Aim | Y / LB Shift | X Reload | A Jump | L3 Sprint | R3 / B Melee | Start Pause',
+      'L-Stick Move | R-Stick Look | RT Fire | LT Aim | Y / LB Shift | X Reload | D-Pad Down / Hold Y Inspect | A Jump | L3 Sprint | R3 / B Melee | Start Pause',
     shiftPrompt: 'SHIFT: Y',
   }),
   touch: Object.freeze({
     cta: 'TAP TO PLAY',
     status: 'Touch controls ready',
     controls:
-      'Left Stick Move | Drag Right to Look | On-screen Fire, Aim, Shift, Reload, Jump, Sprint',
+      'Left Stick Move | Drag Right to Look | On-screen Fire, Aim, Shift, Reload, Jump, Sprint | Hold Ammo Inspect',
     shiftPrompt: 'SHIFT: TOUCH BUTTON',
   }),
 });
@@ -146,6 +150,7 @@ function createEmptyCommand() {
     reload: false,
     shift: false,
     melee: false,
+    inspect: false,
     pause: false,
     jumpPressed: false,
     crouchPressed: false,
@@ -156,6 +161,7 @@ function createEmptyCommand() {
     reloadPressed: false,
     shiftPressed: false,
     meleePressed: false,
+    inspectPressed: false,
     pausePressed: false,
     shiftReleased: false,
   };
@@ -214,6 +220,8 @@ export function createInput({
   let accumMouseX = 0;
   let accumMouseY = 0;
   let lastTouchEventTime = -Infinity;
+  let padYHoldTimer = 0;
+  let padYInspectFired = false;
 
   const keysDown = new Set();
   const mouseDown = new Set();
@@ -272,6 +280,8 @@ export function createInput({
     mouseDown.clear();
     accumMouseX = 0;
     accumMouseY = 0;
+    padYHoldTimer = 0;
+    padYInspectFired = false;
     for (const action of ACTIONS) {
       padHeld[action] = false;
       prevPadHeld[action] = false;
@@ -577,8 +587,24 @@ export function createInput({
         padHeld.ads = true;
         anyActivity = true;
       }
+
+      // Gamepad hold Y (button 3) for 0.4 s triggers weapon inspect (tap still shifts immediately).
+      const yBtn = buttons[3];
+      const yDown = Boolean(yBtn && (yBtn.pressed || yBtn.value > PAD_BUTTON_THRESHOLD));
+      if (yDown && (gameplayActive || isTestMode)) {
+        padYHoldTimer += Math.max(0, dt);
+        if (!padYInspectFired && padYHoldTimer >= PAD_Y_INSPECT_HOLD_S) {
+          padYInspectFired = true;
+          latchedPress.inspect = true;
+        }
+      } else {
+        padYHoldTimer = 0;
+        padYInspectFired = false;
+      }
     } else {
       prevRawPadButtons.length = 0;
+      padYHoldTimer = 0;
+      padYInspectFired = false;
     }
 
     if (anyActivity) {
@@ -589,6 +615,8 @@ export function createInput({
     // If the play overlay is active, any gamepad button starts the game cleanly
     // without leaking that button press into gameplay actions on the same frame.
     if (!gameplayActive && !isTestMode && anyButtonPressedEdge) {
+      padYHoldTimer = 0;
+      padYInspectFired = false;
       for (const action of ACTIONS) {
         prevPadHeld[action] = padHeld[action];
         latchedPress[action] = false;
@@ -676,6 +704,14 @@ export function createInput({
       }
       syncTouchUIVisibility();
       return gameplayActive;
+    },
+
+    triggerAction(action) {
+      if (action in latchedPress) {
+        latchedPress[action] = true;
+        return true;
+      }
+      return false;
     },
 
     getPrompts() {
@@ -867,6 +903,7 @@ export function createInput({
           sprint: cmd.sprint,
           crouch: cmd.crouch,
           melee: cmd.melee,
+          inspect: cmd.inspect,
           pause: cmd.pause,
           firePressed: cmd.firePressed,
           aimPressed: cmd.adsPressed,
@@ -877,6 +914,7 @@ export function createInput({
           sprintPressed: cmd.sprintPressed,
           crouchPressed: cmd.crouchPressed,
           meleePressed: cmd.meleePressed,
+          inspectPressed: cmd.inspectPressed,
           pausePressed: cmd.pausePressed,
         },
         counts: {

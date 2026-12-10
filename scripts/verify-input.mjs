@@ -228,6 +228,25 @@ async function runDesktopCheck(browser, baseUrl, errors, failures) {
       JSON.stringify(postKeyInput)
     );
 
+    // Desktop KeyF inspect starts inspect, and mouse fire cancels it cleanly.
+    await page.evaluate(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyF', key: 'f', bubbles: true }));
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyF', key: 'f', bubbles: true }));
+    });
+    const inspectAfterKeyF = await page.evaluate(() => ({
+      active: window.__sh.vm.getState().inspect.active,
+      inspectCount: window.__sh.input.counts.inspect,
+    }));
+    assertCheck(
+      failures,
+      inspectAfterKeyF.active === true && inspectAfterKeyF.inspectCount >= 1,
+      'desktop KeyF triggers weapon inspect',
+      JSON.stringify(inspectAfterKeyF)
+    );
+
     // Desktop shooting test: aim at THEN target via __sh.teleport and hold LMB on canvas.
     await page.evaluate(() => {
       const sh = window.__sh;
@@ -791,6 +810,27 @@ async function runGamepadCheck(browser, baseUrl, errors, failures) {
       tlAfter !== tlBefore,
       'gamepad Y shift flips timeline',
       `timeline ${tlBefore} -> ${tlAfter}`
+    );
+
+    // Press D-pad Down (13) -> confirm weapon inspect starts cleanly.
+    await page.evaluate(() => {
+      window.__fakePad.buttons[13] = { pressed: true, touched: true, value: 1 };
+      window.__fakePad.timestamp = performance.now();
+    });
+    await waitFrames(page, 2);
+    await page.evaluate(() => {
+      window.__fakePad.buttons[13] = { pressed: false, touched: false, value: 0 };
+      window.__fakePad.timestamp = performance.now();
+    });
+    const padInspectState = await page.evaluate(() => ({
+      active: window.__sh.vm.getState().inspect.active,
+      inspectCount: window.__sh.input.counts.inspect,
+    }));
+    assertCheck(
+      failures,
+      padInspectState.active === true && padInspectState.inspectCount >= 1,
+      'gamepad D-pad Down triggers weapon inspect',
+      JSON.stringify(padInspectState)
     );
 
     // Press Start (9) pause -> confirm play overlay reopens with gamepad prompt.

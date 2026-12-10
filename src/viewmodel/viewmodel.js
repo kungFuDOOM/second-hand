@@ -10,6 +10,222 @@ function assetUrl(relativePath) {
   return `${BASE_URL}${relativePath.replace(/^\/+/, '')}`;
 }
 
+const DEG2RAD = Math.PI / 180;
+const RAD2DEG = 180 / Math.PI;
+const LEFT_ARM_LAG_S = 0.1; // 100 ms follow lag (gun leads, left arm follows 80 to 120 ms behind)
+const RELOAD_CANCEL_BLEND_S = 0.12; // Smooth blend back on cancelled reload
+const INSPECT_CANCEL_BLEND_S = 0.08; // Cancels inspect cleanly within 0.1 s
+const INSPECT_DURATION_S = 7.2; // 6 to 8 s procedural handling loop matching reference beats
+const MAX_HANDLING_ROLL_RAD = 33.5 * DEG2RAD;
+
+function easeInOutCubic(t) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+function easeOutCubic(t) {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+/**
+ * Second-order spring (underdamped for overshoot & settle; critically damped when zeta >= 1).
+ * Sub-stepped internally for unconditional stability across 30..240 Hz frame rates.
+ */
+class SecondOrderSpring {
+  constructor({ omega = 18, zeta = 0.72, value = 0 } = {}) {
+    this.omega = omega;
+    this.zeta = zeta;
+    this.value = value;
+    this.velocity = 0;
+  }
+
+  step(target, dt, omega = this.omega, zeta = this.zeta) {
+    if (dt <= 0) return this.value;
+    const substeps = dt > 0.01 ? Math.ceil(dt / 0.008) : 1;
+    const h = dt / substeps;
+    const w2 = omega * omega;
+    const c = 2 * zeta * omega;
+    let x = this.value;
+    let v = this.velocity;
+    for (let i = 0; i < substeps; i++) {
+      const acc = (target - x) * w2 - v * c;
+      v += acc * h;
+      x += v * h;
+    }
+    this.value = x;
+    this.velocity = v;
+    return x;
+  }
+
+  impulse(dv) {
+    this.velocity += dv;
+  }
+
+  reset(value = 0) {
+    this.value = value;
+    this.velocity = 0;
+  }
+}
+
+/**
+ * Keyframed handling tracks (angles authored in degrees; evaluated with eased cubic curves
+ * and quadratic arc midpoints so motion sweeps through arcs rather than straight lines).
+ *
+ * Sign convention in handlingPose (YXZ Euler, camera looking down -Z):
+ * - px < 0: pull toward screen center (left)
+ * - py > 0: lift up, py < 0: dip down
+ * - pz > 0: pull slightly closer to camera
+ * - rx > 0: nose/scope tilts up, rx < 0: muzzle dips down
+ * - ry > 0: nose turns toward camera left (exposes receiver side)
+ * - rz < 0: clockwise roll on screen (top tilts right, magwell & left flank cant up)
+ */
+const RELOAD_EMPTY_TRACK = Object.freeze([
+  Object.freeze({ t: 0.0, px: 0, py: 0, pz: 0, rx: 0, ry: 0, rz: 0 }),
+  Object.freeze({ t: 0.2, px: -0.056, py: 0.026, pz: 0.018, rx: 5.5, ry: 8.5, rz: -13.5, arcY: 0.014 }),
+  Object.freeze({
+    t: 0.56,
+    px: -0.108,
+    py: 0.014,
+    pz: 0.032,
+    rx: 7.0,
+    ry: 15.0,
+    rz: -26.0,
+    arcY: 0.016,
+    arcX: -0.012,
+  }),
+  Object.freeze({ t: 0.86, px: -0.098, py: -0.008, pz: 0.028, rx: 2.0, ry: 13.0, rz: -23.0, arcY: -0.01 }),
+  Object.freeze({ t: 1.08, px: -0.092, py: -0.022, pz: 0.024, rx: -4.5, ry: 11.5, rz: -19.5, arcY: -0.014 }),
+  Object.freeze({ t: 1.38, px: -0.088, py: 0.012, pz: 0.026, rx: 6.5, ry: 14.5, rz: -24.0, arcY: 0.014 }),
+  Object.freeze({
+    t: 1.62,
+    px: -0.076,
+    py: 0.026,
+    pz: 0.034,
+    rx: 10.5,
+    ry: 17.0,
+    rz: -28.5,
+    arcY: 0.012,
+    arcX: -0.01,
+  }),
+  Object.freeze({ t: 1.94, px: -0.056, py: 0.004, pz: 0.014, rx: 2.5, ry: 9.0, rz: -15.0, arcY: -0.01 }),
+  Object.freeze({ t: 2.26, px: 0.006, py: 0.006, pz: -0.003, rx: 1.4, ry: -1.2, rz: 1.8, arcY: 0.012 }),
+  Object.freeze({ t: 2.433, px: 0, py: 0, pz: 0, rx: 0, ry: 0, rz: 0 }),
+]);
+
+const RELOAD_TAC_TRACK = Object.freeze([
+  Object.freeze({ t: 0.0, px: 0, py: 0, pz: 0, rx: 0, ry: 0, rz: 0 }),
+  Object.freeze({ t: 0.2, px: -0.042, py: 0.018, pz: 0.012, rx: 3.5, ry: 6.0, rz: -10.0, arcY: 0.01 }),
+  Object.freeze({
+    t: 0.54,
+    px: -0.094,
+    py: 0.014,
+    pz: 0.026,
+    rx: 6.0,
+    ry: 12.5,
+    rz: -23.5,
+    arcY: 0.014,
+    arcX: -0.01,
+  }),
+  Object.freeze({ t: 0.84, px: -0.088, py: -0.006, pz: 0.022, rx: 1.5, ry: 10.5, rz: -20.0, arcY: -0.008 }),
+  Object.freeze({ t: 1.07, px: -0.082, py: -0.02, pz: 0.018, rx: -4.0, ry: 9.0, rz: -17.0, arcY: -0.012 }),
+  Object.freeze({ t: 1.42, px: 0.005, py: 0.006, pz: -0.002, rx: 1.3, ry: -1.0, rz: 1.6, arcY: 0.012 }),
+  Object.freeze({ t: 1.6, px: 0, py: 0, pz: 0, rx: 0, ry: 0, rz: 0 }),
+]);
+
+// 7.2 s procedural weapon inspect loop matching the reference handling beats
+// (anticipation -> clockwise roll to show side -> pull center & nose left -> swing right with
+// sight/scope high -> low-left presentation -> eased overshoot & settle back to rest).
+const INSPECT_TRACK = Object.freeze([
+  Object.freeze({ t: 0.0, px: 0, py: 0, pz: 0, rx: 0, ry: 0, rz: 0 }),
+  Object.freeze({ t: 0.55, px: 0.012, py: -0.01, pz: 0.006, rx: -2.5, ry: -2.0, rz: 3.5, arcY: -0.006 }),
+  Object.freeze({
+    t: 1.6,
+    px: -0.092,
+    py: 0.03,
+    pz: 0.048,
+    rx: 8.0,
+    ry: 16.0,
+    rz: -25.0,
+    arcY: 0.022,
+    arcX: -0.014,
+  }),
+  Object.freeze({ t: 2.55, px: -0.142, py: 0.018, pz: 0.066, rx: 5.5, ry: 31.0, rz: -22.0, arcY: 0.01 }),
+  Object.freeze({ t: 3.3, px: -0.136, py: 0.012, pz: 0.062, rx: 4.0, ry: 28.5, rz: -20.0, arcY: -0.006 }),
+  Object.freeze({
+    t: 4.55,
+    px: -0.028,
+    py: 0.046,
+    pz: 0.028,
+    rx: 19.5,
+    ry: 7.0,
+    rz: 14.0,
+    arcY: 0.024,
+    arcX: 0.014,
+  }),
+  Object.freeze({ t: 5.75, px: -0.086, py: -0.006, pz: 0.04, rx: -6.5, ry: 21.0, rz: -15.5, arcY: -0.014 }),
+  Object.freeze({ t: 6.75, px: 0.008, py: 0.008, pz: -0.004, rx: 1.8, ry: -1.5, rz: 2.2, arcY: 0.014 }),
+  Object.freeze({ t: INSPECT_DURATION_S, px: 0, py: 0, pz: 0, rx: 0, ry: 0, rz: 0 }),
+]);
+
+/**
+ * Evaluates a keyframed handling track at `time` into `out` (radians for rx/ry/rz).
+ * Uses smooth cubic easing plus quadratic arc bulge so every beat sweeps through an arc.
+ */
+function sampleHandlingTrack(track, time, out) {
+  const count = track.length;
+  if (count === 0) {
+    out.px = 0;
+    out.py = 0;
+    out.pz = 0;
+    out.rx = 0;
+    out.ry = 0;
+    out.rz = 0;
+    return out;
+  }
+  if (time <= track[0].t) {
+    const k = track[0];
+    out.px = k.px;
+    out.py = k.py;
+    out.pz = k.pz;
+    out.rx = k.rx * DEG2RAD;
+    out.ry = k.ry * DEG2RAD;
+    out.rz = k.rz * DEG2RAD;
+    return out;
+  }
+  const last = track[count - 1];
+  if (time >= last.t) {
+    out.px = last.px;
+    out.py = last.py;
+    out.pz = last.pz;
+    out.rx = last.rx * DEG2RAD;
+    out.ry = last.ry * DEG2RAD;
+    out.rz = last.rz * DEG2RAD;
+    return out;
+  }
+
+  let idx = 0;
+  for (let i = 0; i < count - 1; i++) {
+    if (time <= track[i + 1].t) {
+      idx = i;
+      break;
+    }
+  }
+
+  const a = track[idx];
+  const b = track[idx + 1];
+  const span = Math.max(1e-5, b.t - a.t);
+  const u = clamp((time - a.t) / span, 0, 1);
+  const s = easeInOutCubic(u);
+  const arc = 4 * s * (1 - s);
+
+  out.px = lerp(a.px, b.px, s) + arc * (b.arcX || 0);
+  out.py = lerp(a.py, b.py, s) + arc * (b.arcY || 0);
+  out.pz = lerp(a.pz, b.pz, s);
+  out.rx = lerp(a.rx, b.rx, s) * DEG2RAD;
+  out.ry = lerp(a.ry, b.ry, s) * DEG2RAD;
+  out.rz = lerp(a.rz, b.rz, s) * DEG2RAD;
+  return out;
+}
+
 export const VM_CLIPS_FPS = 30;
 
 /**
@@ -319,9 +535,9 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   const vmLights = createViewmodelLights(vmScene);
   vmLights.applyTimeline(initialTimeline);
 
-  // Strict parent procedural rig hierarchy (PLAN.md section 3):
-  // vmAnchor -> adsOffset -> sprintPose -> swayBob -> recoilShiftKick -> modelRoot
-  // All procedural layers run exclusively on these parent groups; bones stay 100% artist-driven.
+  // Strict parent procedural rig hierarchy (PLAN.md section 3 + U12 handling layer):
+  // vmAnchor -> adsOffset -> sprintPose -> handlingPose -> swayBob -> recoilShiftKick -> modelRoot
+  // Authored GLB clips remain the base; procedural handling layers smoothly on top.
   const vmAnchor = new THREE.Group();
   vmAnchor.name = 'vmAnchor';
 
@@ -332,6 +548,10 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   const sprintPose = new THREE.Group();
   sprintPose.name = 'sprintPose';
   sprintPose.rotation.order = 'YXZ';
+
+  const handlingPose = new THREE.Group();
+  handlingPose.name = 'handlingPose';
+  handlingPose.rotation.order = 'YXZ';
 
   const swayBob = new THREE.Group();
   swayBob.name = 'swayBob';
@@ -348,7 +568,8 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
 
   vmAnchor.add(adsOffset);
   adsOffset.add(sprintPose);
-  sprintPose.add(swayBob);
+  sprintPose.add(handlingPose);
+  handlingPose.add(swayBob);
   swayBob.add(recoilShiftKick);
   recoilShiftKick.add(modelRoot);
   vmScene.add(vmAnchor);
@@ -382,8 +603,20 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   ejectAnchor.position.set(-2.2, 8.31, 13.76);
   baseNode.add(ejectAnchor);
 
+  // Left-arm bones for subtle 100 ms follow-lag additive offsets (restored from mixer pose every frame).
+  const leftArmBone = nodesByName.get('L_arm_01') || null;
+  const leftElbowBone = nodesByName.get('L_elbow_02') || null;
+  const leftWristBone = nodesByName.get('L_wrist_03') || null;
+  const leftArmBaseQuat = new THREE.Quaternion();
+  const leftElbowBaseQuat = new THREE.Quaternion();
+  const leftWristBaseQuat = new THREE.Quaternion();
+  let leftBaseQuatsCaptured = false;
+  const _additiveEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const _additiveQuat = new THREE.Quaternion();
+  let leftArmAdditiveDeg = 0;
+
   // Mount LONGCASE ESC-2 Escapement directly onto L_wrist_03 (PLAN.md section 4).
-  const wristBone = nodesByName.get('L_wrist_03');
+  const wristBone = leftWristBone;
   if (!wristBone) {
     throw new Error('Viewmodel GLB is missing left wrist bone `L_wrist_03`.');
   }
@@ -453,6 +686,265 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     reloadState.firedBeatIndices.clear();
   }
 
+  function captureLeftArmBaseQuats() {
+    if (leftArmBone) leftArmBaseQuat.copy(leftArmBone.quaternion);
+    if (leftElbowBone) leftElbowBaseQuat.copy(leftElbowBone.quaternion);
+    if (leftWristBone) leftWristBaseQuat.copy(leftWristBone.quaternion);
+    leftBaseQuatsCaptured = true;
+  }
+
+  function restoreLeftArmBaseQuats() {
+    if (!leftBaseQuatsCaptured) return;
+    if (leftArmBone) leftArmBone.quaternion.copy(leftArmBaseQuat);
+    if (leftElbowBone) leftElbowBone.quaternion.copy(leftElbowBaseQuat);
+    if (leftWristBone) leftWristBone.quaternion.copy(leftWristBaseQuat);
+  }
+
+  // Reload and inspect procedural handling state (layered on top of authored GLB clips).
+  const handlingSprings = {
+    px: new SecondOrderSpring({ omega: 17, zeta: 0.72 }),
+    py: new SecondOrderSpring({ omega: 18, zeta: 0.7 }),
+    pz: new SecondOrderSpring({ omega: 17, zeta: 0.74 }),
+    rx: new SecondOrderSpring({ omega: 18, zeta: 0.7 }),
+    ry: new SecondOrderSpring({ omega: 17, zeta: 0.72 }),
+    rz: new SecondOrderSpring({ omega: 18, zeta: 0.72 }),
+  };
+
+  const handlingTarget = { px: 0, py: 0, pz: 0, rx: 0, ry: 0, rz: 0 };
+  const handlingCurrent = { px: 0, py: 0, pz: 0, rx: 0, ry: 0, rz: 0 };
+  const handlingDelayed = { px: 0, py: 0, pz: 0, rx: 0, ry: 0, rz: 0 };
+
+  // Circular history buffer for exact 100 ms left-arm follow-lag (zero per-frame allocations).
+  const LAG_HISTORY_SIZE = 32;
+  const lagHistory = Array.from({ length: LAG_HISTORY_SIZE }, () => ({
+    t: 0,
+    px: 0,
+    py: 0,
+    pz: 0,
+    rx: 0,
+    ry: 0,
+    rz: 0,
+  }));
+  let lagHistoryHead = 0;
+  let lagHistoryCount = 0;
+  let handlingClock = 0;
+
+  function resetLagHistory(pose = handlingCurrent) {
+    lagHistoryHead = 0;
+    lagHistoryCount = 1;
+    const slot = lagHistory[0];
+    slot.t = handlingClock;
+    slot.px = pose.px;
+    slot.py = pose.py;
+    slot.pz = pose.pz;
+    slot.rx = pose.rx;
+    slot.ry = pose.ry;
+    slot.rz = pose.rz;
+  }
+
+  function pushLagHistory(pose) {
+    lagHistoryHead = (lagHistoryHead + 1) % LAG_HISTORY_SIZE;
+    if (lagHistoryCount < LAG_HISTORY_SIZE) {
+      lagHistoryCount += 1;
+    }
+    const slot = lagHistory[lagHistoryHead];
+    slot.t = handlingClock;
+    slot.px = pose.px;
+    slot.py = pose.py;
+    slot.pz = pose.pz;
+    slot.rx = pose.rx;
+    slot.ry = pose.ry;
+    slot.rz = pose.rz;
+  }
+
+  function sampleLagHistory(delaySeconds, out) {
+    if (lagHistoryCount === 0) {
+      out.px = 0;
+      out.py = 0;
+      out.pz = 0;
+      out.rx = 0;
+      out.ry = 0;
+      out.rz = 0;
+      return out;
+    }
+    const targetTime = handlingClock - delaySeconds;
+    const oldestIdx = (lagHistoryHead - lagHistoryCount + 1 + LAG_HISTORY_SIZE) % LAG_HISTORY_SIZE;
+    const oldest = lagHistory[oldestIdx];
+    if (targetTime <= oldest.t || lagHistoryCount === 1) {
+      out.px = oldest.px;
+      out.py = oldest.py;
+      out.pz = oldest.pz;
+      out.rx = oldest.rx;
+      out.ry = oldest.ry;
+      out.rz = oldest.rz;
+      return out;
+    }
+
+    // Walk backward from newest to oldest to bracket targetTime.
+    let newerIdx = lagHistoryHead;
+    for (let step = 1; step < lagHistoryCount; step++) {
+      const olderIdx = (lagHistoryHead - step + LAG_HISTORY_SIZE) % LAG_HISTORY_SIZE;
+      const older = lagHistory[olderIdx];
+      const newer = lagHistory[newerIdx];
+      if (older.t <= targetTime) {
+        const span = Math.max(1e-5, newer.t - older.t);
+        const alpha = clamp((targetTime - older.t) / span, 0, 1);
+        out.px = lerp(older.px, newer.px, alpha);
+        out.py = lerp(older.py, newer.py, alpha);
+        out.pz = lerp(older.pz, newer.pz, alpha);
+        out.rx = lerp(older.rx, newer.rx, alpha);
+        out.ry = lerp(older.ry, newer.ry, alpha);
+        out.rz = lerp(older.rz, newer.rz, alpha);
+        return out;
+      }
+      newerIdx = olderIdx;
+    }
+
+    out.px = oldest.px;
+    out.py = oldest.py;
+    out.pz = oldest.pz;
+    out.rx = oldest.rx;
+    out.ry = oldest.ry;
+    out.rz = oldest.rz;
+    return out;
+  }
+
+  // Smooth cancel return blend (0.12 s for cancelled reloads, 0.08 s for cancelled inspect).
+  const cancelBlend = {
+    active: false,
+    reason: null,
+    elapsed: 0,
+    duration: RELOAD_CANCEL_BLEND_S,
+    start: { px: 0, py: 0, pz: 0, rx: 0, ry: 0, rz: 0 },
+  };
+
+  function beginCancelBlend(durationSeconds, reason = null) {
+    const mag =
+      Math.abs(handlingCurrent.px) +
+      Math.abs(handlingCurrent.py) +
+      Math.abs(handlingCurrent.pz) +
+      Math.abs(handlingCurrent.rx) +
+      Math.abs(handlingCurrent.ry) +
+      Math.abs(handlingCurrent.rz);
+    if (mag < 1e-4) {
+      cancelBlend.active = false;
+      cancelBlend.elapsed = 0;
+      return;
+    }
+    cancelBlend.active = true;
+    cancelBlend.reason = reason;
+    cancelBlend.elapsed = 0;
+    cancelBlend.duration = Math.max(0.04, durationSeconds);
+    cancelBlend.start.px = handlingCurrent.px;
+    cancelBlend.start.py = handlingCurrent.py;
+    cancelBlend.start.pz = handlingCurrent.pz;
+    cancelBlend.start.rx = handlingCurrent.rx;
+    cancelBlend.start.ry = handlingCurrent.ry;
+    cancelBlend.start.rz = handlingCurrent.rz;
+  }
+
+  function resetHandlingState() {
+    handlingSprings.px.reset(0);
+    handlingSprings.py.reset(0);
+    handlingSprings.pz.reset(0);
+    handlingSprings.rx.reset(0);
+    handlingSprings.ry.reset(0);
+    handlingSprings.rz.reset(0);
+    handlingTarget.px = 0;
+    handlingTarget.py = 0;
+    handlingTarget.pz = 0;
+    handlingTarget.rx = 0;
+    handlingTarget.ry = 0;
+    handlingTarget.rz = 0;
+    handlingCurrent.px = 0;
+    handlingCurrent.py = 0;
+    handlingCurrent.pz = 0;
+    handlingCurrent.rx = 0;
+    handlingCurrent.ry = 0;
+    handlingCurrent.rz = 0;
+    handlingDelayed.px = 0;
+    handlingDelayed.py = 0;
+    handlingDelayed.pz = 0;
+    handlingDelayed.rx = 0;
+    handlingDelayed.ry = 0;
+    handlingDelayed.rz = 0;
+    cancelBlend.active = false;
+    cancelBlend.elapsed = 0;
+    leftArmAdditiveDeg = 0;
+    resetLagHistory(handlingCurrent);
+  }
+
+  // Weapon inspect state (7.2 s procedural handling loop layered over idle).
+  const weaponInspect = {
+    active: false,
+    elapsed: 0,
+    duration: INSPECT_DURATION_S,
+    lastCancelReason: null,
+    lastCancelDuration: 0,
+  };
+
+  // Continuous subtle breathing sway clock (idle feel tuned to reference).
+  let breathTime = 0;
+
+  function applyReloadBeatImpulse(eventName, clipName) {
+    if (eventName === 'mag_release') {
+      handlingSprings.rz.impulse(-0.24);
+      handlingSprings.py.impulse(0.06);
+    } else if (eventName === 'mag_out') {
+      // Unload release lift & roll emphasis as magazine clears the well.
+      handlingSprings.py.impulse(0.14);
+      handlingSprings.rz.impulse(-0.34);
+      handlingSprings.ry.impulse(0.22);
+    } else if (eventName === 'mag_in') {
+      // Crisp downward dip + upward counter-roll jolt as fresh magazine seats home.
+      handlingSprings.py.impulse(-0.42);
+      handlingSprings.pz.impulse(0.16);
+      handlingSprings.rx.impulse(-0.92);
+      handlingSprings.rz.impulse(0.9);
+    } else if (eventName === 'bolt_pull' && clipName === 'reload_empty') {
+      // Sharper rearward tug and roll-back when pulling the charging handle.
+      handlingSprings.pz.impulse(0.32);
+      handlingSprings.rz.impulse(-0.95);
+      handlingSprings.rx.impulse(0.68);
+    } else if (eventName === 'bolt_release' && clipName === 'reload_empty') {
+      // Snappy forward slap and counter-roll when releasing the bolt.
+      handlingSprings.pz.impulse(-0.26);
+      handlingSprings.py.impulse(-0.14);
+      handlingSprings.rx.impulse(-0.62);
+      handlingSprings.rz.impulse(1.15);
+    }
+  }
+
+  function startInspect() {
+    if (reloadState.active || frozen) {
+      return { started: false, reason: reloadState.active ? 'reloading' : 'frozen' };
+    }
+    if (currentClipName === 'melee' || currentClipName === 'holster') {
+      return { started: false, reason: 'busy' };
+    }
+    if (currentClipName !== 'idle') {
+      transitionTo('idle', 0.1);
+    }
+    cancelBlend.active = false;
+    weaponInspect.active = true;
+    weaponInspect.elapsed = 0;
+    weaponInspect.lastCancelReason = null;
+    weaponInspect.lastCancelDuration = 0;
+    return { started: true, duration: weaponInspect.duration };
+  }
+
+  function cancelInspect(reason = 'input') {
+    if (!weaponInspect.active) {
+      return { cancelled: false, reason };
+    }
+    weaponInspect.active = false;
+    weaponInspect.elapsed = 0;
+    weaponInspect.lastCancelReason = reason;
+    weaponInspect.lastCancelDuration = INSPECT_CANCEL_BLEND_S;
+    beginCancelBlend(INSPECT_CANCEL_BLEND_S, `inspect_${reason}`);
+    return { cancelled: true, reason, blendSeconds: INSPECT_CANCEL_BLEND_S };
+  }
+
   // Smoothly return to idle when non-looping clips finish.
   mixer.addEventListener('finished', (event) => {
     if (frozen) return;
@@ -484,6 +976,9 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
         reloadState.firedBeatIndices.add(i);
         if (beats[i].commit) {
           reloadState.committed = true;
+        }
+        if (!frozen) {
+          applyReloadBeatImpulse(beats[i].event, clipName);
         }
         emitBeat({
           clip: clipName,
@@ -529,7 +1024,12 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     const { fade = 0.08, timeScale = 1.0, startTime = 0 } = options;
     frozen = false;
 
+    if (weaponInspect.active && name !== 'idle') {
+      cancelInspect(name);
+    }
+
     if (name === 'reload_tac' || name === 'reload_empty') {
+      cancelBlend.active = false;
       resetReloadState();
       reloadState.active = true;
       reloadState.type = name;
@@ -537,15 +1037,21 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       emitReloadEvent({ type: 'start', clip: name });
     } else if (reloadState.active) {
       resetReloadState();
+      beginCancelBlend(RELOAD_CANCEL_BLEND_S, 'clip_change');
     }
 
     transitionTo(name, fade, { timeScale, startTime });
     mixer.update(0);
+    captureLeftArmBaseQuats();
+    applyLeftArmFollowLag();
     updateHierarchyMatrices();
     return getState();
   }
 
   function startReload(kind = 'tac') {
+    if (weaponInspect.active) {
+      cancelInspect('reload');
+    }
     const clipName = kind === 'empty' || kind === 'reload_empty' ? 'reload_empty' : 'reload_tac';
     return play(clipName, { fade: 0.08, timeScale: 1.0 });
   }
@@ -556,8 +1062,9 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     }
     const prevType = reloadState.type;
     const ammoKept = reloadState.committed;
-    const fadeSeconds = ammoKept ? 0.12 : 0.14;
+    const fadeSeconds = RELOAD_CANCEL_BLEND_S;
     resetReloadState();
+    beginCancelBlend(RELOAD_CANCEL_BLEND_S, 'reload_sprint_cancel');
     const result = {
       wasReloading: true,
       clip: prevType,
@@ -578,8 +1085,9 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     }
     const prevType = reloadState.type;
     const ammoKept = reloadState.committed;
-    const fadeSeconds = 0.06;
+    const fadeSeconds = RELOAD_CANCEL_BLEND_S;
     resetReloadState();
+    beginCancelBlend(RELOAD_CANCEL_BLEND_S, 'reload_fire_cancel');
     const result = {
       wasReloading: true,
       clip: prevType,
@@ -595,20 +1103,30 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   }
 
   function playDraw() {
+    if (weaponInspect.active) {
+      cancelInspect('draw');
+    }
     return play('draw', { fade: 0.0, timeScale: 1.0 });
   }
 
   function playFire() {
     // PLAN.md section 3: fire subclip triggered per shot at timeScale = 1.6
     // so bolt/carrier/trigger cycle inside the 0.098 s fire interval.
+    if (weaponInspect.active) {
+      cancelInspect('fire');
+    }
     if (reloadState.active) return;
     frozen = false;
     transitionTo('fire', 0.02, { timeScale: 1.6 });
   }
 
   function playMelee() {
+    if (weaponInspect.active) {
+      cancelInspect('melee');
+    }
     if (reloadState.active) {
       resetReloadState();
+      beginCancelBlend(RELOAD_CANCEL_BLEND_S, 'reload_melee_cancel');
     }
     return play('melee', { fade: 0.05, timeScale: 1.0 });
   }
@@ -650,6 +1168,9 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   }
 
   function triggerShiftKick(payload = {}) {
+    if (weaponInspect.active) {
+      cancelInspect('shift');
+    }
     // Campaign 4.2: +0.4 kick, decay 18.
     shiftKickSpring.kick(0.4);
     const nextTimeline =
@@ -661,6 +1182,9 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   }
 
   function triggerDenyJolt(payload = {}) {
+    if (weaponInspect.active) {
+      cancelInspect('shift');
+    }
     denyJoltSpring.kick(0.55);
     denyJoltAmp = 1.0;
     denyJoltPhase = 0;
@@ -686,6 +1210,204 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     denyJoltSpring.reset(0, 0);
     denyJoltAmp = 0;
     denyJoltPhase = 0;
+    weaponInspect.active = false;
+    weaponInspect.elapsed = 0;
+    resetHandlingState();
+  }
+
+  /**
+   * Applies subtle additive left-arm rotations driven by the 100 ms delayed handling delta
+   * (gun leads, left arm follows 80 to 120 ms behind) plus a gentle wrist presentation tilt
+   * during inspect showcase beats. Always restores the post-mixer bone base first so
+   * authored clips stay the exact foundation and offsets never drift.
+   */
+  function applyLeftArmFollowLag() {
+    restoreLeftArmBaseQuats();
+    if (!leftBaseQuatsCaptured || poseOverride) {
+      leftArmAdditiveDeg = 0;
+      return;
+    }
+
+    const lagRx = handlingDelayed.rx - handlingCurrent.rx;
+    const lagRy = handlingDelayed.ry - handlingCurrent.ry;
+    const lagRz = handlingDelayed.rz - handlingCurrent.rz;
+    const lagPx = handlingDelayed.px - handlingCurrent.px;
+    const lagPy = handlingDelayed.py - handlingCurrent.py;
+
+    // During inspect showcase beats (1.4..3.5 s and 5.0..6.0 s), subtly angle the left wrist
+    // so the Escapement dial catches key light without leaving the handguard.
+    let inspectWristPitch = 0;
+    let inspectWristRoll = 0;
+    if (weaponInspect.active) {
+      const t = weaponInspect.elapsed;
+      const sideShow =
+        t > 1.2 && t < 3.6 ? Math.sin(clamp((t - 1.2) / 2.4, 0, 1) * Math.PI) : 0;
+      const lowShow =
+        t > 4.8 && t < 6.2 ? Math.sin(clamp((t - 4.8) / 1.4, 0, 1) * Math.PI) : 0;
+      const w = Math.max(sideShow, lowShow * 0.75);
+      inspectWristPitch = w * 0.055;
+      inspectWristRoll = w * 0.075;
+    }
+
+    const armX = clamp(lagRx * 0.16, -0.09, 0.09);
+    const armY = clamp(lagRy * 0.16, -0.09, 0.09);
+    const armZ = clamp(lagRz * 0.22, -0.1, 0.1);
+
+    const elbowX = clamp(lagRx * 0.14 - lagPy * 1.1, -0.09, 0.09);
+    const elbowY = clamp(lagRy * 0.14 + lagPx * 0.9, -0.09, 0.09);
+    const elbowZ = clamp(lagRz * 0.16, -0.09, 0.09);
+
+    const wristX = clamp(lagRx * 0.08 + inspectWristPitch, -0.09, 0.09);
+    const wristY = clamp(lagRy * 0.08, -0.08, 0.08);
+    const wristZ = clamp(lagRz * 0.1 + inspectWristRoll, -0.1, 0.1);
+
+    const mag =
+      Math.abs(armX) +
+      Math.abs(armY) +
+      Math.abs(armZ) +
+      Math.abs(elbowX) +
+      Math.abs(elbowY) +
+      Math.abs(elbowZ) +
+      Math.abs(wristX) +
+      Math.abs(wristY) +
+      Math.abs(wristZ);
+
+    if (mag < 1e-5) {
+      leftArmAdditiveDeg = 0;
+      return;
+    }
+
+    if (leftArmBone) {
+      _additiveEuler.set(armX, armY, armZ, 'YXZ');
+      _additiveQuat.setFromEuler(_additiveEuler);
+      leftArmBone.quaternion.multiply(_additiveQuat);
+    }
+    if (leftElbowBone) {
+      _additiveEuler.set(elbowX, elbowY, elbowZ, 'YXZ');
+      _additiveQuat.setFromEuler(_additiveEuler);
+      leftElbowBone.quaternion.multiply(_additiveQuat);
+    }
+    if (leftWristBone) {
+      _additiveEuler.set(wristX, wristY, wristZ, 'YXZ');
+      _additiveQuat.setFromEuler(_additiveEuler);
+      leftWristBone.quaternion.multiply(_additiveQuat);
+    }
+
+    leftArmAdditiveDeg = Math.hypot(armZ + elbowZ + wristZ, armX + elbowX + wristX) * RAD2DEG;
+  }
+
+  function stepHandlingLayer(dt) {
+    if (dt <= 0) return;
+    handlingClock += dt;
+
+    if (cancelBlend.active) {
+      cancelBlend.elapsed += dt;
+      const u = clamp(cancelBlend.elapsed / cancelBlend.duration, 0, 1);
+      const keep = 1 - easeOutCubic(u);
+      handlingCurrent.px = cancelBlend.start.px * keep;
+      handlingCurrent.py = cancelBlend.start.py * keep;
+      handlingCurrent.pz = cancelBlend.start.pz * keep;
+      handlingCurrent.rx = cancelBlend.start.rx * keep;
+      handlingCurrent.ry = cancelBlend.start.ry * keep;
+      handlingCurrent.rz = cancelBlend.start.rz * keep;
+
+      handlingSprings.px.reset(handlingCurrent.px);
+      handlingSprings.py.reset(handlingCurrent.py);
+      handlingSprings.pz.reset(handlingCurrent.pz);
+      handlingSprings.rx.reset(handlingCurrent.rx);
+      handlingSprings.ry.reset(handlingCurrent.ry);
+      handlingSprings.rz.reset(handlingCurrent.rz);
+
+      if (u >= 1) {
+        cancelBlend.active = false;
+        handlingCurrent.px = 0;
+        handlingCurrent.py = 0;
+        handlingCurrent.pz = 0;
+        handlingCurrent.rx = 0;
+        handlingCurrent.ry = 0;
+        handlingCurrent.rz = 0;
+        resetLagHistory(handlingCurrent);
+      } else {
+        pushLagHistory(handlingCurrent);
+      }
+      sampleLagHistory(LEFT_ARM_LAG_S, handlingDelayed);
+      return;
+    }
+
+    let springOmega = 18;
+    let springZeta = 0.72;
+
+    if (reloadState.active && currentAction && currentClipName === reloadState.type) {
+      const track = reloadState.type === 'reload_empty' ? RELOAD_EMPTY_TRACK : RELOAD_TAC_TRACK;
+      sampleHandlingTrack(track, currentAction.time, handlingTarget);
+      springOmega = 18;
+      springZeta = 0.72;
+    } else if (weaponInspect.active) {
+      weaponInspect.elapsed += dt;
+      if (weaponInspect.elapsed >= weaponInspect.duration) {
+        weaponInspect.active = false;
+        weaponInspect.elapsed = 0;
+        handlingTarget.px = 0;
+        handlingTarget.py = 0;
+        handlingTarget.pz = 0;
+        handlingTarget.rx = 0;
+        handlingTarget.ry = 0;
+        handlingTarget.rz = 0;
+        springOmega = 16;
+        springZeta = 0.76;
+      } else {
+        sampleHandlingTrack(INSPECT_TRACK, weaponInspect.elapsed, handlingTarget);
+        springOmega = 13.5;
+        springZeta = 0.72;
+      }
+    } else {
+      handlingTarget.px = 0;
+      handlingTarget.py = 0;
+      handlingTarget.pz = 0;
+      handlingTarget.rx = 0;
+      handlingTarget.ry = 0;
+      handlingTarget.rz = 0;
+      // Critically/lightly damped settle back to rest after reload/inspect finishes.
+      springOmega = 19;
+      springZeta = 0.84;
+    }
+
+    handlingCurrent.px = handlingSprings.px.step(handlingTarget.px, dt, springOmega, springZeta);
+    handlingCurrent.py = handlingSprings.py.step(handlingTarget.py, dt, springOmega, springZeta);
+    handlingCurrent.pz = handlingSprings.pz.step(handlingTarget.pz, dt, springOmega, springZeta);
+    handlingCurrent.rx = handlingSprings.rx.step(handlingTarget.rx, dt, springOmega, springZeta);
+    handlingCurrent.ry = handlingSprings.ry.step(handlingTarget.ry, dt, springOmega, springZeta);
+    handlingCurrent.rz = clamp(
+      handlingSprings.rz.step(handlingTarget.rz, dt, springOmega, springZeta),
+      -MAX_HANDLING_ROLL_RAD,
+      MAX_HANDLING_ROLL_RAD
+    );
+
+    // Clamp tiny residual spring tail to exact zero when idle so rest stays < 0.01 deg.
+    if (
+      !reloadState.active &&
+      !weaponInspect.active &&
+      Math.abs(handlingCurrent.rz) < 0.0005 &&
+      Math.abs(handlingSprings.rz.velocity) < 0.005 &&
+      Math.abs(handlingCurrent.px) < 0.0002 &&
+      Math.abs(handlingCurrent.py) < 0.0002
+    ) {
+      handlingCurrent.px = 0;
+      handlingCurrent.py = 0;
+      handlingCurrent.pz = 0;
+      handlingCurrent.rx = 0;
+      handlingCurrent.ry = 0;
+      handlingCurrent.rz = 0;
+      handlingSprings.px.reset(0);
+      handlingSprings.py.reset(0);
+      handlingSprings.pz.reset(0);
+      handlingSprings.rx.reset(0);
+      handlingSprings.ry.reset(0);
+      handlingSprings.rz.reset(0);
+    }
+
+    pushLagHistory(handlingCurrent);
+    sampleLagHistory(LEFT_ARM_LAG_S, handlingDelayed);
   }
 
   function applyRigTransforms() {
@@ -707,9 +1429,9 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       'YXZ'
     );
 
-    // 2. Sprint lower + cant on sprintPose (suppressed during ADS and reload).
-    const reloadSuppress = reloadState.active ? 0.0 : 1.0;
-    const effSprint = sprintBlend * (1 - adsBlend) * reloadSuppress;
+    // 2. Sprint lower + cant on sprintPose (suppressed during ADS, reload, and inspect).
+    const handlingSuppress = reloadState.active || weaponInspect.active ? 0.0 : 1.0;
+    const effSprint = sprintBlend * (1 - adsBlend) * handlingSuppress;
     sprintPose.position.set(
       VM_POSES.sprintOffset.pos.x * effSprint,
       VM_POSES.sprintOffset.pos.y * effSprint,
@@ -719,6 +1441,30 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       VM_POSES.sprintOffset.rot.x * effSprint,
       VM_POSES.sprintOffset.rot.y * effSprint,
       VM_POSES.sprintOffset.rot.z * effSprint,
+      'YXZ'
+    );
+
+    // 2b. Procedural reload & inspect handling layer + subtle constant idle breathing sway.
+    const breathScale =
+      poseOverride || frozen
+        ? 0
+        : lerp(1.0, 0.15, adsBlend) * lerp(1.0, 0.25, effSprint) * (reloadState.active ? 0.25 : 1.0);
+    const breathX = Math.sin(breathTime * Math.PI * 2 * 0.28) * 0.0024 * breathScale;
+    const breathY = Math.sin(breathTime * Math.PI * 2 * 0.56 - 0.5) * 0.003 * breathScale;
+    const breathPitch = Math.sin(breathTime * Math.PI * 2 * 0.56 - 0.9) * 0.0055 * breathScale;
+    const breathRoll = Math.cos(breathTime * Math.PI * 2 * 0.28) * 0.0065 * breathScale;
+
+    // Suppress handlingPose smoothly if ADS takes over.
+    const handlingWeight = 1 - adsBlend;
+    handlingPose.position.set(
+      handlingCurrent.px * handlingWeight + breathX,
+      handlingCurrent.py * handlingWeight + breathY,
+      handlingCurrent.pz * handlingWeight
+    );
+    handlingPose.rotation.set(
+      handlingCurrent.rx * handlingWeight + breathPitch,
+      handlingCurrent.ry * handlingWeight,
+      handlingCurrent.rz * handlingWeight + breathRoll,
       'YXZ'
     );
 
@@ -778,14 +1524,51 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       cancelReloadForSprint();
     }
 
+    // Inspect start / instant cancel on any combat or shift input (within 0.1 s).
+    if (!frozen && !poseOverride) {
+      if (weaponInspect.active) {
+        let cancelReason = null;
+        if (player?.dead) cancelReason = 'dead';
+        else if (cmd?.fire || cmd?.firePressed) cancelReason = 'fire';
+        else if (cmd?.ads || cmd?.adsPressed || player?.ads) cancelReason = 'ads';
+        else if (cmd?.sprint || cmd?.sprintPressed || player?.sprinting) cancelReason = 'sprint';
+        else if (cmd?.reload || cmd?.reloadPressed || reloadState.active) cancelReason = 'reload';
+        else if (cmd?.shift || cmd?.shiftPressed) cancelReason = 'shift';
+        else if (cmd?.melee || cmd?.meleePressed) cancelReason = 'melee';
+        if (cancelReason) {
+          cancelInspect(cancelReason);
+        }
+      } else if (
+        cmd?.inspectPressed &&
+        !player?.dead &&
+        !reloadState.active &&
+        !player?.ads &&
+        !player?.sprinting &&
+        !cmd?.fire &&
+        !cmd?.ads &&
+        !cmd?.sprint &&
+        !cmd?.reload &&
+        !cmd?.shift
+      ) {
+        startInspect();
+      }
+    }
+
     // Advance AnimationMixer unless frozen via debug seek() or 3-frame hitstop
     // (reload action.time never pauses across shift per PLAN.md section 3).
     const hitstopPause = Boolean(options?.hitstopFrozen) && !reloadState.active;
     if (!frozen && !hitstopPause && dt > 0) {
       mixer.update(dt);
+      captureLeftArmBaseQuats();
       if (reloadState.active && currentAction && currentClipName === reloadState.type) {
         evaluateReloadBeats(reloadState.type, currentAction.time);
       }
+    }
+
+    // Advance continuous breathing sway and procedural reload/inspect handling layer.
+    if (!frozen && !poseOverride && dt > 0) {
+      breathTime += dt;
+      stepHandlingLayer(dt);
     }
 
     // Determine target ADS & sprint blends (poseOverride takes precedence for debug/shots).
@@ -864,6 +1647,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
 
     escapement.tick(dt);
     applyRigTransforms();
+    applyLeftArmFollowLag();
     updateHierarchyMatrices();
   }
 
@@ -888,9 +1672,11 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     if (!frozen && currentClipName !== 'idle') {
       transitionTo('idle', 0);
       mixer.update(0);
+      captureLeftArmBaseQuats();
     }
 
     applyRigTransforms();
+    applyLeftArmFollowLag();
     updateHierarchyMatrices();
     return getState();
   }
@@ -928,17 +1714,32 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     currentAction = action;
 
     // Keep pose clean (hip) unless ADS/sprint was explicitly requested; reset reload suppression cleanly.
+    weaponInspect.active = false;
+    weaponInspect.elapsed = 0;
+    cancelBlend.active = false;
     if (name === 'reload_tac' || name === 'reload_empty') {
       resetReloadState();
       reloadState.active = true;
       reloadState.type = name;
       evaluateReloadBeats(name, clampedTime);
+      const track = name === 'reload_empty' ? RELOAD_EMPTY_TRACK : RELOAD_TAC_TRACK;
+      sampleHandlingTrack(track, clampedTime, handlingCurrent);
+      handlingSprings.px.reset(handlingCurrent.px);
+      handlingSprings.py.reset(handlingCurrent.py);
+      handlingSprings.pz.reset(handlingCurrent.pz);
+      handlingSprings.rx.reset(handlingCurrent.rx);
+      handlingSprings.ry.reset(handlingCurrent.ry);
+      handlingSprings.rz.reset(handlingCurrent.rz);
+      sampleHandlingTrack(track, Math.max(0, clampedTime - LEFT_ARM_LAG_S), handlingDelayed);
     } else {
       resetReloadState();
+      resetHandlingState();
     }
 
     mixer.update(0);
+    captureLeftArmBaseQuats();
     applyRigTransforms();
+    applyLeftArmFollowLag();
     updateHierarchyMatrices();
     return getState();
   }
@@ -1031,6 +1832,29 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
         z: Number(adsOffset.position.z.toFixed(4)),
       },
       inspectingEscapement: inspectState.enabled,
+      inspect: {
+        active: weaponInspect.active,
+        elapsed: Number(weaponInspect.elapsed.toFixed(4)),
+        duration: weaponInspect.duration,
+        cancelling: cancelBlend.active && String(cancelBlend.reason || '').startsWith('inspect'),
+        lastCancelReason: weaponInspect.lastCancelReason,
+        lastCancelDuration: Number(weaponInspect.lastCancelDuration.toFixed(4)),
+      },
+      handling: {
+        rollDeg: Number((handlingCurrent.rz * RAD2DEG).toFixed(2)),
+        absRollDeg: Number((Math.abs(handlingCurrent.rz) * RAD2DEG).toFixed(2)),
+        pitchDeg: Number((handlingCurrent.rx * RAD2DEG).toFixed(2)),
+        yawDeg: Number((handlingCurrent.ry * RAD2DEG).toFixed(2)),
+        posX: Number(handlingCurrent.px.toFixed(4)),
+        posY: Number(handlingCurrent.py.toFixed(4)),
+        posZ: Number(handlingCurrent.pz.toFixed(4)),
+        leftArmLagMs: Math.round(LEFT_ARM_LAG_S * 1000),
+        leftArmOffsetDeg: Number(leftArmAdditiveDeg.toFixed(2)),
+        cancelBlending: cancelBlend.active,
+        cancelReason: cancelBlend.reason,
+        cancelElapsed: Number(cancelBlend.elapsed.toFixed(4)),
+        cancelDuration: Number(cancelBlend.duration.toFixed(4)),
+      },
       escapement: escapement.getState(),
       materials,
     };
@@ -1062,13 +1886,17 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   // Initialize cleanly into idle pose so warmup compiles skinned shaders cleanly.
   transitionTo('idle', 0);
   mixer.update(0);
+  captureLeftArmBaseQuats();
+  resetLagHistory(handlingCurrent);
   applyRigTransforms();
+  applyLeftArmFollowLag();
   updateHierarchyMatrices();
 
   return {
     vmAnchor,
     adsOffset,
     sprintPose,
+    handlingPose,
     swayBob,
     recoilShiftKick,
     modelRoot,
@@ -1089,6 +1917,8 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     startReload,
     cancelReloadForSprint,
     cancelReloadForFire,
+    startInspect,
+    cancelInspect,
     setPose,
     seek,
     resume,

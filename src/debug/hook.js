@@ -97,6 +97,17 @@ export function createDebugHook({
       const vm = getViewmodel ? getViewmodel() : null;
       return vm ? vm.cancelReloadForSprint() : null;
     },
+    startInspect({ renderNow = true } = {}) {
+      const vm = getViewmodel ? getViewmodel() : null;
+      if (!vm) return null;
+      const result = vm.startInspect();
+      if (renderNow && state.ready) post.render(0);
+      return result;
+    },
+    cancelInspect(reason = 'debug') {
+      const vm = getViewmodel ? getViewmodel() : null;
+      return vm ? vm.cancelInspect(reason) : null;
+    },
     triggerRecoil(options = {}) {
       const vm = getViewmodel ? getViewmodel() : null;
       if (!vm) return null;
@@ -400,6 +411,16 @@ export function createDebugHook({
         return onReload(options);
       }
       return { ok: false, reason: 'Weapon reload handler unavailable' };
+    },
+
+    inspect(options = {}) {
+      const vm = getViewmodel ? getViewmodel() : null;
+      if (!vm) return { started: false, reason: 'Viewmodel unavailable' };
+      const result = vm.startInspect();
+      if (options.renderNow !== false && state.ready) {
+        post.render(0);
+      }
+      return { ...result, viewmodel: vm.getState() };
     },
 
     damagePlayer(amount = 25, options = {}) {
