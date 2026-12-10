@@ -29,6 +29,7 @@ export function createDebugHook({
   getTargets,
   getEnemies,
   getFx,
+  getMission = null,
   simulate,
   onFire,
   onReload,
@@ -198,6 +199,45 @@ export function createDebugHook({
       return hud ? hud.getState() : null;
     },
 
+    mission: {
+      get state() {
+        const m = getMission ? getMission() : null;
+        return m ? m.getState() : null;
+      },
+      getState() {
+        const m = getMission ? getMission() : null;
+        return m ? m.getState() : null;
+      },
+      start(options = {}) {
+        const m = getMission ? getMission() : null;
+        return m ? m.start(options) : null;
+      },
+      stop(options = {}) {
+        const m = getMission ? getMission() : null;
+        return m ? m.stop(options) : null;
+      },
+      skipTo(step, options = {}) {
+        const m = getMission ? getMission() : null;
+        return m ? m.skipTo(step, options) : { ok: false, reason: 'Mission unavailable' };
+      },
+      completeStep(options = {}) {
+        const m = getMission ? getMission() : null;
+        return m ? m.completeStep(options) : { ok: false, reason: 'Mission unavailable' };
+      },
+      checkpoint(customSpawn = null) {
+        const m = getMission ? getMission() : null;
+        return m ? m.checkpoint(customSpawn) : null;
+      },
+      clearCheckpoint() {
+        const m = getMission ? getMission() : null;
+        return m ? m.clearCheckpoint() : false;
+      },
+      resetSection() {
+        const m = getMission ? getMission() : null;
+        return m ? m.resetSection() : false;
+      },
+    },
+
     get events() {
       return events
         ? {
@@ -240,6 +280,7 @@ export function createDebugHook({
         weapon: weapon ? weapon.getState() : null,
         targets: getTargets && getTargets() ? getTargets().getState() : null,
         enemies: getEnemies && getEnemies() ? getEnemies().getList() : [],
+        mission: getMission && getMission() ? getMission().getState() : null,
         hud: hud ? hud.getState() : null,
         fx: getFx && getFx() ? getFx().getState() : null,
         lights: lightRig
@@ -329,6 +370,10 @@ export function createDebugHook({
       if (!player) return null;
       const collision = getCollision ? getCollision() : null;
       player.teleport(x, y, z, yaw, pitch, collision);
+      const lightRig = getLighting ? getLighting() : null;
+      if (lightRig?.setZone) {
+        lightRig.setZone(player.pos.x < -19.5 ? 'ration-corridor' : 'merrow');
+      }
       if (cameraRig) cameraRig.snap(player);
       post.render(1 / 60);
       return getPlayerSnapshot();
@@ -518,6 +563,7 @@ export function createDebugHook({
         weapon: weapon ? weapon.getState() : null,
         targets: getTargets && getTargets() ? getTargets().getState() : null,
         enemies: getEnemies && getEnemies() ? getEnemies().getList() : [],
+        mission: getMission && getMission() ? getMission().getState() : null,
         hud: hud ? hud.getState() : null,
       };
     },

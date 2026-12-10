@@ -125,6 +125,15 @@ export function createHud({
       <div class="hud-area-clear-sub">ALL HOSTILES NEUTRALIZED</div>
     </div>
 
+    <div id="hud-objective" class="hud-panel hud-objective" hidden>
+      <span id="hud-objective-kicker" class="hud-objective-kicker">OBJECTIVE</span>
+      <span id="hud-objective-text" class="hud-objective-text"></span>
+    </div>
+
+    <div id="hud-deny-banner" class="hud-deny-banner" hidden>
+      <span id="hud-deny-banner-text" class="hud-deny-banner-text"></span>
+    </div>
+
     <div id="hud-reticle-layer" class="hud-reticle-layer" aria-hidden="true">
       <div id="hud-damage-arcs" class="hud-damage-arcs"></div>
 
@@ -207,6 +216,11 @@ export function createHud({
   const elKills = root.querySelector('#hud-kills');
   const elScore = root.querySelector('#hud-score');
   const elAreaClear = root.querySelector('#hud-area-clear');
+  const elObjective = root.querySelector('#hud-objective');
+  const elObjectiveKicker = root.querySelector('#hud-objective-kicker');
+  const elObjectiveText = root.querySelector('#hud-objective-text');
+  const elDenyBanner = root.querySelector('#hud-deny-banner');
+  const elDenyBannerText = root.querySelector('#hud-deny-banner-text');
 
   const elDamageArcs = root.querySelector('#hud-damage-arcs');
   const elCrosshair = root.querySelector('#hud-crosshair');
@@ -560,6 +574,17 @@ export function createHud({
 
   let denyTimer = 0;
   let denyDuration = DENY_VIGNETTE_DURATION;
+  let denyBannerTimer = 0;
+  let denyBannerDuration = 2.4;
+  let denyBannerText = '';
+
+  let missionActive = false;
+  let objectiveVisible = false;
+  let objectiveKicker = 'OBJECTIVE';
+  let objectiveText = '';
+  let lastObjectiveText = '';
+  let lastObjectiveKicker = '';
+  let lastObjectiveVisible = false;
 
   let deadActive = false;
   let deathRespawnDelay = PLAYER_HEALTH_TUNING.deathDuration;
@@ -602,11 +627,62 @@ export function createHud({
     elHitmarker.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
   }
 
+  function showDenyMessage(message, duration = 2.4) {
+    const clean = typeof message === 'string' ? message.trim() : '';
+    if (!clean) {
+      denyBannerTimer = 0;
+      denyBannerText = '';
+      elDenyBanner.hidden = true;
+      return;
+    }
+    denyBannerText = clean;
+    denyBannerDuration = Math.max(0.4, Number(duration) || 2.4);
+    denyBannerTimer = denyBannerDuration;
+    elDenyBannerText.textContent = denyBannerText;
+    elDenyBanner.hidden = false;
+    elDenyBanner.style.opacity = '1';
+  }
+
+  function setMissionActive(active) {
+    missionActive = Boolean(active);
+    if (!missionActive) {
+      objectiveVisible = false;
+      objectiveText = '';
+    }
+    syncDom();
+  }
+
+  function setObjective(text, { kicker = 'OBJECTIVE', visible = true } = {}) {
+    objectiveText = typeof text === 'string' ? text.trim() : '';
+    objectiveKicker = typeof kicker === 'string' && kicker.trim() ? kicker.trim() : 'OBJECTIVE';
+    objectiveVisible = Boolean(visible && objectiveText.length > 0);
+    syncDom();
+  }
+
   function applyDenyDom() {
+    const shiftLocked = Boolean(shift?.isLocked?.());
+    elShift.classList.toggle('is-locked', shiftLocked);
+
+    if (denyBannerTimer > 0 && denyBannerText) {
+      const bNorm = clamp(denyBannerTimer / Math.max(0.01, denyBannerDuration), 0, 1);
+      const bOpacity = bNorm < 0.2 ? bNorm / 0.2 : 1.0;
+      elDenyBanner.hidden = false;
+      elDenyBanner.style.opacity = bOpacity.toFixed(3);
+    } else {
+      elDenyBanner.hidden = true;
+      elDenyBanner.style.opacity = '0';
+    }
+
     if (denyTimer <= 0) {
       elVigDeny.style.opacity = '0';
       elShift.classList.remove('is-denied');
-      elShiftStatus.hidden = true;
+      if (shiftLocked) {
+        elShiftStatus.textContent = 'LOCKED';
+        elShiftStatus.hidden = false;
+      } else {
+        elShiftStatus.textContent = 'DENIED';
+        elShiftStatus.hidden = true;
+      }
       return;
     }
     const norm = clamp(denyTimer / Math.max(0.01, denyDuration), 0, 1);
@@ -616,6 +692,7 @@ export function createHud({
     const alpha = Math.min(DENY_VIGNETTE_MAX_ALPHA, DENY_VIGNETTE_MAX_ALPHA * norm * pulse * scale);
     elVigDeny.style.opacity = alpha.toFixed(4);
     elShift.classList.add('is-denied');
+    elShiftStatus.textContent = shiftLocked ? 'LOCKED' : 'DENIED';
     elShiftStatus.hidden = false;
   }
 
@@ -652,14 +729,21 @@ export function createHud({
     const enemyMgr = getEnemies ? getEnemies() : null;
     if (!enemyMgr) return;
     const list = enemyMgr.getList();
-    if (!Array.isArray(list) || list.length === 0) return;
+    if (!Array.isArray(list) || list.length === 0) {
+      if (missionActive) {
+        killsCount = 0;
+        totalEnemies = 0;
+        areaClear = false;
+      }
+      return;
+    }
     totalEnemies = list.length;
     let deadCount = 0;
     for (let i = 0; i < list.length; i++) {
       if (list[i].state === 'DEAD') deadCount += 1;
     }
     killsCount = deadCount;
-    areaClear = totalEnemies > 0 && deadCount >= totalEnemies;
+    areaClear = !missionActive && totalEnemies > 0 && deadCount >= totalEnemies;
   }
 
   function syncDom() {
@@ -796,6 +880,20 @@ export function createHud({
       elAreaClear.hidden = !areaClear;
     }
 
+    // 4b. Mission objective strip (compact single-line objective when mission is active).
+    if (objectiveVisible !== lastObjectiveVisible) {
+      lastObjectiveVisible = objectiveVisible;
+      elObjective.hidden = !objectiveVisible;
+    }
+    if (objectiveKicker !== lastObjectiveKicker) {
+      lastObjectiveKicker = objectiveKicker;
+      elObjectiveKicker.textContent = objectiveKicker;
+    }
+    if (objectiveText !== lastObjectiveText) {
+      lastObjectiveText = objectiveText;
+      elObjectiveText.textContent = objectiveText;
+    }
+
     // 5. Dynamic crosshair (opens with spread, tightens & hides in ADS, reflects weapon state).
     const adsBlend = player ? clamp(player.adsBlend, 0, 1) : 0;
     const spreadRad = wState ? wState.spread : WEAPON_TUNING.hipSpreadBase;
@@ -885,6 +983,9 @@ export function createHud({
       shift.on('deny', (ev) => {
         denyDuration = Number(ev?.duration) || DENY_VIGNETTE_DURATION;
         denyTimer = denyDuration;
+        if (ev?.message) {
+          showDenyMessage(ev.message, ev.messageDuration ?? 2.4);
+        }
         applyDenyDom();
         syncDom();
       })
@@ -907,6 +1008,12 @@ export function createHud({
       }
       if (denyTimer > 0) {
         denyTimer = Math.max(0, denyTimer - dt);
+      }
+      if (denyBannerTimer > 0) {
+        denyBannerTimer = Math.max(0, denyBannerTimer - dt);
+        if (denyBannerTimer <= 0) {
+          denyBannerText = '';
+        }
       }
       if (damageFlashTimer > 0) {
         damageFlashTimer = Math.max(0, damageFlashTimer - dt);
@@ -962,6 +1069,8 @@ export function createHud({
     hitmarkerIsKill = false;
     hitmarkerIsHead = false;
     denyTimer = 0;
+    denyBannerTimer = 0;
+    denyBannerText = '';
     deadActive = Boolean(player?.dead);
     deathElapsed = 0;
     for (let i = 0; i < damageArcSlots.length; i++) {
@@ -990,6 +1099,11 @@ export function createHud({
       hitmarkerIsKill,
       hitmarkerCount,
       denyActive: denyTimer > 0,
+      denyMessageVisible: denyBannerTimer > 0 && denyBannerText.length > 0,
+      denyMessage: denyBannerTimer > 0 ? denyBannerText : '',
+      missionActive,
+      objectiveVisible,
+      objective: objectiveVisible ? objectiveText : '',
       deathScreenVisible: !elDeathScreen.hidden,
       settingsOpen,
       reloadPromptVisible: !elReloadPrompt.hidden,
@@ -1023,6 +1137,9 @@ export function createHud({
     tick,
     sync: syncDom,
     reset,
+    setMissionActive,
+    setObjective,
+    showDenyMessage,
     setSettingsOpen,
     get settingsOpen() {
       return settingsOpen;

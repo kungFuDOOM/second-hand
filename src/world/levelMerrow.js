@@ -743,7 +743,7 @@ function makeJerseyBarrierShape(baseHalfW = 0.34, topHalfW = 0.14, height = 1.02
  *
  * Exposes `level.collision.then` and `level.collision.now`.
  */
-export async function buildLevelMerrow({ renderer, scene, settings = null }) {
+export async function buildLevelMerrow({ renderer, scene, settings = null, extensions = [] }) {
   const root = new THREE.Group();
   root.name = 'level-merrow';
 
@@ -2116,16 +2116,69 @@ export async function buildLevelMerrow({ renderer, scene, settings = null }) {
     batcher.addBox(LAYER_NOW, 'sodiumEmissive', sx, 4.38, 8.86, 0.50, 0.14, 0.22, { castShadow: false });
   }
 
+  // Run optional modular map section extensions (e.g. Sealing corridor) before flushing merged batches.
+  const extensionHandles = {};
+  const extraDisposers = [];
+  const extraMaterials = [];
+  const extraTextures = [];
+  const extensionContext = {
+    root,
+    batcher,
+    materials,
+    signMaterials,
+    addSignPlane,
+    addSharedSolid,
+    addThenSolid,
+    addNowSolid,
+    collisionThen,
+    collisionNow,
+    LAYER_SHARED,
+    LAYER_THEN,
+    LAYER_NOW,
+    registerMaterial(key, mat) {
+      materials[key] = mat;
+      extraMaterials.push(mat);
+      return mat;
+    },
+    registerSignMaterial(key, mat) {
+      signMaterials[key] = mat;
+      extraMaterials.push(mat);
+      return mat;
+    },
+    registerTexture(tex) {
+      extraTextures.push(tex);
+      return tex;
+    },
+  };
+
+  if (Array.isArray(extensions)) {
+    for (let i = 0; i < extensions.length; i++) {
+      const extFn = extensions[i];
+      if (typeof extFn !== 'function') continue;
+      const handle = extFn(extensionContext);
+      if (handle) {
+        const key = handle.id || `ext-${i}`;
+        extensionHandles[key] = handle;
+        if (typeof handle.dispose === 'function') {
+          extraDisposers.push(handle.dispose);
+        }
+      }
+    }
+  }
+
   // Merge all static architectural buckets and shared-material signs into low-draw-call meshes.
   flushSignPlanes();
   const mergedMeshes = batcher.flush(root);
   scene.add(root);
 
-  const allMaterials = [...Object.values(materials), ...Object.values(signMaterials)];
+  const allMaterials = [...Object.values(materials), ...Object.values(signMaterials), ...extraMaterials];
 
   function dispose() {
     disposed = true;
     qualityRequestId += 1;
+    for (const fn of extraDisposers) {
+      fn();
+    }
     for (const mesh of mergedMeshes) {
       mesh.geometry.dispose();
     }
@@ -2133,9 +2186,11 @@ export async function buildLevelMerrow({ renderer, scene, settings = null }) {
     signGroup.traverse((obj) => {
       if (obj.isMesh) obj.geometry.dispose();
     });
-    for (const mat of allMaterials) mat.dispose();
+    const uniqueMats = new Set(allMaterials);
+    for (const mat of uniqueMats) mat.dispose();
     disposePbrSets(activeSets);
     for (const tex of canvasTextures) tex.dispose();
+    for (const tex of extraTextures) tex.dispose();
     scene.remove(root);
   }
 
@@ -2193,6 +2248,8 @@ export async function buildLevelMerrow({ renderer, scene, settings = null }) {
       thenBoxCount: collisionThen.boxes.length,
       nowBoxCount: collisionNow.boxes.length,
     },
+    // Modular map section handles registered via extensions.
+    extensions: extensionHandles,
     setQuality,
     dispose,
   };

@@ -204,6 +204,17 @@ export function createShiftSystem({
   let lastShiftRequestFrame = -1;
   let lastShiftLatencyFrames = 0;
   let lastDenyFrame = -1;
+  let gateFn = null;
+
+  function setGate(fn) {
+    gateFn = typeof fn === 'function' ? fn : null;
+  }
+
+  function isLocked() {
+    if (!gateFn) return false;
+    const res = gateFn({ from: timeline, to: 1 - timeline });
+    return Boolean(res && res.locked);
+  }
 
   function emit(eventName, payload) {
     const set = listeners[eventName];
@@ -345,6 +356,67 @@ export function createShiftSystem({
         latencyFrames: 0,
         lastShiftFrame,
       };
+    }
+
+    // Mission shift gate (e.g. Escapement locked until the S1 bulkhead beat).
+    if (gateFn) {
+      const gateResult = gateFn({ from, to });
+      if (gateResult && gateResult.locked) {
+        const message = gateResult.message || 'The Escapement is locked.';
+        lockoutTimer = SHIFT_TUNING.denialLockoutSeconds;
+        lockoutDuration = SHIFT_TUNING.denialLockoutSeconds;
+        lockoutCuePending = true;
+        bufferTimer = 0;
+        denyCount += 1;
+        lastDenyFrame = frame;
+
+        clearDenialGhost();
+        audio?.playDeny();
+        if (input?.triggerDenyHaptics) {
+          input.triggerDenyHaptics();
+        } else {
+          input?.rumble(
+            SHIFT_TUNING.denyRumble.strong,
+            SHIFT_TUNING.denyRumble.weak,
+            SHIFT_TUNING.denyRumble.durationMs
+          );
+        }
+
+        emit('deny', {
+          type: 'deny',
+          reason: 'locked',
+          message,
+          from,
+          to,
+          fromLabel: from === 0 ? 'THEN' : 'NOW',
+          toLabel: to === 0 ? 'THEN' : 'NOW',
+          blockingBox: null,
+          blockingBoxId: null,
+          duration: SHIFT_TUNING.denialWireframeDuration,
+          messageDuration: gateResult.messageDuration ?? 2.4,
+          lockout: SHIFT_TUNING.denialLockoutSeconds,
+          frame,
+          requestFrame,
+          timestamp: performance.now(),
+        });
+
+        return {
+          ok: false,
+          denied: true,
+          locked: true,
+          reason: 'locked',
+          message,
+          lockedOut: false,
+          timeline: from,
+          from,
+          to,
+          blockingBoxId: null,
+          lockout: SHIFT_TUNING.denialLockoutSeconds,
+          frame,
+          requestFrame,
+          lastShiftFrame,
+        };
+      }
     }
 
     const level = getLevel ? getLevel() : null;
@@ -598,6 +670,7 @@ export function createShiftSystem({
         lockoutDuration > 0 ? Number((1 - lockoutTimer / lockoutDuration).toFixed(4)) : 1,
       denialActive: denialTimer > 0,
       denialTimer: Number(denialTimer.toFixed(4)),
+      locked: isLocked(),
       surgeActive,
       surgeTimer: Number(surgeTimer.toFixed(4)),
       activeBlockingBoxId,
@@ -637,6 +710,8 @@ export function createShiftSystem({
       return bufferTimer;
     },
     on,
+    setGate,
+    isLocked,
     tick,
     tickEffects,
     attemptShift,

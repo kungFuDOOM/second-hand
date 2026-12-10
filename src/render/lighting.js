@@ -81,6 +81,28 @@ const TIMELINE_PRESETS = Object.freeze({
   },
 });
 
+// Zone lighting overrides for NOW interior spaces using the exact same fixed light pool
+// (zero added lights, zero shader program changes).
+const NOW_ZONE_OVERRIDES = Object.freeze({
+  merrow: null,
+  'ration-corridor': Object.freeze({
+    keyIntensity: 0.24,
+    hemiIntensity: 0.34,
+    envIntensity: 0.28,
+    fogDensity: 0.036,
+    points: Object.freeze([
+      // 0: Single warm sodium pool at mid-corridor junction / side door
+      Object.freeze({ position: [-29.6, 2.72, 0.0], color: '#ff9638', intensity: 30.0, distance: 15, decay: 2 }),
+      // 1: Entrance / queue station cold Authority LED strip
+      Object.freeze({ position: [-41.8, 2.75, 0.0], color: '#a8e2ff', intensity: 17.0, distance: 13, decay: 2 }),
+      // 2: Bulkhead approach cold LED + crisp red status contrast
+      Object.freeze({ position: [-22.6, 2.70, 0.0], color: '#9cd9ff', intensity: 18.0, distance: 12, decay: 2 }),
+      // 3: Mid-range target lane cold LED (also muzzle-flash borrow slot)
+      Object.freeze({ position: [-35.6, 2.75, 0.0], color: '#9fdcff', intensity: 14.0, distance: 11, decay: 2 }),
+    ]),
+  }),
+});
+
 /**
  * Generates a crisp stylized 1024x512 equirectangular sky texture once at boot:
  * deep cobalt zenith -> vivid cyan mid-sky -> bright pale-cyan aerial horizon,
@@ -379,14 +401,22 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   pmrem.dispose();
 
   let currentTimeline = 0;
+  let currentZone = 'merrow';
   let muzzleLightActive = false;
 
   // Dedicated slot in the existing 4-light pool reused momentarily for muzzle flashes
   // so no light is ever added to or removed from the scene.
   const MUZZLE_POOL_INDEX = 3;
 
+  function getActivePoints(timeline = currentTimeline) {
+    if (timeline === 1 && NOW_ZONE_OVERRIDES[currentZone]) {
+      return NOW_ZONE_OVERRIDES[currentZone].points;
+    }
+    return TIMELINE_PRESETS[timeline === 1 ? 1 : 0].points;
+  }
+
   function restorePointLightSlot(index) {
-    const src = TIMELINE_PRESETS[currentTimeline].points[index];
+    const src = getActivePoints(currentTimeline)[index];
     const dst = pointLights[index];
     if (!src || !dst) return;
     dst.position.set(src.position[0], src.position[1], src.position[2]);
@@ -394,6 +424,32 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     dst.intensity = src.intensity;
     dst.distance = src.distance;
     dst.decay = src.decay;
+  }
+
+  function applyZoneLighting() {
+    const t = currentTimeline;
+    const preset = TIMELINE_PRESETS[t];
+    const override = t === 1 ? NOW_ZONE_OVERRIDES[currentZone] : null;
+
+    keyLight.intensity = override ? override.keyIntensity : preset.key.intensity;
+    hemiLight.intensity = override ? override.hemiIntensity : preset.hemi.intensity;
+    scene.environmentIntensity = override ? override.envIntensity : preset.envIntensity;
+    fog.density = override ? override.fogDensity : preset.fogDensity;
+
+    for (let i = 0; i < pointLights.length; i++) {
+      if (i === MUZZLE_POOL_INDEX && muzzleLightActive) continue;
+      restorePointLightSlot(i);
+    }
+  }
+
+  function setZone(zoneName = 'merrow') {
+    const nextZone = Object.prototype.hasOwnProperty.call(NOW_ZONE_OVERRIDES, zoneName)
+      ? zoneName
+      : 'merrow';
+    if (nextZone === currentZone) return currentZone;
+    currentZone = nextZone;
+    applyZoneLighting();
+    return currentZone;
   }
 
   function setMuzzleFlashLight(worldPos, strength = 0) {
@@ -460,6 +516,9 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     fog.color.set(preset.fogColor);
     fog.density = preset.fogDensity;
 
+    // Re-apply active NOW zone override if standing inside a dark interior section.
+    applyZoneLighting();
+
     return t;
   }
 
@@ -512,10 +571,14 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     get timeline() {
       return currentTimeline;
     },
-    getLightPositions(timeline = currentTimeline) {
-      const preset = TIMELINE_PRESETS[timeline === 1 ? 1 : 0];
-      return preset.points.map((p) => [...p.position]);
+    get zone() {
+      return currentZone;
     },
+    getLightPositions(timeline = currentTimeline) {
+      const pts = getActivePoints(timeline);
+      return pts.map((p) => [...p.position]);
+    },
+    setZone,
     setTimeline,
     setMuzzleFlashLight,
     tick,

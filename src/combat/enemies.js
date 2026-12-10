@@ -534,7 +534,9 @@ export function createEnemies({
     return !hit;
   }
 
-  function buildEnemy(spec) {
+  function buildEnemy(spec, options = {}) {
+    const groupId = options.groupId ?? spec.groupId ?? 'merrow';
+    let active = options.active !== undefined ? Boolean(options.active) : spec.active !== false;
     const layer = spec.timeline === 1 ? LAYER_NOW : LAYER_THEN;
     const fatiguesMat = spec.timeline === 1 ? sharedMats.fatiguesNow : sharedMats.fatiguesThen;
 
@@ -999,9 +1001,14 @@ export function createEnemies({
         if (grounded) vel.y = 0;
       }
 
-      // Clamp to navigable Merrow street block bounds.
-      pos.x = clamp(pos.x, -17.2, 17.2);
-      pos.z = clamp(pos.z, -9.6, 8.8);
+      // Clamp to navigable bounds (optional per-spec bounds for Sealing sections, or Merrow block default).
+      if (spec.bounds) {
+        pos.x = clamp(pos.x, spec.bounds.minX, spec.bounds.maxX);
+        pos.z = clamp(pos.z, spec.bounds.minZ, spec.bounds.maxZ);
+      } else if (groupId === 'merrow') {
+        pos.x = clamp(pos.x, -17.2, 17.2);
+        pos.z = clamp(pos.z, -9.6, 8.8);
+      }
     }
 
     function updatePerception(dt, collision, activeTimeline) {
@@ -1602,7 +1609,7 @@ export function createEnemies({
       visorMat.emissiveIntensity = 1.15;
       glintSprite.visible = false;
       glintMat.opacity = 0;
-      group.visible = true;
+      group.visible = active;
 
       topplePivot.rotation.set(0, 0, 0);
       topplePivot.position.set(0, 0, 0);
@@ -1623,10 +1630,31 @@ export function createEnemies({
       return out.set(pos.x, pos.y + yOff, pos.z);
     }
 
+    function setActive(nextActive) {
+      active = Boolean(nextActive);
+      group.visible = active && !(state === ENEMY_STATES.DEAD && deathAge >= ENEMY_TUNING.corpseHoldDuration + ENEMY_TUNING.corpseFadeDuration);
+      if (!active) {
+        glintSprite.visible = false;
+        glintMat.opacity = 0;
+      }
+      return active;
+    }
+
+    function alertToward(targetPos) {
+      if (!active || state === ENEMY_STATES.DEAD || !targetPos) return;
+      lastKnownPos.set(targetPos.x, targetPos.y ?? 0, targetPos.z);
+      memoryTimer = ENEMY_TUNING.memoryDuration * 1.5;
+      if (state === ENEMY_STATES.IDLE) {
+        enterState(ENEMY_STATES.CHASE);
+      }
+    }
+
     function getState() {
       const crouchDrop = crouchBlend * 0.34;
       return {
         id: spec.id,
+        groupId,
+        active,
         timeline: spec.timeline,
         timelineLabel: spec.timeline === 1 ? 'NOW' : 'THEN',
         state,
@@ -1660,6 +1688,7 @@ export function createEnemies({
 
     const entity = {
       id: spec.id,
+      groupId,
       kind: 'enemy',
       timeline: spec.timeline,
       layer,
@@ -1668,6 +1697,9 @@ export function createEnemies({
       glintSprite,
       glintMat,
 
+      get active() {
+        return active;
+      },
       get state() {
         return state;
       },
@@ -1681,8 +1713,10 @@ export function createEnemies({
         return telegraphsEmitted;
       },
       isHittable() {
-        return state !== ENEMY_STATES.DEAD;
+        return active && state !== ENEMY_STATES.DEAD;
       },
+      setActive,
+      alertToward,
       getWorldAimPoint,
       raycast,
       hit,
@@ -1697,7 +1731,74 @@ export function createEnemies({
   }
 
   for (const spec of specs) {
-    enemies.push(buildEnemy(spec));
+    enemies.push(buildEnemy(spec, { groupId: spec.groupId ?? 'merrow', active: spec.active !== false }));
+  }
+
+  function spawnGroup(groupId, groupSpecs, { active = false } = {}) {
+    const created = [];
+    for (let i = 0; i < groupSpecs.length; i++) {
+      const spec = groupSpecs[i];
+      const existing = enemies.find((e) => e.id === spec.id);
+      if (existing) {
+        existing.setActive(active);
+        if (active) existing.reset();
+        created.push(existing);
+        continue;
+      }
+      const entity = buildEnemy(spec, { groupId, active });
+      enemies.push(entity);
+      created.push(entity);
+    }
+    return created.map((e) => e.getState());
+  }
+
+  function activateGroup(groupId, { alertPlayer = false, resetBeforeActivate = true } = {}) {
+    const out = [];
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (e.groupId !== groupId) continue;
+      e.setActive(true);
+      if (resetBeforeActivate) {
+        e.reset();
+      }
+      if (alertPlayer && player) {
+        e.alertToward(player.pos);
+      }
+      out.push(e.getState());
+    }
+    return out;
+  }
+
+  function deactivateGroup(groupId) {
+    let count = 0;
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (e.groupId !== groupId) continue;
+      e.setActive(false);
+      count += 1;
+    }
+    return count;
+  }
+
+  function resetGroup(groupId, { active = null, alertPlayer = false } = {}) {
+    const out = [];
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (e.groupId !== groupId) continue;
+      if (active !== null) {
+        e.setActive(Boolean(active));
+      }
+      e.reset();
+      if (alertPlayer && e.active && player) {
+        e.alertToward(player.pos);
+      }
+      out.push(e.getState());
+    }
+    return out;
+  }
+
+  function getGroup(groupId) {
+    return enemies.filter((e) => e.groupId === groupId).map((e) => e.getState());
   }
 
   function raycast(origin, dir, maxDist = 120, timeline = 0) {
@@ -1707,7 +1808,7 @@ export function createEnemies({
 
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
-      if (e.timeline !== activeTl || !e.isHittable()) continue;
+      if (!e.active || e.timeline !== activeTl || !e.isHittable()) continue;
       const hit = e.raycast(origin, dir, closestDist);
       if (hit && hit.distance < closestDist) {
         closestDist = hit.distance;
@@ -1721,6 +1822,7 @@ export function createEnemies({
     if (dt <= 0) return;
     const tl = activeTimeline === 1 || activeTimeline === 'NOW' ? 1 : 0;
     for (let i = 0; i < enemies.length; i++) {
+      if (!enemies[i].active) continue;
       enemies[i].tick(dt, tl);
     }
   }
@@ -1728,6 +1830,7 @@ export function createEnemies({
   function killAll() {
     let killedCount = 0;
     for (let i = 0; i < enemies.length; i++) {
+      if (!enemies[i].active) continue;
       if (enemies[i].killImmediate()) {
         killedCount += 1;
       }
@@ -1737,6 +1840,7 @@ export function createEnemies({
 
   function resetAll() {
     for (let i = 0; i < enemies.length; i++) {
+      if (!enemies[i].active) continue;
       enemies[i].reset();
     }
   }
@@ -1770,8 +1874,10 @@ export function createEnemies({
     }
   }
 
-  function getList() {
-    return enemies.map((e) => e.getState());
+  function getList({ includeInactive = false } = {}) {
+    return enemies
+      .filter((e) => includeInactive || e.active)
+      .map((e) => e.getState());
   }
 
   function dispose() {
@@ -1785,6 +1891,11 @@ export function createEnemies({
   return {
     root,
     enemies,
+    spawnGroup,
+    activateGroup,
+    deactivateGroup,
+    resetGroup,
+    getGroup,
     raycast,
     tick,
     killAll,
