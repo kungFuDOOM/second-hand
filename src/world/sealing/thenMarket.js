@@ -959,21 +959,13 @@ export function buildThenMarketSection(ctx) {
     { id: 'now-s3-scrubber-wall-s', tag: 'wall' },
     { bevel: 0.04, boxUvScale: 0.3 }
   );
-  // Far East continuation bulkhead (sealed for S3, ready for S4 Scrubber Halls to open next PR).
-  addNowSolid(
-    'nowConcrete',
-    26.0,
-    2.2,
-    0.4,
-    0.6,
-    4.4,
-    8.6,
-    { id: 'now-s3-scrubber-end-wall', tag: 'bulkhead' },
-    { bevel: 0.05, boxUvScale: 0.3 }
-  );
-  batcher.addBox(LAYER_NOW, 'authoritySteel', 25.62, 1.9, 0.4, 0.24, 3.6, 4.2, { bevel: 0.03 });
-  batcher.addBox(LAYER_NOW, 'darkSteel', 25.48, 1.9, 0.4, 0.12, 3.6, 0.18, {});
-  batcher.addBox(LAYER_NOW, 'safetyYellow', 25.56, 0.16, 0.4, 0.28, 0.22, 4.4, {
+  // Far East wall of the vestibule, now with a doorway (z = -0.9..1.7, y < 2.8) into the S4 scrubber halls.
+  addNowSolid('nowConcrete', 26.0, 2.2, -2.4, 0.6, 4.4, 3.0, { id: 'now-s3-scrubber-end-wall-n', tag: 'wall' }, { bevel: 0.05, boxUvScale: 0.3 });
+  addNowSolid('nowConcrete', 26.0, 2.2, 3.2, 0.6, 4.4, 3.0, { id: 'now-s3-scrubber-end-wall-s', tag: 'wall' }, { bevel: 0.05, boxUvScale: 0.3 });
+  addNowSolid('nowConcrete', 26.0, 3.6, 0.4, 0.6, 1.6, 2.6, { id: 'now-s3-scrubber-end-lintel', tag: 'wall' }, { bevel: 0.05, boxUvScale: 0.3 });
+  batcher.addBox(LAYER_NOW, 'darkSteel', 25.62, 1.4, -1.0, 0.24, 2.8, 0.2, { bevel: 0.03 });
+  batcher.addBox(LAYER_NOW, 'darkSteel', 25.62, 1.4, 1.8, 0.24, 2.8, 0.2, { bevel: 0.03 });
+  batcher.addBox(LAYER_NOW, 'safetyYellow', 25.56, 0.16, 0.4, 0.28, 0.22, 2.6, {
     castShadow: false,
     boxUvScale: 0.9,
   });
@@ -1006,7 +998,7 @@ export function buildThenMarketSection(ctx) {
   });
   // Stencilled Scrubber Halls sign above the NOW East blast portal & on far end wall.
   addSignPlane(LAYER_NOW, 'noticeServicePassage', 3.4, 1.45, [17.48, 5.2, 0.4], -Math.PI * 0.5);
-  addSignPlane(LAYER_NOW, 'noticeServicePassage', 3.0, 1.3, [25.44, 2.55, 0.4], -Math.PI * 0.5);
+  addSignPlane(LAYER_NOW, 'noticeServicePassage', 2.0, 0.88, [25.44, 2.1, -2.2], -Math.PI * 0.5);
 
   // Add all market flowers, ivy, and balcony greenery into Merrow's single instanced foliage mesh.
   addFoliageInstances(marketFoliage);

@@ -399,10 +399,24 @@ function createSoldierGeometries() {
     [new THREE.BoxGeometry(0.05, 0.05, 0.14).translate(0, 0.10, 0.26), null],
   ]);
 
+  // Static sentry turret: floor plate, column, armoured housing and sensor head, in the same
+  // pelvis-relative frame as the soldier body so hit boxes, visor and weapon mounts line up.
+  const turretGeom = mergeParts([
+    [new THREE.BoxGeometry(0.86, 0.08, 0.86).translate(0, -0.88, 0), '#2a2f35'],
+    [new THREE.BoxGeometry(0.9, 0.05, 0.12).translate(0, -0.84, 0.36), '#cfa028'],
+    [new THREE.CylinderGeometry(0.1, 0.16, 1.0, 8).translate(0, -0.34, 0), '#3a4148'],
+    [new THREE.BoxGeometry(0.62, 0.4, 0.58).translate(0, 0.38, 0), '#4a5560'],
+    [new THREE.BoxGeometry(0.66, 0.06, 0.62).translate(0, 0.6, 0), '#2d343c'],
+    [new THREE.BoxGeometry(0.1, 0.26, 0.5).translate(-0.34, 0.38, 0), '#cfa028'],
+    [new THREE.BoxGeometry(0.1, 0.26, 0.5).translate(0.34, 0.38, 0), '#cfa028'],
+    [new THREE.BoxGeometry(0.28, 0.24, 0.2).translate(0, 0.72, -0.02), '#2d343c'],
+  ]);
+
   return {
     bodyNowGeom,
     bodyThenGeom,
     bodyAsfGeom,
+    turretGeom,
     visorGeom,
     legGeom,
     rifleArmsGeom,
@@ -508,6 +522,7 @@ export function createEnemies({
     geoms.bodyNowGeom,
     geoms.bodyThenGeom,
     geoms.bodyAsfGeom,
+    geoms.turretGeom,
     geoms.visorGeom,
     geoms.legGeom,
     geoms.rifleArmsGeom,
@@ -549,6 +564,9 @@ export function createEnemies({
     let active = options.active !== undefined ? Boolean(options.active) : spec.active !== false;
     const layer = spec.timeline === 1 ? LAYER_NOW : LAYER_THEN;
     const isAsf = spec.variant === 'asf';
+    // Stationary emplacements (turrets) share the soldier AI but never move or seek cover.
+    const stationary = Boolean(spec.stationary);
+    const weaponHomeX = stationary ? 0 : -0.2;
     const fatiguesMat = isAsf
       ? sharedMats.fatiguesAsf
       : spec.timeline === 1
@@ -596,10 +614,14 @@ export function createEnemies({
     bodyPivot.position.y = 0.92;
     topplePivot.add(bodyPivot);
 
-    const bodyMesh = new THREE.Mesh(
-      isAsf ? geoms.bodyAsfGeom : spec.timeline === 1 ? geoms.bodyNowGeom : geoms.bodyThenGeom,
-      sharedMats.bodyColored
-    );
+    const bodyGeom = stationary
+      ? geoms.turretGeom
+      : isAsf
+        ? geoms.bodyAsfGeom
+        : spec.timeline === 1
+          ? geoms.bodyNowGeom
+          : geoms.bodyThenGeom;
+    const bodyMesh = new THREE.Mesh(bodyGeom, sharedMats.bodyColored);
     bodyMesh.castShadow = true;
     bodyMesh.receiveShadow = true;
     bodyPivot.add(bodyMesh);
@@ -611,18 +633,20 @@ export function createEnemies({
 
     const leftLegMesh = new THREE.Mesh(geoms.legGeom, fatiguesMat);
     leftLegMesh.position.set(0.12, -0.02, 0);
+    leftLegMesh.visible = !stationary;
     leftLegMesh.castShadow = false;
     leftLegMesh.receiveShadow = true;
     bodyPivot.add(leftLegMesh);
 
     const rightLegMesh = new THREE.Mesh(geoms.legGeom, fatiguesMat);
     rightLegMesh.position.set(-0.12, -0.02, 0);
+    rightLegMesh.visible = !stationary;
     rightLegMesh.castShadow = false;
     rightLegMesh.receiveShadow = true;
     bodyPivot.add(rightLegMesh);
 
     const weaponPivot = new THREE.Group();
-    weaponPivot.position.set(-0.2, 0.34, 0.1);
+    weaponPivot.position.set(weaponHomeX, 0.34, 0.1);
     bodyPivot.add(weaponPivot);
 
     const rifleMesh = new THREE.Mesh(geoms.rifleArmsGeom, sharedMats.rifle);
@@ -823,7 +847,7 @@ export function createEnemies({
     }
 
     function trySeekCover(collision, threatPos) {
-      if (state === ENEMY_STATES.DEAD || state === ENEMY_STATES.COVER || coverCooldownTimer > 0) {
+      if (stationary || state === ENEMY_STATES.DEAD || state === ENEMY_STATES.COVER || coverCooldownTimer > 0) {
         return false;
       }
       const cp = findBestCoverPoint(collision, threatPos);
@@ -936,6 +960,10 @@ export function createEnemies({
     }
 
     function moveTowards(targetX, targetZ, moveSpeed, dt, collision) {
+      if (stationary) {
+        vel.set(0, 0, 0);
+        return;
+      }
       const dx = targetX - pos.x;
       const dz = targetZ - pos.z;
       const dist = Math.hypot(dx, dz);
@@ -1633,7 +1661,7 @@ export function createEnemies({
       leftLegMesh.rotation.set(0, 0, 0);
       rightLegMesh.rotation.set(0, 0, 0);
       weaponPivot.rotation.set(0.42, 0, 0);
-      weaponPivot.position.set(-0.2, 0.28, 0.1);
+      weaponPivot.position.set(weaponHomeX, 0.28, 0.1);
       group.position.copy(pos);
       group.rotation.y = yaw;
       group.updateMatrixWorld(true);

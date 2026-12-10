@@ -102,6 +102,23 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
       Object.freeze({ position: [-35.6, 2.75, 0.0], color: '#9fdcff', intensity: 14.0, distance: 11, decay: 2 }),
     ]),
   }),
+  // Scrubber halls (S4): dark and tight, low sodium cages and cold LED over each hall.
+  'scrubber-halls': Object.freeze({
+    keyIntensity: 0.22,
+    hemiIntensity: 0.3,
+    envIntensity: 0.26,
+    fogDensity: 0.034,
+    points: Object.freeze([
+      // 0: Hall A low sodium cage
+      Object.freeze({ position: [31.8, 2.5, 0.4], color: '#ff9638', intensity: 30.0, distance: 14, decay: 2 }),
+      // 1: Hall A cold LED over the locked door
+      Object.freeze({ position: [36.4, 3.7, 0.4], color: '#a8e2ff', intensity: 17.0, distance: 12, decay: 2 }),
+      // 2: Hall B low sodium cage
+      Object.freeze({ position: [43.0, 2.5, 0.4], color: '#ff9638', intensity: 30.0, distance: 14, decay: 2 }),
+      // 3: Exit apron cold LED (also muzzle-flash borrow slot)
+      Object.freeze({ position: [48.8, 3.7, 0.4], color: '#9fdcff', intensity: 16.0, distance: 12, decay: 2 }),
+    ]),
+  }),
 });
 
 const THEN_ARCADE_POINTS = Object.freeze([
