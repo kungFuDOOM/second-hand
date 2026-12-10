@@ -22,6 +22,7 @@ import { createLightingRig } from './render/lighting.js';
 import { createPostStack } from './render/post.js';
 import { warmupRenderer } from './render/warmup.js';
 import { createViewmodel } from './viewmodel/viewmodel.js';
+import { createHud } from './ui/hud.js';
 import { createDebugHook } from './debug/hook.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -35,6 +36,7 @@ const playCta = document.getElementById('play-cta');
 const playStatus = document.getElementById('play-status');
 const playControls = document.getElementById('play-controls');
 const touchContainer = document.getElementById('touch-controls');
+const hudContainer = document.getElementById('hud');
 
 const settings = createSettings(window.location.search);
 
@@ -90,6 +92,7 @@ let viewmodel = null;
 let targets = null;
 let enemies = null;
 let fx = null;
+let hud = null;
 let activeCollision = null;
 
 // Scratch vectors for per-frame Web Audio spatial listener sync.
@@ -139,10 +142,12 @@ const input = createInput({
     appState.pointerLocked = locked;
     if (locked) {
       appState.playing = true;
+      hud?.setSettingsOpen(false);
       input.setGameplayActive(true);
       if (!appState.testMode && appState.ready) {
         playOverlay.classList.add('hidden');
       }
+      hud?.sync();
     } else if (wasLocked || input.activeDevice === 'kbm') {
       appState.playing = false;
       input.setGameplayActive(false);
@@ -150,6 +155,7 @@ const input = createInput({
         updatePlayOverlayCopy(input.activeDevice);
         playOverlay.classList.remove('hidden');
       }
+      hud?.sync();
     }
   },
   onLockError() {
@@ -164,14 +170,16 @@ const input = createInput({
   onDeviceChange(device) {
     appState.activeDevice = device;
     updatePlayOverlayCopy(device);
+    hud?.sync();
   },
   onGamepadStart() {
-    if (!appState.ready || appState.testMode) return;
+    if (!appState.ready || appState.testMode || hud?.settingsOpen) return;
     audio.unlock();
     appState.playing = true;
     input.setActiveDevice('gamepad');
     input.setGameplayActive(true);
     playOverlay.classList.add('hidden');
+    hud?.sync();
     // Try pointer lock for desktop browser parity, but continue seamlessly if denied.
     input.requestLock();
   },
@@ -189,6 +197,7 @@ function pauseGameplay() {
   }
   updatePlayOverlayCopy(input.activeDevice);
   playOverlay.classList.remove('hidden');
+  hud?.sync();
 }
 
 const events = createEventBus();
@@ -292,6 +301,29 @@ shift.on('deny', (payload) => {
   viewmodel?.triggerDenyJolt(payload);
 });
 
+// U8 military sci-fi DOM HUD, hitmarkers, shift meter, death screen, and settings drawer.
+hud = createHud({
+  container: hudContainer,
+  playOverlay,
+  settings,
+  input,
+  player,
+  shift,
+  weapon,
+  post,
+  events,
+  getEnemies: () => enemies,
+  getTimeline: () => appState.timeline,
+  isPlaying: () => appState.playing || appState.testMode,
+});
+
+// Sync shadow map size whenever quality changes via HUD settings or debug API.
+settings.onChange((_state, changedKey) => {
+  if (changedKey === 'quality') {
+    lighting?.updateShadowResolution();
+  }
+});
+
 /**
  * Silent timeline jump for boot and debug vantage switches (`window.__sh.setTimeline`).
  * Does not fire shift arrival flash/sweep/audio SFX.
@@ -301,6 +333,7 @@ function applyTimeline(timeline, { renderNow = false } = {}) {
   post.setTimeline(next);
   shift.syncTimeline(next);
   audio.setTimelineImmediate(next);
+  hud?.sync();
 
   if (renderNow && appState.ready) {
     post.render(1 / 60);
@@ -380,6 +413,7 @@ function tickPresentationStage(dt, cmd) {
   post.tickEffects(dt);
   shift.tickEffects(dt);
   audio.tick(dt);
+  hud?.tick(dt);
 }
 
 // Fixed-order rAF loop (PLAN.md section 2).
@@ -514,6 +548,7 @@ createDebugHook({
   shift,
   audio,
   weapon,
+  hud,
   getCollision: () => activeCollision,
   getLevel: () => level,
   getLighting: () => lighting,
@@ -557,6 +592,7 @@ createDebugHook({
     if (options.renderNow !== false && appState.ready) {
       post.render(1 / 60);
     }
+    hud?.sync();
 
     const afterState = weapon.getState();
     return {
@@ -570,6 +606,7 @@ createDebugHook({
   },
   onReload(options = {}) {
     const result = weapon.startReload();
+    hud?.sync();
     if (options.renderNow !== false && appState.ready) {
       post.render(1 / 60);
     }
@@ -583,6 +620,7 @@ createDebugHook({
       requestFrame: frame,
       respectLockout: Boolean(options.respectLockout),
     });
+    hud?.sync();
     if (options.renderNow !== false && appState.ready) {
       post.render(0);
     }
@@ -613,7 +651,7 @@ playOverlay.addEventListener('pointerdown', (event) => {
 
 function handleOverlayActivate() {
   audio.unlock();
-  if (appState.testMode || !appState.ready) return;
+  if (appState.testMode || !appState.ready || hud?.settingsOpen) return;
 
   const isTouchTap =
     lastOverlayPointerType === 'touch' ||
@@ -625,6 +663,7 @@ function handleOverlayActivate() {
     input.setActiveDevice('touch');
     input.setGameplayActive(true);
     playOverlay.classList.add('hidden');
+    hud?.sync();
     tryFullscreenLandscape();
     return;
   }
@@ -744,6 +783,7 @@ async function boot() {
     appState.playing = true;
     input.setGameplayActive(true);
   }
+  hud?.sync();
 
   loop.start();
   appState.ready = true;

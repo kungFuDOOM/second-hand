@@ -96,7 +96,7 @@ function createDenialGhost(scene) {
   const shellMat = new THREE.MeshBasicMaterial({
     color: new THREE.Color(0.85, 0.02, 0.02),
     transparent: true,
-    opacity: 0.2,
+    opacity: 0.0,
     side: THREE.DoubleSide,
     depthTest: true,
     depthWrite: false,
@@ -105,6 +105,8 @@ function createDenialGhost(scene) {
   shellMesh.name = 'shift-denial-shell';
   shellMesh.frustumCulled = false;
   shellMesh.renderOrder = 19;
+  // Kept hidden during gameplay so standing inside a blocking AABB never tints the whole viewport red.
+  shellMesh.visible = false;
 
   group.add(shellMesh);
   group.add(wireLines);
@@ -134,7 +136,7 @@ function createDenialGhost(scene) {
     },
     setOpacityFactor(factor) {
       wireMat.opacity = 0.96 * factor;
-      shellMat.opacity = 0.2 * factor;
+      shellMat.opacity = 0.0;
     },
     dispose() {
       scene.remove(group);

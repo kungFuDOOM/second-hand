@@ -19,6 +19,7 @@ export function createDebugHook({
   shift,
   audio,
   weapon,
+  hud = null,
   getCollision,
   getLevel,
   getLighting,
@@ -120,7 +121,7 @@ export function createDebugHook({
   };
 
   const api = {
-    version: '0.7.1-u7b',
+    version: '0.8.0-u8',
 
     vm: vmApi,
 
@@ -176,6 +177,10 @@ export function createDebugHook({
       return getEnemies && getEnemies() ? getEnemies().getList() : [];
     },
 
+    get hud() {
+      return hud ? hud.getState() : null;
+    },
+
     get events() {
       return events
         ? {
@@ -216,6 +221,7 @@ export function createDebugHook({
         weapon: weapon ? weapon.getState() : null,
         targets: getTargets && getTargets() ? getTargets().getState() : null,
         enemies: getEnemies && getEnemies() ? getEnemies().getList() : [],
+        hud: hud ? hud.getState() : null,
         fx: getFx && getFx() ? getFx().getState() : null,
         lights: lightRig
           ? {
@@ -399,6 +405,7 @@ export function createDebugHook({
       if (result.applied) {
         audio?.playPlayerHurt?.(result.damage);
       }
+      hud?.sync();
       if (options.renderNow !== false && state.ready) {
         post.render(1 / 60);
       }
@@ -409,6 +416,7 @@ export function createDebugHook({
       const manager = getEnemies ? getEnemies() : null;
       if (!manager) return { killedCount: 0, enemies: [] };
       const res = manager.killAll();
+      hud?.sync();
       if (options.renderNow !== false && state.ready) {
         post.render(1 / 60);
       }
@@ -421,11 +429,13 @@ export function createDebugHook({
       if (weapon) weapon.reset();
       if (getTargets && getTargets()) getTargets().resetAll();
       if (getEnemies && getEnemies()) getEnemies().resetAll();
+      hud?.reset();
       return {
         player: getPlayerSnapshot(),
         weapon: weapon ? weapon.getState() : null,
         targets: getTargets && getTargets() ? getTargets().getState() : null,
         enemies: getEnemies && getEnemies() ? getEnemies().getList() : [],
+        hud: hud ? hud.getState() : null,
       };
     },
 

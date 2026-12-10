@@ -7,6 +7,12 @@ export const QUALITY_TIERS = Object.freeze({
   LOW: 'Low',
 });
 
+export const QUALITY_MODES = Object.freeze({
+  AUTO: 'Auto',
+  HIGH: 'High',
+  LOW: 'Low',
+});
+
 /**
  * Detects touch-first devices via coarse pointer media query or touch capability.
  */
@@ -22,6 +28,7 @@ export function detectTouchDevice() {
 }
 
 const DEFAULTS = Object.freeze({
+  qualityMode: QUALITY_MODES.AUTO,
   quality: QUALITY_TIERS.HIGH,
   sensitivity: 1.0,
   adsSensitivityScale: 0.6,
@@ -50,9 +57,18 @@ function writeStoredSettings(data) {
   }
 }
 
-function normalizeQuality(value) {
-  if (typeof value !== 'string') return QUALITY_TIERS.HIGH;
-  return value.toLowerCase() === 'low' ? QUALITY_TIERS.LOW : QUALITY_TIERS.HIGH;
+function normalizeQualityMode(value) {
+  if (typeof value !== 'string') return QUALITY_MODES.AUTO;
+  const lower = value.toLowerCase();
+  if (lower === 'low') return QUALITY_MODES.LOW;
+  if (lower === 'high') return QUALITY_MODES.HIGH;
+  return QUALITY_MODES.AUTO;
+}
+
+function resolveQualityTier(mode, isTouchDevice) {
+  if (mode === QUALITY_MODES.LOW) return QUALITY_TIERS.LOW;
+  if (mode === QUALITY_MODES.HIGH) return QUALITY_TIERS.HIGH;
+  return isTouchDevice ? QUALITY_TIERS.LOW : QUALITY_TIERS.HIGH;
 }
 
 /**
@@ -66,14 +82,19 @@ export function createSettings(search = window.location.search) {
   const urlForcesLow = params.get('low') === '1' || params.get('quality')?.toLowerCase() === 'low';
   const urlForcesHigh = params.get('low') === '0' || params.get('quality')?.toLowerCase() === 'high';
   const isTouchDevice = detectTouchDevice();
-  const defaultQuality = isTouchDevice ? QUALITY_TIERS.LOW : DEFAULTS.quality;
+  const initialQualityMode = urlForcesLow
+    ? QUALITY_MODES.LOW
+    : urlForcesHigh
+      ? QUALITY_MODES.HIGH
+      : stored.qualityMode !== undefined
+        ? normalizeQualityMode(stored.qualityMode)
+        : stored.quality !== undefined
+          ? normalizeQualityMode(stored.quality)
+          : QUALITY_MODES.AUTO;
 
   const state = {
-    quality: urlForcesLow
-      ? QUALITY_TIERS.LOW
-      : urlForcesHigh
-        ? QUALITY_TIERS.HIGH
-        : normalizeQuality(stored.quality ?? defaultQuality),
+    qualityMode: initialQualityMode,
+    quality: resolveQualityTier(initialQualityMode, isTouchDevice),
     sensitivity: clamp(Number(stored.sensitivity ?? DEFAULTS.sensitivity) || DEFAULTS.sensitivity, 0.1, 5.0),
     adsSensitivityScale: clamp(
       Number(stored.adsSensitivityScale ?? DEFAULTS.adsSensitivityScale) || DEFAULTS.adsSensitivityScale,
@@ -116,13 +137,34 @@ export function createSettings(search = window.location.search) {
       return state.quality;
     },
 
-    setQuality(tier) {
-      const next = normalizeQuality(tier);
-      if (state.quality === next) return next;
-      state.quality = next;
+    get qualityMode() {
+      return state.qualityMode;
+    },
+
+    get autoQualityTier() {
+      return isTouchDevice ? QUALITY_TIERS.LOW : QUALITY_TIERS.HIGH;
+    },
+
+    setQualityMode(mode) {
+      const nextMode = normalizeQualityMode(mode);
+      const nextTier = resolveQualityTier(nextMode, isTouchDevice);
+      if (state.qualityMode === nextMode && state.quality === nextTier) return nextTier;
+      state.qualityMode = nextMode;
+      state.quality = nextTier;
       persist();
       notify('quality');
-      return next;
+      return nextTier;
+    },
+
+    setQuality(tier) {
+      const nextMode = normalizeQualityMode(tier);
+      const nextTier = resolveQualityTier(nextMode, isTouchDevice);
+      if (state.qualityMode === nextMode && state.quality === nextTier) return nextTier;
+      state.qualityMode = nextMode;
+      state.quality = nextTier;
+      persist();
+      notify('quality');
+      return nextTier;
     },
 
     get sensitivity() {

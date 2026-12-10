@@ -112,6 +112,7 @@ const GradeShader = {
     uVignette: { value: 0.24 },
     uFlashScale: { value: 1.0 },
     uCaScale: { value: 1.0 },
+    uLowHealth: { value: 0.0 },
     uDeathFade: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
@@ -133,6 +134,7 @@ const GradeShader = {
     uniform float uVignette;
     uniform float uFlashScale;
     uniform float uCaScale;
+    uniform float uLowHealth;
     uniform float uDeathFade;
 
     varying vec2 vUv;
@@ -162,10 +164,11 @@ const GradeShader = {
       vec3 nowTint = mix(vec3(0.89, 0.96, 1.06), vec3(0.96, 1.00, 1.03), hiMask);
       color *= mix(thenTint, nowTint, isNow);
 
-      // Trim saturation slightly in NOW so concrete reads cold while accents hold.
+      // Trim saturation slightly in NOW and softly desaturate at low health (no heartbeat pulse).
       float nowDesat = mix(0.0, 0.14, isNow);
+      float lowHealthDesat = clamp(uLowHealth, 0.0, 1.0) * 0.30;
       float gradedLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-      color = mix(color, vec3(gradedLuma), nowDesat);
+      color = mix(color, vec3(gradedLuma), clamp(nowDesat + lowHealthDesat, 0.0, 0.44));
 
       // Clockwise screen-edge sweep (thin perimeter accent, 360 deg over 120 ms).
       if (uSweepIntensity > 0.001) {
@@ -315,6 +318,10 @@ export function createPostStack({
     const accent = t >= 0.5 ? NOW_ACCENT : THEN_ACCENT;
     gradePass.uniforms.uFlashColor.value.copy(accent);
     gradePass.uniforms.uSweepColor.value.copy(accent);
+  }
+
+  function setLowHealth(amount) {
+    gradePass.uniforms.uLowHealth.value = Math.max(0, Math.min(1, Number(amount) || 0));
   }
 
   function setDeathFade(amount) {
@@ -467,6 +474,7 @@ export function createPostStack({
     uniforms: gradePass.uniforms,
     resize,
     setTimeline,
+    setLowHealth,
     setDeathFade,
     triggerShiftEffects,
     tickEffects,
