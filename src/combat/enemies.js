@@ -369,6 +369,8 @@ function createSoldierGeometries() {
 
   const bodyNowGeom = buildBodyGeom('#5f4d3d');
   const bodyThenGeom = buildBodyGeom('#6b5641');
+  // ASF patrol troopers: cold slate-blue fatigues so they read apart from salvage crew.
+  const bodyAsfGeom = buildBodyGeom('#4a5a70');
 
   // Narrow visor optic strip across helmet face (faint emissive strip, relative to pelvis y = 0.92).
   const visorGeom = new THREE.BoxGeometry(0.21, 0.048, 0.04).translate(0, 0.695, 0.125);
@@ -400,6 +402,7 @@ function createSoldierGeometries() {
   return {
     bodyNowGeom,
     bodyThenGeom,
+    bodyAsfGeom,
     visorGeom,
     legGeom,
     rifleArmsGeom,
@@ -446,6 +449,11 @@ export function createEnemies({
       roughness: 0.85,
       metalness: 0.05,
     }),
+    fatiguesAsf: new THREE.MeshStandardMaterial({
+      color: '#3f4c5f',
+      roughness: 0.84,
+      metalness: 0.06,
+    }),
     rifle: new THREE.MeshStandardMaterial({
       color: '#20262c',
       roughness: 0.45,
@@ -491,6 +499,7 @@ export function createEnemies({
     sharedMats.bodyColored,
     sharedMats.fatiguesNow,
     sharedMats.fatiguesThen,
+    sharedMats.fatiguesAsf,
     sharedMats.rifle,
     fadePrototypeMat,
     warmupGlintMat,
@@ -498,6 +507,7 @@ export function createEnemies({
   const ownedGeometries = [
     geoms.bodyNowGeom,
     geoms.bodyThenGeom,
+    geoms.bodyAsfGeom,
     geoms.visorGeom,
     geoms.legGeom,
     geoms.rifleArmsGeom,
@@ -538,10 +548,15 @@ export function createEnemies({
     const groupId = options.groupId ?? spec.groupId ?? 'merrow';
     let active = options.active !== undefined ? Boolean(options.active) : spec.active !== false;
     const layer = spec.timeline === 1 ? LAYER_NOW : LAYER_THEN;
-    const fatiguesMat = spec.timeline === 1 ? sharedMats.fatiguesNow : sharedMats.fatiguesThen;
+    const isAsf = spec.variant === 'asf';
+    const fatiguesMat = isAsf
+      ? sharedMats.fatiguesAsf
+      : spec.timeline === 1
+        ? sharedMats.fatiguesNow
+        : sharedMats.fatiguesThen;
 
     // Per-enemy visor material (shares shader program) so visor dims on death / brightens in combat.
-    const visorColor = spec.timeline === 1 ? '#ff9f43' : '#f4c04e';
+    const visorColor = isAsf ? '#8fd4ff' : spec.timeline === 1 ? '#ff9f43' : '#f4c04e';
     const visorMat = new THREE.MeshStandardMaterial({
       color: visorColor,
       emissive: new THREE.Color(visorColor),
@@ -582,7 +597,7 @@ export function createEnemies({
     topplePivot.add(bodyPivot);
 
     const bodyMesh = new THREE.Mesh(
-      spec.timeline === 1 ? geoms.bodyNowGeom : geoms.bodyThenGeom,
+      isAsf ? geoms.bodyAsfGeom : spec.timeline === 1 ? geoms.bodyNowGeom : geoms.bodyThenGeom,
       sharedMats.bodyColored
     );
     bodyMesh.castShadow = true;
