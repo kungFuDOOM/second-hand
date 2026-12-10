@@ -1,7 +1,9 @@
 // Scripted playtest bot for Map 1: "The Sealing" (grows section by section).
-// Currently plays Section 1 (NOW ration corridor tutorial -> sealed bulkhead)
-// through window.__sh using real input where practical, verifies checkpoints,
-// death respawn, shift gate/unlock, Low-tier draw calls, and captures seal-ration.png.
+// Currently plays:
+// - Section 1: NOW ration corridor tutorial -> sealed bulkhead (seal-ration.png)
+// - Section 2: First shift into THEN sunlit stone arcade -> market street exit (seal-arcade.png)
+// Verifies real input, checkpoints, death respawn, shift gate/unlock, surge, THEN market bed,
+// guidance marker, mid-wall shift denial, safe landing check, 0 shader growth, and Low-tier draw calls.
 
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
@@ -14,6 +16,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const SHOTS_DIR = '/workspace/second-hand-shots';
 const SHOT_S1 = path.join(SHOTS_DIR, 'seal-ration.png');
+const SHOT_S2 = path.join(SHOTS_DIR, 'seal-arcade.png');
 
 const CHROME_PATH = '/usr/bin/google-chrome';
 const CHROME_ARGS = [
@@ -106,7 +109,7 @@ async function main() {
     });
 
     // -----------------------------------------------------------------------
-    // Part 1: Full S1 scripted playtest in 1280x720 + seal-ration.png capture
+    // Part 1: Full S1 + S2 scripted playtest in 1280x720 + screenshots
     // -----------------------------------------------------------------------
     const ctx = await browser.newContext({
       viewport: { width: 1280, height: 720 },
@@ -179,7 +182,7 @@ async function main() {
       `tl=${afterLockedShift.timeline}, msg="${afterLockedShift.hud.denyMessage}"`
     );
 
-    // Step 1: Walk forward with real KeyW input, then finish the walk to the marked queue station.
+    // S1 Step 1: Walk forward with real KeyW input, then finish the walk to the marked queue station.
     const xBeforeWalk = await page.evaluate(() => window.__sh.player.x);
     await page.keyboard.down('KeyW');
     await waitFrames(page, 4);
@@ -208,7 +211,7 @@ async function main() {
       `x ${xBeforeWalk.toFixed(2)}->${xAfterRealKeyW.toFixed(2)}->${afterMove.x.toFixed(2)}, step=${afterMove.mission.stepId}`
     );
 
-    // Step 2: Aim and shoot all three S1 steel target plates.
+    // S1 Step 2: Aim and shoot all three S1 steel target plates.
     const targetResults = await page.evaluate(() => {
       const sh = window.__sh;
       const ids = ['sealing-s1-target-1', 'sealing-s1-target-2', 'sealing-s1-target-3'];
@@ -244,7 +247,7 @@ async function main() {
       `step=${targetResults.mission.stepId}, ammo=${targetResults.weapon.ammo}/${targetResults.weapon.reserve}`
     );
 
-    // Step 3: Reload using real KeyR input and wait for clip-synced reload commit.
+    // S1 Step 3: Reload using real KeyR input and wait for clip-synced reload commit.
     await page.evaluate(() => {
       window.__sh.setPaused(false);
     });
@@ -307,13 +310,11 @@ async function main() {
       `step=${respawnCheck.missionAfter.stepId}, hp=${respawnCheck.playerAfter.health}, enemyHp=${respawnCheck.enemyAfter?.health}`
     );
 
-    // Step 4: Let enemy step out of side door into corridor, aim and defeat salvage crew enemy.
+    // S1 Step 4: Let enemy step out of side door into corridor, aim and defeat salvage crew enemy.
     const afterAmbush = await page.evaluate(() => {
       const sh = window.__sh;
-      // Advance 1.4 s so side door slides open and salvage enemy steps cleanly into the corridor.
       sh.simulate({}, 1.4, 1 / 60, { renderNow: false });
       const enemyBeforeShots = sh.enemies.find((e) => e.id === 'sealing-s1-salvage-1') || null;
-      // Stand in corridor looking at the salvage enemy and fire aimed shots until killed.
       sh.teleport(-34.8, 0.0, 0.2, -Math.PI * 0.5, 0.0);
       for (let burst = 0; burst < 10; burst++) {
         const enemy = sh.enemies.find((e) => e.id === 'sealing-s1-salvage-1');
@@ -342,10 +343,9 @@ async function main() {
       `step=${afterAmbush.mission.stepId}, posBefore=${JSON.stringify(afterAmbush.enemyBeforeShots?.position)}, stateBefore=${afterAmbush.enemyBeforeShots?.state}`
     );
 
-    // Capture seal-ration.png (1280x720, corridor view with the bulkhead, LEDs, sodium pool, hatches, curfew sign).
+    // Capture seal-ration.png (1280x720, NOW ration corridor view with sealed bulkhead).
     await page.evaluate(() => {
       const sh = window.__sh;
-      // Let transient hitmarker and directional damage arc clear cleanly for the hero shot.
       sh.simulate({}, 0.95, 1 / 60, { renderNow: false });
       const v = sh.mission.state.spawns.screenshotVantage;
       sh.teleport(v.x, v.y, v.z, v.yaw, v.pitch);
@@ -354,7 +354,7 @@ async function main() {
     });
     await page.screenshot({ path: SHOT_S1, type: 'png', timeout: 90000 });
 
-    // Restore live viewmodel and walk forward to the sealed bulkhead (real KeyW + deterministic push).
+    // S1 Step 5 -> S2 Start: Walk forward to the sealed bulkhead in NOW (must be blocked by solid bulkhead).
     await page.evaluate(() => {
       const sh = window.__sh;
       sh.vm.resume();
@@ -372,12 +372,13 @@ async function main() {
     const afterBulkhead = await page.evaluate(() => {
       const sh = window.__sh;
       sh.setPaused(true);
-      // Push forward against the sealed bulkhead to verify trigger AND solid collision stop.
+      // Push directly against the NOW sealed bulkhead to confirm solid blocking collision.
       sh.simulate({ moveZ: 1 }, 1.2, 1 / 60, { renderNow: false });
       return {
         x: sh.player.x,
         timeline: sh.timeline,
         mission: sh.mission.state,
+        hud: sh.hud,
         storedCp: JSON.parse(window.sessionStorage.getItem('sh-sealing-checkpoint') || 'null'),
       };
     });
@@ -385,62 +386,214 @@ async function main() {
     assertCheck(
       failures,
       xAfterBulkheadKeyW > xBeforeBulkheadWalk + 0.15 &&
-        afterBulkhead.mission.stepId === 'bulkhead_reached' &&
-        afterBulkhead.mission.stepLabel === 'bulkhead reached' &&
-        afterBulkhead.mission.escapementUnlocked === true &&
-        afterBulkhead.mission.sectionComplete === true &&
         afterBulkhead.x < -20.2 &&
-        afterBulkhead.storedCp?.stepId === 'bulkhead_reached' &&
+        afterBulkhead.mission.stepId === 'first_shift' &&
+        afterBulkhead.mission.escapementUnlocked === true &&
+        afterBulkhead.hud.objective === 'Shift. The wall is a door in 2411.' &&
+        afterBulkhead.storedCp?.stepId === 'first_shift' &&
         afterBulkhead.storedCp?.escapementUnlocked === true,
-      'S1 step 5 reaches sealed bulkhead (solid collision), unlocks Escapement, and persists checkpoint',
-      `x=${xBeforeBulkheadWalk.toFixed(2)}->${xAfterBulkheadKeyW.toFixed(2)}->${afterBulkhead.x.toFixed(2)}, label="${afterBulkhead.mission.stepLabel}", unlocked=${afterBulkhead.mission.escapementUnlocked}`
+      'S1->S2: NOW bulkhead blocks walking through, unlocks Escapement with exact one-time objective, and saves checkpoint 1',
+      `x=${xBeforeBulkheadWalk.toFixed(2)}->${xAfterBulkheadKeyW.toFixed(2)}->${afterBulkhead.x.toFixed(2)}, step=${afterBulkhead.mission.stepId}, obj="${afterBulkhead.hud.objective}"`
     );
 
-    // Now press real KeyQ to confirm the Escapement unlocks cleanly into THEN open garden ground!
+    // -----------------------------------------------------------------------
+    // Section 2: First Shift through THEN Stone Arcade into Merrow Market Street
+    // -----------------------------------------------------------------------
+    // Press real KeyQ at the bulkhead: existing surge plays, THEN bed crossfades in,
+    // guidance marker points through the open arcade, and safe landing check passes.
     await page.evaluate(() => {
       window.__sh.setPaused(false);
     });
     await page.keyboard.press('KeyQ');
     await page.waitForFunction(() => window.__sh.timeline === 0, null, { timeout: 60000 });
-    await waitFrames(page, 2);
 
-    const afterUnlockShift = await page.evaluate(() => ({
-      timeline: window.__sh.timeline,
-      player: window.__sh.player,
-      programsEnd: window.__sh.programCount,
-    }));
+    const rightAfterFirstShift = await page.evaluate(() => {
+      const sh = window.__sh;
+      const st = sh.getState();
+      const landing = sh.testClearance(0, sh.player.x, sh.player.y, sh.player.z, 0.01);
+      return {
+        timeline: sh.timeline,
+        player: sh.player,
+        mission: sh.mission.state,
+        hud: sh.hud,
+        shift: st.shift,
+        timeScale: st.timeScale,
+        audio: st.audio,
+        landing,
+      };
+    });
+
+    // Wait a couple frames so the 25 ms equal-power THEN ambience crossfade completes cleanly.
+    await waitFrames(page, 3);
+    const afterBedCrossfade = await page.evaluate(() => window.__sh.getState().audio);
 
     assertCheck(
       failures,
-      afterUnlockShift.timeline === 0 && afterUnlockShift.programsEnd === programsStart,
-      'S1 unlocked Escapement shifts cleanly into THEN garden ground with 0 shader program growth',
-      `tl=${afterUnlockShift.timeline}, programs=${programsStart}->${afterUnlockShift.programsEnd}`
+      rightAfterFirstShift.timeline === 0 &&
+        rightAfterFirstShift.mission.stepId === 'cross_arcade' &&
+        rightAfterFirstShift.mission.firstShiftDone === true &&
+        rightAfterFirstShift.mission.guidanceActive === true &&
+        rightAfterFirstShift.shift.surgeActive === true &&
+        rightAfterFirstShift.landing?.ok === true &&
+        afterBedCrossfade.activeTimeline === 0 &&
+        afterBedCrossfade.ambThenLoaded === true &&
+        afterBedCrossfade.thenBedGain > 0.85,
+      'S2 first shift via real KeyQ plays surge, activates THEN market bed, shows arcade guidance marker, and lands safely',
+      `tl=${rightAfterFirstShift.timeline}, step=${rightAfterFirstShift.mission.stepId}, guidance=${rightAfterFirstShift.mission.guidanceActive}, surge=${rightAfterFirstShift.shift.surgeActive}, thenBed=${afterBedCrossfade.thenBedGain}, obj="${rightAfterFirstShift.hud.objective}"`
     );
 
-    // Verify debug mission API (skipTo, completeStep, checkpoint).
+    // Capture seal-arcade.png (1280x720, sunlit THEN stone arcade view looking onto the market street).
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.setPaused(true);
+      // Let the 0.5 s shift surge finish so the hero screenshot is crisp and clear while guidance marker is visible.
+      sh.simulate({}, 0.65, 1 / 60, { renderNow: false });
+      const v = sh.mission.state.spawns.s2.screenshotVantage;
+      sh.teleport(v.x, v.y, v.z, v.yaw, v.pitch);
+      sh.vm.seek('idle', 0.0, { renderNow: false });
+      sh.vm.setPose('idle', { renderNow: true });
+    });
+    await page.screenshot({ path: SHOT_S2, type: 'png', timeout: 90000 });
+
+    // Restore live viewmodel and walk into the mid-wall zone (x = -19.3, open in THEN, solid NOW wall -20.44..-18.20).
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.vm.resume();
+      sh.vm.play('idle', { fade: 0, renderNow: false });
+      sh.teleport(-21.2, 0.0, 0.0, -Math.PI * 0.5, 0.0);
+      sh.simulate({ moveZ: 1 }, 0.36, 1 / 60, { renderNow: false }); // walks cleanly into x ~ -19.3 mid-wall
+      sh.setPaused(false);
+    });
+
+    const midWallPreShift = await page.evaluate(() => ({
+      x: window.__sh.player.x,
+      timeline: window.__sh.timeline,
+      denyBefore: window.__sh.getState().shift.denyCount,
+    }));
+
+    // Press real KeyQ while mid-wall inside the NOW bulkhead/west-seal wall -> MUST deny cleanly!
+    await page.keyboard.press('KeyQ');
+    await waitFrames(page, 2);
+
+    const midWallPostDeny = await page.evaluate(() => {
+      const sh = window.__sh;
+      const st = sh.getState();
+      return {
+        x: sh.player.x,
+        timeline: sh.timeline,
+        shift: st.shift,
+        nowClearance: sh.testClearance(1, sh.player.x, sh.player.y, sh.player.z),
+        voidClearance: sh.testClearance(0, -120, 0, 0), // outside floor -> safe landing check rejects
+      };
+    });
+
+    assertCheck(
+      failures,
+      midWallPreShift.x > -20.4 &&
+        midWallPreShift.x < -18.2 &&
+        midWallPostDeny.timeline === 0 &&
+        midWallPostDeny.shift.denyCount > midWallPreShift.denyBefore &&
+        midWallPostDeny.shift.denialActive === true &&
+        midWallPostDeny.nowClearance?.ok === false &&
+        midWallPostDeny.voidClearance?.ok === false,
+      'S2 mid-wall shift to NOW triggers existing denial logic and safe landing check rejects geometry/void',
+      `midX=${midWallPreShift.x.toFixed(2)}, tl=${midWallPostDeny.timeline}, denyCount=${midWallPostDeny.shift.denyCount}, box=${midWallPostDeny.shift.activeBlockingBoxId}, voidOk=${midWallPostDeny.voidClearance?.ok}`
+    );
+
+    // Continue walking East with real KeyW through the open THEN stone arcade to the market street exit (x >= -16.2).
+    const xBeforeExitWalk = await page.evaluate(() => window.__sh.player.x);
+    await page.keyboard.down('KeyW');
+    await waitFrames(page, 5);
+    await page.keyboard.up('KeyW');
+    const xAfterExitKeyW = await page.evaluate(() => window.__sh.player.x);
+
+    const afterArcadeExit = await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.setPaused(true);
+      if (sh.mission.state.stepId === 'cross_arcade') {
+        sh.simulate({ moveZ: 1 }, 1.2, 1 / 60, { renderNow: false });
+      }
+      return {
+        x: sh.player.x,
+        timeline: sh.timeline,
+        mission: sh.mission.state,
+        hud: sh.hud,
+        programsEnd: sh.programCount,
+        storedCp: JSON.parse(window.sessionStorage.getItem('sh-sealing-checkpoint') || 'null'),
+      };
+    });
+
+    assertCheck(
+      failures,
+      xAfterExitKeyW > xBeforeExitWalk + 0.2 &&
+        afterArcadeExit.x >= -16.2 &&
+        afterArcadeExit.timeline === 0 &&
+        afterArcadeExit.mission.stepId === 'arcade_exited' &&
+        afterArcadeExit.mission.sectionComplete === true &&
+        afterArcadeExit.mission.guidanceActive === false &&
+        afterArcadeExit.storedCp?.stepId === 'arcade_exited' &&
+        afterArcadeExit.storedCp?.checkpointNumber === 2 &&
+        afterArcadeExit.storedCp?.timeline === 0 &&
+        afterArcadeExit.programsEnd === programsStart,
+      'S2 player walks through THEN arcade into market street, saves checkpoint 2, clears guidance, with 0 shader growth',
+      `x=${xBeforeExitWalk.toFixed(2)}->${xAfterExitKeyW.toFixed(2)}->${afterArcadeExit.x.toFixed(2)}, step=${afterArcadeExit.mission.stepId}, cp=${afterArcadeExit.storedCp?.checkpointNumber}, programs=${programsStart}->${afterArcadeExit.programsEnd}`
+    );
+
+    // Verify death respawn at Checkpoint 2 restores player at THEN market street exit at 100 HP.
+    const cp2Respawn = await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.damagePlayer(200);
+      sh.simulate({}, 1.35, 1 / 60, { renderNow: false });
+      return {
+        timeline: sh.timeline,
+        player: sh.player,
+        mission: sh.mission.state,
+      };
+    });
+
+    assertCheck(
+      failures,
+      cp2Respawn.timeline === 0 &&
+        cp2Respawn.player.dead === false &&
+        cp2Respawn.player.health === 100 &&
+        cp2Respawn.player.x >= -16.2 &&
+        cp2Respawn.mission.stepId === 'arcade_exited',
+      'S2 death respawn returns to checkpoint 2 in THEN market street at 100 HP',
+      `tl=${cp2Respawn.timeline}, x=${cp2Respawn.player.x.toFixed(2)}, hp=${cp2Respawn.player.health}, step=${cp2Respawn.mission.stepId}`
+    );
+
+    // Verify debug mission API (skipTo, completeStep, checkpoint) across S1 + S2.
     const apiCheck = await page.evaluate(() => {
       const sh = window.__sh;
       sh.setPaused(true);
-      const sk = sh.mission.skipTo('move_to_spot');
+      const sk1 = sh.mission.skipTo('move_to_spot');
       const c1 = sh.mission.completeStep();
+      const sk2 = sh.mission.skipTo('s2');
+      const c2 = sh.mission.completeStep();
       const cp = sh.mission.checkpoint();
       return {
-        skipOk: sk.ok && sk.state.stepId === 'move_to_spot',
-        completeOk: c1.ok && c1.state.stepId === 'shoot_targets',
-        cpOk: Boolean(cp && cp.stepId === 'shoot_targets'),
+        skip1Ok: sk1.ok && sk1.state.stepId === 'move_to_spot',
+        complete1Ok: c1.ok && c1.state.stepId === 'shoot_targets',
+        skip2Ok: sk2.ok && sk2.state.stepId === 'first_shift',
+        complete2Ok: c2.ok && c2.state.stepId === 'cross_arcade',
+        cpOk: Boolean(cp && cp.stepId === 'cross_arcade'),
       };
     });
     assertCheck(
       failures,
-      apiCheck.skipOk && apiCheck.completeOk && apiCheck.cpOk,
-      '__sh.mission debug API (state, skipTo, completeStep, checkpoint)',
+      apiCheck.skip1Ok &&
+        apiCheck.complete1Ok &&
+        apiCheck.skip2Ok &&
+        apiCheck.complete2Ok &&
+        apiCheck.cpOk,
+      '__sh.mission debug API (state, skipTo, completeStep, checkpoint) across S1 and S2',
       JSON.stringify(apiCheck)
     );
 
     await ctx.close();
 
     // -----------------------------------------------------------------------
-    // Part 2: Low-tier draw call measurement (Merrow THEN/NOW + S1 Corridor NOW)
+    // Part 2: Low-tier draw call measurement (Merrow THEN/NOW + S1 Corridor + S2 THEN Arcade)
     // -----------------------------------------------------------------------
     const lowCtx = await browser.newContext({
       viewport: { width: 1280, height: 720 },
@@ -469,31 +622,36 @@ async function main() {
       const merrowNow = sh.getRenderInfo();
 
       sh.mission.start({ fresh: true, renderNow: true });
-      const sv = sh.mission.state.spawns.screenshotVantage;
-      sh.teleport(sv.x, sv.y, sv.z, sv.yaw, sv.pitch);
+      const sv1 = sh.mission.state.spawns.screenshotVantage;
+      sh.teleport(sv1.x, sv1.y, sv1.z, sv1.yaw, sv1.pitch);
       const corridorNow = sh.getRenderInfo();
+
+      sh.mission.skipTo('cross_arcade', { teleport: true, renderNow: false });
+      const sv2 = sh.mission.state.spawns.s2.screenshotVantage;
       sh.setTimeline(0);
-      sh.teleport(sv.x, sv.y, sv.z, sv.yaw, sv.pitch);
-      const corridorThen = sh.getRenderInfo();
+      sh.teleport(sv2.x, sv2.y, sv2.z, sv2.yaw, sv2.pitch);
+      const arcadeThen = sh.getRenderInfo();
 
       return {
         quality: sh.quality,
         merrowThenCalls: merrowThen.calls,
         merrowNowCalls: merrowNow.calls,
         corridorNowCalls: corridorNow.calls,
-        corridorThenCalls: corridorThen.calls,
-        programs: corridorNow.programs,
+        arcadeThenCalls: arcadeThen.calls,
+        programs: arcadeThen.programs,
       };
     });
 
-    // Baseline Low before S1: THEN=146, NOW=156. Budget: grow by no more than ~15 per section.
+    // Baseline Low before S2: Merrow THEN=146, Merrow NOW=156, Corridor NOW=142, Corridor THEN=143.
+    // Budget: grow by no more than ~15 per section.
     assertCheck(
       failures,
       lowMetrics.quality === 'Low' &&
         lowMetrics.merrowThenCalls <= 161 &&
         lowMetrics.merrowNowCalls <= 171 &&
-        lowMetrics.corridorNowCalls <= 171,
-      'Low-tier draw calls stay within +15 budget of baseline (146 THEN / 156 NOW)',
+        lowMetrics.corridorNowCalls <= 171 &&
+        lowMetrics.arcadeThenCalls <= 161,
+      'Low-tier draw calls stay within +15 budget of pre-S2 baseline (146 THEN / 156 NOW)',
       JSON.stringify(lowMetrics)
     );
 
@@ -503,10 +661,12 @@ async function main() {
     assertCheck(failures, pageErrors.length === 0, '0 page errors', pageErrors.join(' | '));
     assertCheck(failures, failedRequests.length === 0, '0 failed requests', failedRequests.join(' | '));
 
-    console.log('\nSEALING S1 SUMMARY:');
-    console.log(`  Screenshot: ${SHOT_S1}`);
-    console.log(`  Low calls:  Merrow THEN=${lowMetrics.merrowThenCalls}, Merrow NOW=${lowMetrics.merrowNowCalls}, Corridor NOW=${lowMetrics.corridorNowCalls}, Corridor THEN=${lowMetrics.corridorThenCalls}`);
-    console.log(`  Programs:   ${programsStart} -> ${afterUnlockShift.programsEnd}`);
+    console.log('\nSEALING S1 + S2 SUMMARY:');
+    console.log(`  Screenshots: ${SHOT_S1}, ${SHOT_S2}`);
+    console.log(
+      `  Low calls:   Merrow THEN=${lowMetrics.merrowThenCalls}, Merrow NOW=${lowMetrics.merrowNowCalls}, Corridor NOW=${lowMetrics.corridorNowCalls}, Arcade THEN=${lowMetrics.arcadeThenCalls}`
+    );
+    console.log(`  Programs:    ${programsStart} -> ${afterArcadeExit.programsEnd}`);
 
     if (failures.length > 0) {
       console.error('FAILED:', failures);

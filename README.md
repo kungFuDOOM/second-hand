@@ -27,6 +27,7 @@ URL query flags for testing:
 ## Map 1: The Sealing
 
 - Section 1 (Ration Corridor): NOW 2650 tutorial corridor with queue drill, range plates, low-mag reload, side-door salvage ambush, and the sealed bulkhead that unlocks the Escapement.
+- Section 2 (First Shift): Shifting at the sealed bulkhead reveals an open sunlit 2411 stone arcade with arches, lanterns, plants, and a first-shift guidance beat leading onto Merrow market street.
 
 ## Documentation
 

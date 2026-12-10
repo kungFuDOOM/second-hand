@@ -451,6 +451,24 @@ export class CollisionWorld {
   }
 
   /**
+   * Verifies that an upright capsule at (x, y, z) is strictly clear of solid
+   * geometry and has supporting ground beneath it so a shift cannot place the
+   * player inside geometry or out in an unsupported void.
+   */
+  isSafeLanding(x, y, z, radius, height, { maxFloorDrop = 20.0 } = {}) {
+    const bodyHeight = Math.max(0.1, height - VERTICAL_EPS);
+    const blockingBox = this.testOverlap(x, y + VERTICAL_EPS, z, radius, bodyHeight, 0.001);
+    if (blockingBox) {
+      return { ok: false, reason: 'overlap', blockingBox, floorY: -Infinity };
+    }
+    const floorY = this.floorAt(x, z, y + 0.25, radius, maxFloorDrop);
+    if (floorY === -Infinity) {
+      return { ok: false, reason: 'no-floor', blockingBox: null, floorY: -Infinity };
+    }
+    return { ok: true, reason: null, blockingBox: null, floorY };
+  }
+
+  /**
    * 0.6 m clearance solver (PLAN.md section 2 & campaign 4.4) ready for U4 shift:
    * 1) Cylinder push-out at current height
    * 2) Short vertical lift (up to 0.35 m)
@@ -460,16 +478,22 @@ export class CollisionWorld {
   findClearance(x, y, z, radius, height, maxPush = 0.6) {
     const initialHit = this.testOverlap(x, y, z, radius, height, 0.002);
     if (!initialHit) {
-      return { ok: true, x, y, z, blockingBox: null };
+      const landing = this.isSafeLanding(x, y, z, radius, height);
+      if (landing.ok) {
+        return { ok: true, x, y, z, blockingBox: null };
+      }
+      if (landing.reason === 'no-floor') {
+        return { ok: false, x, y, z, blockingBox: null, reason: 'no-floor' };
+      }
     }
 
-    // Step 1: iterative horizontal push-out.
+    // Step 1: iterative horizontal push-out with a 2 mm skin pad to avoid face grazes.
     const candidate = { x, y, z };
-    this.resolveHorizontal(candidate, radius, height, null, 6);
+    this.resolveHorizontal(candidate, radius + 0.002, height, null, 6);
     const pushDist = Math.hypot(candidate.x - x, candidate.z - z);
     if (
       pushDist <= maxPush + 1e-4 &&
-      !this.testOverlap(candidate.x, candidate.y, candidate.z, radius, height, 0.002)
+      this.isSafeLanding(candidate.x, candidate.y, candidate.z, radius, height).ok
     ) {
       return { ok: true, x: candidate.x, y: candidate.y, z: candidate.z, blockingBox: null };
     }
@@ -478,7 +502,7 @@ export class CollisionWorld {
     const liftSteps = [0.2, 0.35, Math.min(0.6, maxPush)];
     for (let i = 0; i < liftSteps.length; i++) {
       const ly = y + liftSteps[i];
-      if (!this.testOverlap(x, ly, z, radius, height, 0.002)) {
+      if (this.isSafeLanding(x, ly, z, radius, height).ok) {
         return { ok: true, x, y: ly, z, blockingBox: null };
       }
     }
@@ -491,7 +515,7 @@ export class CollisionWorld {
         const angle = (d / CLEARANCE_DIRS) * Math.PI * 2;
         const tx = x + Math.cos(angle) * dist;
         const tz = z + Math.sin(angle) * dist;
-        if (!this.testOverlap(tx, y, tz, radius, height, 0.002)) {
+        if (this.isSafeLanding(tx, y, tz, radius, height).ok) {
           return { ok: true, x: tx, y, z: tz, blockingBox: null };
         }
       }
