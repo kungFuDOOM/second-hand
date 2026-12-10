@@ -500,6 +500,30 @@ export function createCombatFx({ scene, vmScene, camera, lighting, viewmodel }) 
     }
   }
 
+  /**
+   * Spawns an enemy hitscan tracer bolt and optional world surface impact from
+   * the shared per-timeline FX pools (no viewmodel flash or extra shader programs).
+   */
+  function spawnEnemyShot({
+    start,
+    hitPoint,
+    hitNormal = null,
+    didHit = false,
+    timeline = 0,
+  }) {
+    const tl = timeline === 1 || timeline === 'NOW' ? 1 : 0;
+    const bank = banks[tl];
+    if (start && hitPoint) {
+      spawnTracer(bank, start, hitPoint);
+    }
+    if (didHit && hitPoint && hitNormal) {
+      impactsSpawned += 1;
+      spawnSparks(bank, hitPoint, hitNormal, 4, 0.8);
+      spawnDust(bank, hitPoint, hitNormal, 2);
+      spawnDecal(bank, hitPoint, hitNormal);
+    }
+  }
+
   function updateBank(bank, dt) {
     // Update tracers.
     let anyTracerActive = false;
@@ -715,6 +739,7 @@ export function createCombatFx({ scene, vmScene, camera, lighting, viewmodel }) 
     root,
     muzzleSprite,
     spawnShot,
+    spawnEnemyShot,
     tick,
     setWarmupVisible,
     getState,

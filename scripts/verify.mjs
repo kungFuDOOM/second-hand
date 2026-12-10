@@ -32,6 +32,8 @@ const SHOT_U6B_WRIST = path.join(SHOTS_DIR, 'u6b-wrist.png');
 const SHOT_U6B_SHIFT = path.join(SHOTS_DIR, 'u6b-shift.png');
 const SHOT_U6B_RELOAD_10 = path.join(SHOTS_DIR, 'u6b-reload-1.0.png');
 const SHOT_U6B_RELOAD_17 = path.join(SHOTS_DIR, 'u6b-reload-1.7.png');
+const SHOT_U7_TELEGRAPH = path.join(SHOTS_DIR, 'u7-enemy-telegraph.png');
+const SHOT_U7_COMBAT = path.join(SHOTS_DIR, 'u7-combat.png');
 
 const CHROME_PATH = '/usr/bin/google-chrome';
 const CHROME_ARGS = [
@@ -826,6 +828,290 @@ async function main() {
       };
     });
 
+    // 3e. Verify U7b enemies, telegraph, timeline-isolated enemy damage, regen, death/respawn,
+    // hitmarker/kill events, weapon state machine, cancelable reload, deterministic 10-shot recoil,
+    // and sample-based gun audio. Also capture u7-enemy-telegraph.png and u7-combat.png.
+    const u7bSetup = await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.setPaused(true);
+      sh.setTimeline(1); // NOW (4 salvage crew enemies)
+      sh.vm.resume();
+      sh.vm.play('idle', { fade: 0, renderNow: false });
+      sh.resetCombat();
+
+      const programsBefore = sh.programCount;
+      const initialEnemies = sh.enemies;
+      const nowCount = initialEnemies.filter((e) => e.timeline === 1).length;
+      const thenCount = initialEnemies.filter((e) => e.timeline === 0).length;
+
+      const target = initialEnemies.find((e) => e.id === 'now-salvage-1');
+      const initialState = target?.state;
+
+      // Position player at (7.8, 0, 2.8) with unobstructed sightline to now-salvage-1 at (11.4, 0, -2.4).
+      const vantageX = 7.8;
+      const vantageZ = 2.8;
+      const aimAt = (pt) => {
+        const dx = pt.x - vantageX;
+        const dy = pt.y - 1.64;
+        const dz = pt.z - vantageZ;
+        const yaw = Math.atan2(-dx, -dz);
+        const pitch = Math.atan2(dy, Math.hypot(dx, dz));
+        sh.teleport(vantageX, 0, vantageZ, yaw, pitch);
+      };
+      aimAt(target.aimPoint);
+
+      const telegraphEvents = [];
+      const unsubTele = sh.on('enemyTelegraph', (ev) => telegraphEvents.push(ev));
+
+      // Step 0.15 s -> enemy must perceive player and move IDLE -> ALERT.
+      sh.simulate({}, 0.15, 1 / 60, { renderNow: false });
+      const alertSnap = sh.enemies.find((e) => e.id === 'now-salvage-1');
+
+      // Step 0.45 s more -> ALERT (0.35 s) completes and enemy is mid-telegraph (~0.25 s into 0.45 s windup).
+      sh.simulate({}, 0.45, 1 / 60, { renderNow: false });
+      const telegraphSnap = sh.enemies.find((e) => e.id === 'now-salvage-1');
+
+      // Re-aim directly at enemy's current position and render once for crisp telegraph framing.
+      if (telegraphSnap) {
+        aimAt(telegraphSnap.aimPoint);
+      }
+
+      unsubTele();
+
+      return {
+        programsBefore,
+        enemyCount: initialEnemies.length,
+        nowCount,
+        thenCount,
+        initialState,
+        alertState: alertSnap?.state,
+        telegraphSnap,
+        telegraphEventsCount: telegraphEvents.length,
+      };
+    });
+    await page.screenshot({ path: SHOT_U7_TELEGRAPH, type: 'png', timeout: 60000 });
+
+    // Capture u7-combat.png: firing directly at now-salvage-1 with muzzle flash & tracer live.
+    const u7bCombatShot = await page.evaluate(() => {
+      const sh = window.__sh;
+      const curEnemy = sh.enemies.find((e) => e.id === 'now-salvage-1');
+      if (curEnemy) {
+        const dx = curEnemy.aimPoint.x - sh.player.x;
+        const dy = curEnemy.aimPoint.y - (sh.player.y + 1.64);
+        const dz = curEnemy.aimPoint.z - sh.player.z;
+        const yaw = Math.atan2(-dx, -dz);
+        const pitch = Math.atan2(dy, Math.hypot(dx, dz));
+        sh.teleport(sh.player.x, sh.player.y, sh.player.z, yaw, pitch);
+      }
+      const res = sh.fire(1, { spreadScale: 0, renderNow: true });
+      return {
+        shot: res,
+        fx: sh.getState().fx,
+      };
+    });
+    await page.screenshot({ path: SHOT_U7_COMBAT, type: 'png', timeout: 60000 });
+
+    // Run full U7b behavioral assertions.
+    const u7bChecks = await page.evaluate(() => {
+      const sh = window.__sh;
+      const s = sh.level.spawn;
+      sh.setPaused(true);
+      sh.setTimeline(1);
+      sh.vm.resume();
+      sh.vm.play('idle', { fade: 0, renderNow: false });
+      sh.resetCombat();
+
+      // 1. Enemy shots reduce player health in active timeline; shifting away stops damage; regen recovers HP.
+      const damagedEvents = [];
+      const unsubDmg = sh.on('playerDamaged', (ev) => damagedEvents.push(ev));
+      const e1 = sh.enemies.find((e) => e.id === 'now-salvage-1');
+      const dx1 = e1.aimPoint.x - 7.8;
+      const dy1 = e1.aimPoint.y - 1.64;
+      const dz1 = e1.aimPoint.z - 2.8;
+      sh.teleport(7.8, 0, 2.8, Math.atan2(-dx1, -dz1), Math.atan2(dy1, Math.hypot(dx1, dz1)));
+
+      const healthStart = sh.player.health;
+      for (let i = 0; i < 16; i++) {
+        sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
+        if (sh.player.health < healthStart) break;
+      }
+      const healthAfterEnemyFire = sh.player.health;
+      const enemyShotsInNow = sh.enemies.find((e) => e.id === 'now-salvage-1')?.shotsFired || 0;
+
+      // Shift away to THEN -> NOW enemies must stop damaging player!
+      sh.shift({ renderNow: false });
+      const timelineAfterShiftAway = sh.timeline;
+      sh.simulate({}, 2.4, 1 / 60, { renderNow: false });
+      const healthAfterShiftAway = sh.player.health;
+
+      // Wait past the 4.0 s regen delay (2.4 s already elapsed + 2.8 s = 5.2 s -> +30 HP regen).
+      sh.simulate({}, 2.8, 1 / 60, { renderNow: false });
+      const healthAfterRegen = sh.player.health;
+      sh.simulate({}, 3.0, 1 / 60, { renderNow: false });
+      const healthAfterFullRegen = sh.player.health;
+      unsubDmg();
+
+      // 2. __sh.damagePlayer(200) -> death, input lock during 1.2 s drop, respawn at 100 HP & full ammo, enemies reset.
+      sh.setTimeline(1);
+      sh.resetCombat();
+      sh.fire(6, { renderNow: false }); // drop mag to 24/120
+      const ammoBeforeDeath = sh.weapon.ammo;
+      const diedEvents = [];
+      const respawnEvents = [];
+      let enemiesResetAtRespawn = false;
+      const unsubDied = sh.on('playerDied', (ev) => diedEvents.push(ev));
+      const unsubRespawn = sh.on('playerRespawned', (ev) => {
+        respawnEvents.push(ev);
+        const snap = sh.enemies;
+        enemiesResetAtRespawn =
+          snap.length === 6 && snap.every((e) => e.state === 'IDLE' && e.health === 100);
+      });
+
+      sh.damagePlayer(200, { renderNow: false });
+      const stateRightAfterDeath = sh.player;
+      // Mid-death input lock test (0.5 s into 1.2 s drop).
+      sh.simulate({ moveZ: 1, shiftPressed: true, fire: true }, 0.5, 1 / 60, { renderNow: false });
+      const midDeathPlayer = sh.player;
+      const midDeathTimeline = sh.timeline;
+      const midDeathAmmo = sh.weapon.ammo;
+      // Finish 1.2 s death timer -> auto-respawn.
+      sh.simulate({}, 0.9, 1 / 60, { renderNow: false });
+      const postRespawnPlayer = sh.player;
+      const postRespawnWeapon = sh.weapon;
+      const postRespawnEnemies = sh.enemies;
+      unsubDied();
+      unsubRespawn();
+
+      // 3. Killing an enemy via aimed __sh.fire emits hitmarker & kill and reaches DEAD.
+      sh.setTimeline(1);
+      sh.resetCombat();
+      const hitmarkers = [];
+      const kills = [];
+      const unsubHm = sh.on('hitmarker', (ev) =>
+        hitmarkers.push({
+          isHead: ev.isHead,
+          killed: ev.killed,
+          damage: ev.damage,
+          targetId: ev.targetId,
+          kind: ev.kind,
+        })
+      );
+      const unsubKill = sh.on('kill', (ev) =>
+        kills.push({
+          targetId: ev.targetId,
+          isHead: ev.isHead,
+          timeline: ev.timeline,
+          position: ev.position,
+        })
+      );
+
+      for (let shot = 0; shot < 6; shot++) {
+        const target = sh.enemies.find((e) => e.id === 'now-salvage-1');
+        if (!target || target.state === 'DEAD') break;
+        const pt = target.headAimPoint;
+        const dx = pt.x - 7.8;
+        const dy = pt.y - 1.64;
+        const dz = pt.z - 2.8;
+        sh.teleport(7.8, 0, 2.8, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)));
+        sh.fire(1, { spreadScale: 0, renderNow: false });
+      }
+      const killedEnemy = sh.enemies.find((e) => e.id === 'now-salvage-1');
+      unsubHm();
+      unsubKill();
+
+      // Test __sh.killAllEnemies().
+      const killAllRes = sh.killAllEnemies({ renderNow: false });
+      const allDeadAfterKillAll = sh.enemies.every((e) => e.state === 'DEAD');
+
+      // 4. Weapon state machine + cancelable tactical reload before mag-in beat keeps old count.
+      sh.setTimeline(0);
+      sh.resetCombat();
+      sh.teleport(-14.0, 0, 0.8, -Math.PI / 2, 0);
+      const idleWeaponState = sh.weapon.state;
+
+      // Tactical reload cancelled by SPRINT before 1.07 s mag-in beat keeps old count (24).
+      sh.fire(6, { renderNow: false });
+      sh.reload({ renderNow: false });
+      const reloadingWeaponState = sh.weapon.state;
+      sh.simulate({}, 0.45, 1 / 60, { renderNow: false });
+      sh.simulate({ moveZ: 1, sprint: true }, 0.1, 1 / 60, { renderNow: false });
+      const afterSprintCancelWeapon = sh.weapon;
+
+      // Tactical reload cancelled by FIRE before 1.07 s mag-in beat keeps old count (24 -> fires 1 -> 23).
+      sh.resetCombat();
+      sh.teleport(-14.0, 0, 0.8, -Math.PI / 2, 0);
+      sh.fire(6, { renderNow: false }); // 24 ammo
+      sh.reload({ renderNow: false });
+      sh.simulate({}, 0.45, 1 / 60, { renderNow: false });
+      sh.simulate({ fire: true, firePressed: true }, 1 / 60, 1 / 60, { renderNow: false });
+      const afterFireCancelWeapon = sh.weapon;
+
+      // 5. First 10 shot recoil pattern is deterministic (two bursts match identically, right then left drift, ADS scaled down).
+      const runBurst10 = (ads = false) => {
+        sh.resetCombat();
+        sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+        if (ads) {
+          sh.simulate({ ads: true }, 0.4, 1 / 60, { renderNow: false });
+        }
+        const seq = [];
+        for (let i = 0; i < 10; i++) {
+          const r = sh.fire(1, { spreadScale: 0, renderNow: false });
+          seq.push(r.lastShot.recoil);
+        }
+        return seq;
+      };
+      const recoilRunA = runBurst10(false);
+      const recoilRunB = runBurst10(false);
+      const recoilAds = runBurst10(true);
+
+      const audioState = sh.getState().audio;
+      const programsAfter = sh.programCount;
+
+      sh.resetCombat();
+      sh.setTimeline(0);
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      sh.setPaused(false);
+
+      return {
+        healthStart,
+        healthAfterEnemyFire,
+        enemyShotsInNow,
+        damagedEventCount: damagedEvents.length,
+        firstDamageEvent: damagedEvents[0] || null,
+        timelineAfterShiftAway,
+        healthAfterShiftAway,
+        healthAfterRegen,
+        healthAfterFullRegen,
+        ammoBeforeDeath,
+        diedCount: diedEvents.length,
+        respawnCount: respawnEvents.length,
+        stateRightAfterDeath,
+        midDeathPlayer,
+        midDeathTimeline,
+        midDeathAmmo,
+        postRespawnPlayer,
+        postRespawnWeapon,
+        allEnemiesResetOnRespawn:
+          enemiesResetAtRespawn &&
+          postRespawnEnemies.length === 6 &&
+          postRespawnEnemies.every((e) => e.state === 'IDLE' && e.health === 100),
+        hitmarkers,
+        kills,
+        killedEnemy,
+        killAllCount: killAllRes.killedCount,
+        allDeadAfterKillAll,
+        idleWeaponState,
+        reloadingWeaponState,
+        afterSprintCancelWeapon,
+        afterFireCancelWeapon,
+        recoilRunA,
+        recoilRunB,
+        recoilAds,
+        audioState,
+        programsAfter,
+      };
+    });
+
     // 4. Verify timeline swap invariance, denial zones, and movement/collision in Merrow.
     const checks = await page.evaluate(() => {
       const sh = window.__sh;
@@ -1256,6 +1542,126 @@ async function main() {
       `programs ${u7aChecks.programsBefore}->${u7aChecks.programsAfter}, audio=${JSON.stringify(u7aChecks.audioAfterCombat)}, fx=${JSON.stringify(u7aChecks.fxAfterCombat)}`
     );
 
+    // U7b Enemies, player health/death/respawn, weapon state machine, recoil pattern, and sample gun audio assertions
+    assertCheck(
+      checkFailures,
+      u7bSetup.enemyCount === 6 && u7bSetup.nowCount === 4 && u7bSetup.thenCount === 2,
+      'U7b enemies spawn 4 NOW and 2 THEN',
+      `got total=${u7bSetup.enemyCount}, NOW=${u7bSetup.nowCount}, THEN=${u7bSetup.thenCount}`
+    );
+    assertCheck(
+      checkFailures,
+      u7bSetup.initialState === 'IDLE' &&
+        u7bSetup.alertState === 'ALERT' &&
+        u7bSetup.telegraphSnap?.state === 'ATTACK' &&
+        u7bSetup.telegraphSnap?.telegraphActive === true &&
+        u7bSetup.telegraphSnap?.shotsFired === 0 &&
+        u7bSetup.telegraphEventsCount >= 1,
+      'U7b enemy moves IDLE -> ALERT -> ATTACK and emits telegraph before first shot',
+      `setup=${JSON.stringify(u7bSetup)}`
+    );
+    assertCheck(
+      checkFailures,
+      u7bCombatShot.shot?.ok === true &&
+        u7bCombatShot.shot?.lastShot?.isEnemyHit === true &&
+        u7bCombatShot.fx?.muzzleFlashActive === true,
+      'U7b combat shot hits enemy with active muzzle flash',
+      `combatShot=${JSON.stringify(u7bCombatShot)}`
+    );
+    assertCheck(
+      checkFailures,
+      u7bChecks.healthAfterEnemyFire < u7bChecks.healthStart &&
+        u7bChecks.enemyShotsInNow >= 1 &&
+        u7bChecks.damagedEventCount >= 1 &&
+        typeof u7bChecks.firstDamageEvent?.yaw === 'number' &&
+        u7bChecks.timelineAfterShiftAway === 0 &&
+        u7bChecks.healthAfterShiftAway === u7bChecks.healthAfterEnemyFire,
+      'U7b enemy shots reduce player health only in active timeline (shift away stops damage)',
+      `hp ${u7bChecks.healthStart}->${u7bChecks.healthAfterEnemyFire}->${u7bChecks.healthAfterShiftAway}, tl=${u7bChecks.timelineAfterShiftAway}, dmgEvents=${u7bChecks.damagedEventCount}`
+    );
+    assertCheck(
+      checkFailures,
+      u7bChecks.healthAfterRegen > u7bChecks.healthAfterShiftAway &&
+        u7bChecks.healthAfterFullRegen === 100,
+      'U7b player health regenerates after 4 s delay at 25 HP/s',
+      `hp shift=${u7bChecks.healthAfterShiftAway} -> regen=${u7bChecks.healthAfterRegen} -> full=${u7bChecks.healthAfterFullRegen}`
+    );
+    assertCheck(
+      checkFailures,
+      u7bChecks.stateRightAfterDeath.dead === true &&
+        u7bChecks.stateRightAfterDeath.health === 0 &&
+        u7bChecks.diedCount === 1 &&
+        u7bChecks.midDeathPlayer.dead === true &&
+        u7bChecks.midDeathTimeline === 1 &&
+        u7bChecks.midDeathAmmo === u7bChecks.ammoBeforeDeath &&
+        u7bChecks.respawnCount === 1 &&
+        u7bChecks.postRespawnPlayer.dead === false &&
+        u7bChecks.postRespawnPlayer.health === 100 &&
+        u7bChecks.postRespawnWeapon.ammo === 30 &&
+        u7bChecks.postRespawnWeapon.reserve === 120 &&
+        u7bChecks.allEnemiesResetOnRespawn === true,
+      'U7b __sh.damagePlayer(200) locks input during death drop then respawns with 100 HP, full ammo, and reset enemies',
+      `death=${JSON.stringify(u7bChecks.stateRightAfterDeath)}, mid=${JSON.stringify(u7bChecks.midDeathPlayer)}, respawn=${JSON.stringify(u7bChecks.postRespawnPlayer)}, weapon=${JSON.stringify(u7bChecks.postRespawnWeapon)}, enemiesReset=${u7bChecks.allEnemiesResetOnRespawn}`
+    );
+    assertCheck(
+      checkFailures,
+      u7bChecks.killedEnemy?.state === 'DEAD' &&
+        u7bChecks.killedEnemy?.health === 0 &&
+        u7bChecks.hitmarkers.length >= 3 &&
+        u7bChecks.hitmarkers.some((h) => h.killed === true && h.isHead === true) &&
+        u7bChecks.kills.some((k) => k.targetId === 'now-salvage-1') &&
+        u7bChecks.allDeadAfterKillAll === true,
+      'U7b aimed __sh.fire kills enemy, emits hitmarker & kill, reaches DEAD, and killAllEnemies works',
+      `killedEnemy=${JSON.stringify(u7bChecks.killedEnemy)}, hitmarkers=${u7bChecks.hitmarkers.length}, kills=${JSON.stringify(u7bChecks.kills)}`
+    );
+    assertCheck(
+      checkFailures,
+      u7bChecks.idleWeaponState === 'IDLE' &&
+        u7bChecks.reloadingWeaponState === 'RELOADING' &&
+        u7bChecks.afterSprintCancelWeapon.reloading === false &&
+        u7bChecks.afterSprintCancelWeapon.ammo === 24 &&
+        u7bChecks.afterSprintCancelWeapon.state === 'SPRINT_LOCK' &&
+        u7bChecks.afterFireCancelWeapon.reloading === false &&
+        u7bChecks.afterFireCancelWeapon.ammo === 23 &&
+        u7bChecks.afterFireCancelWeapon.state === 'FIRING',
+      'U7b weapon state machine & tactical reload cancelled before mag-in beat keeps old ammo count',
+      `idle=${u7bChecks.idleWeaponState}, reload=${u7bChecks.reloadingWeaponState}, sprintCancel=${JSON.stringify(u7bChecks.afterSprintCancelWeapon)}, fireCancel=${JSON.stringify(u7bChecks.afterFireCancelWeapon)}`
+    );
+    const recoilDeterministic =
+      u7bChecks.recoilRunA.length === 10 &&
+      u7bChecks.recoilRunB.length === 10 &&
+      u7bChecks.recoilRunA.every(
+        (r, i) =>
+          r.deterministic === true &&
+          r.pitch > 0 &&
+          r.pitch === u7bChecks.recoilRunB[i].pitch &&
+          r.yaw === u7bChecks.recoilRunB[i].yaw
+      ) &&
+      u7bChecks.recoilRunA[1].yaw < 0 &&
+      u7bChecks.recoilRunA[7].yaw > 0 &&
+      u7bChecks.recoilAds[0].pitch < u7bChecks.recoilRunA[0].pitch;
+    assertCheck(
+      checkFailures,
+      recoilDeterministic,
+      'U7b first 10 shot recoil pattern is deterministic, drifts right then left, and scales down in ADS',
+      `runA=${JSON.stringify(u7bChecks.recoilRunA)}, runB=${JSON.stringify(u7bChecks.recoilRunB)}, ads0=${JSON.stringify(u7bChecks.recoilAds[0])}`
+    );
+    assertCheck(
+      checkFailures,
+      u7bChecks.audioState?.gunSampleLoaded === true &&
+        u7bChecks.audioState?.gunSampleDuration > 0 &&
+        u7bChecks.audioState?.gunSampleVoiceCount >= 1 &&
+        u7bChecks.audioState?.maxActiveGunVoices <= 6 &&
+        u7bChecks.audioState?.bodyHitSampleLoaded === true &&
+        u7bChecks.audioState?.enemyShotSampleLoaded === true &&
+        u7bChecks.audioState?.bodyHitSoundCount >= 3 &&
+        u7bChecks.audioState?.enemyShotSoundCount >= 1 &&
+        u7bChecks.audioState?.telegraphSoundCount >= 1 &&
+        u7bChecks.programsAfter === u7bSetup.programsBefore,
+      'U7b gun/body/enemy samples decoded, shot starts sample voice (cap 6), and 0 shader program growth',
+      `programs ${u7bSetup.programsBefore}->${u7bChecks.programsAfter}, audio=${JSON.stringify(u7bChecks.audioState)}`
+    );
+
     // Core U2 movement assertions preserved on real Merrow geometry
     assertCheck(
       checkFailures,
@@ -1288,7 +1694,16 @@ async function main() {
       `expected stair step-up >= 1.2 m, got y=${checks.stairClimb.end.y}, steppedUpCount=${checks.stairClimb.steppedUpCount}`
     );
 
-    console.log('SECOND HAND verify summary (U7a Sexton-45 Combat Core):');
+    console.log('SECOND HAND verify summary (U7b Enemies, Health, Weapon FSM & Sample Audio):');
+    console.log(
+      `  U7b Enemies:    total=${u7bSetup.enemyCount} (NOW=${u7bSetup.nowCount}, THEN=${u7bSetup.thenCount}), ${u7bSetup.initialState}->${u7bSetup.alertState}->${u7bSetup.telegraphSnap?.state} (telegraph=${u7bSetup.telegraphSnap?.telegraphActive}, shotsBefore=${u7bSetup.telegraphSnap?.shotsFired}), killed=${u7bChecks.killedEnemy?.state}, programs ${u7bSetup.programsBefore}->${u7bChecks.programsAfter}`
+    );
+    console.log(
+      `  U7b Health:     hp=${u7bChecks.healthStart}->${u7bChecks.healthAfterEnemyFire} (shiftAway=${u7bChecks.healthAfterShiftAway})->regen=${u7bChecks.healthAfterRegen}->${u7bChecks.healthAfterFullRegen}, death->respawn=${u7bChecks.postRespawnPlayer.health} HP / ${u7bChecks.postRespawnWeapon.ammo}/${u7bChecks.postRespawnWeapon.reserve}`
+    );
+    console.log(
+      `  U7b Weapon/SFX: states=${u7bChecks.idleWeaponState}/${u7bChecks.reloadingWeaponState}/${u7bChecks.afterSprintCancelWeapon.state}/${u7bChecks.afterFireCancelWeapon.state}, tacCancelAmmo=${u7bChecks.afterSprintCancelWeapon.ammo}, recoil10Det=${recoilDeterministic}, gunSample=${u7bChecks.audioState.gunSampleDuration}s (voices=${u7bChecks.audioState.gunSampleVoiceCount}, max=${u7bChecks.audioState.maxActiveGunVoices}), shots=${SHOT_U7_TELEGRAPH}, ${SHOT_U7_COMBAT}`
+    );
     console.log(
       `  U7a Combat:     30->${u7aChecks.after30.ammo} rounds, dryClick=${u7aChecks.afterDryPress.dryFireCount}, emptyReload=${u7aChecks.reloadBeforeBeat.ammo}->${u7aChecks.reloadAfterBeat.ammo}/${u7aChecks.reloadAfterBeat.reserve}, tacReload=${u7aChecks.tacBeforeBeat.ammo}->${u7aChecks.tacAfterBeat.ammo}/${u7aChecks.tacAfterBeat.reserve}, targets(THEN=${u7aChecks.thenTargetAfterHit.down}->${u7aChecks.thenTargetAfterReset.down}, NOW=${u7aChecks.nowTargetAfterHit.down}), programs ${u7aChecks.programsBefore}->${u7aChecks.programsAfter}`
     );

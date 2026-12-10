@@ -7,6 +7,36 @@ export const LAYER_SHARED = 0;
 export const LAYER_THEN = 1;
 export const LAYER_NOW = 2;
 
+/**
+ * Hand-placed tactical cover points near crates, barriers, bulkheads, arcade
+ * columns, and checkpoint walls for enemy AI cover behavior (no extra geometry).
+ */
+export const MERROW_COVER_POINTS = Object.freeze([
+  // NOW (2650) cover points
+  Object.freeze({ id: 'now-cov-jersey1-n', timeline: 1, x: -5.0, y: 0.0, z: -2.9 }),
+  Object.freeze({ id: 'now-cov-jersey2-n', timeline: 1, x: 1.4, y: 0.0, z: -3.1 }),
+  Object.freeze({ id: 'now-cov-bulkhead-e', timeline: 1, x: 9.2, y: 0.0, z: -3.2 }),
+  Object.freeze({ id: 'now-cov-bulkhead-ne', timeline: 1, x: 9.2, y: 0.0, z: -5.2 }),
+  Object.freeze({ id: 'now-cov-bulkhead-s', timeline: 1, x: 6.2, y: 0.0, z: 0.25 }),
+  Object.freeze({ id: 'now-cov-jersey3-s', timeline: 1, x: 12.2, y: 0.0, z: 2.85 }),
+  Object.freeze({ id: 'now-cov-jersey3-n', timeline: 1, x: 11.4, y: 0.0, z: 0.35 }),
+  Object.freeze({ id: 'now-cov-checkpoint-s', timeline: 1, x: 0.0, y: 0.16, z: 6.6 }),
+  Object.freeze({ id: 'now-cov-checkpoint-e', timeline: 1, x: 4.8, y: 0.0, z: 4.6 }),
+  Object.freeze({ id: 'now-cov-arcade-mid', timeline: 1, x: 1.0, y: 0.16, z: -8.3 }),
+  Object.freeze({ id: 'now-cov-arcade-e', timeline: 1, x: 14.5, y: 0.16, z: -8.3 }),
+  Object.freeze({ id: 'now-cov-sw-e', timeline: 1, x: -7.5, y: 0.0, z: 4.3 }),
+
+  // THEN (2411) cover points
+  Object.freeze({ id: 'then-cov-crates-n', timeline: 0, x: -5.0, y: 0.0, z: -3.2 }),
+  Object.freeze({ id: 'then-cov-planter-mid', timeline: 0, x: -1.8, y: 0.0, z: -5.9 }),
+  Object.freeze({ id: 'then-cov-planter-e', timeline: 0, x: 8.6, y: 0.0, z: -5.95 }),
+  Object.freeze({ id: 'then-cov-plinth-e', timeline: 0, x: 15.6, y: 0.0, z: -0.9 }),
+  Object.freeze({ id: 'then-cov-plinth-n', timeline: 0, x: 13.5, y: 0.0, z: -2.9 }),
+  Object.freeze({ id: 'then-cov-planter-se', timeline: 0, x: 10.9, y: 0.0, z: 4.6 }),
+  Object.freeze({ id: 'then-cov-tram-s', timeline: 0, x: 0.0, y: 0.16, z: 6.6 }),
+  Object.freeze({ id: 'then-cov-arcade-e', timeline: 0, x: 10.0, y: 0.16, z: -8.3 }),
+]);
+
 const BASE_URL = import.meta.env.BASE_URL || '/';
 
 function assetUrl(relativePath) {
@@ -1723,6 +1753,8 @@ export async function buildLevelMerrow({ renderer, scene }) {
         description: 'Open south-west lane in THEN, solid containment pour in NOW',
       },
     ],
+    // Hand-placed tactical cover points for enemy AI in both timelines.
+    coverPoints: MERROW_COVER_POINTS,
     // Named verification camera viewpoints (identical coords for THEN vs NOW comparisons).
     vantages: {
       street: { x: -7.8, y: 0.0, z: -0.25, yaw: -1.52, pitch: 0.05 },

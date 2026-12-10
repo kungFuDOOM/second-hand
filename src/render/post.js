@@ -112,6 +112,7 @@ const GradeShader = {
     uVignette: { value: 0.24 },
     uFlashScale: { value: 1.0 },
     uCaScale: { value: 1.0 },
+    uDeathFade: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -132,6 +133,7 @@ const GradeShader = {
     uniform float uVignette;
     uniform float uFlashScale;
     uniform float uCaScale;
+    uniform float uDeathFade;
 
     varying vec2 vUv;
 
@@ -189,6 +191,9 @@ const GradeShader = {
       // Subtle vignette grounding frame corners.
       float vig = 1.0 - smoothstep(0.18, 0.72, distSq) * uVignette;
       color *= vig;
+
+      // Death camera drop fade to black (0 during alive gameplay).
+      color *= (1.0 - clamp(uDeathFade, 0.0, 1.0));
 
       gl_FragColor = vec4(max(color, 0.0), centerSample.a);
     }
@@ -310,6 +315,10 @@ export function createPostStack({
     const accent = t >= 0.5 ? NOW_ACCENT : THEN_ACCENT;
     gradePass.uniforms.uFlashColor.value.copy(accent);
     gradePass.uniforms.uSweepColor.value.copy(accent);
+  }
+
+  function setDeathFade(amount) {
+    gradePass.uniforms.uDeathFade.value = Math.max(0, Math.min(1, Number(amount) || 0));
   }
 
   /**
@@ -458,6 +467,7 @@ export function createPostStack({
     uniforms: gradePass.uniforms,
     resize,
     setTimeline,
+    setDeathFade,
     triggerShiftEffects,
     tickEffects,
     getShiftFxState,

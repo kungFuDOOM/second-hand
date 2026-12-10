@@ -3,7 +3,18 @@ import { clamp, damp, lerp } from '../core/math.js';
 import { PLAYER_TUNING } from '../player/player.js';
 
 /**
- * Sexton-45 submachine gun tuning (PLAN.md section 3 & U7a spec).
+ * Explicit weapon state machine states (modeled after GASShooter state separation).
+ */
+export const WEAPON_STATES = Object.freeze({
+  IDLE: 'IDLE',
+  FIRING: 'FIRING',
+  RELOADING: 'RELOADING',
+  SPRINT_LOCK: 'SPRINT_LOCK',
+  EQUIP: 'EQUIP',
+});
+
+/**
+ * Sexton-45 submachine gun tuning (PLAN.md section 3 & U7 spec).
  */
 export const WEAPON_TUNING = Object.freeze({
   name: 'Sexton-45',
@@ -14,9 +25,10 @@ export const WEAPON_TUNING = Object.freeze({
   damage: 24,
   headshotMultiplier: 1.75,
 
-  // Spread cone half-angle (radians).
+  // Spread cone half-angle (radians): baseSpread * adsModifier + movement + bloom.
   hipSpreadBase: 0.008,
   adsSpreadBase: 0.0016,
+  adsSpreadModifier: 0.2, // 0.008 * 0.2 = 0.0016
   moveSpreadBonus: 0.009,
   sprintSpreadBonus: 0.018,
   airSpreadBonus: 0.016,
@@ -25,7 +37,13 @@ export const WEAPON_TUNING = Object.freeze({
   maxBloom: 0.044,
   bloomRecoveryRate: 7.5,
 
-  // Camera kick (radians) and viewmodel recoil impulses per shot.
+  // Camera recoil scaling in ADS and post-pattern cone bounds.
+  adsRecoilScale: 0.54,
+  postPatternPitchMin: 0.0105,
+  postPatternPitchMax: 0.0135,
+  postPatternYawHalfCone: 0.0042,
+
+  // Legacy-compatible reference magnitudes for hip/ADS & viewmodel recoil springs.
   camKickPitchHip: 0.012,
   camKickPitchAds: 0.0065,
   camKickYawHip: 0.0045,
@@ -35,6 +53,25 @@ export const WEAPON_TUNING = Object.freeze({
   vmKickYaw: 0.012,
   vmKickRoll: 0.024,
 });
+
+/**
+ * Fixed, learnable 10-shot recoil pattern for the Sexton-45 (radians at hip fire):
+ * Mostly upward climb (+pitch) with a slight rightward drift (-yaw) for shots 1-5,
+ * transitioning smoothly into a slight leftward drift (+yaw) for shots 6-10.
+ * Scaled down in ADS via `adsRecoilScale`.
+ */
+export const RECOIL_PATTERN = Object.freeze([
+  Object.freeze({ pitch: 0.0110, yaw: -0.0012 }),
+  Object.freeze({ pitch: 0.0118, yaw: -0.0022 }),
+  Object.freeze({ pitch: 0.0124, yaw: -0.0030 }),
+  Object.freeze({ pitch: 0.0128, yaw: -0.0034 }),
+  Object.freeze({ pitch: 0.0126, yaw: -0.0020 }),
+  Object.freeze({ pitch: 0.0122, yaw: 0.0014 }),
+  Object.freeze({ pitch: 0.0120, yaw: 0.0028 }),
+  Object.freeze({ pitch: 0.0118, yaw: 0.0035 }),
+  Object.freeze({ pitch: 0.0115, yaw: 0.0030 }),
+  Object.freeze({ pitch: 0.0112, yaw: 0.0022 }),
+]);
 
 // Scratch vectors for zero-allocation firing rays.
 const _rayOrigin = new THREE.Vector3();
@@ -46,13 +83,15 @@ const _fallbackUp = new THREE.Vector3(1, 0, 0);
 const _farPoint = new THREE.Vector3();
 
 /**
- * Creates the Sexton-45 weapon controller:
- * - 30-round magazine + 120 reserve, full auto at 0.098 s per shot (first shot on press frame)
- * - Hitscan from camera through crosshair with stance/movement/bloom spread cone
- * - Raycasts against active timeline collision world AND hittable targets (closer hit wins)
- * - 0.15 s sprint-to-fire delay (firing cancels sprint via player.js)
- * - Dry fire click at 0 ammo + auto-reload on next press when empty and reserve remains
- * - Clip-beat-synced tactical & empty reload via viewmodel.onBeat / viewmodel.onReload
+ * Creates the Sexton-45 weapon state machine controller:
+ * - Explicit states: IDLE, FIRING, RELOADING, SPRINT_LOCK, EQUIP
+ * - Cancelable tactical reload (sprint or fire with ammo left cancels; before mag-in
+ *   beat keeps old magazine count, after beat counts as done)
+ * - Base spread * ADS modifier + movement/air + per-shot bloom up to max, recovering when idle
+ * - Deterministic 10-shot recoil pattern (climb + right then left drift), then small cone,
+ *   scaled down in ADS
+ * - Local hitscan against active timeline collision, range targets, and enemies, emitting
+ *   `hit`, `hitmarker`, and `kill` events
  */
 export function createWeapon({
   player,
@@ -60,11 +99,14 @@ export function createWeapon({
   getViewmodel,
   getCollision,
   getTargets,
+  getEnemies = null,
   getFx,
   audio,
+  events = null,
   input = null,
   getTimeline = () => 0,
 }) {
+  let state = WEAPON_STATES.IDLE;
   let ammo = WEAPON_TUNING.magSize;
   let reserve = WEAPON_TUNING.maxReserve;
   let fireCooldown = 0;
@@ -75,17 +117,22 @@ export function createWeapon({
   let reloading = false;
   let reloadType = null; // 'reload_tac' | 'reload_empty' | null
   let reloadCommitted = false;
+  let lastReloadCancel = null;
 
   // Counters and recent-shot diagnostics.
   let shotsFired = 0;
   let hits = 0;
+  let kills = 0;
   let dryFireCount = 0;
   let reloadCount = 0;
   let lastShot = null;
 
-  // Bind reload beat & lifecycle listeners once the viewmodel is ready.
   let unsubBeat = null;
   let unsubReload = null;
+
+  function setState(nextState) {
+    state = nextState;
+  }
 
   function attachViewmodel(vm) {
     if (unsubBeat) unsubBeat();
@@ -105,10 +152,25 @@ export function createWeapon({
       if (
         ev.type === 'complete' ||
         ev.type === 'sprint_finish' ||
-        ev.type === 'sprint_cancel'
+        ev.type === 'sprint_cancel' ||
+        ev.type === 'fire_finish' ||
+        ev.type === 'fire_cancel'
       ) {
+        const wasCommitted = reloadCommitted;
         reloading = false;
         reloadType = null;
+        if (ev.type !== 'complete') {
+          lastReloadCancel = {
+            reason: ev.reason || (ev.type.startsWith('sprint') ? 'sprint' : 'fire'),
+            beforeCommit: !wasCommitted,
+            ammoKept: wasCommitted,
+            ammo,
+            reserve,
+          };
+        }
+        if (state === WEAPON_STATES.RELOADING) {
+          setState(player && !player.canFire ? WEAPON_STATES.SPRINT_LOCK : WEAPON_STATES.IDLE);
+        }
       }
     });
   }
@@ -129,12 +191,13 @@ export function createWeapon({
   }
 
   /**
-   * Computes current spread cone half-angle in radians based on ADS, movement,
-   * sprint-exit, airborne stance, and per-shot bloom.
+   * Computes current spread cone half-angle in radians:
+   * `baseSpread * adsModifier` plus stance/movement penalties and per-shot bloom.
    */
   function computeCurrentSpread() {
     const adsBlend = player ? player.adsBlend : 0;
-    const base = lerp(WEAPON_TUNING.hipSpreadBase, WEAPON_TUNING.adsSpreadBase, adsBlend);
+    const adsMod = lerp(1.0, WEAPON_TUNING.adsSpreadModifier, adsBlend);
+    const base = WEAPON_TUNING.hipSpreadBase * adsMod;
 
     let moveFactor = 0;
     let sprintFactor = 0;
@@ -174,9 +237,52 @@ export function createWeapon({
   }
 
   /**
+   * Samples recoil pitch & yaw (radians) for the given 0-based shot index in the burst.
+   * First 10 shots follow the fixed learnable pattern; subsequent shots sample a small cone.
+   */
+  function sampleRecoil(shotIndex, adsBlend) {
+    const adsScale = lerp(1.0, WEAPON_TUNING.adsRecoilScale, adsBlend);
+    if (shotIndex < RECOIL_PATTERN.length) {
+      const step = RECOIL_PATTERN[shotIndex];
+      return {
+        pitch: step.pitch * adsScale,
+        yaw: step.yaw * adsScale,
+        deterministic: true,
+      };
+    }
+
+    const randPitch = lerp(
+      WEAPON_TUNING.postPatternPitchMin,
+      WEAPON_TUNING.postPatternPitchMax,
+      Math.random()
+    );
+    const randYaw = (Math.random() * 2 - 1) * WEAPON_TUNING.postPatternYawHalfCone;
+    return {
+      pitch: randPitch * adsScale,
+      yaw: randYaw * adsScale,
+      deterministic: false,
+    };
+  }
+
+  /**
+   * Transitions into EQUIP state (synced to viewmodel `draw` subclip).
+   */
+  function startEquip() {
+    reloading = false;
+    reloadType = null;
+    reloadCommitted = false;
+    fireCooldown = 0;
+    setState(WEAPON_STATES.EQUIP);
+    const vm = getViewmodel ? getViewmodel() : null;
+    vm?.playDraw?.();
+    return getState();
+  }
+
+  /**
    * Initiates a clip-synced tactical or empty reload (empty when mag === 0, tac otherwise).
    */
   function startReload() {
+    if (player?.dead) return { ok: false, reason: 'player_dead' };
     if (reloading) return { ok: false, reason: 'already_reloading' };
     if (ammo >= WEAPON_TUNING.magSize) return { ok: false, reason: 'mag_full' };
     if (reserve <= 0) return { ok: false, reason: 'no_reserve' };
@@ -188,12 +294,53 @@ export function createWeapon({
     reloading = true;
     reloadType = kind === 'empty' ? 'reload_empty' : 'reload_tac';
     reloadCommitted = false;
+    lastReloadCancel = null;
+    setState(WEAPON_STATES.RELOADING);
     vm.startReload(kind);
 
     return {
       ok: true,
       kind,
       reloadType,
+      ammo,
+      reserve,
+      state,
+    };
+  }
+
+  /**
+   * Cancels an active reload due to sprinting or firing with ammo left.
+   * Before the commit beat, old ammo count stays untouched; after the beat,
+   * the already-committed magazine count is preserved.
+   */
+  function cancelReload(reason = 'fire') {
+    if (!reloading) return { cancelled: false, ammoKept: false, ammo, reserve };
+    const vm = getViewmodel ? getViewmodel() : null;
+    const wasCommitted = reloadCommitted;
+
+    if (vm) {
+      if (reason === 'sprint') {
+        vm.cancelReloadForSprint();
+      } else {
+        vm.cancelReloadForFire();
+      }
+    }
+
+    reloading = false;
+    reloadType = null;
+    lastReloadCancel = {
+      reason,
+      beforeCommit: !wasCommitted,
+      ammoKept: wasCommitted,
+      ammo,
+      reserve,
+    };
+    setState(reason === 'sprint' ? WEAPON_STATES.SPRINT_LOCK : WEAPON_STATES.IDLE);
+
+    return {
+      cancelled: !wasCommitted,
+      ammoKept: wasCommitted,
+      reason,
       ammo,
       reserve,
     };
@@ -203,59 +350,157 @@ export function createWeapon({
    * Executes one hitscan round from the camera through the crosshair.
    */
   function fireRound({ spreadScale = 1.0 } = {}) {
-    if (ammo <= 0 || reloading) {
-      return { fired: false, ammo, reserve };
+    if (player?.dead) {
+      return { fired: false, ammo, reserve, state };
+    }
+
+    // Firing with ammo left during a tactical reload (or post-commit empty reload) cancels reload.
+    if (reloading) {
+      if (ammo > 0 && (reloadType === 'reload_tac' || reloadCommitted)) {
+        cancelReload('fire');
+      } else {
+        return { fired: false, ammo, reserve, state };
+      }
+    }
+
+    if (ammo <= 0) {
+      return { fired: false, ammo, reserve, state };
     }
 
     const timeline = getTimeline();
     const vm = getViewmodel ? getViewmodel() : null;
     const collision = getCollision ? getCollision() : null;
     const targets = getTargets ? getTargets() : null;
+    const enemies = getEnemies ? getEnemies() : null;
     const fx = getFx ? getFx() : null;
 
+    setState(WEAPON_STATES.FIRING);
+
     // Consume 1 round and advance burst/spread state.
+    const shotIndex = burstIndex;
     ammo -= 1;
     shotsFired += 1;
     burstIndex += 1;
-    burstResetTimer = 0.24;
+    burstResetTimer = 0.28;
 
     // 1. Compute hitscan ray from current frame eye position through crosshair.
     cameraRig.getAimRay(player, _rayOrigin, _rayDir);
     const spreadRad = computeCurrentSpread() * spreadScale;
     applySpread(_rayDir, spreadRad);
 
-    // 2. Raycast against active timeline's collision world AND hittable targets.
+    // 2. Raycast against active timeline collision world, steel range targets, and enemies.
     const worldHit = collision
       ? collision.raycast(_rayOrigin, _rayDir, WEAPON_TUNING.maxRange)
       : null;
     const targetHit = targets
       ? targets.raycast(_rayOrigin, _rayDir, WEAPON_TUNING.maxRange, timeline)
       : null;
+    const enemyHit = enemies
+      ? enemies.raycast(_rayOrigin, _rayDir, WEAPON_TUNING.maxRange, timeline)
+      : null;
 
-    let chosenHit = null;
-    let isTargetHit = false;
-    if (targetHit && (!worldHit || targetHit.distance <= worldHit.distance)) {
+    let chosenHit = worldHit;
+    let hitCategory = worldHit ? 'world' : 'none';
+
+    if (targetHit && (!chosenHit || targetHit.distance <= chosenHit.distance)) {
       chosenHit = targetHit;
-      isTargetHit = true;
-    } else if (worldHit) {
-      chosenHit = worldHit;
-      isTargetHit = false;
+      hitCategory = 'target';
+    }
+    if (enemyHit && (!chosenHit || enemyHit.distance <= chosenHit.distance)) {
+      chosenHit = enemyHit;
+      hitCategory = 'enemy';
     }
 
     let hitResult = null;
-    if (isTargetHit && chosenHit?.target) {
-      const dmg = chosenHit.isHead
+    let damageDealt = 0;
+    let killed = false;
+    const isHead = Boolean(chosenHit?.isHead);
+
+    if (hitCategory === 'enemy' && chosenHit?.enemy) {
+      damageDealt = isHead
+        ? Math.round(WEAPON_TUNING.damage * WEAPON_TUNING.headshotMultiplier)
+        : WEAPON_TUNING.damage;
+      hitResult = chosenHit.enemy.hit(
+        chosenHit.point,
+        chosenHit.normal,
+        damageDealt,
+        isHead,
+        _rayOrigin
+      );
+      if (hitResult?.hit) {
+        hits += 1;
+        killed = Boolean(hitResult.killed);
+        if (killed) {
+          kills += 1;
+        }
+        audio?.playBodyHit?.(isHead);
+
+        const hitPayload = {
+          target: chosenHit.enemy,
+          targetId: chosenHit.enemy.id,
+          kind: 'enemy',
+          point: chosenHit.point.clone(),
+          normal: chosenHit.normal.clone(),
+          isHead,
+          damage: damageDealt,
+          killed,
+          timeline,
+        };
+        events?.emit('hit', hitPayload);
+        events?.emit('hitmarker', {
+          isHead,
+          killed,
+          damage: damageDealt,
+          targetId: chosenHit.enemy.id,
+          kind: 'enemy',
+        });
+        if (killed) {
+          events?.emit('kill', {
+            target: chosenHit.enemy,
+            targetId: chosenHit.enemy.id,
+            isHead,
+            timeline,
+            position: {
+              x: Number(chosenHit.enemy.pos.x.toFixed(3)),
+              y: Number(chosenHit.enemy.pos.y.toFixed(3)),
+              z: Number(chosenHit.enemy.pos.z.toFixed(3)),
+            },
+          });
+        }
+      }
+    } else if (hitCategory === 'target' && chosenHit?.target) {
+      damageDealt = isHead
         ? Math.round(WEAPON_TUNING.damage * WEAPON_TUNING.headshotMultiplier)
         : WEAPON_TUNING.damage;
       hitResult = chosenHit.target.hit(
         chosenHit.point,
         chosenHit.normal,
-        dmg,
-        Boolean(chosenHit.isHead)
+        damageDealt,
+        isHead
       );
       if (hitResult?.hit) {
         hits += 1;
-        audio?.playTargetHit?.(Boolean(chosenHit.isHead));
+        audio?.playTargetHit?.(isHead);
+
+        const hitPayload = {
+          target: chosenHit.target,
+          targetId: chosenHit.target.id,
+          kind: 'steel-plate',
+          point: chosenHit.point.clone(),
+          normal: chosenHit.normal.clone(),
+          isHead,
+          damage: damageDealt,
+          killed: false,
+          timeline,
+        };
+        events?.emit('hit', hitPayload);
+        events?.emit('hitmarker', {
+          isHead,
+          killed: false,
+          damage: damageDealt,
+          targetId: chosenHit.target.id,
+          kind: 'steel-plate',
+        });
       }
     }
 
@@ -269,65 +514,75 @@ export function createWeapon({
       hitPoint,
       hitNormal,
       didHit: Boolean(chosenHit),
-      isTarget: isTargetHit,
+      isTarget: hitCategory === 'target' || hitCategory === 'enemy',
       timeline,
     });
 
-    // 4. Audio gunshot + optional gamepad haptic pulse.
+    // 4. Sample-based gunshot audio + optional gamepad haptic pulse.
     audio?.playGunshot?.({ timeline });
     if (input?.activeDevice === 'gamepad') {
       input.rumble(0.12, 0.3, 35);
     }
 
-    // 5. Trigger authored viewmodel fire subclip, viewmodel recoil spring, and small camera kick.
+    // 5. Deterministic 10-shot recoil pattern (scaled down in ADS) -> post-10 cone.
     const adsBlend = player ? player.adsBlend : 0;
-    const yawSign = burstIndex % 2 === 0 ? 1 : -1;
-    const yawJitter = (0.35 + Math.random() * 0.65) * yawSign;
+    const recoil = sampleRecoil(shotIndex, adsBlend);
+    const vmYawDir = recoil.yaw >= 0 ? 1 : -1;
+    const vmYawNorm = clamp(Math.abs(recoil.yaw) / 0.0035, 0.35, 1.0) * vmYawDir;
 
     if (vm) {
       vm.playFire();
       vm.triggerRecoil({
         kickZ: WEAPON_TUNING.vmKickZ,
         pitch: WEAPON_TUNING.vmKickPitch,
-        yaw: WEAPON_TUNING.vmKickYaw * yawJitter,
-        roll: WEAPON_TUNING.vmKickRoll * yawJitter,
+        yaw: WEAPON_TUNING.vmKickYaw * vmYawNorm,
+        roll: WEAPON_TUNING.vmKickRoll * vmYawNorm,
       });
     }
 
-    const camPitch = lerp(WEAPON_TUNING.camKickPitchHip, WEAPON_TUNING.camKickPitchAds, adsBlend);
-    const camYaw =
-      lerp(WEAPON_TUNING.camKickYawHip, WEAPON_TUNING.camKickYawAds, adsBlend) * yawJitter;
-    cameraRig.addRecoilKick(camPitch, camYaw);
+    cameraRig.addRecoilKick(recoil.pitch, recoil.yaw);
 
-    // 6. Add per-shot spread bloom.
+    // 6. Add per-shot spread bloom up to maxBloom.
     const bloomAdd = lerp(WEAPON_TUNING.bloomPerShotHip, WEAPON_TUNING.bloomPerShotAds, adsBlend);
     bloom = clamp(bloom + bloomAdd, 0, WEAPON_TUNING.maxBloom);
 
     lastShot = {
       fired: true,
       timeline,
+      state,
       ammo,
       reserve,
       didHit: Boolean(chosenHit),
-      isTargetHit,
+      hitCategory,
+      isTargetHit: hitCategory === 'target',
+      isEnemyHit: hitCategory === 'enemy',
       targetId: hitResult?.targetId || null,
-      isHead: Boolean(chosenHit?.isHead),
+      isHead,
+      damage: damageDealt,
+      killed,
       distance: chosenHit ? Number(chosenHit.distance.toFixed(3)) : WEAPON_TUNING.maxRange,
       spreadRad: Number(spreadRad.toFixed(5)),
+      shotIndex,
+      recoil: {
+        pitch: Number(recoil.pitch.toFixed(6)),
+        yaw: Number(recoil.yaw.toFixed(6)),
+        deterministic: recoil.deterministic,
+      },
     };
 
     return lastShot;
   }
 
   /**
-   * Per-frame combat stage update (called in stage 4 after shift and player movement).
+   * Per-frame combat state machine update (stage 4, after shift and player movement).
    */
   function tick(dt, cmd) {
     const c = cmd || {};
-
-    // Keep weapon reload flag in sync if an external action (e.g. melee) interrupted the clip.
     const vm = getViewmodel ? getViewmodel() : null;
-    if (reloading && vm && !vm.getState().reloading) {
+    const vmState = vm ? vm.getState() : null;
+
+    // Keep weapon reload flag synced if viewmodel finished or was interrupted externally.
+    if (reloading && vmState && !vmState.reloading) {
       reloading = false;
       reloadType = null;
     }
@@ -343,13 +598,29 @@ export function createWeapon({
           burstIndex = 0;
         }
       }
-      if (!c.fire || reloading || ammo === 0) {
+      if (!c.fire || reloading || ammo === 0 || player?.dead) {
         bloom = damp(bloom, 0, WEAPON_TUNING.bloomRecoveryRate, dt);
         if (bloom < 1e-5) bloom = 0;
       } else {
-        // Gentle partial bloom bleed even between shots.
         bloom = damp(bloom, 0, WEAPON_TUNING.bloomRecoveryRate * 0.25, dt);
       }
+    }
+
+    // Lock weapon while player is dead.
+    if (player?.dead) {
+      if (reloading) {
+        cancelReload('sprint');
+      }
+      setState(WEAPON_STATES.IDLE);
+      return;
+    }
+
+    // EQUIP state while authored draw clip is playing.
+    if (!reloading && vmState && vmState.clip === 'draw') {
+      setState(WEAPON_STATES.EQUIP);
+      return;
+    } else if (state === WEAPON_STATES.EQUIP) {
+      setState(WEAPON_STATES.IDLE);
     }
 
     // Manual reload press (`R`, gamepad `X`, touch `RLD`).
@@ -357,18 +628,34 @@ export function createWeapon({
       startReload();
     }
 
+    // RELOADING state: cancelable by sprinting or by firing with ammo left.
     if (reloading) {
-      return;
+      setState(WEAPON_STATES.RELOADING);
+
+      if (player?.sprinting) {
+        cancelReload('sprint');
+        return;
+      }
+
+      const wantsFireCancel = Boolean(c.firePressed || c.fire);
+      if (wantsFireCancel && ammo > 0 && (reloadType === 'reload_tac' || reloadCommitted)) {
+        cancelReload('fire');
+        // Fall through to fire immediately if ready.
+      } else {
+        return;
+      }
     }
 
-    // Respect sprint-to-fire delay (0.15 s managed by player.js when exiting sprint).
+    // SPRINT_LOCK state: respects sprint and 0.15 s sprint-to-fire delay.
     const canFire = player ? player.canFire : true;
     if (!canFire) {
+      setState(WEAPON_STATES.SPRINT_LOCK);
       return;
     }
 
     // Dry fire click at 0 ammo + auto-reload on next press when empty and reserve remains.
     if (ammo === 0) {
+      setState(WEAPON_STATES.IDLE);
       if (c.firePressed) {
         dryFireCount += 1;
         audio?.playDryClick?.();
@@ -381,13 +668,21 @@ export function createWeapon({
 
     // Full-auto firing at 0.098 s per shot while fire is held; first shot fires on press frame.
     const wantsFire = Boolean(c.fire || c.firePressed);
-    if (wantsFire && fireCooldown <= 0) {
-      fireRound();
-      fireCooldown = WEAPON_TUNING.fireInterval;
+    if (wantsFire) {
+      setState(WEAPON_STATES.FIRING);
+      if (fireCooldown <= 0) {
+        fireRound();
+        fireCooldown = WEAPON_TUNING.fireInterval;
+      }
+    } else if (fireCooldown > 0) {
+      setState(WEAPON_STATES.FIRING);
+    } else {
+      setState(WEAPON_STATES.IDLE);
     }
   }
 
   function reset({ nextAmmo = WEAPON_TUNING.magSize, nextReserve = WEAPON_TUNING.maxReserve } = {}) {
+    state = WEAPON_STATES.IDLE;
     ammo = clamp(nextAmmo, 0, WEAPON_TUNING.magSize);
     reserve = clamp(nextReserve, 0, WEAPON_TUNING.maxReserve);
     fireCooldown = 0;
@@ -397,21 +692,31 @@ export function createWeapon({
     reloading = false;
     reloadType = null;
     reloadCommitted = false;
+    lastReloadCancel = null;
+    const vm = getViewmodel ? getViewmodel() : null;
+    const vmSt = vm ? vm.getState() : null;
+    if (vm && vmSt && (vmSt.clip === 'draw' || vmSt.reloading)) {
+      vm.play('idle', { fade: 0 });
+    }
     return getState();
   }
 
   function getState() {
     return {
       name: WEAPON_TUNING.name,
+      state,
       ammo,
       reserve,
       magSize: WEAPON_TUNING.magSize,
       maxReserve: WEAPON_TUNING.maxReserve,
       shotsFired,
       hits,
+      kills,
+      burstIndex,
       reloading,
       reloadType,
       reloadCommitted,
+      lastReloadCancel,
       dryFireCount,
       reloadCount,
       fireCooldown: Number(fireCooldown.toFixed(4)),
@@ -431,8 +736,12 @@ export function createWeapon({
 
   return {
     tuning: WEAPON_TUNING,
+    states: WEAPON_STATES,
+    recoilPattern: RECOIL_PATTERN,
     attachViewmodel,
+    startEquip,
     startReload,
+    cancelReload,
     fireRound,
     tick,
     reset,

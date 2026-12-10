@@ -564,10 +564,33 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       cancelled: !ammoKept,
       ammoKept,
       fadeSeconds,
+      reason: 'sprint',
     };
     reloadState.lastCancelResult = result;
     transitionTo('idle', fadeSeconds);
     emitReloadEvent({ type: ammoKept ? 'sprint_finish' : 'sprint_cancel', ...result });
+    return result;
+  }
+
+  function cancelReloadForFire() {
+    if (!reloadState.active) {
+      return { cancelled: false, ammoKept: false, wasReloading: false };
+    }
+    const prevType = reloadState.type;
+    const ammoKept = reloadState.committed;
+    const fadeSeconds = 0.06;
+    resetReloadState();
+    const result = {
+      wasReloading: true,
+      clip: prevType,
+      cancelled: !ammoKept,
+      ammoKept,
+      fadeSeconds,
+      reason: 'fire',
+    };
+    reloadState.lastCancelResult = result;
+    transitionTo('idle', fadeSeconds);
+    emitReloadEvent({ type: ammoKept ? 'fire_finish' : 'fire_cancel', ...result });
     return result;
   }
 
@@ -1063,6 +1086,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     playMelee,
     startReload,
     cancelReloadForSprint,
+    cancelReloadForFire,
     setPose,
     seek,
     resume,

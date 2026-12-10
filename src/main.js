@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createLoop } from './core/loop.js';
 import { createSettings } from './core/settings.js';
+import { createEventBus } from './core/events.js';
 import { createInput, getControlPrompts, normalizeCommand } from './core/input.js';
 import { clamp } from './core/math.js';
 import {
@@ -13,6 +14,7 @@ import { createShiftSystem } from './world/shift.js';
 import { createAudioEngine } from './fx/audio.js';
 import { createCombatFx } from './fx/fx.js';
 import { createTargets } from './combat/targets.js';
+import { createEnemies } from './combat/enemies.js';
 import { createWeapon, WEAPON_TUNING } from './combat/weapon.js';
 import { createPlayer } from './player/player.js';
 import { createCameraRig } from './player/camera.js';
@@ -86,8 +88,13 @@ let level = null;
 let lighting = null;
 let viewmodel = null;
 let targets = null;
+let enemies = null;
 let fx = null;
 let activeCollision = null;
+
+// Scratch vectors for per-frame Web Audio spatial listener sync.
+const _listenerPos = new THREE.Vector3();
+const _listenerFwd = new THREE.Vector3();
 
 function updatePlayOverlayCopy(device) {
   const prompts = getControlPrompts(device);
@@ -184,8 +191,11 @@ function pauseGameplay() {
   playOverlay.classList.remove('hidden');
 }
 
+const events = createEventBus();
+
 const player = createPlayer({
   settings,
+  events,
   spawn: { x: -7.8, y: 0, z: -0.25, yaw: -1.52, pitch: 0.04 },
 });
 
@@ -194,6 +204,12 @@ const cameraRig = createCameraRig({
   settings,
 });
 cameraRig.snap(player);
+
+// Subtle camera flinch on player damage (distinct from shift, which never shakes).
+events.on('playerDamaged', (ev) => {
+  const dirSign = ev.yaw >= 0 ? 1 : -1;
+  cameraRig.addDamageKick(-0.015, dirSign * 0.022);
+});
 
 // Build post-processing composer stack.
 const post = createPostStack({
@@ -208,18 +224,20 @@ const post = createPostStack({
 });
 post.setTimeline(appState.timeline);
 
-// Web Audio engine (preloaded shift-impact sample, sub thump, tick, dual ambience beds).
-const audio = createAudioEngine({ initialTimeline: appState.timeline });
+// Web Audio engine (preloaded shift/gun/hit/enemy samples, positional panners, dual ambience beds).
+const audio = createAudioEngine({ initialTimeline: appState.timeline, settings });
 
-// Sexton-45 weapon controller (30/120 ammo, hitscan, spread, clip-synced reload).
+// Sexton-45 weapon state machine (30/120 ammo, hitscan, spread, 10-shot recoil, clip-synced reload).
 const weapon = createWeapon({
   player,
   cameraRig,
   getViewmodel: () => viewmodel,
   getCollision: () => activeCollision,
   getTargets: () => targets,
+  getEnemies: () => enemies,
   getFx: () => fx,
   audio,
+  events,
   input,
   getTimeline: () => appState.timeline,
 });
@@ -291,30 +309,70 @@ function applyTimeline(timeline, { renderNow = false } = {}) {
   return next;
 }
 
+function respawnPlayer() {
+  if (!level) return;
+  player.resetHealth();
+  player.teleport(
+    level.spawn.x,
+    level.spawn.y,
+    level.spawn.z,
+    level.spawn.yaw,
+    level.spawn.pitch,
+    activeCollision
+  );
+  cameraRig.snap(player);
+  weapon.reset();
+  targets?.resetAll();
+  enemies?.resetAll();
+  post.setDeathFade(0);
+
+  events.emit('playerRespawned', {
+    health: player.health,
+    maxHealth: player.maxHealth,
+    spawn: { ...level.spawn },
+    timeline: appState.timeline,
+  });
+}
+
 function resolveShiftStage(dt, cmd) {
   // Always handled FIRST in the tick before player movement (PLAN.md section 2).
-  shift.tick(dt, cmd, loop ? loop.telemetry.frameCount : 0);
+  // Input is locked while dead.
+  shift.tick(dt, player.dead ? null : cmd, loop ? loop.telemetry.frameCount : 0);
 }
 
 function tickPlayerStage(dt, cmd) {
   if (!activeCollision) return;
-  player.tick(dt, cmd, activeCollision);
+  player.tick(dt, player.dead ? null : cmd, activeCollision);
+  if (player.readyToRespawn) {
+    respawnPlayer();
+  }
 }
 
 function tickCombatStage(dt, cmd) {
-  weapon.tick(dt, cmd);
+  weapon.tick(dt, player.dead ? null : cmd);
   if (targets) {
     targets.tick(dt);
+  }
+  if (enemies) {
+    enemies.tick(dt, appState.timeline);
   }
 }
 
 function tickPresentationStage(dt, cmd) {
   cameraRig.tick(dt, player);
+  post.setDeathFade(player.dead ? player.deathProgress : 0);
+
+  // Sync Web Audio spatial listener with world camera for positional enemy gunfire.
+  camera.updateMatrixWorld();
+  camera.getWorldPosition(_listenerPos);
+  camera.getWorldDirection(_listenerFwd);
+  audio.updateListener(_listenerPos, _listenerFwd, camera.up);
+
   if (viewmodel) {
-    if (cmd?.meleePressed) {
+    if (!player.dead && cmd?.meleePressed) {
       viewmodel.playMelee();
     }
-    viewmodel.tick(dt, player, cmd);
+    viewmodel.tick(dt, player, player.dead ? null : cmd);
   }
   if (fx) {
     fx.tick(dt);
@@ -347,7 +405,8 @@ loop = createLoop({
  * (`window.__sh.simulate(cmd, seconds)`). Runs the exact frame order without
  * waiting on wall-clock rAF timing, then renders one frame so screenshots match.
  */
-function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60) {
+function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60, options = {}) {
+  const renderNow = options?.renderNow !== false;
   const dt = clamp(Number(stepDt) || 1 / 60, 1 / 240, 0.05);
   const totalSeconds = Math.max(0, Number(seconds) || 0);
   const steps = Math.max(1, Math.round(totalSeconds / dt));
@@ -415,7 +474,9 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60) {
     if (player.lastSteppedUp) steppedUpCount += 1;
   }
 
-  post.render(dt);
+  if (renderNow) {
+    post.render(dt);
+  }
 
   const end = { ...player.getState(), ...cameraRig.getState() };
   return {
@@ -446,6 +507,7 @@ createDebugHook({
   loop,
   settings,
   input,
+  events,
   state: appState,
   player,
   cameraRig,
@@ -457,6 +519,7 @@ createDebugHook({
   getLighting: () => lighting,
   getViewmodel: () => viewmodel,
   getTargets: () => targets,
+  getEnemies: () => enemies,
   getFx: () => fx,
   simulate,
   onFire(n = 1, options = {}) {
@@ -467,7 +530,9 @@ createDebugHook({
 
     for (let i = 0; i < count; i++) {
       const st = weapon.getState();
-      if (st.reloading) break;
+      if (st.reloading && !(st.ammo > 0 && (st.reloadType === 'reload_tac' || st.reloadCommitted))) {
+        break;
+      }
       if (st.ammo <= 0) {
         if (i === 0) {
           weapon.tick(0, { fire: true, firePressed: true });
@@ -483,6 +548,7 @@ createDebugHook({
 
       const stepDt = count > 1 ? WEAPON_TUNING.fireInterval : 1 / 60;
       targets?.tick(stepDt);
+      enemies?.tick(stepDt, appState.timeline);
       cameraRig.tick(stepDt, player);
       viewmodel?.tick(stepDt, player, null);
       fx?.tick(stepDt);
@@ -608,9 +674,17 @@ async function boot() {
   viewmodel = loadedViewmodel;
   activeCollision = level.collision.then;
 
-  // Build reactive range targets and pooled combat FX, then bind weapon reload beats.
+  // Build reactive range targets, pooled combat FX, and 6 salvage-crew enemies (4 NOW, 2 THEN).
   targets = createTargets({ scene });
   fx = createCombatFx({ scene, vmScene, camera, lighting, viewmodel });
+  enemies = createEnemies({
+    scene,
+    getLevel: () => level,
+    player,
+    fx,
+    audio,
+    events,
+  });
   weapon.attachViewmodel(viewmodel);
 
   player.teleport(
@@ -639,12 +713,14 @@ async function boot() {
     beforeWarmup() {
       shift.setWarmupVisible(true, camera);
       fx?.setWarmupVisible(true, camera);
+      enemies?.setWarmupVisible(true, camera);
       post.uniforms.uSweepIntensity.value = 0.5;
       post.uniforms.uSweepProgress.value = 0.5;
     },
     afterWarmup() {
       shift.setWarmupVisible(false, camera);
       fx?.setWarmupVisible(false, camera);
+      enemies?.setWarmupVisible(false, camera);
       post.uniforms.uSweepIntensity.value = 0.0;
       post.uniforms.uSweepProgress.value = 0.0;
     },
@@ -655,8 +731,8 @@ async function boot() {
   post.resetTemporalHistory();
   audio.unlock();
 
-  // Play authored weapon draw animation on start.
-  viewmodel.playDraw();
+  // Play authored weapon draw animation on start (enters EQUIP weapon state).
+  weapon.startEquip();
 
   loadingScreen.classList.add('hidden');
   if (!appState.testMode) {

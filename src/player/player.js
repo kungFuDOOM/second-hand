@@ -36,6 +36,14 @@ export const PLAYER_TUNING = Object.freeze({
   maxPitch: Math.PI * 0.49,
 });
 
+export const PLAYER_HEALTH_TUNING = Object.freeze({
+  maxHealth: 100,
+  regenDelay: 4.0, // seconds without damage before regen starts
+  regenRate: 25.0, // HP/s regeneration rate
+  lowHealthThreshold: 30,
+  deathDuration: 1.2, // seconds of slow camera drop and fade before respawn
+});
+
 function wrapAngle(rad) {
   let a = (rad + Math.PI) % (Math.PI * 2);
   if (a < 0) a += Math.PI * 2;
@@ -48,6 +56,7 @@ function wrapAngle(rad) {
  */
 export function createPlayer({
   settings,
+  events = null,
   spawn = { x: 0, y: 0, z: 5.2, yaw: 0, pitch: 0 },
 } = {}) {
   const pos = new THREE.Vector3(spawn.x ?? 0, spawn.y ?? 0, spawn.z ?? 5.2);
@@ -55,6 +64,14 @@ export function createPlayer({
 
   let yaw = wrapAngle(spawn.yaw ?? 0);
   let pitch = clamp(spawn.pitch ?? 0, -PLAYER_TUNING.maxPitch, PLAYER_TUNING.maxPitch);
+
+  // Health, regeneration, and death/respawn state (never reset by timeline shift).
+  let health = PLAYER_HEALTH_TUNING.maxHealth;
+  let dead = false;
+  let deathTimer = 0;
+  let timeSinceDamage = PLAYER_HEALTH_TUNING.regenDelay;
+  let lastDamageYaw = 0;
+  let lastDamageAmount = 0;
 
   let grounded = true;
   let crouching = false;
@@ -145,8 +162,130 @@ export function createPlayer({
     return getState();
   }
 
+  function applyDamage(amount, { sourcePos = null, sourceId = null, timeline = null } = {}) {
+    const dmg = Math.max(0, Number(amount) || 0);
+    if (dead || dmg <= 0) {
+      return { applied: false, damage: 0, health, dead, yaw: 0 };
+    }
+
+    health = Math.max(0, health - dmg);
+    timeSinceDamage = 0;
+
+    // Direction bearing relative to player's current yaw (0 = front, +PI/2 = right, -PI/2 = left).
+    let worldYaw = yaw;
+    let relYaw = 0;
+    if (sourcePos && typeof sourcePos.x === 'number' && typeof sourcePos.z === 'number') {
+      const dx = sourcePos.x - pos.x;
+      const dz = sourcePos.z - pos.z;
+      if (dx * dx + dz * dz > 1e-6) {
+        worldYaw = Math.atan2(-dx, -dz);
+        relYaw = wrapAngle(yaw - worldYaw);
+      }
+    }
+    lastDamageYaw = relYaw;
+    lastDamageAmount = dmg;
+
+    const lowHealth = health > 0 && health <= PLAYER_HEALTH_TUNING.lowHealthThreshold;
+    events?.emit('playerDamaged', {
+      amount: dmg,
+      yaw: Number(relYaw.toFixed(4)),
+      worldYaw: Number(worldYaw.toFixed(4)),
+      health: Number(health.toFixed(2)),
+      maxHealth: PLAYER_HEALTH_TUNING.maxHealth,
+      lowHealth,
+      sourcePos: sourcePos
+        ? {
+            x: Number(sourcePos.x.toFixed(3)),
+            y: Number((sourcePos.y ?? 0).toFixed(3)),
+            z: Number(sourcePos.z.toFixed(3)),
+          }
+        : null,
+      sourceId,
+      timeline,
+    });
+
+    if (health <= 0) {
+      dead = true;
+      deathTimer = 0;
+      sprinting = false;
+      sliding = false;
+      ads = false;
+      vel.x *= 0.25;
+      vel.z *= 0.25;
+      events?.emit('playerDied', {
+        health: 0,
+        respawnDelay: PLAYER_HEALTH_TUNING.deathDuration,
+        timeline,
+      });
+    }
+
+    return {
+      applied: true,
+      damage: dmg,
+      health: Number(health.toFixed(2)),
+      dead,
+      lowHealth,
+      yaw: Number(relYaw.toFixed(4)),
+    };
+  }
+
+  function resetHealth() {
+    health = PLAYER_HEALTH_TUNING.maxHealth;
+    dead = false;
+    deathTimer = 0;
+    timeSinceDamage = PLAYER_HEALTH_TUNING.regenDelay;
+    lastDamageYaw = 0;
+    lastDamageAmount = 0;
+  }
+
   function tick(dt, cmd, collision) {
     if (dt <= 0) return;
+
+    // While dead, lock all player inputs and advance the 1.2 s camera drop & fade timer.
+    if (dead) {
+      deathTimer = Math.min(PLAYER_HEALTH_TUNING.deathDuration, deathTimer + dt);
+      sprinting = false;
+      sliding = false;
+      ads = false;
+      adsBlend = damp(adsBlend, 0, 12, dt);
+      sprintBlend = damp(sprintBlend, 0, 12, dt);
+      strafeInput = 0;
+      vel.x = damp(vel.x, 0, 8, dt);
+      vel.z = damp(vel.z, 0, 8, dt);
+
+      let dy = 0;
+      if (!grounded) {
+        dy = vel.y * dt - 0.5 * PLAYER_TUNING.gravity * dt * dt;
+        vel.y -= PLAYER_TUNING.gravity * dt;
+      }
+      if (collision) {
+        const res = collision.moveCapsule(pos, vel, dt, {
+          radius: PLAYER_TUNING.radius,
+          height,
+          stepHeight: 0,
+          groundSnap: PLAYER_TUNING.groundSnap,
+          wasGrounded: grounded,
+          dyOverride: dy,
+        });
+        grounded = res.grounded;
+      } else {
+        pos.y = Math.max(0, pos.y + dy);
+        if (pos.y <= 0) {
+          vel.y = 0;
+          grounded = true;
+        }
+      }
+      return;
+    }
+
+    // Health regeneration: starts after 4 s without damage at 25 HP/s.
+    timeSinceDamage += dt;
+    if (health < PLAYER_HEALTH_TUNING.maxHealth && timeSinceDamage >= PLAYER_HEALTH_TUNING.regenDelay) {
+      health = Math.min(
+        PLAYER_HEALTH_TUNING.maxHealth,
+        health + PLAYER_HEALTH_TUNING.regenRate * dt
+      );
+    }
 
     const input = cmd || {};
     const sensBase = settings?.state?.sensitivity ?? 1.0;
@@ -450,12 +589,23 @@ export function createPlayer({
       ads,
       adsBlend: Number(adsBlend.toFixed(3)),
       sprintBlend: Number(sprintBlend.toFixed(3)),
-      canFire: !sprinting && sprintToFireTimer <= 0,
+      canFire: !dead && !sprinting && sprintToFireTimer <= 0,
       sprintToFireTimer: Number(sprintToFireTimer.toFixed(4)),
       coyoteTimer: Number(coyoteTimer.toFixed(4)),
       slideTimer: Number(slideTimer.toFixed(4)),
       height,
       targetEyeHeight: getTargetEyeHeight(),
+      health: Number(health.toFixed(2)),
+      maxHealth: PLAYER_HEALTH_TUNING.maxHealth,
+      dead,
+      lowHealth: health > 0 && health <= PLAYER_HEALTH_TUNING.lowHealthThreshold,
+      deathTimer: Number(deathTimer.toFixed(4)),
+      deathProgress: Number(
+        clamp(deathTimer / PLAYER_HEALTH_TUNING.deathDuration, 0, 1).toFixed(4)
+      ),
+      timeSinceDamage: Number(timeSinceDamage.toFixed(3)),
+      lastDamageYaw: Number(lastDamageYaw.toFixed(4)),
+      lastDamageAmount,
       lastLanded,
       lastLandSpeed: Number(lastLandSpeed.toFixed(4)),
       lastHitWall,
@@ -512,7 +662,31 @@ export function createPlayer({
       return grounded ? 0 : Math.max(0, -vel.y);
     },
     get canFire() {
-      return !sprinting && sprintToFireTimer <= 0;
+      return !dead && !sprinting && sprintToFireTimer <= 0;
+    },
+    get health() {
+      return health;
+    },
+    get maxHealth() {
+      return PLAYER_HEALTH_TUNING.maxHealth;
+    },
+    get dead() {
+      return dead;
+    },
+    get lowHealth() {
+      return health > 0 && health <= PLAYER_HEALTH_TUNING.lowHealthThreshold;
+    },
+    get deathTimer() {
+      return deathTimer;
+    },
+    get deathProgress() {
+      return clamp(deathTimer / PLAYER_HEALTH_TUNING.deathDuration, 0, 1);
+    },
+    get readyToRespawn() {
+      return dead && deathTimer >= PLAYER_HEALTH_TUNING.deathDuration;
+    },
+    get timeSinceDamage() {
+      return timeSinceDamage;
     },
     get sprintToFireTimer() {
       return sprintToFireTimer;
@@ -551,6 +725,8 @@ export function createPlayer({
       }
     },
 
+    applyDamage,
+    resetHealth,
     teleport,
     tick,
     getState,

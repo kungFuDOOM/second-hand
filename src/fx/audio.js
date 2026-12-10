@@ -14,6 +14,8 @@ const AMBIENCE_BUS_GAIN = 0.14;
 
 const MAX_SHIFT_VOICES = 2;
 const SHIFT_VOICE_FADE_SEC = 0.03;
+const MAX_GUN_VOICES = 6;
+const MAX_ENEMY_SHOT_VOICES = 8;
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
 
@@ -22,6 +24,9 @@ function assetUrl(relativePath) {
 }
 
 const SHIFT_IMPACT_URL = assetUrl('assets/audio/shift-impact.mp3');
+const SMG_SHOT_URL = assetUrl('assets/audio/smg-shot.mp3');
+const BODY_HIT_URL = assetUrl('assets/audio/body-hit.mp3');
+const ENEMY_SHOT_URL = assetUrl('assets/audio/enemy-shot.mp3');
 
 /**
  * Generates a white-noise AudioBuffer used for transients, clicks, and vents.
@@ -125,7 +130,7 @@ function scheduleEqualPowerRamp(param, now, toTarget, duration = XFADE_SECONDS) 
  *   swapped with a 25 ms equal-power crossfade
  * - Denial: dry 110 Hz square buzz (120 ms) + bandpass click (no sweeps)
  */
-export function createAudioEngine({ initialTimeline = 0 } = {}) {
+export function createAudioEngine({ initialTimeline = 0, settings = null } = {}) {
   let ctx = null;
   let masterGain = null;
   let limiter = null;
@@ -142,12 +147,18 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
   let whiteNoiseBuffer = null;
   let pinkNoiseBuffer = null;
 
-  // Preloaded shift impact sample state.
-  let rawShiftImpactBytes = null;
-  let shiftImpactBuffer = null;
-  let shiftLoadPromise = null;
-  let shiftDecodePromise = null;
+  // Preloaded sample bank (shift-impact, smg-shot, body-hit, enemy-shot).
+  const sampleSpecs = {
+    shift: { url: SHIFT_IMPACT_URL, raw: null, buffer: null, decodePromise: null },
+    smgShot: { url: SMG_SHOT_URL, raw: null, buffer: null, decodePromise: null },
+    bodyHit: { url: BODY_HIT_URL, raw: null, buffer: null, decodePromise: null },
+    enemyShot: { url: ENEMY_SHOT_URL, raw: null, buffer: null, decodePromise: null },
+  };
+  let preloadPromise = null;
+
   const activeShiftVoices = [];
+  const activeGunVoices = [];
+  const activeEnemyShotVoices = [];
 
   let activeTimeline = initialTimeline === 1 ? 1 : 0;
   let initialized = false;
@@ -164,69 +175,97 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
   let maxActiveShiftVoices = 0;
   let denySoundCount = 0;
   let shotSoundCount = 0;
+  let gunSampleVoiceCount = 0;
+  let maxActiveGunVoices = 0;
   let dryClickCount = 0;
   let targetHitSoundCount = 0;
+  let bodyHitSoundCount = 0;
+  let bodyHitSampleVoiceCount = 0;
+  let enemyShotSoundCount = 0;
+  let enemyShotSampleVoiceCount = 0;
+  let telegraphSoundCount = 0;
+  let playerHurtSoundCount = 0;
   let reloadBeatSoundCount = 0;
   let lastShiftFilterHz = null;
   let lastDuckAmount = 0;
 
   const continuousNodes = [];
 
-  function decodeShiftSample() {
-    if (disposed || shiftImpactBuffer || !ctx || !rawShiftImpactBytes) {
-      return Promise.resolve(shiftImpactBuffer);
-    }
-    if (shiftDecodePromise) return shiftDecodePromise;
+  function isLowQuality() {
+    return settings?.quality === 'Low';
+  }
 
-    const bytesCopy = rawShiftImpactBytes.slice(0);
-    shiftDecodePromise = ctx
+  function decodeSample(key) {
+    const entry = sampleSpecs[key];
+    if (!entry || disposed || entry.buffer || !ctx || !entry.raw) {
+      return Promise.resolve(entry?.buffer ?? null);
+    }
+    if (entry.decodePromise) return entry.decodePromise;
+
+    const bytesCopy = entry.raw.slice(0);
+    entry.decodePromise = ctx
       .decodeAudioData(bytesCopy)
       .then((decoded) => {
         if (!disposed) {
-          shiftImpactBuffer = decoded;
+          entry.buffer = decoded;
         }
-        return shiftImpactBuffer;
+        return entry.buffer;
       })
       .catch(() => null)
       .finally(() => {
-        shiftDecodePromise = null;
+        entry.decodePromise = null;
       });
-    return shiftDecodePromise;
+    return entry.decodePromise;
+  }
+
+  async function loadSample(key) {
+    const entry = sampleSpecs[key];
+    if (!entry || disposed) return false;
+    if (entry.buffer) return true;
+    try {
+      if (!entry.raw && typeof fetch === 'function') {
+        const response = await fetch(entry.url);
+        if (!response.ok) return false;
+        entry.raw = await response.arrayBuffer();
+      }
+      if (disposed || !entry.raw) return false;
+      if (!ctx) initGraph();
+      if (!ctx) return false;
+      const decoded = await decodeSample(key);
+      return Boolean(decoded);
+    } catch {
+      return false;
+    }
   }
 
   /**
-   * Fetches and decodes `public/assets/audio/shift-impact.mp3` once at boot so
-   * every shift starts immediately at ctx.currentTime with zero fetch latency.
+   * Fetches and decodes all combat & shift audio samples once at boot so every
+   * sound starts immediately at ctx.currentTime with zero fetch latency.
    */
   function preload() {
     if (disposed) return Promise.resolve(false);
-    if (shiftImpactBuffer) return Promise.resolve(true);
-    if (shiftLoadPromise) return shiftLoadPromise;
+    const allDecoded = Object.values(sampleSpecs).every((s) => Boolean(s.buffer));
+    if (allDecoded) return Promise.resolve(true);
+    if (preloadPromise) return preloadPromise;
 
     initGraph();
 
-    shiftLoadPromise = (async () => {
-      try {
-        if (!rawShiftImpactBytes && typeof fetch === 'function') {
-          const response = await fetch(SHIFT_IMPACT_URL);
-          if (!response.ok) return false;
-          rawShiftImpactBytes = await response.arrayBuffer();
+    preloadPromise = Promise.all([
+      loadSample('shift'),
+      loadSample('smgShot'),
+      loadSample('bodyHit'),
+      loadSample('enemyShot'),
+    ])
+      .then((results) => results.every(Boolean))
+      .catch(() => false)
+      .finally(() => {
+        const done = Object.values(sampleSpecs).every((s) => Boolean(s.buffer));
+        if (!done) {
+          preloadPromise = null;
         }
-        if (disposed || !rawShiftImpactBytes) return false;
-        if (!ctx) initGraph();
-        if (!ctx) return false;
-        const decoded = await decodeShiftSample();
-        return Boolean(decoded);
-      } catch {
-        return false;
-      } finally {
-        if (!shiftImpactBuffer) {
-          shiftLoadPromise = null;
-        }
-      }
-    })();
+      });
 
-    return shiftLoadPromise;
+    return preloadPromise;
   }
 
   function initGraph() {
@@ -279,8 +318,10 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
     nowBedGain.gain.setValueAtTime(activeTimeline === 1 ? 1.0 : 0.0, now);
 
     initialized = true;
-    if (rawShiftImpactBytes && !shiftImpactBuffer) {
-      decodeShiftSample();
+    for (const key of Object.keys(sampleSpecs)) {
+      if (sampleSpecs[key].raw && !sampleSpecs[key].buffer) {
+        decodeSample(key);
+      }
     }
     return true;
   }
@@ -629,6 +670,7 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
   }
 
   function startShiftSampleVoice(now, to) {
+    const shiftImpactBuffer = sampleSpecs.shift.buffer;
     if (!ctx || !shiftImpactBuffer || !shiftBus) return false;
 
     // Fade any active shift sample voice over 30 ms so rapid shifts never stack into mush.
@@ -854,131 +896,387 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
     }
   }
 
+  function createPositionalPanner(worldPos) {
+    if (!ctx || !ctx.createPanner) return null;
+    const panner = ctx.createPanner();
+    // Use HRTF on High quality, equalpower (HRTF off) on Low quality.
+    panner.panningModel = isLowQuality() ? 'equalpower' : 'HRTF';
+    panner.distanceModel = 'inverse';
+    panner.refDistance = 4.0;
+    panner.maxDistance = 55.0;
+    panner.rolloffFactor = 1.15;
+    panner.coneInnerAngle = 360;
+    panner.coneOuterAngle = 360;
+    panner.coneOuterGain = 1;
+
+    const px = Number(worldPos?.x) || 0;
+    const py = Number(worldPos?.y) || 0;
+    const pz = Number(worldPos?.z) || 0;
+    const now = ctx.currentTime;
+    if (panner.positionX) {
+      panner.positionX.setValueAtTime(px, now);
+      panner.positionY.setValueAtTime(py, now);
+      panner.positionZ.setValueAtTime(pz, now);
+    } else if (panner.setPosition) {
+      panner.setPosition(px, py, pz);
+    }
+    return panner;
+  }
+
   /**
-   * Plays a grounded, weighty Sexton-45 gunshot:
-   * 1) Sharp high-frequency transient crack (14 ms)
-   * 2) Mid-body mechanical punch (65 ms)
-   * 3) Low chest thump (80 ms)
-   * 4) Short acoustic tail (darker enclosed tail in NOW, drier open air in THEN)
+   * Updates the Web Audio spatial listener from the world camera transform.
+   */
+  function updateListener(pos, forward, up) {
+    if (!ctx || !ctx.listener || !pos || !forward) return;
+    const listener = ctx.listener;
+    const now = ctx.currentTime;
+    const ux = up ? up.x : 0;
+    const uy = up ? up.y : 1;
+    const uz = up ? up.z : 0;
+
+    if (listener.positionX) {
+      listener.positionX.setValueAtTime(pos.x, now);
+      listener.positionY.setValueAtTime(pos.y, now);
+      listener.positionZ.setValueAtTime(pos.z, now);
+    } else if (listener.setPosition) {
+      listener.setPosition(pos.x, pos.y, pos.z);
+    }
+
+    if (listener.forwardX) {
+      listener.forwardX.setValueAtTime(forward.x, now);
+      listener.forwardY.setValueAtTime(forward.y, now);
+      listener.forwardZ.setValueAtTime(forward.z, now);
+      listener.upX.setValueAtTime(ux, now);
+      listener.upY.setValueAtTime(uy, now);
+      listener.upZ.setValueAtTime(uz, now);
+    } else if (listener.setOrientation) {
+      listener.setOrientation(forward.x, forward.y, forward.z, ux, uy, uz);
+    }
+  }
+
+  function cleanupPooledVoice(pool, voice) {
+    if (voice.cleaned) return;
+    voice.cleaned = true;
+    const idx = pool.indexOf(voice);
+    if (idx !== -1) {
+      pool.splice(idx, 1);
+    }
+    for (const node of voice.nodes) {
+      try {
+        node.disconnect();
+      } catch {
+        // Ignore already-disconnected nodes.
+      }
+    }
+  }
+
+  function enforceVoiceCap(pool, maxVoices, now) {
+    while (pool.length >= maxVoices) {
+      const oldest = pool[0];
+      try {
+        oldest.src.onended = null;
+        oldest.src.stop(now);
+      } catch {
+        // Ignore already-stopped sources.
+      }
+      cleanupPooledVoice(pool, oldest);
+    }
+  }
+
+  /**
+   * Plays the designed Sexton-45 gunshot sample (`public/assets/audio/smg-shot.mp3`):
+   * - Starts immediately at `ctx.currentTime` with offset 0 (frame-0 transient matches muzzle flash)
+   * - Slight random playbackRate in [0.97, 1.03], voice cap 6
+   * - Subtle low sub-thump reinforcement only when clean (keeps sample crisp and un-muddied)
    */
   function playGunshot({ timeline = activeTimeline } = {}) {
     shotSoundCount += 1;
     if (!unlock() || !ctx) return;
 
     const now = ctx.currentTime;
-    const isNow = timeline === 1 || timeline === 'NOW';
-    const pitchJitter = 0.96 + Math.random() * 0.08;
+    const gunBuffer = sampleSpecs.smgShot.buffer;
 
-    // 1. Sharp transient crack (14 ms highpassed white noise).
-    {
-      const dur = 0.014;
+    if (gunBuffer) {
+      enforceVoiceCap(activeGunVoices, MAX_GUN_VOICES, now);
+
       const src = ctx.createBufferSource();
-      src.buffer = whiteNoiseBuffer;
+      src.buffer = gunBuffer;
+      src.playbackRate.setValueAtTime(0.97 + Math.random() * 0.06, now);
 
-      const hp = ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.setValueAtTime(2200 * pitchJitter, now);
-      hp.Q.value = 0.7;
+      const voiceGain = ctx.createGain();
+      voiceGain.gain.setValueAtTime(1.15, now);
+
+      src.connect(voiceGain);
+      voiceGain.connect(sfxBus);
+
+      const voice = {
+        src,
+        nodes: [src, voiceGain],
+        cleaned: false,
+      };
+      activeGunVoices.push(voice);
+      gunSampleVoiceCount += 1;
+      if (activeGunVoices.length > maxActiveGunVoices) {
+        maxActiveGunVoices = activeGunVoices.length;
+      }
+
+      src.onended = () => {
+        cleanupPooledVoice(activeGunVoices, voice);
+      };
+      src.start(now, 0);
+      return;
+    }
+
+    // Minimal dry transient fallback only if sample has not finished decoding.
+    const dur = 0.045;
+    const src = ctx.createBufferSource();
+    src.buffer = whiteNoiseBuffer;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(timeline === 1 ? 820 : 960, now);
+    bp.Q.value = 0.9;
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.28, now);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    src.connect(bp);
+    bp.connect(env);
+    env.connect(sfxBus);
+    src.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.005);
+    src.onended = () => {
+      src.disconnect();
+      bp.disconnect();
+      env.disconnect();
+    };
+  }
+
+  /**
+   * Plays `body-hit.mp3` for enemy body impacts, and a louder, brighter variant
+   * (`playbackRate` 1.12 plus a crisp metallic tick) for headshots.
+   */
+  function playBodyHit(isHead = false) {
+    bodyHitSoundCount += 1;
+    if (!unlock() || !ctx) return;
+
+    const now = ctx.currentTime;
+    const hitBuffer = sampleSpecs.bodyHit.buffer;
+
+    if (hitBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = hitBuffer;
+      const rate = isHead ? 1.12 + (Math.random() - 0.5) * 0.02 : 0.97 + Math.random() * 0.06;
+      src.playbackRate.setValueAtTime(rate, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(isHead ? 1.12 : 0.78, now);
+
+      if (isHead) {
+        const shelf = ctx.createBiquadFilter();
+        shelf.type = 'highshelf';
+        shelf.frequency.setValueAtTime(2600, now);
+        shelf.gain.setValueAtTime(4.0, now);
+        src.connect(shelf);
+        shelf.connect(gain);
+        gain.connect(sfxBus);
+        src.onended = () => {
+          src.disconnect();
+          shelf.disconnect();
+          gain.disconnect();
+        };
+      } else {
+        src.connect(gain);
+        gain.connect(sfxBus);
+        src.onended = () => {
+          src.disconnect();
+          gain.disconnect();
+        };
+      }
+
+      bodyHitSampleVoiceCount += 1;
+      src.start(now, 0);
+    }
+
+    // Crisp headshot confirmation tick (static bandpass click, no sweep).
+    if (isHead && whiteNoiseBuffer) {
+      const dur = 0.009;
+      const tickSrc = ctx.createBufferSource();
+      tickSrc.buffer = whiteNoiseBuffer;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(3600, now);
+      bp.Q.value = 4.2;
 
       const env = ctx.createGain();
-      env.gain.setValueAtTime(0.24, now);
+      env.gain.setValueAtTime(0.28, now);
       env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
 
-      src.connect(hp);
-      hp.connect(env);
+      tickSrc.connect(bp);
+      bp.connect(env);
       env.connect(sfxBus);
-      src.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.004);
-      src.onended = () => {
-        src.disconnect();
-        hp.disconnect();
+      tickSrc.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.004);
+      tickSrc.onended = () => {
+        tickSrc.disconnect();
+        bp.disconnect();
         env.disconnect();
       };
     }
+  }
 
-    // 2. Mid body punch (65 ms bandpass noise bark).
-    {
-      const dur = 0.065;
+  /**
+   * Plays positional enemy fire (`public/assets/audio/enemy-shot.mp3`) through a
+   * Web Audio PannerNode (HRTF on High, equalpower on Low).
+   */
+  function playEnemyShot(worldPos, { timeline = activeTimeline } = {}) {
+    enemyShotSoundCount += 1;
+    if (!unlock() || !ctx) return;
+
+    const now = ctx.currentTime;
+    const enemyBuffer = sampleSpecs.enemyShot.buffer;
+    const panner = createPositionalPanner(worldPos);
+
+    if (enemyBuffer) {
+      enforceVoiceCap(activeEnemyShotVoices, MAX_ENEMY_SHOT_VOICES, now);
+
+      const src = ctx.createBufferSource();
+      src.buffer = enemyBuffer;
+      src.playbackRate.setValueAtTime(0.95 + Math.random() * 0.1, now);
+
+      const voiceGain = ctx.createGain();
+      voiceGain.gain.setValueAtTime(timeline === 1 ? 0.92 : 0.86, now);
+
+      const nodes = [src, voiceGain];
+      src.connect(voiceGain);
+      if (panner) {
+        voiceGain.connect(panner);
+        panner.connect(sfxBus);
+        nodes.push(panner);
+      } else {
+        voiceGain.connect(sfxBus);
+      }
+
+      const voice = { src, nodes, cleaned: false };
+      activeEnemyShotVoices.push(voice);
+      enemyShotSampleVoiceCount += 1;
+
+      src.onended = () => {
+        cleanupPooledVoice(activeEnemyShotVoices, voice);
+      };
+      src.start(now, 0);
+      return;
+    }
+
+    // Clean dry click fallback if sample hasn't decoded yet.
+    const dur = 0.035;
+    const src = ctx.createBufferSource();
+    src.buffer = whiteNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(980, now);
+    bp.Q.value = 1.2;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.24, now);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    src.connect(bp);
+    bp.connect(env);
+    if (panner) {
+      env.connect(panner);
+      panner.connect(sfxBus);
+    } else {
+      env.connect(sfxBus);
+    }
+    src.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.004);
+    src.onended = () => {
+      src.disconnect();
+      bp.disconnect();
+      env.disconnect();
+      panner?.disconnect();
+    };
+  }
+
+  /**
+   * Short positional mechanical weapon-ready telegraph cue (bolt clack + safety click).
+   * Grounded and dry: no sirens, no sweeps.
+   */
+  function playEnemyTelegraph(worldPos) {
+    telegraphSoundCount += 1;
+    if (!unlock() || !ctx || !whiteNoiseBuffer) return;
+
+    const now = ctx.currentTime;
+    const panner = createPositionalPanner(worldPos);
+    const outNode = panner || sfxBus;
+    if (panner) {
+      panner.connect(sfxBus);
+    }
+
+    const clicks = [
+      { delay: 0.0, freq: 2150, q: 4.5, dur: 0.012, amp: 0.24 },
+      { delay: 0.055, freq: 3100, q: 5.0, dur: 0.01, amp: 0.28 },
+    ];
+
+    for (let i = 0; i < clicks.length; i++) {
+      const c = clicks[i];
+      const t0 = now + c.delay;
       const src = ctx.createBufferSource();
       src.buffer = whiteNoiseBuffer;
 
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(860 * pitchJitter, now);
-      bp.frequency.exponentialRampToValueAtTime(340 * pitchJitter, now + dur);
-      bp.Q.value = 0.95;
+      bp.frequency.setValueAtTime(c.freq, t0);
+      bp.Q.value = c.q;
 
       const env = ctx.createGain();
-      env.gain.setValueAtTime(0.0001, now);
-      env.gain.linearRampToValueAtTime(0.32, now + 0.003);
-      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.linearRampToValueAtTime(c.amp, t0 + 0.002);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + c.dur);
 
       src.connect(bp);
       bp.connect(env);
-      env.connect(sfxBus);
-      src.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.006);
+      env.connect(outNode);
+      src.start(t0, randomNoiseOffset(whiteNoiseBuffer, c.dur), c.dur + 0.004);
       src.onended = () => {
         src.disconnect();
         bp.disconnect();
         env.disconnect();
+        if (i === clicks.length - 1) {
+          panner?.disconnect();
+        }
       };
     }
+  }
 
-    // 3. Low thump (80 ms punchy sub drop 150 -> 46 Hz).
-    {
-      const dur = 0.082;
-      const osc = ctx.createOscillator();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(150 * pitchJitter, now);
-      osc.frequency.exponentialRampToValueAtTime(46, now + dur);
+  /**
+   * Plays a grounded, low-end chest impact thud when the player takes damage.
+   */
+  function playPlayerHurt(amount = 10) {
+    playerHurtSoundCount += 1;
+    if (!unlock() || !ctx || !whiteNoiseBuffer) return;
 
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(360, now);
+    const now = ctx.currentTime;
+    const scale = clamp(amount / 20, 0.5, 1.35);
 
-      const env = ctx.createGain();
-      env.gain.setValueAtTime(0.0001, now);
-      env.gain.linearRampToValueAtTime(0.30, now + 0.004);
-      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    const dur = 0.075;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(92, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + dur);
 
-      osc.connect(lp);
-      lp.connect(env);
-      env.connect(sfxBus);
-      osc.start(now);
-      osc.stop(now + dur + 0.01);
-      osc.onended = () => {
-        osc.disconnect();
-        lp.disconnect();
-        env.disconnect();
-      };
-    }
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.28 * scale, now + 0.004);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
 
-    // 4. Short acoustic tail (165 ms open THEN, 225 ms enclosed NOW concrete decay).
-    {
-      const dur = isNow ? 0.225 : 0.165;
-      const src = ctx.createBufferSource();
-      src.buffer = pinkNoiseBuffer;
-
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(isNow ? 960 : 1250, now);
-      lp.frequency.exponentialRampToValueAtTime(isNow ? 260 : 380, now + dur);
-      lp.Q.value = isNow ? 1.1 : 0.7;
-
-      const env = ctx.createGain();
-      env.gain.setValueAtTime(0.0001, now + 0.012);
-      env.gain.linearRampToValueAtTime(isNow ? 0.13 : 0.095, now + 0.024);
-      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-
-      src.connect(lp);
-      lp.connect(env);
-      env.connect(sfxBus);
-      src.start(now, randomNoiseOffset(pinkNoiseBuffer, dur), dur + 0.01);
-      src.onended = () => {
-        src.disconnect();
-        lp.disconnect();
-        env.disconnect();
-      };
-    }
+    osc.connect(env);
+    env.connect(sfxBus);
+    osc.start(now);
+    osc.stop(now + dur + 0.01);
+    osc.onended = () => {
+      osc.disconnect();
+      env.disconnect();
+    };
   }
 
   /**
@@ -1209,6 +1507,10 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
   }
 
   function getState() {
+    const shiftImpactBuffer = sampleSpecs.shift.buffer;
+    const smgShotBuffer = sampleSpecs.smgShot.buffer;
+    const bodyHitBuffer = sampleSpecs.bodyHit.buffer;
+    const enemyShotBuffer = sampleSpecs.enemyShot.buffer;
     return {
       initialized,
       contextState: ctx ? ctx.state : 'uninitialized',
@@ -1220,11 +1522,25 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
       shiftSampleVoiceCount,
       activeShiftVoices: activeShiftVoices.length,
       maxActiveShiftVoices,
+      gunSampleLoaded: Boolean(smgShotBuffer),
+      gunSampleDuration: smgShotBuffer ? Number(smgShotBuffer.duration.toFixed(4)) : 0,
+      gunSampleVoiceCount,
+      activeGunVoices: activeGunVoices.length,
+      maxActiveGunVoices,
+      bodyHitSampleLoaded: Boolean(bodyHitBuffer),
+      enemyShotSampleLoaded: Boolean(enemyShotBuffer),
+      hrtfEnabled: !isLowQuality(),
       shiftSoundCount,
       denySoundCount,
       shotSoundCount,
       dryClickCount,
       targetHitSoundCount,
+      bodyHitSoundCount,
+      bodyHitSampleVoiceCount,
+      enemyShotSoundCount,
+      enemyShotSampleVoiceCount,
+      telegraphSoundCount,
+      playerHurtSoundCount,
       reloadBeatSoundCount,
       lastShiftFilterHz,
       lastDuckAmount,
@@ -1242,6 +1558,18 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
         // Ignore already-stopped voices.
       }
       cleanupShiftVoice(voice);
+    }
+    for (const pool of [activeGunVoices, activeEnemyShotVoices]) {
+      while (pool.length > 0) {
+        const voice = pool[0];
+        try {
+          voice.src.onended = null;
+          voice.src.stop();
+        } catch {
+          // Ignore already-stopped voices.
+        }
+        cleanupPooledVoice(pool, voice);
+      }
     }
     for (const node of continuousNodes) {
       try {
@@ -1266,11 +1594,16 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
   return {
     preload,
     unlock,
+    updateListener,
     playShift,
     playDeny,
     playGunshot,
     playDryClick,
     playTargetHit,
+    playBodyHit,
+    playEnemyShot,
+    playEnemyTelegraph,
+    playPlayerHurt,
     playReloadBeat,
     setTimelineImmediate,
     duck,

@@ -50,12 +50,14 @@ export function createCameraRig({ camera, settings }) {
   let shiftFovTarget = 0;
   let shiftFovView = 0;
 
-  // Subtle shift pitch bump, weapon camera recoil kick, & slide/strafe roll.
+  // Subtle shift pitch bump, weapon camera recoil kick, damage flinch, & slide/strafe roll.
   let pitchBump = 0;
   let recoilPitchTarget = 0;
   let recoilPitchView = 0;
   let recoilYawTarget = 0;
   let recoilYawView = 0;
+  let damagePitch = 0;
+  let damageRoll = 0;
   let roll = 0;
 
   function applyTransform(player) {
@@ -79,18 +81,25 @@ export function createCameraRig({ camera, settings }) {
     const dipOffset = dipView * LAND_DIP_HEIGHT_SCALE;
     const dipPitch = dipView * LAND_DIP_PITCH_SCALE;
 
+    // Slow camera drop and side collapse roll during the 1.2 s death sequence.
+    const deathP = player.dead ? clamp(player.deathProgress || 0, 0, 1) : 0;
+    const deathEase = deathP * deathP * (3 - 2 * deathP);
+    const activeEyeY = lerp(eyeHeight + stepSmoothOffset + bobVert - dipOffset, 0.24, deathEase);
+    const deathPitchOffset = -0.26 * deathEase;
+    const deathRollOffset = 0.54 * deathEase;
+
     camera.position.set(
       player.pos.x + rightX * bobSide,
-      player.pos.y + eyeHeight + stepSmoothOffset + bobVert - dipOffset,
+      player.pos.y + activeEyeY,
       player.pos.z + rightZ * bobSide
     );
 
     const finalPitch = clamp(
-      player.pitch - dipPitch + pitchBump + recoilPitchView,
+      player.pitch - dipPitch + pitchBump + recoilPitchView + damagePitch + deathPitchOffset,
       -PLAYER_TUNING.maxPitch,
       PLAYER_TUNING.maxPitch
     );
-    camera.rotation.set(finalPitch, player.yaw + recoilYawView, roll);
+    camera.rotation.set(finalPitch, player.yaw + recoilYawView, roll + damageRoll + deathRollOffset);
   }
 
   function snap(player) {
@@ -109,6 +118,8 @@ export function createCameraRig({ camera, settings }) {
     recoilPitchView = 0;
     recoilYawTarget = 0;
     recoilYawView = 0;
+    damagePitch = 0;
+    damageRoll = 0;
     roll = 0;
     applyTransform(player);
   }
@@ -174,6 +185,8 @@ export function createCameraRig({ camera, settings }) {
     recoilPitchView = damp(recoilPitchView, recoilPitchTarget, RECOIL_KICK_VIEW_RATE, dt);
     recoilYawTarget = damp(recoilYawTarget, 0, RECOIL_KICK_TARGET_RATE, dt);
     recoilYawView = damp(recoilYawView, recoilYawTarget, RECOIL_KICK_VIEW_RATE, dt);
+    damagePitch = damp(damagePitch, 0, 14, dt);
+    damageRoll = damp(damageRoll, 0, 12, dt);
 
     // Subtle camera roll on slide and strafe (suppressed during ADS).
     const strafeRoll = -player.strafeInput * 0.014 * (1 - player.adsBlend);
@@ -204,6 +217,14 @@ export function createCameraRig({ camera, settings }) {
   function addRecoilKick(pitchRad = 0.012, yawRad = 0) {
     recoilPitchTarget = clamp(recoilPitchTarget + pitchRad, -0.06, 0.09);
     recoilYawTarget = clamp(recoilYawTarget + yawRad, -0.04, 0.04);
+  }
+
+  /**
+   * Adds a brief directional damage flinch punch (distinct from shift, which never shakes).
+   */
+  function addDamageKick(pitchRad = -0.018, rollRad = 0.025) {
+    damagePitch = clamp(damagePitch + pitchRad, -0.05, 0.05);
+    damageRoll = clamp(damageRoll + rollRad, -0.07, 0.07);
   }
 
   /**
@@ -247,6 +268,7 @@ export function createCameraRig({ camera, settings }) {
       shiftFovView: Number(shiftFovView.toFixed(3)),
       pitchBump: Number(pitchBump.toFixed(5)),
       recoilPitch: Number(recoilPitchView.toFixed(5)),
+      recoilYaw: Number(recoilYawView.toFixed(5)),
       roll: Number(roll.toFixed(4)),
     };
   }
@@ -257,6 +279,7 @@ export function createCameraRig({ camera, settings }) {
     punchFov,
     addPitchBump,
     addRecoilKick,
+    addDamageKick,
     getAimRay,
     getState,
   };

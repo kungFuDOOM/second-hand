@@ -12,6 +12,7 @@ export function createDebugHook({
   loop,
   settings,
   input,
+  events = null,
   state,
   player,
   cameraRig,
@@ -23,6 +24,7 @@ export function createDebugHook({
   getLighting,
   getViewmodel,
   getTargets,
+  getEnemies,
   getFx,
   simulate,
   onFire,
@@ -118,7 +120,7 @@ export function createDebugHook({
   };
 
   const api = {
-    version: '0.7.0-u7a',
+    version: '0.7.1-u7b',
 
     vm: vmApi,
 
@@ -170,6 +172,24 @@ export function createDebugHook({
       return getTargets && getTargets() ? getTargets().getState() : null;
     },
 
+    get enemies() {
+      return getEnemies && getEnemies() ? getEnemies().getList() : [];
+    },
+
+    get events() {
+      return events
+        ? {
+            on: events.on,
+            once: events.once,
+            off: events.off,
+          }
+        : null;
+    },
+
+    on(eventName, callback) {
+      return events ? events.on(eventName, callback) : () => {};
+    },
+
     getState() {
       const lightRig = getLighting ? getLighting() : null;
       return {
@@ -195,6 +215,7 @@ export function createDebugHook({
         audio: audio ? audio.getState() : null,
         weapon: weapon ? weapon.getState() : null,
         targets: getTargets && getTargets() ? getTargets().getState() : null,
+        enemies: getEnemies && getEnemies() ? getEnemies().getList() : [],
         fx: getFx && getFx() ? getFx().getState() : null,
         lights: lightRig
           ? {
@@ -240,11 +261,11 @@ export function createDebugHook({
      * Deterministically simulate `seconds` of movement using `cmd` (plain object
      * or `(elapsed, stepIndex) => cmd` function) at fixed `stepDt` (default 1/60 s).
      */
-    simulate(cmd = {}, seconds = 0.5, stepDt = 1 / 60) {
+    simulate(cmd = {}, seconds = 0.5, stepDt = 1 / 60, options = {}) {
       if (!simulate) {
         return { ok: false, reason: 'Simulation driver unavailable' };
       }
-      return simulate(cmd, seconds, stepDt);
+      return simulate(cmd, seconds, stepDt, options);
     },
 
     /**
@@ -368,12 +389,43 @@ export function createDebugHook({
       return { ok: false, reason: 'Weapon reload handler unavailable' };
     },
 
+    damagePlayer(amount = 25, options = {}) {
+      if (!player) return { applied: false, reason: 'Player unavailable' };
+      const result = player.applyDamage(amount, {
+        sourcePos: options.sourcePos ?? null,
+        sourceId: options.sourceId ?? 'debug',
+        timeline: state.timeline,
+      });
+      if (result.applied) {
+        audio?.playPlayerHurt?.(result.damage);
+      }
+      if (options.renderNow !== false && state.ready) {
+        post.render(1 / 60);
+      }
+      return { ...result, player: getPlayerSnapshot() };
+    },
+
+    killAllEnemies(options = {}) {
+      const manager = getEnemies ? getEnemies() : null;
+      if (!manager) return { killedCount: 0, enemies: [] };
+      const res = manager.killAll();
+      if (options.renderNow !== false && state.ready) {
+        post.render(1 / 60);
+      }
+      return res;
+    },
+
     resetCombat() {
+      if (player) player.resetHealth();
+      if (post) post.setDeathFade(0);
       if (weapon) weapon.reset();
       if (getTargets && getTargets()) getTargets().resetAll();
+      if (getEnemies && getEnemies()) getEnemies().resetAll();
       return {
+        player: getPlayerSnapshot(),
         weapon: weapon ? weapon.getState() : null,
         targets: getTargets && getTargets() ? getTargets().getState() : null,
+        enemies: getEnemies && getEnemies() ? getEnemies().getList() : [],
       };
     },
 
