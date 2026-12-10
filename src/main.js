@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createLoop } from './core/loop.js';
 import { createSettings } from './core/settings.js';
+import { createTimeController } from './core/time.js';
 import { createEventBus } from './core/events.js';
 import { createInput, getControlPrompts, normalizeCommand } from './core/input.js';
 import { clamp } from './core/math.js';
@@ -39,6 +40,7 @@ const touchContainer = document.getElementById('touch-controls');
 const hudContainer = document.getElementById('hud');
 
 const settings = createSettings(window.location.search);
+const time = createTimeController();
 
 const appState = {
   ready: false,
@@ -136,6 +138,7 @@ function tryFullscreenLandscape() {
 const input = createInput({
   canvas,
   touchContainer,
+  settings,
   isTestMode,
   onLockChange(locked) {
     const wasLocked = appState.pointerLocked;
@@ -279,7 +282,7 @@ function applyTimelineSwap(timeline) {
 
 let loop = null;
 
-// U4 shift state machine (buffer, lockout, 0.6 m clearance, denial ghost wireframe, shiftEffects).
+// U4/U13 shift state machine (buffer, lockout, 0.6 m clearance, denial ghost wireframe, shift surge).
 const shift = createShiftSystem({
   scene,
   player,
@@ -287,6 +290,7 @@ const shift = createShiftSystem({
   post,
   audio,
   input,
+  time,
   getLevel: () => level,
   getFrame: () => (loop ? loop.telemetry.frameCount : 0),
   applyTimelineSwap,
@@ -330,6 +334,8 @@ settings.onChange((_state, changedKey) => {
  */
 function applyTimeline(timeline, { renderNow = false } = {}) {
   const next = applyTimelineSwap(timeline);
+  time.reset();
+  audio.setTimeScale(1.0);
   post.setTimeline(next);
   shift.syncTimeline(next);
   audio.setTimelineImmediate(next);
@@ -344,6 +350,8 @@ function applyTimeline(timeline, { renderNow = false } = {}) {
 
 function respawnPlayer() {
   if (!level) return;
+  time.reset();
+  audio.setTimeScale(1.0);
   player.resetHealth();
   player.teleport(
     level.spawn.x,
@@ -382,16 +390,19 @@ function tickPlayerStage(dt, cmd) {
 }
 
 function tickCombatStage(dt, cmd) {
+  // Player weapon responsiveness stays on real dt; world actors/targets use global timeScale.
   weapon.tick(dt, player.dead ? null : cmd);
+  const worldDt = time.scaleDt(dt);
   if (targets) {
-    targets.tick(dt);
+    targets.tick(worldDt);
   }
   if (enemies) {
-    enemies.tick(dt, appState.timeline);
+    enemies.tick(worldDt, appState.timeline);
   }
 }
 
 function tickPresentationStage(dt, cmd) {
+  const worldDt = time.scaleDt(dt);
   cameraRig.tick(dt, player);
   post.setDeathFade(player.dead ? player.deathProgress : 0);
 
@@ -405,15 +416,18 @@ function tickPresentationStage(dt, cmd) {
     if (!player.dead && cmd?.meleePressed) {
       viewmodel.playMelee();
     }
-    viewmodel.tick(dt, player, player.dead ? null : cmd);
+    viewmodel.tick(dt, player, player.dead ? null : cmd, { hitstopFrozen: time.isHitstop });
   }
   if (fx) {
-    fx.tick(dt);
+    fx.tick(worldDt, dt);
   }
   post.tickEffects(dt);
   shift.tickEffects(dt);
-  audio.tick(dt);
+  audio.tick(dt, time.scale);
   hud?.tick(dt);
+
+  // Advance hitstop / time-slow envelope at end of tick so every system saw this frame's scale.
+  time.advance(dt);
 }
 
 // Fixed-order rAF loop (PLAN.md section 2).
@@ -540,6 +554,7 @@ createDebugHook({
   post,
   loop,
   settings,
+  time,
   input,
   events,
   state: appState,
@@ -753,15 +768,29 @@ async function boot() {
       shift.setWarmupVisible(true, camera);
       fx?.setWarmupVisible(true, camera);
       enemies?.setWarmupVisible(true, camera);
+      post.uniforms.uFlash.value = 0.12;
       post.uniforms.uSweepIntensity.value = 0.5;
       post.uniforms.uSweepProgress.value = 0.5;
+      post.uniforms.uShockwaveProgress.value = 0.45;
+      post.uniforms.uShockwaveStrength.value = 0.85;
+      post.uniforms.uSurgeProgress.value = 0.4;
+      post.uniforms.uSurgeIntensity.value = 0.85;
+      post.uniforms.uTickStep.value = 0.25;
+      post.uniforms.uTickStepDecay.value = 0.6;
     },
     afterWarmup() {
       shift.setWarmupVisible(false, camera);
       fx?.setWarmupVisible(false, camera);
       enemies?.setWarmupVisible(false, camera);
+      post.uniforms.uFlash.value = 0.0;
       post.uniforms.uSweepIntensity.value = 0.0;
       post.uniforms.uSweepProgress.value = 0.0;
+      post.uniforms.uShockwaveProgress.value = 0.0;
+      post.uniforms.uShockwaveStrength.value = 0.0;
+      post.uniforms.uSurgeProgress.value = 0.0;
+      post.uniforms.uSurgeIntensity.value = 0.0;
+      post.uniforms.uTickStep.value = 0.0;
+      post.uniforms.uTickStepDecay.value = 0.0;
     },
     warmFrames: 2,
   });

@@ -8,14 +8,21 @@ const XFADE_OUT_GAIN = [1.0, 0.9239, 0.7071, 0.3827, 0.0];
 
 // Bus mix levels routed into unity master -> gentle master limiter (no clipping).
 const MASTER_GAIN = 1.0;
-const SHIFT_BUS_GAIN = 0.5; // ~ -6 dB under full scale
-const SFX_GAIN = 0.36;
-const AMBIENCE_BUS_GAIN = 0.14;
+const SHIFT_BUS_GAIN = 0.5; // ~ -6 dB under full scale (dry & full, bypasses world slow-mo filter)
+const SFX_GAIN = 0.36; // player dry SFX (gunshots, reload foley, denial buzz)
+const WORLD_SFX_GAIN = 0.36; // world SFX routed through worldBus (enemy shots, impacts, hurt)
+const AMBIENCE_BUS_GAIN = 0.55; // quiet designed loops (already mastered around -25 dB RMS)
+
+const WORLD_LP_NORMAL_HZ = 20000;
+const WORLD_LP_SLOW_HZ = 900;
+const WORLD_RATE_NORMAL = 1.0;
+const WORLD_RATE_SLOW = 0.85;
 
 const MAX_SHIFT_VOICES = 2;
 const SHIFT_VOICE_FADE_SEC = 0.03;
 const MAX_GUN_VOICES = 6;
 const MAX_ENEMY_SHOT_VOICES = 8;
+const MAX_BODY_HIT_VOICES = 6;
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
 
@@ -27,6 +34,8 @@ const SHIFT_IMPACT_URL = assetUrl('assets/audio/shift-impact.mp3');
 const SMG_SHOT_URL = assetUrl('assets/audio/smg-shot.mp3');
 const BODY_HIT_URL = assetUrl('assets/audio/body-hit.mp3');
 const ENEMY_SHOT_URL = assetUrl('assets/audio/enemy-shot.mp3');
+const AMB_THEN_URL = assetUrl('assets/audio/amb-then.mp3');
+const AMB_NOW_URL = assetUrl('assets/audio/amb-now.mp3');
 
 /**
  * Generates a white-noise AudioBuffer used for transients, clicks, and vents.
@@ -40,62 +49,6 @@ function createWhiteNoiseBuffer(ctx, durationSec = 2.0) {
       data[i] = Math.random() * 2 - 1;
     }
   }
-  return buffer;
-}
-
-/**
- * Generates a seamless looping pink-ish noise buffer (Paul Kellet's filter)
- * with end-to-start crossfade so ambience beds loop without clicks.
- */
-function createLoopingPinkNoiseBuffer(ctx, durationSec = 4.0) {
-  const length = Math.max(1, Math.floor(ctx.sampleRate * durationSec));
-  const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
-  const fadeSamples = Math.min(Math.floor(ctx.sampleRate * 0.15), Math.floor(length * 0.1));
-
-  for (let ch = 0; ch < 2; ch++) {
-    const data = buffer.getChannelData(ch);
-    let b0 = 0;
-    let b1 = 0;
-    let b2 = 0;
-    let b3 = 0;
-    let b4 = 0;
-    let b5 = 0;
-    let b6 = 0;
-
-    // Warm up filter state so sample 0 is already steady-state.
-    for (let i = 0; i < 2048; i++) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.99886 * b0 + white * 0.0555179;
-      b1 = 0.99332 * b1 + white * 0.0750759;
-      b2 = 0.96900 * b2 + white * 0.1538520;
-      b3 = 0.86650 * b3 + white * 0.3104856;
-      b4 = 0.55000 * b4 + white * 0.5329522;
-      b5 = -0.7616 * b5 - white * 0.0168980;
-      b6 = white * 0.115926;
-    }
-
-    for (let i = 0; i < length; i++) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.99886 * b0 + white * 0.0555179;
-      b1 = 0.99332 * b1 + white * 0.0750759;
-      b2 = 0.96900 * b2 + white * 0.1538520;
-      b3 = 0.86650 * b3 + white * 0.3104856;
-      b4 = 0.55000 * b4 + white * 0.5329522;
-      b5 = -0.7616 * b5 - white * 0.0168980;
-      const pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.09;
-      b6 = white * 0.115926;
-      data[i] = clamp(pink, -1, 1);
-    }
-
-    // Crossfade loop seam cleanly.
-    for (let i = 0; i < fadeSamples; i++) {
-      const t = i / fadeSamples;
-      const head = data[i];
-      const tail = data[length - fadeSamples + i];
-      data[length - fadeSamples + i] = tail * (1 - t) + head * t;
-    }
-  }
-
   return buffer;
 }
 
@@ -122,13 +75,16 @@ function scheduleEqualPowerRamp(param, now, toTarget, duration = XFADE_SECONDS) 
 
 /**
  * Web Audio engine for SECOND HAND:
- * - Shift impact: preloaded `shift-impact.mp3` played immediately at offset 0 through a
- *   subtle timeline filter (THEN ~14 kHz lowpass; NOW ~7 kHz lowpass + subtle low shelf),
- *   layered with a short dry sub thump (55 -> 38 Hz over 65 ms) and a 4 ms escapement tick
- * - Voice management: previous shift sample voice fades over 30 ms on rapid shifts (max 2 voices)
- * - Two always-running ambience beds (THEN harbour air/gulls/tram; NOW scrubber/vents/PA tone)
- *   swapped with a 25 ms equal-power crossfade
- * - Denial: dry 110 Hz square buzz (120 ms) + bandpass click (no sweeps)
+ * - Shift impact: preloaded `shift-impact.mp3` played dry & full on `shiftBus` at offset 0
+ *   through a subtle timeline filter (THEN ~14 kHz; NOW ~7 kHz + low shelf), layered with
+ *   a short dry sub thump (55 -> 38 Hz over 65 ms) and a 4 ms escapement tick
+ * - Surge exit cue: crisp dry escapement tock on `shiftBus` at 0.5 s surge end, plus a softer
+ *   tick when the 0.18 s lockout clears
+ * - World bus (`worldBus -> worldLowpass -> masterGain`): carries the preloaded designed
+ *   `amb-then.mp3` and `amb-now.mp3` seamless loops (25 ms equal-power crossfade on shift)
+ *   plus enemy sounds and impacts; dips lowpass to ~900 Hz and playbackRate to 0.85 during
+ *   the shift time slow, ramping back smoothly with global `timeScale`
+ * - Denial: dry 110 Hz square buzz (120 ms) + bandpass click
  */
 export function createAudioEngine({ initialTimeline = 0, settings = null } = {}) {
   let ctx = null;
@@ -136,44 +92,50 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let limiter = null;
   let shiftBus = null;
   let sfxBus = null;
+  let worldBus = null;
+  let worldLowpass = null;
+  let worldSfxBus = null;
   let ambienceBus = null;
 
-  // Dual always-running ambience beds.
-  let thenBedSourceBus = null;
-  let nowBedSourceBus = null;
+  // Dual always-running designed ambience loops (`amb-then.mp3`, `amb-now.mp3`).
   let thenBedGain = null;
   let nowBedGain = null;
+  let ambThenSource = null;
+  let ambNowSource = null;
 
   let whiteNoiseBuffer = null;
-  let pinkNoiseBuffer = null;
 
-  // Preloaded sample bank (shift-impact, smg-shot, body-hit, enemy-shot).
+  // Preloaded sample bank (shift-impact, smg-shot, body-hit, enemy-shot, amb-then, amb-now).
   const sampleSpecs = {
     shift: { url: SHIFT_IMPACT_URL, raw: null, buffer: null, decodePromise: null },
     smgShot: { url: SMG_SHOT_URL, raw: null, buffer: null, decodePromise: null },
     bodyHit: { url: BODY_HIT_URL, raw: null, buffer: null, decodePromise: null },
     enemyShot: { url: ENEMY_SHOT_URL, raw: null, buffer: null, decodePromise: null },
+    ambThen: { url: AMB_THEN_URL, raw: null, buffer: null, decodePromise: null },
+    ambNow: { url: AMB_NOW_URL, raw: null, buffer: null, decodePromise: null },
   };
   let preloadPromise = null;
 
   const activeShiftVoices = [];
   const activeGunVoices = [];
   const activeEnemyShotVoices = [];
+  const activeBodyHitVoices = [];
 
   let activeTimeline = initialTimeline === 1 ? 1 : 0;
   let initialized = false;
   let disposed = false;
 
-  // Periodic ambient one-shot timers (gulls, distant tram, distant PA chime).
-  let gullCooldown = 3.5;
-  let tramCooldown = 6.5;
-  let paCooldown = 5.5;
+  // World bus time-slow modulation state.
+  let worldLowpassHz = WORLD_LP_NORMAL_HZ;
+  let worldPlaybackRate = WORLD_RATE_NORMAL;
 
   // Telemetry counters for verification and debugging.
   let shiftSoundCount = 0;
   let shiftSampleVoiceCount = 0;
   let maxActiveShiftVoices = 0;
   let denySoundCount = 0;
+  let surgeExitTockCount = 0;
+  let lockoutTickCount = 0;
   let shotSoundCount = 0;
   let gunSampleVoiceCount = 0;
   let maxActiveGunVoices = 0;
@@ -195,6 +157,31 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     return settings?.quality === 'Low';
   }
 
+  function startAmbienceLoopIfReady(which) {
+    if (!ctx || disposed) return;
+    if (which === 'then') {
+      if (ambThenSource || !sampleSpecs.ambThen.buffer || !thenBedGain) return;
+      const src = ctx.createBufferSource();
+      src.buffer = sampleSpecs.ambThen.buffer;
+      src.loop = true;
+      src.playbackRate.setValueAtTime(worldPlaybackRate, ctx.currentTime);
+      src.connect(thenBedGain);
+      src.start(0);
+      ambThenSource = src;
+      continuousNodes.push(src);
+    } else if (which === 'now') {
+      if (ambNowSource || !sampleSpecs.ambNow.buffer || !nowBedGain) return;
+      const src = ctx.createBufferSource();
+      src.buffer = sampleSpecs.ambNow.buffer;
+      src.loop = true;
+      src.playbackRate.setValueAtTime(worldPlaybackRate, ctx.currentTime);
+      src.connect(nowBedGain);
+      src.start(0);
+      ambNowSource = src;
+      continuousNodes.push(src);
+    }
+  }
+
   function decodeSample(key) {
     const entry = sampleSpecs[key];
     if (!entry || disposed || entry.buffer || !ctx || !entry.raw) {
@@ -208,6 +195,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       .then((decoded) => {
         if (!disposed) {
           entry.buffer = decoded;
+          if (key === 'ambThen') startAmbienceLoopIfReady('then');
+          if (key === 'ambNow') startAmbienceLoopIfReady('now');
         }
         return entry.buffer;
       })
@@ -221,7 +210,11 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   async function loadSample(key) {
     const entry = sampleSpecs[key];
     if (!entry || disposed) return false;
-    if (entry.buffer) return true;
+    if (entry.buffer) {
+      if (key === 'ambThen') startAmbienceLoopIfReady('then');
+      if (key === 'ambNow') startAmbienceLoopIfReady('now');
+      return true;
+    }
     try {
       if (!entry.raw && typeof fetch === 'function') {
         const response = await fetch(entry.url);
@@ -239,8 +232,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   }
 
   /**
-   * Fetches and decodes all combat & shift audio samples once at boot so every
-   * sound starts immediately at ctx.currentTime with zero fetch latency.
+   * Fetches and decodes all combat, shift, and ambience audio samples once at boot
+   * so every sound starts immediately at ctx.currentTime with zero fetch latency.
    */
   function preload() {
     if (disposed) return Promise.resolve(false);
@@ -255,6 +248,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       loadSample('smgShot'),
       loadSample('bodyHit'),
       loadSample('enemyShot'),
+      loadSample('ambThen'),
+      loadSample('ambNow'),
     ])
       .then((results) => results.every(Boolean))
       .catch(() => false)
@@ -280,7 +275,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     }
 
     whiteNoiseBuffer = createWhiteNoiseBuffer(ctx, 2.0);
-    pinkNoiseBuffer = createLoopingPinkNoiseBuffer(ctx, 4.0);
 
     // Master bus -> gentle dynamics limiter -> destination so shift hits hard without clipping.
     masterGain = ctx.createGain();
@@ -296,181 +290,55 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     masterGain.connect(limiter);
     limiter.connect(ctx.destination);
 
-    // Dedicated shift gain node (~ -6 dB under full scale).
+    // Dedicated dry shift bus (~ -6 dB under full scale, unaffected by world slow-mo filter).
     shiftBus = ctx.createGain();
     shiftBus.gain.value = SHIFT_BUS_GAIN;
     shiftBus.connect(masterGain);
 
+    // Dry player SFX bus (player gunshots, reload foley, dry click, denial buzz).
     sfxBus = ctx.createGain();
     sfxBus.gain.value = SFX_GAIN;
     sfxBus.connect(masterGain);
 
+    // World bus (ambience, enemy sounds, impacts) -> time-slow lowpass filter -> master.
+    worldBus = ctx.createGain();
+    worldBus.gain.value = 1.0;
+
+    worldLowpass = ctx.createBiquadFilter();
+    worldLowpass.type = 'lowpass';
+    worldLowpass.frequency.value = worldLowpassHz;
+    worldLowpass.Q.value = 0.707;
+
+    worldBus.connect(worldLowpass);
+    worldLowpass.connect(masterGain);
+
+    worldSfxBus = ctx.createGain();
+    worldSfxBus.gain.value = WORLD_SFX_GAIN;
+    worldSfxBus.connect(worldBus);
+
     ambienceBus = ctx.createGain();
     ambienceBus.gain.value = AMBIENCE_BUS_GAIN;
-    ambienceBus.connect(masterGain);
+    ambienceBus.connect(worldBus);
 
-    buildThenAmbienceBed();
-    buildNowAmbienceBed();
-
-    // Set initial bed gains without a fade pop.
+    // Dual crossfaded bed gain nodes for `amb-then.mp3` and `amb-now.mp3`.
+    thenBedGain = ctx.createGain();
+    nowBedGain = ctx.createGain();
     const now = ctx.currentTime;
     thenBedGain.gain.setValueAtTime(activeTimeline === 0 ? 1.0 : 0.0, now);
     nowBedGain.gain.setValueAtTime(activeTimeline === 1 ? 1.0 : 0.0, now);
+    thenBedGain.connect(ambienceBus);
+    nowBedGain.connect(ambienceBus);
 
     initialized = true;
     for (const key of Object.keys(sampleSpecs)) {
-      if (sampleSpecs[key].raw && !sampleSpecs[key].buffer) {
+      if (sampleSpecs[key].buffer) {
+        if (key === 'ambThen') startAmbienceLoopIfReady('then');
+        if (key === 'ambNow') startAmbienceLoopIfReady('now');
+      } else if (sampleSpecs[key].raw) {
         decodeSample(key);
       }
     }
     return true;
-  }
-
-  /**
-   * THEN (2411) continuous bed: coastal harbour air + gentle foliage rustle.
-   * Gulls and distant tram events are injected cleanly into `thenBedSourceBus`.
-   */
-  function buildThenAmbienceBed() {
-    thenBedSourceBus = ctx.createGain();
-    thenBedSourceBus.gain.value = 1.0;
-
-    thenBedGain = ctx.createGain();
-    thenBedGain.gain.value = activeTimeline === 0 ? 1.0 : 0.0;
-    thenBedSourceBus.connect(thenBedGain);
-    thenBedGain.connect(ambienceBus);
-
-    // 1. Open harbour air bed (warm pink noise, lowpassed & gently breeze-modulated).
-    const airSrc = ctx.createBufferSource();
-    airSrc.buffer = pinkNoiseBuffer;
-    airSrc.loop = true;
-
-    const airFilter = ctx.createBiquadFilter();
-    airFilter.type = 'bandpass';
-    airFilter.frequency.value = 340;
-    airFilter.Q.value = 0.55;
-
-    const airGain = ctx.createGain();
-    airGain.gain.value = 0.42;
-
-    const breezeLfo = ctx.createOscillator();
-    breezeLfo.type = 'sine';
-    breezeLfo.frequency.value = 0.11;
-    const breezeDepth = ctx.createGain();
-    breezeDepth.gain.value = 75;
-    // Breeze modulates level only (no filter sweep), so the bed never reads as a wail.
-    breezeDepth.gain.value = 0.06;
-    breezeLfo.connect(breezeDepth);
-    breezeDepth.connect(airGain.gain);
-
-    airSrc.connect(airFilter);
-    airFilter.connect(airGain);
-    airGain.connect(thenBedSourceBus);
-
-    airSrc.start();
-    breezeLfo.start();
-    continuousNodes.push(airSrc, breezeLfo);
-
-    // 2. Soft canopy / street air sheen (very quiet high-mid air).
-    const leafSrc = ctx.createBufferSource();
-    leafSrc.buffer = pinkNoiseBuffer;
-    leafSrc.loop = true;
-
-    const leafFilter = ctx.createBiquadFilter();
-    leafFilter.type = 'bandpass';
-    leafFilter.frequency.value = 1450;
-    leafFilter.Q.value = 0.9;
-
-    const leafGain = ctx.createGain();
-    leafGain.gain.value = 0.065;
-
-    const leafLfo = ctx.createOscillator();
-    leafLfo.type = 'sine';
-    leafLfo.frequency.value = 0.17;
-    const leafLfoGain = ctx.createGain();
-    leafLfoGain.gain.value = 0.02;
-    leafLfo.connect(leafLfoGain);
-    leafLfoGain.connect(leafGain.gain);
-
-    leafSrc.connect(leafFilter);
-    leafFilter.connect(leafGain);
-    leafGain.connect(thenBedSourceBus);
-
-    leafSrc.start(0, 1.3);
-    leafLfo.start();
-    continuousNodes.push(leafSrc, leafLfo);
-  }
-
-  /**
-   * NOW (2650) continuous bed: scrubber hum + enclosed ventilation airflow.
-   * Calm distant Authority PA chimes are injected into `nowBedSourceBus`.
-   */
-  function buildNowAmbienceBed() {
-    nowBedSourceBus = ctx.createGain();
-    nowBedSourceBus.gain.value = 1.0;
-
-    nowBedGain = ctx.createGain();
-    nowBedGain.gain.value = activeTimeline === 1 ? 1.0 : 0.0;
-    nowBedSourceBus.connect(nowBedGain);
-    nowBedGain.connect(ambienceBus);
-
-    // 1. Scrubber machinery low hum (steady 55 Hz + subtle 110 Hz, softly lowpassed).
-    const humFund = ctx.createOscillator();
-    humFund.type = 'sine';
-    humFund.frequency.value = 55;
-
-    const humHarm = ctx.createOscillator();
-    humHarm.type = 'triangle';
-    humHarm.frequency.value = 110;
-
-    const humFilter = ctx.createBiquadFilter();
-    humFilter.type = 'lowpass';
-    humFilter.frequency.value = 175;
-    humFilter.Q.value = 0.7;
-
-    const humFundGain = ctx.createGain();
-    humFundGain.gain.value = 0.14;
-    const humHarmGain = ctx.createGain();
-    humHarmGain.gain.value = 0.045;
-
-    humFund.connect(humFundGain);
-    humHarm.connect(humHarmGain);
-    humFundGain.connect(humFilter);
-    humHarmGain.connect(humFilter);
-    humFilter.connect(nowBedSourceBus);
-
-    humFund.start();
-    humHarm.start();
-    continuousNodes.push(humFund, humHarm);
-
-    // 2. Pressurized concrete hall vents (dual static bandpass filtered noise).
-    const ventSrc = ctx.createBufferSource();
-    ventSrc.buffer = pinkNoiseBuffer;
-    ventSrc.loop = true;
-
-    const ventLow = ctx.createBiquadFilter();
-    ventLow.type = 'bandpass';
-    ventLow.frequency.value = 260;
-    ventLow.Q.value = 1.1;
-
-    const ventMid = ctx.createBiquadFilter();
-    ventMid.type = 'bandpass';
-    ventMid.frequency.value = 840;
-    ventMid.Q.value = 1.4;
-
-    const ventLowGain = ctx.createGain();
-    ventLowGain.gain.value = 0.28;
-    const ventMidGain = ctx.createGain();
-    ventMidGain.gain.value = 0.09;
-
-    ventSrc.connect(ventLow);
-    ventSrc.connect(ventMid);
-    ventLow.connect(ventLowGain);
-    ventMid.connect(ventMidGain);
-    ventLowGain.connect(nowBedSourceBus);
-    ventMidGain.connect(nowBedSourceBus);
-
-    ventSrc.start(0, 0.7);
-    continuousNodes.push(ventSrc);
   }
 
   /**
@@ -482,6 +350,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     if (ctx && ctx.state === 'suspended') {
       ctx.resume().catch(() => {});
     }
+    startAmbienceLoopIfReady('then');
+    startAmbienceLoopIfReady('now');
     return true;
   }
 
@@ -491,152 +361,38 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   }
 
   /**
-   * Triggers a distant, soft harbour gull call into the THEN bed.
+   * Modulates the world bus lowpass filter (20 kHz -> 900 Hz) and sample voice playbackRate
+   * (1.0 -> 0.85) smoothly in lockstep with the global shift `timeScale`.
+   * The shift bus itself bypasses this filter and stays dry and full.
    */
-  function triggerDistantGull() {
-    if (!ctx || ctx.state !== 'running' || !thenBedSourceBus) return;
+  function setTimeScale(scale = 1.0) {
+    const s = clamp(Number(scale), 0, 1);
+    const slowFactor = s >= 0.999 ? 0.0 : s <= 0.35 ? 1.0 : clamp((1.0 - s) / 0.65, 0, 1);
+    worldLowpassHz = WORLD_LP_NORMAL_HZ * Math.pow(WORLD_LP_SLOW_HZ / WORLD_LP_NORMAL_HZ, slowFactor);
+    worldPlaybackRate = WORLD_RATE_NORMAL + (WORLD_RATE_SLOW - WORLD_RATE_NORMAL) * slowFactor;
+
+    if (!ctx || disposed) return;
     const now = ctx.currentTime;
-    const pan = (Math.random() * 2 - 1) * 0.65;
-    const panner = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 2100;
-
-    if (panner) {
-      panner.pan.value = pan;
-      lp.connect(panner);
-      panner.connect(thenBedSourceBus);
-    } else {
-      lp.connect(thenBedSourceBus);
+    if (worldLowpass) {
+      worldLowpass.frequency.setValueAtTime(worldLowpassHz, now);
     }
-
-    const calls = Math.random() < 0.5 ? 2 : 1;
-    const baseFreq = 1380 + Math.random() * 260;
-
-    for (let i = 0; i < calls; i++) {
-      const t0 = now + i * 0.34;
-      const dur = 0.22 + Math.random() * 0.08;
-      const osc = ctx.createOscillator();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(baseFreq * 0.94, t0);
-      osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.06, t0 + dur * 0.28);
-      osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.78, t0 + dur);
-
-      const env = ctx.createGain();
-      env.gain.setValueAtTime(0.0001, t0);
-      env.gain.linearRampToValueAtTime(0.032, t0 + 0.035);
-      env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-
-      osc.connect(env);
-      env.connect(lp);
-      osc.start(t0);
-      osc.stop(t0 + dur + 0.02);
-      osc.onended = () => {
-        osc.disconnect();
-        env.disconnect();
-        if (i === calls - 1) {
-          lp.disconnect();
-          panner?.disconnect();
-        }
-      };
+    if (ambThenSource) {
+      ambThenSource.playbackRate.setValueAtTime(worldPlaybackRate, now);
     }
-  }
-
-  /**
-   * Triggers a distant Merrow street tram pass + quiet double bell into the THEN bed.
-   */
-  function triggerDistantTram() {
-    if (!ctx || ctx.state !== 'running' || !thenBedSourceBus) return;
-    const now = ctx.currentTime;
-
-    // Soft distant rail rumble (2.2 s swell).
-    const rumbleDur = 2.2;
-    const src = ctx.createBufferSource();
-    src.buffer = pinkNoiseBuffer;
-    src.loop = true;
-
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = 145;
-    bp.Q.value = 1.6;
-
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0001, now);
-    env.gain.linearRampToValueAtTime(0.11, now + 0.85);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + rumbleDur);
-
-    src.connect(bp);
-    bp.connect(env);
-    env.connect(thenBedSourceBus);
-    src.start(now, randomNoiseOffset(pinkNoiseBuffer, 0.5));
-    src.stop(now + rumbleDur + 0.04);
-    src.onended = () => {
-      src.disconnect();
-      bp.disconnect();
-      env.disconnect();
-    };
-
-    // Occasional distant tram double-ding (soft damped partials).
-    if (Math.random() < 0.65) {
-      for (let hit = 0; hit < 2; hit++) {
-        const t0 = now + 0.55 + hit * 0.2;
-        const osc = ctx.createOscillator();
-        osc.type = 'sine';
-        osc.frequency.value = 988; // B5 soft bell
-        const bellEnv = ctx.createGain();
-        bellEnv.gain.setValueAtTime(0.0001, t0);
-        bellEnv.gain.linearRampToValueAtTime(0.022, t0 + 0.006);
-        bellEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.38);
-
-        osc.connect(bellEnv);
-        bellEnv.connect(thenBedSourceBus);
-        osc.start(t0);
-        osc.stop(t0 + 0.4);
-        osc.onended = () => {
-          osc.disconnect();
-          bellEnv.disconnect();
-        };
+    if (ambNowSource) {
+      ambNowSource.playbackRate.setValueAtTime(worldPlaybackRate, now);
+    }
+    for (let i = 0; i < activeEnemyShotVoices.length; i++) {
+      const v = activeEnemyShotVoices[i];
+      if (!v.cleaned && v.src) {
+        v.src.playbackRate.setValueAtTime(v.baseRate * worldPlaybackRate, now);
       }
     }
-  }
-
-  /**
-   * Triggers a calm, muted two-note Merrow Civil Authority PA chime into the NOW bed.
-   * Tasteful and mundane (no sirens, no sweeping whines).
-   */
-  function triggerDistantPaTone() {
-    if (!ctx || ctx.state !== 'running' || !nowBedSourceBus) return;
-    const now = ctx.currentTime;
-
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 920;
-    lp.connect(nowBedSourceBus);
-
-    // Subtle two-note flat chime (A4 -> E4, calm public-address cadence).
-    const notes = [440, 329.63];
-    for (let i = 0; i < notes.length; i++) {
-      const t0 = now + i * 0.26;
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.value = notes[i];
-
-      const env = ctx.createGain();
-      env.gain.setValueAtTime(0.0001, t0);
-      env.gain.linearRampToValueAtTime(0.028, t0 + 0.018);
-      env.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.42);
-
-      osc.connect(env);
-      env.connect(lp);
-      osc.start(t0);
-      osc.stop(t0 + 0.45);
-      osc.onended = () => {
-        osc.disconnect();
-        env.disconnect();
-        if (i === notes.length - 1) {
-          lp.disconnect();
-        }
-      };
+    for (let i = 0; i < activeBodyHitVoices.length; i++) {
+      const v = activeBodyHitVoices[i];
+      if (!v.cleaned && v.src) {
+        v.src.playbackRate.setValueAtTime(v.baseRate * worldPlaybackRate, now);
+      }
     }
   }
 
@@ -822,10 +578,127 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       };
     }
 
-    // 25 ms equal-power crossfade between the two always-running ambience beds.
+    // 25 ms equal-power crossfade between the two always-running designed ambience loops.
     if (thenBedGain && nowBedGain) {
       scheduleEqualPowerRamp(thenBedGain.gain, now, to === 0 ? 1.0 : 0.0, XFADE_SECONDS);
       scheduleEqualPowerRamp(nowBedGain.gain, now, to === 1 ? 1.0 : 0.0, XFADE_SECONDS);
+    }
+  }
+
+  /**
+   * Plays the crisp, dry escapement tock cue when the 0.5 s shift surge ends
+   * (signals the player has fully settled into the new timeline).
+   */
+  function playSurgeExitTock() {
+    surgeExitTockCount += 1;
+    if (!unlock() || !ctx || !shiftBus || !whiteNoiseBuffer) return;
+
+    const now = ctx.currentTime;
+
+    // 1. Crisp dry escapement tock click (6 ms bandpass @ 2.15 kHz, Q=6.0).
+    {
+      const dur = 0.006;
+      const src = ctx.createBufferSource();
+      src.buffer = whiteNoiseBuffer;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2150, now);
+      bp.Q.value = 6.0;
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.46, now);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      src.connect(bp);
+      bp.connect(env);
+      env.connect(shiftBus);
+      src.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.004);
+      src.onended = () => {
+        src.disconnect();
+        bp.disconnect();
+        env.disconnect();
+      };
+    }
+
+    // 2. Short dry mechanical escapement pallet body (11 ms damped triangle @ 1160 Hz).
+    {
+      const dur = 0.011;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1160, now);
+      osc.frequency.exponentialRampToValueAtTime(920, now + dur);
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.18, now);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      osc.connect(env);
+      env.connect(shiftBus);
+      osc.start(now);
+      osc.stop(now + dur + 0.005);
+      osc.onended = () => {
+        osc.disconnect();
+        env.disconnect();
+      };
+    }
+  }
+
+  /**
+   * Plays a softer, crisp dry escapement tick when the 0.18 s shift lockout finishes
+   * so the player knows another shift is ready.
+   */
+  function playLockoutReadyTick() {
+    lockoutTickCount += 1;
+    if (!unlock() || !ctx || !shiftBus || !whiteNoiseBuffer) return;
+
+    const now = ctx.currentTime;
+
+    // 1. Soft dry tick transient (4 ms bandpass @ 3.8 kHz).
+    {
+      const dur = 0.004;
+      const src = ctx.createBufferSource();
+      src.buffer = whiteNoiseBuffer;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(3800, now);
+      bp.Q.value = 6.5;
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.24, now);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      src.connect(bp);
+      bp.connect(env);
+      env.connect(shiftBus);
+      src.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.004);
+      src.onended = () => {
+        src.disconnect();
+        bp.disconnect();
+        env.disconnect();
+      };
+    }
+
+    // 2. Subtle high-register spring reset tick (7 ms @ 1720 Hz).
+    {
+      const dur = 0.007;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1720, now);
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.085, now);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      osc.connect(env);
+      env.connect(shiftBus);
+      osc.start(now);
+      osc.stop(now + dur + 0.004);
+      osc.onended = () => {
+        osc.disconnect();
+        env.disconnect();
+      };
     }
   }
 
@@ -1064,14 +937,18 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     const hitBuffer = sampleSpecs.bodyHit.buffer;
 
     if (hitBuffer) {
+      enforceVoiceCap(activeBodyHitVoices, MAX_BODY_HIT_VOICES, now);
+
       const src = ctx.createBufferSource();
       src.buffer = hitBuffer;
-      const rate = isHead ? 1.12 + (Math.random() - 0.5) * 0.02 : 0.97 + Math.random() * 0.06;
-      src.playbackRate.setValueAtTime(rate, now);
+      const baseRate = isHead ? 1.12 + (Math.random() - 0.5) * 0.02 : 0.97 + Math.random() * 0.06;
+      src.playbackRate.setValueAtTime(baseRate * worldPlaybackRate, now);
 
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(isHead ? 1.12 : 0.78, now);
 
+      const nodes = [src, gain];
+      const outBus = worldSfxBus || sfxBus;
       if (isHead) {
         const shelf = ctx.createBiquadFilter();
         shelf.type = 'highshelf';
@@ -1079,20 +956,18 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
         shelf.gain.setValueAtTime(4.0, now);
         src.connect(shelf);
         shelf.connect(gain);
-        gain.connect(sfxBus);
-        src.onended = () => {
-          src.disconnect();
-          shelf.disconnect();
-          gain.disconnect();
-        };
+        gain.connect(outBus);
+        nodes.push(shelf);
       } else {
         src.connect(gain);
-        gain.connect(sfxBus);
-        src.onended = () => {
-          src.disconnect();
-          gain.disconnect();
-        };
+        gain.connect(outBus);
       }
+
+      const voice = { src, baseRate, nodes, cleaned: false };
+      activeBodyHitVoices.push(voice);
+      src.onended = () => {
+        cleanupPooledVoice(activeBodyHitVoices, voice);
+      };
 
       bodyHitSampleVoiceCount += 1;
       src.start(now, 0);
@@ -1115,7 +990,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
       tickSrc.connect(bp);
       bp.connect(env);
-      env.connect(sfxBus);
+      env.connect(worldSfxBus || sfxBus);
       tickSrc.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.004);
       tickSrc.onended = () => {
         tickSrc.disconnect();
@@ -1127,7 +1002,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
   /**
    * Plays positional enemy fire (`public/assets/audio/enemy-shot.mp3`) through a
-   * Web Audio PannerNode (HRTF on High, equalpower on Low).
+   * Web Audio PannerNode (HRTF on High, equalpower on Low) routed to `worldSfxBus`.
    */
   function playEnemyShot(worldPos, { timeline = activeTimeline } = {}) {
     enemyShotSoundCount += 1;
@@ -1136,13 +1011,15 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     const now = ctx.currentTime;
     const enemyBuffer = sampleSpecs.enemyShot.buffer;
     const panner = createPositionalPanner(worldPos);
+    const outBus = worldSfxBus || sfxBus;
 
     if (enemyBuffer) {
       enforceVoiceCap(activeEnemyShotVoices, MAX_ENEMY_SHOT_VOICES, now);
 
       const src = ctx.createBufferSource();
       src.buffer = enemyBuffer;
-      src.playbackRate.setValueAtTime(0.95 + Math.random() * 0.1, now);
+      const baseRate = 0.95 + Math.random() * 0.1;
+      src.playbackRate.setValueAtTime(baseRate * worldPlaybackRate, now);
 
       const voiceGain = ctx.createGain();
       voiceGain.gain.setValueAtTime(timeline === 1 ? 0.92 : 0.86, now);
@@ -1151,13 +1028,13 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       src.connect(voiceGain);
       if (panner) {
         voiceGain.connect(panner);
-        panner.connect(sfxBus);
+        panner.connect(outBus);
         nodes.push(panner);
       } else {
-        voiceGain.connect(sfxBus);
+        voiceGain.connect(outBus);
       }
 
-      const voice = { src, nodes, cleaned: false };
+      const voice = { src, baseRate, nodes, cleaned: false };
       activeEnemyShotVoices.push(voice);
       enemyShotSampleVoiceCount += 1;
 
@@ -1184,9 +1061,9 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     bp.connect(env);
     if (panner) {
       env.connect(panner);
-      panner.connect(sfxBus);
+      panner.connect(outBus);
     } else {
-      env.connect(sfxBus);
+      env.connect(outBus);
     }
     src.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.004);
     src.onended = () => {
@@ -1199,7 +1076,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
   /**
    * Short positional mechanical weapon-ready telegraph cue (bolt clack + safety click).
-   * Grounded and dry: no sirens, no sweeps.
+   * Grounded and dry: no sirens, no sweeps. Routed through `worldSfxBus`.
    */
   function playEnemyTelegraph(worldPos) {
     telegraphSoundCount += 1;
@@ -1207,9 +1084,10 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
     const now = ctx.currentTime;
     const panner = createPositionalPanner(worldPos);
-    const outNode = panner || sfxBus;
+    const outBus = worldSfxBus || sfxBus;
+    const outNode = panner || outBus;
     if (panner) {
-      panner.connect(sfxBus);
+      panner.connect(outBus);
     }
 
     const clicks = [
@@ -1364,7 +1242,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
       src.connect(bp);
       bp.connect(env);
-      env.connect(sfxBus);
+      env.connect(worldSfxBus || sfxBus);
       src.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.004);
       src.onended = () => {
         src.disconnect();
@@ -1397,7 +1275,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       env.gain.exponentialRampToValueAtTime(0.0001, now + p.dur);
 
       osc.connect(env);
-      env.connect(sfxBus);
+      env.connect(worldSfxBus || sfxBus);
       osc.start(now);
       osc.stop(now + p.dur + 0.01);
       osc.onended = () => {
@@ -1484,26 +1362,12 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   }
 
   /**
-   * Steps ambient one-shot event timers (distant gulls, tram, PA tone).
-   * Both beds continue generating their ambient details even while crossfaded out.
+   * Keeps the world bus filter & pitch synced with global timeScale.
+   * Ambience loops (`amb-then.mp3` & `amb-now.mp3`) run continuously on the world bus.
    */
-  function tick(dt) {
-    if (disposed || dt <= 0) return;
-    if (!ctx || ctx.state !== 'running') return;
-
-    // Synthesized gull calls are disabled: their pitch glides read as a wailing sweep.
-
-    tramCooldown -= dt;
-    if (tramCooldown <= 0) {
-      triggerDistantTram();
-      tramCooldown = 9.0 + Math.random() * 8.0;
-    }
-
-    paCooldown -= dt;
-    if (paCooldown <= 0) {
-      triggerDistantPaTone();
-      paCooldown = 10.0 + Math.random() * 8.0;
-    }
+  function tick(_dt, timeScale = 1.0) {
+    if (disposed) return;
+    setTimeScale(timeScale);
   }
 
   function getState() {
@@ -1511,12 +1375,20 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     const smgShotBuffer = sampleSpecs.smgShot.buffer;
     const bodyHitBuffer = sampleSpecs.bodyHit.buffer;
     const enemyShotBuffer = sampleSpecs.enemyShot.buffer;
+    const ambThenBuffer = sampleSpecs.ambThen.buffer;
+    const ambNowBuffer = sampleSpecs.ambNow.buffer;
     return {
       initialized,
       contextState: ctx ? ctx.state : 'uninitialized',
       activeTimeline,
       thenBedGain: thenBedGain ? Number(thenBedGain.gain.value.toFixed(3)) : activeTimeline === 0 ? 1 : 0,
       nowBedGain: nowBedGain ? Number(nowBedGain.gain.value.toFixed(3)) : activeTimeline === 1 ? 1 : 0,
+      ambThenLoaded: Boolean(ambThenBuffer),
+      ambNowLoaded: Boolean(ambNowBuffer),
+      ambThenDuration: ambThenBuffer ? Number(ambThenBuffer.duration.toFixed(3)) : 0,
+      ambNowDuration: ambNowBuffer ? Number(ambNowBuffer.duration.toFixed(3)) : 0,
+      worldLowpassHz: Number(worldLowpassHz.toFixed(1)),
+      worldPlaybackRate: Number(worldPlaybackRate.toFixed(4)),
       shiftSampleLoaded: Boolean(shiftImpactBuffer),
       shiftSampleDuration: shiftImpactBuffer ? Number(shiftImpactBuffer.duration.toFixed(4)) : 0,
       shiftSampleVoiceCount,
@@ -1532,6 +1404,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       hrtfEnabled: !isLowQuality(),
       shiftSoundCount,
       denySoundCount,
+      surgeExitTockCount,
+      lockoutTickCount,
       shotSoundCount,
       dryClickCount,
       targetHitSoundCount,
@@ -1559,7 +1433,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       }
       cleanupShiftVoice(voice);
     }
-    for (const pool of [activeGunVoices, activeEnemyShotVoices]) {
+    for (const pool of [activeGunVoices, activeEnemyShotVoices, activeBodyHitVoices]) {
       while (pool.length > 0) {
         const voice = pool[0];
         try {
@@ -1584,6 +1458,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       }
     }
     continuousNodes.length = 0;
+    ambThenSource = null;
+    ambNowSource = null;
     if (ctx) {
       ctx.close().catch(() => {});
       ctx = null;
@@ -1595,7 +1471,10 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     preload,
     unlock,
     updateListener,
+    setTimeScale,
     playShift,
+    playSurgeExitTock,
+    playLockoutReadyTick,
     playDeny,
     playGunshot,
     playDryClick,

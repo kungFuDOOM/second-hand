@@ -772,14 +772,16 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     }
   }
 
-  function tick(dt, player, cmd) {
+  function tick(dt, player, cmd, options = null) {
     // Handle sprint-cancel during reload if player begins sprinting live.
     if (!frozen && !poseOverride && reloadState.active && player?.sprinting) {
       cancelReloadForSprint();
     }
 
-    // Advance AnimationMixer unless frozen via debug seek().
-    if (!frozen && dt > 0) {
+    // Advance AnimationMixer unless frozen via debug seek() or 3-frame hitstop
+    // (reload action.time never pauses across shift per PLAN.md section 3).
+    const hitstopPause = Boolean(options?.hitstopFrozen) && !reloadState.active;
+    if (!frozen && !hitstopPause && dt > 0) {
       mixer.update(dt);
       if (reloadState.active && currentAction && currentClipName === reloadState.type) {
         evaluateReloadBeats(reloadState.type, currentAction.time);

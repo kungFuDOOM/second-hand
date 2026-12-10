@@ -11,6 +11,7 @@ export function createDebugHook({
   post,
   loop,
   settings,
+  time = null,
   input,
   events = null,
   state,
@@ -133,6 +134,10 @@ export function createDebugHook({
       return state.timeline;
     },
 
+    get timeScale() {
+      return time ? time.scale : 1.0;
+    },
+
     get lastShiftFrame() {
       return shift ? shift.lastShiftFrame : -1;
     },
@@ -201,6 +206,8 @@ export function createDebugHook({
         ready: state.ready,
         timeline: state.timeline,
         timelineLabel: state.timeline === 0 ? 'THEN' : 'NOW',
+        timeScale: time ? Number(time.scale.toFixed(4)) : 1.0,
+        time: time ? time.getState() : null,
         quality: settings.quality,
         testMode: state.testMode,
         playing: Boolean(state.playing),
@@ -424,6 +431,8 @@ export function createDebugHook({
     },
 
     resetCombat() {
+      if (time) time.reset();
+      if (audio) audio.setTimeScale?.(1.0);
       if (player) player.resetHealth();
       if (post) post.setDeathFade(0);
       if (weapon) weapon.reset();

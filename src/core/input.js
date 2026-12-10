@@ -198,6 +198,7 @@ export function normalizeCommand(partial = {}, out = createEmptyCommand()) {
 export function createInput({
   canvas,
   touchContainer = document.getElementById('touch-controls'),
+  settings = null,
   onLockChange = null,
   onLockError = null,
   onDeviceChange = null,
@@ -208,6 +209,8 @@ export function createInput({
   let activeDevice = isTouchDevice ? 'touch' : 'kbm';
   let gameplayActive = Boolean(isTestMode);
   let pointerLocked = false;
+  let hasUserGesture = false;
+  let denyRumbleTimerId = 0;
   let accumMouseX = 0;
   let accumMouseY = 0;
   let lastTouchEventTime = -Infinity;
@@ -354,6 +357,7 @@ export function createInput({
   }
 
   function onPointerDown(event) {
+    hasUserGesture = true;
     if (event.pointerType === 'touch') {
       lastTouchEventTime = performance.now();
       setActiveDevice('touch');
@@ -443,6 +447,7 @@ export function createInput({
   }
 
   function onKeyDown(event) {
+    hasUserGesture = true;
     setActiveDevice('kbm');
     if (!gameplayActive && !pointerLocked && !isTestMode) return;
     const code = event.code;
@@ -475,6 +480,10 @@ export function createInput({
 
   function preventBrowserGesture(event) {
     event.preventDefault();
+  }
+
+  function onTouchStartGesture() {
+    hasUserGesture = true;
   }
 
   function onTouchMoveGuard(event) {
@@ -573,6 +582,7 @@ export function createInput({
     }
 
     if (anyActivity) {
+      if (anyButtonPressedEdge) hasUserGesture = true;
       setActiveDevice('gamepad');
     }
 
@@ -622,6 +632,7 @@ export function createInput({
   window.addEventListener('gesturestart', preventBrowserGesture, { passive: false });
   window.addEventListener('gesturechange', preventBrowserGesture, { passive: false });
   window.addEventListener('gestureend', preventBrowserGesture, { passive: false });
+  window.addEventListener('touchstart', onTouchStartGesture, { passive: true });
   document.addEventListener('touchmove', onTouchMoveGuard, { passive: false });
   if (canvas) {
     canvas.addEventListener('dblclick', preventBrowserGesture);
@@ -689,25 +700,82 @@ export function createInput({
     },
 
     /**
-     * Trigger gamepad haptics if a connected controller supports dual-rumble.
+     * Trigger phone vibration via navigator.vibrate (guarded for missing API,
+     * requires a prior user gesture, and honors the Haptics setting).
+     */
+    vibrate(pattern) {
+      if (settings && !settings.state.haptics) return false;
+      if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') {
+        return false;
+      }
+      const gestureOk = hasUserGesture || Boolean(navigator.userActivation?.hasBeenActive);
+      if (!gestureOk) return false;
+      try {
+        navigator.vibrate(pattern);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    /**
+     * Trigger gamepad haptics if a connected controller supports dual-rumble
+     * and the Haptics setting is enabled.
      */
     rumble(strongMagnitude = 0.25, weakMagnitude = 0.5, durationMs = 60) {
-      if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
+      if (settings && !settings.state.haptics) return false;
+      if (typeof navigator === 'undefined' || !navigator.getGamepads) return false;
       const pads = navigator.getGamepads();
-      if (!pads) return;
+      if (!pads) return false;
       for (let i = 0; i < pads.length; i++) {
         const actuator = pads[i]?.vibrationActuator;
         if (actuator && typeof actuator.playEffect === 'function') {
-          actuator
-            .playEffect('dual-rumble', {
+          try {
+            const res = actuator.playEffect('dual-rumble', {
               duration: durationMs,
               strongMagnitude: clamp(strongMagnitude, 0, 1),
               weakMagnitude: clamp(weakMagnitude, 0, 1),
-            })
-            .catch(() => {});
-          break;
+            });
+            if (res && typeof res.catch === 'function') {
+              res.catch(() => {});
+            }
+            return true;
+          } catch {
+            return false;
+          }
         }
       }
+      return false;
+    },
+
+    /**
+     * Shift haptics (U13): phone vibration [18, 30, 40] + gamepad dual-rumble
+     * (duration 140 ms, strong 0.7, weak 0.4).
+     */
+    triggerShiftHaptics() {
+      if (denyRumbleTimerId) {
+        clearTimeout(denyRumbleTimerId);
+        denyRumbleTimerId = 0;
+      }
+      this.vibrate([18, 30, 40]);
+      this.rumble(0.7, 0.4, 140);
+    },
+
+    /**
+     * Denial haptics (U13): phone vibration [10, 20, 10, 20, 10] + short weak
+     * double-pulse gamepad rumble.
+     */
+    triggerDenyHaptics() {
+      if (denyRumbleTimerId) {
+        clearTimeout(denyRumbleTimerId);
+        denyRumbleTimerId = 0;
+      }
+      this.vibrate([10, 20, 10, 20, 10]);
+      this.rumble(0.25, 0.35, 45);
+      denyRumbleTimerId = window.setTimeout(() => {
+        denyRumbleTimerId = 0;
+        this.rumble(0.25, 0.35, 45);
+      }, 75);
     },
 
     /**
@@ -830,7 +898,12 @@ export function createInput({
       window.removeEventListener('gesturestart', preventBrowserGesture);
       window.removeEventListener('gesturechange', preventBrowserGesture);
       window.removeEventListener('gestureend', preventBrowserGesture);
+      window.removeEventListener('touchstart', onTouchStartGesture);
       document.removeEventListener('touchmove', onTouchMoveGuard);
+      if (denyRumbleTimerId) {
+        clearTimeout(denyRumbleTimerId);
+        denyRumbleTimerId = 0;
+      }
       if (canvas) {
         canvas.removeEventListener('dblclick', preventBrowserGesture);
       }

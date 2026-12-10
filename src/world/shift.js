@@ -1,18 +1,21 @@
 import * as THREE from 'three';
 import { LAYER_SHARED } from './levelMerrow.js';
 
-// Shift contract constants (campaign sections 4.1, 4.2, 4.4, 13.3).
+// Shift contract constants (campaign sections 4.1, 4.2, 4.4, 13.3 + U13 surge).
 export const SHIFT_TUNING = Object.freeze({
   inputBufferSeconds: 0.2,
   lockoutSeconds: 0.18,
   denialLockoutSeconds: 0.35,
   clearanceMaxPush: 0.6,
   denialWireframeDuration: 0.4,
-  fovPunchDeg: 5,
-  pitchBumpRad: 0.01,
+  surgeDurationSeconds: 0.5,
+  fovPunchDeg: 6,
+  shiftShakeTrauma: 0.62,
+  shiftDownPitchRad: -0.022,
+  shiftDownDipM: 0.036,
   musicDuck: 0.15,
-  shiftRumble: Object.freeze({ strong: 0.25, weak: 0.6, durationMs: 60 }),
-  denyRumble: Object.freeze({ strong: 0.6, weak: 0.2, durationMs: 120 }),
+  shiftRumble: Object.freeze({ strong: 0.7, weak: 0.4, durationMs: 140 }),
+  denyRumble: Object.freeze({ strong: 0.25, weak: 0.35, durationMs: 45 }),
 });
 
 /**
@@ -165,6 +168,7 @@ export function createShiftSystem({
   post,
   audio,
   input,
+  time = null,
   getLevel,
   getFrame,
   applyTimelineSwap,
@@ -173,6 +177,8 @@ export function createShiftSystem({
   const listeners = {
     shift: new Set(),
     deny: new Set(),
+    surgeEnd: new Set(),
+    lockoutReady: new Set(),
   };
 
   const denialGhost = createDenialGhost(scene);
@@ -181,6 +187,11 @@ export function createShiftSystem({
   let bufferTimer = 0;
   let lockoutTimer = 0;
   let lockoutDuration = SHIFT_TUNING.lockoutSeconds;
+  let lockoutCuePending = false;
+
+  let surgeActive = false;
+  let surgeTimer = 0;
+  let surgeFirstFrame = false;
 
   let denialTimer = 0;
   let denialFirstFrame = false;
@@ -229,26 +240,48 @@ export function createShiftSystem({
   }
 
   /**
-   * Fires every channel of the shift arrival table together (campaign 4.2):
-   * - Grade hard-cut split tone + 1-frame flash (<= 0.25, 90 ms decay) +
-   *   120 ms clockwise edge sweep (gold THEN / teal NOW) + x4 chromatic fringe spike
-   * - Camera FOV +5 deg two-stage spring + 0.01 rad pitch bump (zero roll, zero shake)
-   * - Procedural Web Audio shift transient, escapement tick, E5/A4 tone, sub thump,
-   *   250 ms departed-timeline lowpassed tail, 25 ms equal-power ambience crossfade, music duck
-   * - Controller haptic rumble (0.25 / 0.6 / 60 ms)
-   * - 'shift' event for viewmodel (Escapement) and HUD
+   * Fires every channel of the 0.5 s SHIFT SURGE together (campaign 4.2 + U13):
+   * - Global timeScale: 3-frame hitstop (0) then 0.3 s slow-mo (0.35 -> 1.0) on world systems
+   * - GradePass: 0.35 s radial shockwave ring + CA spike + 12 edge ticks (4 hard steps) +
+   *   edge-only destination tint (peak 0.12, zero full-screen flash)
+   * - Camera: +6 deg FOV punch (0.3 s eased overshoot, world camera only) + trauma noise shake
+   *   (~0.25 s, scaled by Screen shake & photosensitivity) + downward kick
+   * - Audio: dry/full shift-impact sample + sub thump + escapement tick + 25 ms ambience xfade
+   *   + immediate world-bus lowpass/pitch sync
+   * - Haptics: mobile vibrate [18, 30, 40] + gamepad dual-rumble (140 ms, 0.7 / 0.4)
+   * - 'shift' event for viewmodel (Escapement 360 spin + ring glow) and HUD
    */
   function shiftEffects(to, meta = {}) {
+    time?.triggerShiftSurge();
+    if (time) {
+      audio?.setTimeScale?.(time.scale);
+    }
     post?.triggerShiftEffects(to);
-    cameraRig?.punchFov(SHIFT_TUNING.fovPunchDeg);
-    cameraRig?.addPitchBump(SHIFT_TUNING.pitchBumpRad);
+    if (cameraRig?.triggerShiftSurge) {
+      cameraRig.triggerShiftSurge({
+        fovDeg: SHIFT_TUNING.fovPunchDeg,
+        trauma: SHIFT_TUNING.shiftShakeTrauma,
+        downPitchRad: SHIFT_TUNING.shiftDownPitchRad,
+        downDipM: SHIFT_TUNING.shiftDownDipM,
+      });
+    } else {
+      cameraRig?.punchFov(SHIFT_TUNING.fovPunchDeg);
+    }
     audio?.playShift(to);
     audio?.duck(SHIFT_TUNING.musicDuck);
-    input?.rumble(
-      SHIFT_TUNING.shiftRumble.strong,
-      SHIFT_TUNING.shiftRumble.weak,
-      SHIFT_TUNING.shiftRumble.durationMs
-    );
+    if (input?.triggerShiftHaptics) {
+      input.triggerShiftHaptics();
+    } else {
+      input?.rumble(
+        SHIFT_TUNING.shiftRumble.strong,
+        SHIFT_TUNING.shiftRumble.weak,
+        SHIFT_TUNING.shiftRumble.durationMs
+      );
+    }
+
+    surgeActive = true;
+    surgeTimer = SHIFT_TUNING.surgeDurationSeconds;
+    surgeFirstFrame = true;
 
     const payload = {
       type: 'shift',
@@ -334,17 +367,22 @@ export function createShiftSystem({
         // Denial: refuse loudly, flash blocking AABB ghost wireframe for 0.4 s, set 0.35 s lockout.
         lockoutTimer = SHIFT_TUNING.denialLockoutSeconds;
         lockoutDuration = SHIFT_TUNING.denialLockoutSeconds;
+        lockoutCuePending = true;
         bufferTimer = 0;
         denyCount += 1;
         lastDenyFrame = frame;
 
         showDenialGhost(clearance.blockingBox);
         audio?.playDeny();
-        input?.rumble(
-          SHIFT_TUNING.denyRumble.strong,
-          SHIFT_TUNING.denyRumble.weak,
-          SHIFT_TUNING.denyRumble.durationMs
-        );
+        if (input?.triggerDenyHaptics) {
+          input.triggerDenyHaptics();
+        } else {
+          input?.rumble(
+            SHIFT_TUNING.denyRumble.strong,
+            SHIFT_TUNING.denyRumble.weak,
+            SHIFT_TUNING.denyRumble.durationMs
+          );
+        }
 
         const blockingBoxId = clearance.blockingBox ? clearance.blockingBox.id : null;
         emit('deny', {
@@ -394,6 +432,7 @@ export function createShiftSystem({
     timeline = to;
     lockoutTimer = SHIFT_TUNING.lockoutSeconds;
     lockoutDuration = SHIFT_TUNING.lockoutSeconds;
+    lockoutCuePending = true;
     bufferTimer = 0;
     shiftCount += 1;
     lastShiftFrame = frame;
@@ -438,9 +477,14 @@ export function createShiftSystem({
    * Buffers shift presses for 0.2 s and fires immediately when lockout is 0.
    */
   function tick(dt, cmd, frame = getFrame ? getFrame() : 0) {
+    let lockoutJustEnded = false;
     if (dt > 0) {
       if (lockoutTimer > 0) {
         lockoutTimer = Math.max(0, lockoutTimer - dt);
+        if (lockoutTimer <= 0 && lockoutCuePending) {
+          lockoutJustEnded = true;
+          lockoutCuePending = false;
+        }
       }
       if (bufferTimer > 0) {
         bufferTimer = Math.max(0, bufferTimer - dt);
@@ -463,14 +507,36 @@ export function createShiftSystem({
       });
     }
 
+    // Softer exit cue when shift lockout expires and a new shift is ready.
+    if (lockoutJustEnded) {
+      audio?.playLockoutReadyTick?.();
+      post?.triggerExitCue?.(false);
+      emit('lockoutReady', { timeline, frame });
+    }
+
     return null;
   }
 
   /**
-   * Advances time-based denial wireframe decay during the presentation stage.
-   * Preserves full intensity on the exact frame of denial.
+   * Advances time-based surge exit cue and denial wireframe decay during presentation.
+   * Preserves full intensity on the exact frame of shift or denial.
    */
   function tickEffects(dt) {
+    if (surgeActive) {
+      if (surgeFirstFrame) {
+        surgeFirstFrame = false;
+      } else if (dt > 0) {
+        surgeTimer = Math.max(0, surgeTimer - dt);
+        if (surgeTimer <= 0) {
+          surgeActive = false;
+          audio?.playSurgeExitTock?.();
+          post?.triggerExitCue?.(true);
+          cameraRig?.settleShiftFov?.();
+          emit('surgeEnd', { timeline });
+        }
+      }
+    }
+
     if (denialTimer <= 0) return;
 
     if (denialFirstFrame) {
@@ -497,6 +563,10 @@ export function createShiftSystem({
    */
   function syncTimeline(nextTimeline) {
     timeline = nextTimeline === 1 || nextTimeline === 'NOW' ? 1 : 0;
+    lockoutCuePending = false;
+    surgeActive = false;
+    surgeTimer = 0;
+    surgeFirstFrame = false;
     clearDenialGhost();
   }
 
@@ -528,6 +598,8 @@ export function createShiftSystem({
         lockoutDuration > 0 ? Number((1 - lockoutTimer / lockoutDuration).toFixed(4)) : 1,
       denialActive: denialTimer > 0,
       denialTimer: Number(denialTimer.toFixed(4)),
+      surgeActive,
+      surgeTimer: Number(surgeTimer.toFixed(4)),
       activeBlockingBoxId,
       shiftCount,
       denyCount,
@@ -541,6 +613,8 @@ export function createShiftSystem({
   function dispose() {
     listeners.shift.clear();
     listeners.deny.clear();
+    listeners.surgeEnd.clear();
+    listeners.lockoutReady.clear();
     denialGhost.dispose();
   }
 
