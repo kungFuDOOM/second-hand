@@ -455,11 +455,11 @@ export function createInput({
     if (action || MOVE_KEYS.has(code)) {
       event.preventDefault();
     }
-    if (!keysDown.has(code)) {
-      keysDown.add(code);
-      if (action && !event.repeat) {
-        latchedPress[action] = true;
-      }
+    keysDown.add(code);
+    // Latch on every real (non auto-repeat) press, even if a stale held entry survived a lost
+    // keyup (alt-tab, OS shortcuts), so a jump press can never be silently swallowed.
+    if (action && !event.repeat) {
+      latchedPress[action] = true;
     }
   }
 
@@ -629,6 +629,9 @@ export function createInput({
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onWindowBlur);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearHeldInputs();
+  });
   window.addEventListener('gesturestart', preventBrowserGesture, { passive: false });
   window.addEventListener('gesturechange', preventBrowserGesture, { passive: false });
   window.addEventListener('gestureend', preventBrowserGesture, { passive: false });
