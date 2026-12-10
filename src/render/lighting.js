@@ -3,6 +3,7 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
+const LAYER_THEN = 1;
 
 function assetUrl(relativePath) {
   return `${BASE_URL}${relativePath.replace(/^\/+/, '')}`;
@@ -15,99 +16,294 @@ function assetUrl(relativePath) {
  * No light is ever added or removed at runtime.
  */
 const TIMELINE_PRESETS = Object.freeze({
-  // THEN (2411): warm sunlit autumn afternoon, open harbour sky, subtle arcade accents.
+  // THEN (2411): high-key late morning warm-white sun from upper-left, crisp short shadows,
+  // strong sky-blue/foliage hemisphere fill so tree trunks & shadows are never black, vivid blue aerial haze.
   0: {
     key: {
-      color: '#ffe2b3',
-      intensity: 2.35,
-      position: [-14, 21, -15],
+      color: '#fff2d8',
+      intensity: 2.6,
+      position: [-11, 22, -12],
       target: [2, 0, 1],
+      shadowRadius: 2.2,
     },
     hemi: {
-      skyColor: '#8dc2ea',
-      groundColor: '#566640',
-      intensity: 0.78,
+      skyColor: '#78c4ff',
+      groundColor: '#98a66c',
+      intensity: 1.12,
     },
     points: [
       // Under North arcade (west) - warm cafe lantern
-      { position: [-9.5, 2.75, -7.8], color: '#ffd394', intensity: 4.5, distance: 12, decay: 2 },
+      { position: [-9.5, 2.85, -7.8], color: '#ffca6b', intensity: 8.0, distance: 13, decay: 2 },
       // Under North arcade (east) - warm shop lantern
-      { position: [8.5, 2.75, -7.8], color: '#ffd394', intensity: 4.5, distance: 12, decay: 2 },
+      { position: [8.5, 2.85, -7.8], color: '#ffca6b', intensity: 8.0, distance: 13, decay: 2 },
       // Tram stop canopy warm overhead lamp
-      { position: [0.0, 2.95, 4.1], color: '#ffdfa6', intensity: 3.5, distance: 11, decay: 2 },
+      { position: [0.0, 2.95, 4.1], color: '#ffd27a', intensity: 5.0, distance: 11, decay: 2 },
       // East plaza lamp post warm fill
-      { position: [12.0, 4.0, -1.5], color: '#ffd99e', intensity: 4.0, distance: 13, decay: 2 },
+      { position: [12.0, 4.0, -2.5], color: '#ffcb70', intensity: 7.0, distance: 13, decay: 2 },
     ],
-    fogColor: '#d9ccb2',
-    fogDensity: 0.0046,
-    envIntensity: 0.62,
-    backgroundIntensity: 0.58,
-    backgroundRotY: Math.PI * 0.78,
-    useSkyBackground: true,
-    fallbackBg: '#82afd6',
+    fogColor: '#6ebcf5',
+    fogDensity: 0.0062,
+    envIntensity: 0.66,
+    envRotY: Math.PI * 0.22,
+    fallbackBg: '#5eb2f2',
   },
 
-  // NOW (2650): cool overhead lid key, enclosed scrubber haze, sodium & cold LED fixtures.
+  // NOW (2650): same crisp PBR quality, colder and hazier industrial atmosphere with
+  // lifted steel-blue shadows, warm sodium pools, and cold Authority LED strips.
   1: {
     key: {
-      color: '#9ab6cc',
-      intensity: 1.65,
-      position: [5, 24, 4],
+      color: '#a8c9e4',
+      intensity: 1.85,
+      position: [4, 24, 3],
       target: [0, 0, 0],
+      shadowRadius: 2.8,
     },
     hemi: {
-      skyColor: '#6b8094',
-      groundColor: '#1b222a',
-      intensity: 0.54,
+      skyColor: '#7594b0',
+      groundColor: '#364554',
+      intensity: 0.86,
     },
     points: [
       // West avenue sodium overhead fixture (warm orange industrial pool)
-      { position: [-7.8, 4.9, -1.2], color: '#ff9430', intensity: 44.0, distance: 22, decay: 2 },
+      { position: [-7.8, 4.9, -1.2], color: '#ff9538', intensity: 48.0, distance: 24, decay: 2 },
       // Central Ration Block 17 bulkhead + bronze plaque cold Authority LED
-      { position: [3.2, 3.2, -3.2], color: '#bfe7ff', intensity: 28.0, distance: 18, decay: 2 },
+      { position: [3.2, 3.2, -3.2], color: '#bce8ff', intensity: 34.0, distance: 20, decay: 2 },
       // South security checkpoint / converted tram stop sodium lamp
-      { position: [0.2, 3.1, 3.6], color: '#ff9430', intensity: 38.0, distance: 18, decay: 2 },
+      { position: [0.2, 3.1, 3.6], color: '#ff9538', intensity: 44.0, distance: 20, decay: 2 },
       // East containment bulkhead cold Authority LED
-      { position: [13.5, 4.8, 0.2], color: '#b8e4ff', intensity: 34.0, distance: 22, decay: 2 },
+      { position: [13.5, 4.8, 0.2], color: '#b0e4ff', intensity: 38.0, distance: 22, decay: 2 },
     ],
-    fogColor: '#1d2730',
-    fogDensity: 0.021,
-    envIntensity: 0.48,
-    backgroundIntensity: 0.45,
-    backgroundRotY: 0,
-    useSkyBackground: false,
-    fallbackBg: '#182129',
+    fogColor: '#2a3b4a',
+    fogDensity: 0.022,
+    envIntensity: 0.64,
+    envRotY: 0,
+    fallbackBg: '#1e2b36',
   },
 });
 
 /**
+ * Generates a crisp stylized 1024x512 equirectangular sky texture once at boot:
+ * deep cobalt zenith -> vivid cyan mid-sky -> bright pale-cyan aerial horizon,
+ * with painterly sunlit cumulus cloud banks (matching the bright stylized look).
+ * Sampling a prebaked texture is ~10x faster on mobile GPUs & software WebGL than
+ * per-pixel fBM noise while delivering cleaner cloud silhouettes.
+ */
+function createBakedThenSkyTexture() {
+  const w = 1024;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+
+  // 1. Vertical sky gradient (y = 0 zenith -> y = h/2 horizon -> y = h nadir).
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0.0, '#1358c8'); // vivid cobalt zenith
+  grad.addColorStop(0.24, '#2486e8'); // rich cerulean upper sky
+  grad.addColorStop(0.40, '#4bb4fa'); // bright luminous cyan mid-sky
+  grad.addColorStop(0.49, '#9ce0ff'); // crisp pale-cyan aerial-haze horizon
+  grad.addColorStop(0.55, '#8fd5fa'); // seamless below-horizon haze
+  grad.addColorStop(1.0, '#78c2ee');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // 2. Deterministic painterly cumulus cloud puffs wrapping cleanly around U = [0..w].
+  let seed = 24110926;
+  const rand = () => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  function drawPuff(cx, cy, rx, ry, colorStops) {
+    for (const offsetX of [-w, 0, w]) {
+      const px = cx + offsetX;
+      if (px + rx < 0 || px - rx > w) continue;
+      ctx.save();
+      ctx.translate(px, cy);
+      ctx.scale(1, ry / rx);
+      const rg = ctx.createRadialGradient(0, -rx * 0.14, rx * 0.08, 0, 0, rx);
+      for (const [stop, col] of colorStops) rg.addColorStop(stop, col);
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // Soft distant wispy cloud layer near horizon (elev 6..20 deg -> y = 195..238).
+  for (let i = 0; i < 28; i++) {
+    const cx = rand() * w;
+    const cy = 192 + rand() * 44;
+    const rx = 55 + rand() * 85;
+    const ry = 10 + rand() * 14;
+    drawPuff(cx, cy, rx, ry, [
+      [0.0, 'rgba(248, 253, 255, 0.52)'],
+      [0.55, 'rgba(225, 244, 255, 0.28)'],
+      [1.0, 'rgba(180, 224, 255, 0.0)'],
+    ]);
+  }
+
+  // Hero fluffy cumulus cloud clusters at mid-elevation (y = 125..215, clearly visible above harbour!).
+  const clusters = [
+    // Frame the eastern harbour vista (u ~ 0.0 / 0.5 / 0.75) and broad skyline naturally.
+    { x: 0.02, y: 178, sc: 1.15 },
+    { x: 0.14, y: 158, sc: 1.0 },
+    { x: 0.26, y: 186, sc: 0.9 },
+    { x: 0.42, y: 162, sc: 1.1 },
+    { x: 0.54, y: 182, sc: 0.95 },
+    { x: 0.67, y: 154, sc: 1.2 },
+    { x: 0.78, y: 184, sc: 0.92 },
+    { x: 0.90, y: 166, sc: 1.05 },
+  ];
+
+  for (const cl of clusters) {
+    const baseX = cl.x * w;
+    const baseY = cl.y;
+    const puffs = 6;
+    // Cool sky-blue cloud underside first.
+    for (let k = 0; k < puffs; k++) {
+      const dx = (k - (puffs - 1) * 0.5) * 24 * cl.sc + (rand() - 0.5) * 14;
+      const dy = 9 * cl.sc + (rand() - 0.5) * 8;
+      const rx = (34 + rand() * 24) * cl.sc;
+      const ry = (15 + rand() * 9) * cl.sc;
+      drawPuff(baseX + dx, baseY + dy, rx, ry, [
+        [0.0, 'rgba(150, 206, 245, 0.55)'],
+        [0.65, 'rgba(145, 202, 244, 0.22)'],
+        [1.0, 'rgba(145, 202, 244, 0.0)'],
+      ]);
+    }
+    // Bright sunlit white cumulus crown lobes on top.
+    for (let k = 0; k < puffs + 2; k++) {
+      const t = k / (puffs + 1) - 0.5;
+      const dx = t * 115 * cl.sc + (rand() - 0.5) * 18;
+      const arch = (1.0 - Math.min(1, Math.abs(t) * 2.1)) * 18 * cl.sc;
+      const dy = -arch + (rand() - 0.5) * 8;
+      const rx = (28 + (1.0 - Math.abs(t)) * 28 + rand() * 14) * cl.sc;
+      const ry = (16 + (1.0 - Math.abs(t)) * 12 + rand() * 8) * cl.sc;
+      drawPuff(baseX + dx, baseY + dy, rx, ry, [
+        [0.0, 'rgba(255, 255, 255, 0.86)'],
+        [0.52, 'rgba(244, 251, 255, 0.52)'],
+        [1.0, 'rgba(220, 242, 255, 0.0)'],
+      ]);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Builds a single-draw-call stylized HDR sky dome for THEN (2411):
+ * samples the prebaked gradient + painterly cloud texture (1 texture tap per pixel)
+ * plus a lightweight upper-left warm sun disc & halo. Rendered after opaque geometry
+ * so Early-Z skips occluded sky pixels.
+ */
+function createThenSkyDome(sunDir) {
+  const skyTex = createBakedThenSkyTexture();
+  const uniforms = {
+    tSky: { value: skyTex },
+    uCloudOffset: { value: 0 },
+    uSunDir: { value: sunDir.clone().normalize() },
+    uSunColor: { value: new THREE.Color(1.75, 1.58, 1.28) },
+  };
+
+  const material = new THREE.ShaderMaterial({
+    name: 'SecondHandThenSkyShader',
+    side: THREE.BackSide,
+    depthWrite: false,
+    depthTest: true,
+    fog: false,
+    uniforms,
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      varying vec2 vUv;
+      void main() {
+        vDir = normalize(position);
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D tSky;
+      uniform float uCloudOffset;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+
+      varying vec3 vDir;
+      varying vec2 vUv;
+
+      void main() {
+        vec2 uv = vec2(fract(vUv.x + uCloudOffset), vUv.y);
+        vec3 srgb = texture2D(tSky, uv).rgb;
+        // Fast sRGB-to-linear conversion so the sky blends cleanly into the HDR buffer before AgX.
+        vec3 sky = srgb * srgb;
+
+        vec3 dir = normalize(vDir + vec3(1e-5));
+        float sunDot = clamp(dot(dir, uSunDir), 0.0, 1.0);
+        float s2 = sunDot * sunDot;
+        float s4 = s2 * s2;
+        float s8 = s4 * s4;
+        float sunHalo = s8 * 0.24;
+        float sunCore = pow(max(0.0001, sunDot), 320.0) * 1.35;
+        sky += uSunColor * (sunHalo + sunCore);
+
+        gl_FragColor = vec4(max(sky, 0.0), 1.0);
+      }
+    `,
+  });
+
+  const geometry = new THREE.SphereGeometry(138, 24, 14);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'merrow-then-sky-dome';
+  mesh.layers.set(LAYER_THEN);
+  mesh.frustumCulled = false;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  // Render AFTER opaque world geometry (order 0) so Early-Z skips occluded sky pixels.
+  mesh.renderOrder = 2;
+
+  return { mesh, uniforms, geometry, material, texture: skyTex };
+}
+
+/**
  * Creates the fixed light pool, pre-filters Poly Haven CC0 HDRIs via PMREMGenerator,
- * and exposes `setTimeline(t)` to swap lighting, PMREM env, sky background, and fog
- * without adding/removing lights or triggering shader recompiles.
+ * builds the stylized THEN sky dome, and exposes `setTimeline(t)` to swap lighting,
+ * PMREM env, sky background, and fog without adding/removing lights or shader recompiles.
  */
 export async function createLightingRig({ renderer, scene, vmScene, settings }) {
   const lightGroup = new THREE.Group();
   lightGroup.name = 'shared-light-pool';
 
   // 1. Shadowed DirectionalLight (sun in THEN, lid overhead key in NOW).
-  const keyLight = new THREE.DirectionalLight('#ffe1b0', 3.2);
+  const keyLight = new THREE.DirectionalLight('#fff2d8', 2.6);
   keyLight.name = 'key-directional';
   keyLight.castShadow = true;
   const shadowSize = settings.getShadowMapSize();
   keyLight.shadow.mapSize.set(shadowSize, shadowSize);
-  keyLight.shadow.camera.near = 2;
-  keyLight.shadow.camera.far = 68;
-  keyLight.shadow.camera.left = -25;
-  keyLight.shadow.camera.right = 25;
-  keyLight.shadow.camera.top = 22;
-  keyLight.shadow.camera.bottom = -22;
-  keyLight.shadow.bias = -0.00045;
-  keyLight.shadow.normalBias = 0.035;
+  keyLight.shadow.camera.near = 6;
+  keyLight.shadow.camera.far = 58;
+  keyLight.shadow.camera.left = -23;
+  keyLight.shadow.camera.right = 23;
+  keyLight.shadow.camera.top = 18;
+  keyLight.shadow.camera.bottom = -18;
+  keyLight.shadow.bias = -0.00035;
+  keyLight.shadow.normalBias = 0.028;
+  keyLight.shadow.radius = TIMELINE_PRESETS[0].key.shadowRadius;
   lightGroup.add(keyLight);
   lightGroup.add(keyLight.target);
 
-  // 2. HemisphereLight (sky/foliage bounce in THEN, lid/concrete bounce in NOW).
-  const hemiLight = new THREE.HemisphereLight('#8ec4ed', '#5c6b45', 0.95);
+  // 2. HemisphereLight (strong sky-blue / foliage bounce in THEN, lifted steel/slate bounce in NOW).
+  const hemiLight = new THREE.HemisphereLight('#78c4ff', '#98a66c', 1.12);
   hemiLight.name = 'hemi-fill';
   lightGroup.add(hemiLight);
 
@@ -131,6 +327,16 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
 
   scene.add(lightGroup);
 
+  // Stylized THEN sky dome aligned with the upper-left late-morning sun direction.
+  const thenPreset = TIMELINE_PRESETS[0];
+  const sunDir = new THREE.Vector3(
+    thenPreset.key.position[0] - thenPreset.key.target[0],
+    thenPreset.key.position[1] - thenPreset.key.target[1],
+    thenPreset.key.position[2] - thenPreset.key.target[2]
+  ).normalize();
+  const skyDome = createThenSkyDome(sunDir);
+  scene.add(skyDome.mesh);
+
   // Single FogExp2 instance whose color and density swap per timeline (zero shader churn).
   const fog = new THREE.FogExp2(TIMELINE_PRESETS[0].fogColor, TIMELINE_PRESETS[0].fogDensity);
   scene.fog = fog;
@@ -152,7 +358,6 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   const hdrLoader = new HDRLoader();
   hdrLoader.setDataType(THREE.HalfFloatType);
 
-  let thenSkyTex = null;
   let thenEnvRT = null;
   let nowEnvRT = null;
 
@@ -165,35 +370,6 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   thenHdr.minFilter = THREE.LinearFilter;
   thenHdr.magFilter = THREE.LinearFilter;
   thenEnvRT = pmrem.fromEquirectangular(thenHdr);
-
-  // Build a bloom-safe sky background copy by softly compressing extreme HDR sun pixels
-  // (> 1.4 linear radiance) while keeping the full HDR intact inside the PMREM reflection map.
-  const skySrc = thenHdr.image;
-  const clampedData = new Uint16Array(skySrc.data.length);
-  for (let i = 0; i < skySrc.data.length; i += 4) {
-    const r = THREE.DataUtils.fromHalfFloat(skySrc.data[i]);
-    const g = THREE.DataUtils.fromHalfFloat(skySrc.data[i + 1]);
-    const b = THREE.DataUtils.fromHalfFloat(skySrc.data[i + 2]);
-    // Soft knee compression above 1.2 so open sky stays crisp blue-gold without bloom whiteout.
-    const maxC = Math.max(r, g, b, 1e-5);
-    const scale = maxC > 1.2 ? (1.2 + Math.log1p(maxC - 1.2) * 0.28) / maxC : 1.0;
-    clampedData[i] = THREE.DataUtils.toHalfFloat(r * scale);
-    clampedData[i + 1] = THREE.DataUtils.toHalfFloat(g * scale);
-    clampedData[i + 2] = THREE.DataUtils.toHalfFloat(b * scale);
-    clampedData[i + 3] = skySrc.data[i + 3];
-  }
-  thenSkyTex = new THREE.DataTexture(
-    clampedData,
-    skySrc.width,
-    skySrc.height,
-    THREE.RGBAFormat,
-    THREE.HalfFloatType
-  );
-  thenSkyTex.mapping = THREE.EquirectangularReflectionMapping;
-  thenSkyTex.minFilter = THREE.LinearFilter;
-  thenSkyTex.magFilter = THREE.LinearFilter;
-  thenSkyTex.colorSpace = THREE.LinearSRGBColorSpace;
-  thenSkyTex.needsUpdate = true;
   thenHdr.dispose();
 
   nowHdr.mapping = THREE.EquirectangularReflectionMapping;
@@ -255,7 +431,10 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
       preset.key.target[2]
     );
     keyLight.target.updateMatrixWorld();
+    keyLight.shadow.radius = preset.key.shadowRadius ?? 2.5;
     keyLight.shadow.needsUpdate = true;
+    // On Low tier, bake static sun shadows once per timeline swap to keep steady-state draw calls < 150.
+    renderer.shadowMap.needsUpdate = true;
 
     // Swap hemisphere light.
     hemiLight.color.set(preset.hemi.skyColor);
@@ -268,23 +447,15 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
       restorePointLightSlot(i);
     }
 
-    // Swap PMREM environment, sky background, and fog uniforms.
+    // Swap PMREM environment, fallback sky background, and fog uniforms.
     scene.environment = t === 0 ? thenEnvRT.texture : nowEnvRT.texture;
     scene.environmentIntensity = preset.envIntensity;
+    scene.environmentRotation.set(0, preset.envRotY || 0, 0);
 
-    if (preset.useSkyBackground && thenSkyTex) {
-      scene.background = thenSkyTex;
-      scene.backgroundIntensity = preset.backgroundIntensity;
-      scene.backgroundBlurriness = 0.01;
-      scene.backgroundRotation.set(0, preset.backgroundRotY || 0, 0);
-      scene.environmentRotation.set(0, preset.backgroundRotY || 0, 0);
-    } else {
-      scene.background = t === 0 ? thenFallbackBg : nowBgColor;
-      scene.backgroundIntensity = 1.0;
-      scene.backgroundBlurriness = 0.0;
-      scene.backgroundRotation.set(0, 0, 0);
-      scene.environmentRotation.set(0, 0, 0);
-    }
+    scene.background = t === 0 ? thenFallbackBg : nowBgColor;
+    scene.backgroundIntensity = 1.0;
+    scene.backgroundBlurriness = 0.0;
+    scene.backgroundRotation.set(0, 0, 0);
 
     fog.color.set(preset.fogColor);
     fog.density = preset.fogDensity;
@@ -292,26 +463,43 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     return t;
   }
 
+  function tick(dt, camera = null) {
+    if (dt > 0) {
+      skyDome.uniforms.uCloudOffset.value = (skyDome.uniforms.uCloudOffset.value + dt * 0.0008) % 1.0;
+    }
+    if (camera) {
+      skyDome.mesh.position.copy(camera.position);
+    }
+  }
+
   function updateShadowResolution() {
     const size = settings.getShadowMapSize();
+    const isLow = size <= 1024;
+    // Static directional light per timeline: High updates live each frame; Low bakes on swap/load to stay < 150 calls.
+    renderer.shadowMap.autoUpdate = !isLow;
     if (keyLight.shadow.mapSize.x !== size) {
       keyLight.shadow.mapSize.set(size, size);
       if (keyLight.shadow.map) {
         keyLight.shadow.map.dispose();
         keyLight.shadow.map = null;
       }
-      keyLight.shadow.needsUpdate = true;
     }
+    keyLight.shadow.needsUpdate = true;
+    renderer.shadowMap.needsUpdate = true;
   }
 
   function dispose() {
     thenEnvRT?.dispose();
     nowEnvRT?.dispose();
-    thenSkyTex?.dispose();
     vmEnvRT?.dispose();
+    skyDome.texture?.dispose();
+    skyDome.geometry.dispose();
+    skyDome.material.dispose();
+    scene.remove(skyDome.mesh);
   }
 
-  // Initialize in THEN (2411).
+  // Initialize shadow policy and THEN (2411) preset.
+  updateShadowResolution();
   setTimeline(0);
 
   return {
@@ -319,6 +507,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     keyLight,
     hemiLight,
     pointLights,
+    skyDome: skyDome.mesh,
     fog,
     get timeline() {
       return currentTimeline;
@@ -329,6 +518,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     },
     setTimeline,
     setMuzzleFlashLight,
+    tick,
     updateShadowResolution,
     dispose,
   };

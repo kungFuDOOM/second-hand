@@ -14,7 +14,7 @@ export const QUALITY_MODES = Object.freeze({
 });
 
 /**
- * Detects touch-first devices via coarse pointer media query or touch capability.
+ * Detects touch-first or mobile devices via coarse pointer media query, touch capability, or mobile UA.
  */
 export function detectTouchDevice() {
   if (typeof window === 'undefined') return false;
@@ -25,6 +25,25 @@ export function detectTouchDevice() {
   const maxTouchPoints =
     typeof navigator !== 'undefined' ? Number(navigator.maxTouchPoints) || 0 : 0;
   return Boolean(coarse || (hasTouchStart && maxTouchPoints > 0));
+}
+
+export function detectMobileUA() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = String(navigator.userAgent || '');
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+}
+
+const AUTO_FRAME_BUDGET_MS = 20.0;
+const AUTO_WARM_SKIP_FRAMES = 8;
+const AUTO_INITIAL_SAMPLE_FRAMES = 24;
+const AUTO_ROLLING_WINDOW = 30;
+const AUTO_STEPDOWN_CONSECUTIVE = 45;
+
+function computeMedian(values, count) {
+  if (count <= 0) return 0;
+  const copy = Array.from(values.subarray(0, count)).sort((a, b) => a - b);
+  const mid = count >> 1;
+  return count % 2 === 1 ? copy[mid] : (copy[mid - 1] + copy[mid]) * 0.5;
 }
 
 const DEFAULTS = Object.freeze({
@@ -67,10 +86,10 @@ function normalizeQualityMode(value) {
   return QUALITY_MODES.AUTO;
 }
 
-function resolveQualityTier(mode, isTouchDevice) {
+function resolveQualityTier(mode, preferLow) {
   if (mode === QUALITY_MODES.LOW) return QUALITY_TIERS.LOW;
   if (mode === QUALITY_MODES.HIGH) return QUALITY_TIERS.HIGH;
-  return isTouchDevice ? QUALITY_TIERS.LOW : QUALITY_TIERS.HIGH;
+  return preferLow ? QUALITY_TIERS.LOW : QUALITY_TIERS.HIGH;
 }
 
 /**
@@ -84,6 +103,56 @@ export function createSettings(search = window.location.search) {
   const urlForcesLow = params.get('low') === '1' || params.get('quality')?.toLowerCase() === 'low';
   const urlForcesHigh = params.get('low') === '0' || params.get('quality')?.toLowerCase() === 'high';
   const isTouchDevice = detectTouchDevice();
+  const isMobileUA = detectMobileUA();
+
+  // Hardware & Auto-quality frame-time governor state.
+  const autoState = {
+    gpuRenderer: '',
+    isTouchDevice,
+    isMobileUA,
+    isLowEndGpu: false,
+    isSoftwareRenderer: false,
+    warmFramesSeen: 0,
+    initialSampleCount: 0,
+    initialSampleDone: false,
+    initialMedianMs: 0,
+    rollingCursor: 0,
+    rollingCount: 0,
+    rollingMedianMs: 0,
+    overBudgetFrames: 0,
+    autoDowngraded: false,
+    autoReason: isTouchDevice || isMobileUA ? 'mobile-device' : 'default-high',
+  };
+  const initialSamples = new Float64Array(AUTO_INITIAL_SAMPLE_FRAMES);
+  const rollingSamples = new Float64Array(AUTO_ROLLING_WINDOW);
+
+  function shouldAutoPreferLow() {
+    return Boolean(
+      autoState.isTouchDevice ||
+        autoState.isMobileUA ||
+        autoState.isLowEndGpu ||
+        autoState.autoDowngraded
+    );
+  }
+
+  function resetAutoSampling() {
+    autoState.warmFramesSeen = 0;
+    autoState.initialSampleCount = 0;
+    autoState.initialSampleDone = false;
+    autoState.initialMedianMs = 0;
+    autoState.rollingCursor = 0;
+    autoState.rollingCount = 0;
+    autoState.rollingMedianMs = 0;
+    autoState.overBudgetFrames = 0;
+    autoState.autoDowngraded = false;
+    autoState.autoReason =
+      autoState.isTouchDevice || autoState.isMobileUA
+        ? 'mobile-device'
+        : autoState.isLowEndGpu
+          ? 'low-end-gpu'
+          : 'default-high';
+  }
+
   const initialQualityMode = urlForcesLow
     ? QUALITY_MODES.LOW
     : urlForcesHigh
@@ -96,7 +165,7 @@ export function createSettings(search = window.location.search) {
 
   const state = {
     qualityMode: initialQualityMode,
-    quality: resolveQualityTier(initialQualityMode, isTouchDevice),
+    quality: resolveQualityTier(initialQualityMode, shouldAutoPreferLow()),
     sensitivity: clamp(Number(stored.sensitivity ?? DEFAULTS.sensitivity) || DEFAULTS.sensitivity, 0.1, 5.0),
     adsSensitivityScale: clamp(
       Number(stored.adsSensitivityScale ?? DEFAULTS.adsSensitivityScale) || DEFAULTS.adsSensitivityScale,
@@ -151,12 +220,129 @@ export function createSettings(search = window.location.search) {
     },
 
     get autoQualityTier() {
-      return isTouchDevice ? QUALITY_TIERS.LOW : QUALITY_TIERS.HIGH;
+      return shouldAutoPreferLow() ? QUALITY_TIERS.LOW : QUALITY_TIERS.HIGH;
+    },
+
+    /**
+     * Inspects the WebGL renderer string once at boot to identify mobile/low-end GPUs
+     * or headless software rasterizers (SwiftShader/llvmpipe).
+     */
+    probeGpu(renderer) {
+      try {
+        const gl = renderer?.getContext?.();
+        if (!gl) return this.getAutoQualityState();
+        const debugExt = gl.getExtension('WEBGL_debug_renderer_info');
+        const rawRenderer = debugExt
+          ? gl.getParameter(debugExt.UNMASKED_RENDERER_WEBGL)
+          : gl.getParameter(gl.RENDERER);
+        const gpuStr = String(rawRenderer || '');
+        autoState.gpuRenderer = gpuStr;
+        autoState.isSoftwareRenderer = /swiftshader|llvmpipe|software|basic render/i.test(gpuStr);
+        autoState.isLowEndGpu =
+          !autoState.isSoftwareRenderer &&
+          /mali-g3|mali-g5|mali-t|mali-4|adreno.*(3\d\d|4\d\d|5\d\d|61\d)|powervr|intel.*(hd graphics [2345]\d\d|uhd graphics 60[05])/i.test(
+            gpuStr
+          );
+
+        if (state.qualityMode === QUALITY_MODES.AUTO && shouldAutoPreferLow()) {
+          if (state.quality !== QUALITY_TIERS.LOW) {
+            state.quality = QUALITY_TIERS.LOW;
+            autoState.autoReason = autoState.isTouchDevice || autoState.isMobileUA ? 'mobile-device' : 'low-end-gpu';
+            notify('quality');
+          }
+        }
+      } catch {
+        // Ignore restricted WebGL debug info contexts.
+      }
+      return this.getAutoQualityState();
+    },
+
+    /**
+     * Feeds live rAF frame duration (ms) into the Auto quality governor:
+     * 1. Short post-load sample (24 frames after 8 settle frames): picks Low if median > 20 ms.
+     * 2. Sustained step-down: steps High -> Low if rolling median stays > 20 ms for 45 frames.
+     * Skipped on headless software rasterizers (SwiftShader) unless forceEvaluate is true.
+     */
+    recordFrameTime(frameMs, { forceEvaluate = false } = {}) {
+      if (state.qualityMode !== QUALITY_MODES.AUTO || state.quality === QUALITY_TIERS.LOW) {
+        return false;
+      }
+      if (!forceEvaluate) {
+        if (autoState.isSoftwareRenderer) return false;
+        if (typeof document !== 'undefined' && document.hidden) return false;
+      }
+      const ms = Number(frameMs);
+      if (!Number.isFinite(ms) || ms <= 0 || ms > 250) return false;
+
+      // 1. Short initial sample after load.
+      if (!autoState.initialSampleDone) {
+        if (autoState.warmFramesSeen < AUTO_WARM_SKIP_FRAMES) {
+          autoState.warmFramesSeen += 1;
+          return false;
+        }
+        initialSamples[autoState.initialSampleCount] = ms;
+        autoState.initialSampleCount += 1;
+        if (autoState.initialSampleCount >= AUTO_INITIAL_SAMPLE_FRAMES) {
+          autoState.initialSampleDone = true;
+          autoState.initialMedianMs = computeMedian(initialSamples, autoState.initialSampleCount);
+          if (autoState.initialMedianMs > AUTO_FRAME_BUDGET_MS) {
+            autoState.autoDowngraded = true;
+            autoState.autoReason = 'initial-frame-sample';
+            state.quality = QUALITY_TIERS.LOW;
+            notify('quality');
+            return true;
+          }
+        }
+        return false;
+      }
+
+      // 2. Continuous rolling monitor: step down if frame time stays over 20 ms.
+      rollingSamples[autoState.rollingCursor] = ms;
+      autoState.rollingCursor = (autoState.rollingCursor + 1) % AUTO_ROLLING_WINDOW;
+      if (autoState.rollingCount < AUTO_ROLLING_WINDOW) autoState.rollingCount += 1;
+
+      const rollingMed = computeMedian(rollingSamples, autoState.rollingCount);
+      autoState.rollingMedianMs = rollingMed;
+
+      if (rollingMed > AUTO_FRAME_BUDGET_MS) {
+        autoState.overBudgetFrames += 1;
+        if (autoState.overBudgetFrames >= AUTO_STEPDOWN_CONSECUTIVE) {
+          autoState.autoDowngraded = true;
+          autoState.autoReason = 'sustained-frame-time';
+          state.quality = QUALITY_TIERS.LOW;
+          notify('quality');
+          return true;
+        }
+      } else if (autoState.overBudgetFrames > 0) {
+        autoState.overBudgetFrames = Math.max(0, autoState.overBudgetFrames - 2);
+      }
+
+      return false;
+    },
+
+    getAutoQualityState() {
+      return {
+        gpuRenderer: autoState.gpuRenderer,
+        isTouchDevice: autoState.isTouchDevice,
+        isMobileUA: autoState.isMobileUA,
+        isLowEndGpu: autoState.isLowEndGpu,
+        isSoftwareRenderer: autoState.isSoftwareRenderer,
+        initialSampleDone: autoState.initialSampleDone,
+        initialMedianMs: Number(autoState.initialMedianMs.toFixed(2)),
+        rollingMedianMs: Number(autoState.rollingMedianMs.toFixed(2)),
+        overBudgetFrames: autoState.overBudgetFrames,
+        autoDowngraded: autoState.autoDowngraded,
+        autoReason: autoState.autoReason,
+        budgetMs: AUTO_FRAME_BUDGET_MS,
+      };
     },
 
     setQualityMode(mode) {
       const nextMode = normalizeQualityMode(mode);
-      const nextTier = resolveQualityTier(nextMode, isTouchDevice);
+      if (nextMode === QUALITY_MODES.AUTO) {
+        resetAutoSampling();
+      }
+      const nextTier = resolveQualityTier(nextMode, shouldAutoPreferLow());
       if (state.qualityMode === nextMode && state.quality === nextTier) return nextTier;
       state.qualityMode = nextMode;
       state.quality = nextTier;
@@ -167,7 +353,10 @@ export function createSettings(search = window.location.search) {
 
     setQuality(tier) {
       const nextMode = normalizeQualityMode(tier);
-      const nextTier = resolveQualityTier(nextMode, isTouchDevice);
+      if (nextMode === QUALITY_MODES.AUTO) {
+        resetAutoSampling();
+      }
+      const nextTier = resolveQualityTier(nextMode, shouldAutoPreferLow());
       if (state.qualityMode === nextMode && state.quality === nextTier) return nextTier;
       state.qualityMode = nextMode;
       state.quality = nextTier;

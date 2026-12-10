@@ -24,6 +24,7 @@ export function createDebugHook({
   getCollision,
   getLevel,
   getLighting,
+  getAtmosphere = null,
   getViewmodel,
   getTargets,
   getEnemies,
@@ -249,6 +250,8 @@ export function createDebugHook({
               total: 2 + lightRig.pointLights.length,
             }
           : null,
+        atmosphere: getAtmosphere && getAtmosphere() ? getAtmosphere().getStats() : null,
+        autoQuality: settings.getAutoQualityState ? settings.getAutoQualityState() : null,
         telemetry: loop.getTelemetry(),
         render: api.getRenderInfo(),
       };
@@ -263,8 +266,58 @@ export function createDebugHook({
         textures: info.memory.textures,
         programs: info.programs ? info.programs.length : 0,
         pixelRatio: renderer.getPixelRatio(),
+        shadowMapSize: settings.getShadowMapSize(),
+        quality: settings.quality,
+        qualityMode: settings.qualityMode,
         gtaoEnabled: post.passes.gtaoPass.enabled,
+        bloomEnabled: post.passes.bloomPass.enabled,
         smaaEnabled: post.passes.smaaPass.enabled,
+        passTimings: post.getPassTimings ? post.getPassTimings() : null,
+      };
+    },
+
+    setProfiling(enabled) {
+      const active = Boolean(enabled);
+      loop.setProfiling?.(active);
+      post.setProfiling?.(active);
+      return active;
+    },
+
+    getProfile() {
+      const measures =
+        typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function'
+          ? performance.getEntriesByType('measure')
+          : [];
+      const markSummary = {};
+      for (const m of measures) {
+        if (!m.name.startsWith('sh:')) continue;
+        let bucket = markSummary[m.name];
+        if (!bucket) {
+          bucket = { count: 0, totalMs: 0, maxMs: 0 };
+          markSummary[m.name] = bucket;
+        }
+        bucket.count += 1;
+        bucket.totalMs += m.duration;
+        if (m.duration > bucket.maxMs) bucket.maxMs = m.duration;
+      }
+      const marks = {};
+      for (const [k, v] of Object.entries(markSummary)) {
+        marks[k] = {
+          count: v.count,
+          avgMs: Number((v.totalMs / Math.max(1, v.count)).toFixed(3)),
+          maxMs: Number(v.maxMs.toFixed(3)),
+        };
+      }
+      return {
+        timeline: state.timeline,
+        timelineLabel: state.timeline === 0 ? 'THEN' : 'NOW',
+        quality: settings.quality,
+        qualityMode: settings.qualityMode,
+        autoQuality: settings.getAutoQualityState ? settings.getAutoQualityState() : null,
+        render: api.getRenderInfo(),
+        stages: loop.getStageTimings ? loop.getStageTimings() : null,
+        passes: post.getPassTimings ? post.getPassTimings() : null,
+        marks,
       };
     },
 

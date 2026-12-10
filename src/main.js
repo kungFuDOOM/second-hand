@@ -18,8 +18,9 @@ import { createTargets } from './combat/targets.js';
 import { createEnemies } from './combat/enemies.js';
 import { createWeapon, WEAPON_TUNING } from './combat/weapon.js';
 import { createPlayer } from './player/player.js';
-import { createCameraRig } from './player/camera.js';
+import { createCameraRig, horizontalToVerticalFov } from './player/camera.js';
 import { createLightingRig } from './render/lighting.js';
+import { createAtmosphere } from './render/atmosphere.js';
 import { createPostStack } from './render/post.js';
 import { warmupRenderer } from './render/warmup.js';
 import { createViewmodel } from './viewmodel/viewmodel.js';
@@ -28,6 +29,7 @@ import { createDebugHook } from './debug/hook.js';
 
 const params = new URLSearchParams(window.location.search);
 const isTestMode = params.get('test') === '1';
+const isProfileMode = params.get('profile') === '1';
 
 const canvas = document.getElementById('viewport');
 const loadingScreen = document.getElementById('loading-screen');
@@ -65,11 +67,14 @@ renderer.toneMappingExposure = 1.0;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.info.autoReset = false;
 
+// Probe WebGL GPU capabilities once at boot so Auto quality selects Low on mobile/weak GPUs immediately.
+settings.probeGpu(renderer);
+
 // World scene and primary camera (layers: 0 shared, 1 THEN, 2 NOW).
 const scene = new THREE.Scene();
 
 const camera = new THREE.PerspectiveCamera(
-  settings.state.fov,
+  horizontalToVerticalFov(settings.state.fov, 16 / 9),
   window.innerWidth / Math.max(1, window.innerHeight),
   0.1,
   180
@@ -90,6 +95,7 @@ const vmCamera = new THREE.PerspectiveCamera(
 // Runtime world references populated during async boot().
 let level = null;
 let lighting = null;
+let atmosphere = null;
 let viewmodel = null;
 let targets = null;
 let enemies = null;
@@ -335,11 +341,13 @@ hud = createHud({
   },
 });
 
-// Sync shadow map size and texture tier whenever quality changes via HUD settings or debug API.
+// Sync shadow map size, atmosphere, and texture tier whenever quality changes via HUD settings, Auto governor, or debug API.
 settings.onChange((state, changedKey) => {
   if (changedKey === 'quality') {
     lighting?.updateShadowResolution();
+    atmosphere?.setQuality?.(state.quality);
     level?.setQuality?.(state.quality);
+    hud?.sync();
   }
 });
 
@@ -436,6 +444,12 @@ function tickPresentationStage(dt, cmd) {
   if (fx) {
     fx.tick(worldDt, dt);
   }
+  if (lighting) {
+    lighting.tick(worldDt, camera);
+  }
+  if (atmosphere) {
+    atmosphere.tick(worldDt);
+  }
   post.tickEffects(dt);
   shift.tickEffects(dt);
   audio.tick(dt, time.scale);
@@ -461,7 +475,17 @@ loop = createLoop({
   render(dt) {
     post.render(dt);
   },
+  onFrameSample(frameDeltaMs) {
+    if (appState.ready) {
+      settings.recordFrameTime(frameDeltaMs);
+    }
+  },
 });
+
+if (isProfileMode) {
+  loop.setProfiling(true);
+  post.setProfiling(true);
+}
 
 /**
  * Deterministic fixed-step simulation driver for automated movement tests
@@ -584,6 +608,7 @@ createDebugHook({
   getCollision: () => activeCollision,
   getLevel: () => level,
   getLighting: () => lighting,
+  getAtmosphere: () => atmosphere,
   getViewmodel: () => viewmodel,
   getTargets: () => targets,
   getEnemies: () => enemies,
@@ -663,6 +688,7 @@ createDebugHook({
   },
   onQualityChange(tier) {
     lighting?.updateShadowResolution();
+    atmosphere?.setQuality?.(tier);
     level?.setQuality?.(tier);
   },
 });
@@ -728,6 +754,7 @@ window.addEventListener('resize', () => {
   vmCamera.aspect = aspect;
   vmCamera.updateProjectionMatrix();
   post.resize(width, height);
+  atmosphere?.resize?.(height, Math.min(window.devicePixelRatio || 1, settings.getMaxPixelRatio()));
 });
 
 // Bootstrap: load HDRIs, PBR textures, Merrow block, and authored arms GLB, warm shaders, then start loop.
@@ -745,6 +772,13 @@ async function boot() {
   level = loadedLevel;
   viewmodel = loadedViewmodel;
   activeCollision = level.collision.then;
+
+  // Build lightweight per-timeline atmosphere (THEN drifting petals, NOW dust motes, lamp light cards).
+  atmosphere = createAtmosphere({ scene, settings });
+  atmosphere.resize(
+    window.innerHeight || 720,
+    Math.min(window.devicePixelRatio || 1, settings.getMaxPixelRatio())
+  );
 
   // Build reactive range targets, pooled combat FX, and 6 salvage-crew enemies (4 NOW, 2 THEN).
   targets = createTargets({ scene });

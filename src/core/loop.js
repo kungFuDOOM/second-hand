@@ -20,11 +20,27 @@ export function createLoop(hooks = {}) {
     tickCombat: hooks.tickCombat ?? noop,
     tickPresentation: hooks.tickPresentation ?? noop,
     render: hooks.render ?? noop,
+    onFrameSample: hooks.onFrameSample ?? noop,
   };
 
   let running = false;
   let rafId = 0;
   let lastTimestamp = 0;
+  let profilingEnabled = false;
+
+  // Per-stage frame timings (rolling EMA + last sample, in ms).
+  const STAGE_NAMES = ['input', 'shift', 'player', 'combat', 'presentation', 'render'];
+  const stageStats = Object.fromEntries(
+    STAGE_NAMES.map((name) => [name, { lastMs: 0, avgMs: 0, samples: 0 }])
+  );
+
+  function recordStage(name, ms) {
+    const s = stageStats[name];
+    s.lastMs = ms;
+    s.samples += 1;
+    const alpha = s.samples <= 1 ? 1.0 : Math.max(0.06, 1.0 / Math.min(s.samples, 30));
+    s.avgMs = s.avgMs + (ms - s.avgMs) * alpha;
+  }
 
   // Ring buffer for rolling frame-time telemetry (milliseconds).
   const frameTimes = new Float64Array(TELEMETRY_WINDOW);
@@ -89,16 +105,70 @@ export function createLoop(hooks = {}) {
     telemetry.elapsedSeconds += dt;
     telemetry.lastDt = dt;
 
-    // Strict per-frame execution order (PLAN.md section 2).
-    const cmd = stages.sampleInput(dt, now);
-    stages.resolveShift(dt, cmd);
-    stages.tickPlayer(dt, cmd);
-    stages.tickCombat(dt, cmd);
-    stages.tickPresentation(dt, cmd);
-    stages.render(dt);
+    // Strict per-frame execution order (PLAN.md section 2) with per-stage timing & optional performance.mark.
+    const mark = profilingEnabled;
+    if (mark) performance.mark('sh:frame:start');
 
-    const workMs = performance.now() - workStart;
+    const t0 = performance.now();
+    if (mark) performance.mark('sh:stage:input:start');
+    const cmd = stages.sampleInput(dt, now);
+    const t1 = performance.now();
+    if (mark) {
+      performance.mark('sh:stage:input:end');
+      performance.measure('sh:stage:input', 'sh:stage:input:start', 'sh:stage:input:end');
+      performance.mark('sh:stage:shift:start');
+    }
+    stages.resolveShift(dt, cmd);
+    const t2 = performance.now();
+    if (mark) {
+      performance.mark('sh:stage:shift:end');
+      performance.measure('sh:stage:shift', 'sh:stage:shift:start', 'sh:stage:shift:end');
+      performance.mark('sh:stage:player:start');
+    }
+    stages.tickPlayer(dt, cmd);
+    const t3 = performance.now();
+    if (mark) {
+      performance.mark('sh:stage:player:end');
+      performance.measure('sh:stage:player', 'sh:stage:player:start', 'sh:stage:player:end');
+      performance.mark('sh:stage:combat:start');
+    }
+    stages.tickCombat(dt, cmd);
+    const t4 = performance.now();
+    if (mark) {
+      performance.mark('sh:stage:combat:end');
+      performance.measure('sh:stage:combat', 'sh:stage:combat:start', 'sh:stage:combat:end');
+      performance.mark('sh:stage:presentation:start');
+    }
+    stages.tickPresentation(dt, cmd);
+    const t5 = performance.now();
+    if (mark) {
+      performance.mark('sh:stage:presentation:end');
+      performance.measure(
+        'sh:stage:presentation',
+        'sh:stage:presentation:start',
+        'sh:stage:presentation:end'
+      );
+      performance.mark('sh:stage:render:start');
+    }
+    stages.render(dt);
+    const t6 = performance.now();
+    if (mark) {
+      performance.mark('sh:stage:render:end');
+      performance.measure('sh:stage:render', 'sh:stage:render:start', 'sh:stage:render:end');
+      performance.mark('sh:frame:end');
+      performance.measure('sh:frame', 'sh:frame:start', 'sh:frame:end');
+    }
+
+    recordStage('input', t1 - t0);
+    recordStage('shift', t2 - t1);
+    recordStage('player', t3 - t2);
+    recordStage('combat', t4 - t3);
+    recordStage('presentation', t5 - t4);
+    recordStage('render', t6 - t5);
+
+    const workMs = t6 - workStart;
     recordFrameTime(rawDeltaMs, workMs);
+    stages.onFrameSample(rawDeltaMs, workMs);
   }
 
   return {
@@ -129,6 +199,35 @@ export function createLoop(hooks = {}) {
       rafId = 0;
     },
 
+    setProfiling(enabled) {
+      profilingEnabled = Boolean(enabled);
+      if (profilingEnabled) {
+        for (const name of STAGE_NAMES) {
+          stageStats[name].lastMs = 0;
+          stageStats[name].avgMs = 0;
+          stageStats[name].samples = 0;
+        }
+        try {
+          performance.clearMarks();
+          performance.clearMeasures();
+        } catch {
+          // Ignore environments without performance.clearMarks.
+        }
+      }
+      return profilingEnabled;
+    },
+
+    getStageTimings() {
+      const stagesOut = {};
+      for (const name of STAGE_NAMES) {
+        stagesOut[name] = {
+          lastMs: Number(stageStats[name].lastMs.toFixed(3)),
+          avgMs: Number(stageStats[name].avgMs.toFixed(3)),
+        };
+      }
+      return stagesOut;
+    },
+
     getTelemetry() {
       return {
         frameCount: telemetry.frameCount,
@@ -140,6 +239,7 @@ export function createLoop(hooks = {}) {
         avgFrameMs: Number(telemetry.avgFrameMs.toFixed(2)),
         maxFrameMs: Number(telemetry.maxFrameMs.toFixed(2)),
         fps: Number(telemetry.fps.toFixed(1)),
+        stages: this.getStageTimings(),
       };
     },
   };
