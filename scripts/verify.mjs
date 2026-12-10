@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,6 +36,7 @@ const SHOT_U7_TELEGRAPH = path.join(SHOTS_DIR, 'u7-enemy-telegraph.png');
 const SHOT_U7_COMBAT = path.join(SHOTS_DIR, 'u7-combat.png');
 const SHOT_U8_HUD = path.join(SHOTS_DIR, 'u8-hud.png');
 const SHOT_U13_SURGE = path.join(SHOTS_DIR, 'u13-shift-surge.png');
+const SHOT_U12_RELOAD_STRIP = path.join(SHOTS_DIR, 'u12-reload-strip.png');
 
 const CHROME_PATH = '/usr/bin/google-chrome';
 const CHROME_ARGS = [
@@ -1759,6 +1760,270 @@ async function main() {
       };
     });
 
+    // 4. U12 Reload & Handling Motion Pass verification + 4-frame reload strip capture (0.2, 0.6, 1.0, 1.6 s).
+    const u12Setup = await page.evaluate(() => {
+      const sh = window.__sh;
+      const v = sh.level.vantages.street;
+      sh.setPaused(true);
+      sh.setTimeline(0);
+      sh.teleport(v.x, v.y, v.z, v.yaw, v.pitch);
+      sh.inspectEscapement(false, { renderNow: false });
+      sh.vm.resume();
+      sh.resetCombat();
+      sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
+
+      const programsBefore = sh.programCount;
+      const audioBefore = sh.getState().audio;
+
+      // Empty magazine cleanly, then trigger live empty reload so spring curves, beat jolts,
+      // and 100 ms left-arm follow-lag run deterministically across the four strip timestamps.
+      sh.fire(30, { renderNow: false });
+      sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
+      const reloadStartRes = sh.reload({ renderNow: false });
+      return {
+        programsBefore,
+        audioBefore,
+        reloadStartRes,
+      };
+    });
+
+    const reloadStripTimes = [0.2, 0.6, 1.0, 1.6];
+    const reloadStripFrames = [];
+    let u12Elapsed = 0;
+    let u12EmptyPeakRoll = 0;
+    let u12EmptyMaxLeftLagDeg = 0;
+
+    for (const targetTime of reloadStripTimes) {
+      const delta = targetTime - u12Elapsed;
+      const sample = await page.evaluate((dtSpan) => {
+        const sh = window.__sh;
+        const stepDt = 1 / 60;
+        const steps = Math.max(1, Math.round(dtSpan / stepDt));
+        let peakRoll = 0;
+        let maxArmDeg = 0;
+        for (let i = 0; i < steps; i++) {
+          sh.simulate({}, stepDt, stepDt, { renderNow: i === steps - 1 });
+          const vm = sh.vm.getState();
+          if (vm.handling.absRollDeg > peakRoll) peakRoll = vm.handling.absRollDeg;
+          if (vm.handling.leftArmOffsetDeg > maxArmDeg) maxArmDeg = vm.handling.leftArmOffsetDeg;
+        }
+        return {
+          peakRoll,
+          maxArmDeg,
+          vm: sh.vm.getState(),
+          weapon: sh.weapon,
+        };
+      }, delta);
+
+      u12Elapsed = targetTime;
+      if (sample.peakRoll > u12EmptyPeakRoll) u12EmptyPeakRoll = sample.peakRoll;
+      if (sample.maxArmDeg > u12EmptyMaxLeftLagDeg) u12EmptyMaxLeftLagDeg = sample.maxArmDeg;
+      const pngBuffer = await page.screenshot({ type: 'png' });
+      reloadStripFrames.push({
+        label: `${targetTime.toFixed(1)}s`,
+        rollDeg: sample.vm.handling.rollDeg,
+        dataUrl: `data:image/png;base64,${pngBuffer.toString('base64')}`,
+      });
+    }
+
+    // Stitch the 4 captured 1280x720 reload frames side-by-side (640x360 each -> 2560x360 strip).
+    const stripBase64 = await page.evaluate(async (frames) => {
+      const panelW = 640;
+      const panelH = 360;
+      const canvas = document.createElement('canvas');
+      canvas.width = panelW * frames.length;
+      canvas.height = panelH;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#0b0d10';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      for (let i = 0; i < frames.length; i++) {
+        const img = new Image();
+        await new Promise((resolve, reject) => {
+          img.onload = resolve;
+          img.onerror = reject;
+          img.src = frames[i].dataUrl;
+        });
+        const ox = i * panelW;
+        ctx.drawImage(img, ox, 0, panelW, panelH);
+
+        // Subtle panel divider and crisp timestamp pill in open top-right corner.
+        if (i > 0) {
+          ctx.fillStyle = 'rgba(10, 14, 20, 0.9)';
+          ctx.fillRect(ox - 1, 0, 2, panelH);
+        }
+        ctx.fillStyle = 'rgba(10, 14, 20, 0.82)';
+        ctx.fillRect(ox + panelW - 166, 10, 156, 24);
+        ctx.strokeStyle = 'rgba(244, 185, 66, 0.75)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(ox + panelW - 166, 10, 156, 24);
+        ctx.fillStyle = '#f4b942';
+        ctx.font = 'bold 13px ui-monospace, Menlo, monospace';
+        ctx.fillText(`t=${frames[i].label}  roll ${frames[i].rollDeg}d`, ox + panelW - 160, 26);
+      }
+
+      return canvas.toDataURL('image/png').split(',')[1];
+    }, reloadStripFrames);
+    writeFileSync(SHOT_U12_RELOAD_STRIP, Buffer.from(stripBase64, 'base64'));
+
+    const u12Checks = await page.evaluate(
+      ({ initialPeakRoll, initialMaxArmDeg, programsBefore, audioBefore }) => {
+        const sh = window.__sh;
+        const stepDt = 1 / 60;
+        let emptyPeakRoll = initialPeakRoll;
+        let emptyMaxArmDeg = initialMaxArmDeg;
+
+        const stepTrack = (seconds) => {
+          const steps = Math.max(1, Math.round(seconds / stepDt));
+          for (let i = 0; i < steps; i++) {
+            sh.simulate({}, stepDt, stepDt, { renderNow: false });
+            const vm = sh.vm.getState();
+            if (vm.handling.absRollDeg > emptyPeakRoll) emptyPeakRoll = vm.handling.absRollDeg;
+            if (vm.handling.leftArmOffsetDeg > emptyMaxArmDeg) {
+              emptyMaxArmDeg = vm.handling.leftArmOffsetDeg;
+            }
+          }
+        };
+
+        // Finish empty reload: check ammo still 0 at 1.85 s, commits to 30 past 1.93 s, settles < 0.5 deg after end.
+        stepTrack(0.25); // 1.6 -> 1.85 s (before 1.93 s bolt_release commit beat)
+        const emptyAmmoBeforeCommit = sh.weapon.ammo;
+        stepTrack(0.2); // 1.85 -> 2.05 s (past 1.93 s commit beat)
+        const emptyAmmoAfterCommit = sh.weapon.ammo;
+        stepTrack(0.75); // 2.05 -> 2.80 s (past 2.43 s end + spring settle)
+        const emptyAfterVm = sh.vm.getState();
+        const audioAfterEmpty = sh.getState().audio;
+
+        // Tactical reload: peak roll 15..35 deg, commits on 1.07 s beat, NO bolt sample played, settles < 0.5 deg.
+        sh.fire(6, { renderNow: false });
+        sh.simulate({}, 0.2, stepDt, { renderNow: false });
+        const tacBoltBefore = sh.getState().audio.reloadBoltPlayCount;
+        const tacMagOutBefore = sh.getState().audio.reloadMagOutPlayCount;
+        const tacMagInBefore = sh.getState().audio.reloadMagInPlayCount;
+        sh.reload({ renderNow: false });
+        let tacPeakRoll = 0;
+        let tacAmmoBeforeBeat = -1;
+        let tacAmmoAfterBeat = -1;
+        for (let i = 0; i < 120; i++) {
+          sh.simulate({}, stepDt, stepDt, { renderNow: false });
+          const t = (i + 1) * stepDt;
+          const vm = sh.vm.getState();
+          if (vm.handling.absRollDeg > tacPeakRoll) tacPeakRoll = vm.handling.absRollDeg;
+          if (Math.abs(t - 0.9) < stepDt * 0.6) tacAmmoBeforeBeat = sh.weapon.ammo;
+          if (Math.abs(t - 1.15) < stepDt * 0.6) tacAmmoAfterBeat = sh.weapon.ammo;
+        }
+        const tacAfterVm = sh.vm.getState();
+        const audioAfterTac = sh.getState().audio;
+
+        // Cancelled reload smooth 0.12 s blend back.
+        sh.fire(5, { renderNow: false });
+        sh.simulate({}, 0.2, stepDt, { renderNow: false });
+        sh.reload({ renderNow: false });
+        sh.simulate({}, 0.55, stepDt, { renderNow: false });
+        const rollBeforeCancel = sh.vm.getState().handling.absRollDeg;
+        sh.simulate({ fire: true, firePressed: true }, stepDt, stepDt, { renderNow: false });
+        const midCancelSim = sh.simulate({}, 0.05, stepDt, { renderNow: false });
+        const rollMidCancel = sh.vm.getState().handling.absRollDeg;
+        sh.simulate({}, 0.1, stepDt, { renderNow: false });
+        const rollAfterCancel = sh.vm.getState().handling.absRollDeg;
+
+        // Inspect action start + mid-loop presentation + Escapement attachment + cancel on fire within 0.1 s.
+        sh.resetCombat();
+        sh.simulate({}, 0.25, stepDt, { renderNow: false });
+        sh.simulate({ inspect: true, inspectPressed: true }, stepDt, stepDt, { renderNow: false });
+        const inspectStarted = sh.vm.getState().inspect.active;
+        sh.simulate({}, 2.4, stepDt, { renderNow: false });
+        const inspectMid = sh.vm.getState();
+
+        const ammoBeforeFireCancel = sh.weapon.ammo;
+        sh.simulate({ fire: true, firePressed: true }, stepDt, stepDt, { renderNow: false });
+        const inspectImmediateAfterFire = sh.vm.getState().inspect;
+        const ammoAfterFireCancel = sh.weapon.ammo;
+        sh.simulate({}, 0.083, stepDt, { renderNow: false }); // total <= 0.10 s from fire
+        const inspectRollAt010 = sh.vm.getState().handling.absRollDeg;
+
+        // Verify ADS, sprint, reload, and shift also cancel inspect immediately.
+        const cancelResults = {};
+        for (const [label, cancelCmd] of [
+          ['ads', { ads: true, adsPressed: true }],
+          ['sprint', { moveZ: 1, sprint: true, sprintPressed: true }],
+          ['reload', { reload: true, reloadPressed: true }],
+          ['shift', { shift: true, shiftPressed: true }],
+        ]) {
+          sh.setTimeline(0);
+          sh.resetCombat();
+          if (label === 'reload') sh.fire(3, { renderNow: false });
+          sh.simulate({}, 0.25, stepDt, { renderNow: false });
+          sh.simulate({ inspect: true, inspectPressed: true }, stepDt, stepDt, { renderNow: false });
+          sh.simulate({}, 1.6, stepDt, { renderNow: false });
+          const wasActive = sh.vm.getState().inspect.active;
+          sh.simulate(cancelCmd, stepDt, stepDt, { renderNow: false });
+          const activeAfter = sh.vm.getState().inspect.active;
+          const reason = sh.vm.getState().inspect.lastCancelReason;
+          cancelResults[label] = { wasActive, activeAfter, reason };
+        }
+
+        const programsAfter = sh.programCount;
+
+        // Restore clean THEN state at spawn.
+        sh.setTimeline(0);
+        sh.resetCombat();
+        const s = sh.level.spawn;
+        sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+        sh.setPaused(false);
+
+        return {
+          programsBefore,
+          programsAfter,
+          emptyPeakRoll: Number(emptyPeakRoll.toFixed(2)),
+          emptyMaxArmDeg: Number(emptyMaxArmDeg.toFixed(2)),
+          emptyAmmoBeforeCommit,
+          emptyAmmoAfterCommit,
+          emptyAfterRoll: emptyAfterVm.handling.absRollDeg,
+          emptyAfterReloading: emptyAfterVm.reloading,
+          audioLoaded: {
+            magOut: audioAfterEmpty.reloadMagOutLoaded,
+            magIn: audioAfterEmpty.reloadMagInLoaded,
+            bolt: audioAfterEmpty.reloadBoltLoaded,
+          },
+          emptyFoleyDeltas: {
+            magOut: audioAfterEmpty.reloadMagOutPlayCount - audioBefore.reloadMagOutPlayCount,
+            magIn: audioAfterEmpty.reloadMagInPlayCount - audioBefore.reloadMagInPlayCount,
+            bolt: audioAfterEmpty.reloadBoltPlayCount - audioBefore.reloadBoltPlayCount,
+          },
+          tacPeakRoll: Number(tacPeakRoll.toFixed(2)),
+          tacAmmoBeforeBeat,
+          tacAmmoAfterBeat,
+          tacAfterRoll: tacAfterVm.handling.absRollDeg,
+          tacAfterReloading: tacAfterVm.reloading,
+          tacFoleyDeltas: {
+            magOut: audioAfterTac.reloadMagOutPlayCount - tacMagOutBefore,
+            magIn: audioAfterTac.reloadMagInPlayCount - tacMagInBefore,
+            bolt: audioAfterTac.reloadBoltPlayCount - tacBoltBefore,
+          },
+          rollBeforeCancel,
+          rollMidCancel,
+          rollAfterCancel,
+          midCancelWeaponAmmo: midCancelSim.weapon.ammo,
+          inspectStarted,
+          inspectMidActive: inspectMid.inspect.active,
+          inspectMidRoll: inspectMid.handling.absRollDeg,
+          inspectMidYaw: inspectMid.handling.yawDeg,
+          inspectEscapementMount: inspectMid.escapement.mountedTo,
+          inspectImmediateAfterFire,
+          inspectFireAmmoDropped: ammoAfterFireCancel < ammoBeforeFireCancel,
+          inspectRollAt010,
+          cancelResults,
+        };
+      },
+      {
+        initialPeakRoll: u12EmptyPeakRoll,
+        initialMaxArmDeg: u12EmptyMaxLeftLagDeg,
+        programsBefore: u12Setup.programsBefore,
+        audioBefore: u12Setup.audioBefore,
+      }
+    );
+
     // Assertions
     assertCheck(
       checkFailures,
@@ -2476,7 +2741,98 @@ async function main() {
       `expected stair step-up >= 1.2 m, got y=${checks.stairClimb.end.y}, steppedUpCount=${checks.stairClimb.steppedUpCount}`
     );
 
-    console.log('SECOND HAND verify summary (U13 Shift Surge, HUD, Settings & Combat Verification):');
+    // U12 Reload & Handling Motion assertions
+    assertCheck(
+      checkFailures,
+      u12Checks.emptyPeakRoll >= 15 &&
+        u12Checks.emptyPeakRoll <= 35 &&
+        u12Checks.emptyAfterReloading === false &&
+        u12Checks.emptyAfterRoll < 0.5 &&
+        u12Checks.emptyAmmoBeforeCommit === 0 &&
+        u12Checks.emptyAmmoAfterCommit === 30 &&
+        u12Checks.emptyMaxArmDeg > 0.2,
+      'U12 empty reload peak roll (15..35 deg), <0.5 deg settle, authored beat ammo commit, and left-arm follow-lag',
+      JSON.stringify({
+        peakRoll: u12Checks.emptyPeakRoll,
+        afterRoll: u12Checks.emptyAfterRoll,
+        reloading: u12Checks.emptyAfterReloading,
+        ammo: `${u12Checks.emptyAmmoBeforeCommit}->${u12Checks.emptyAmmoAfterCommit}`,
+        leftArmDeg: u12Checks.emptyMaxArmDeg,
+      })
+    );
+    assertCheck(
+      checkFailures,
+      u12Checks.tacPeakRoll >= 15 &&
+        u12Checks.tacPeakRoll <= 35 &&
+        u12Checks.tacAfterReloading === false &&
+        u12Checks.tacAfterRoll < 0.5 &&
+        u12Checks.tacAmmoBeforeBeat === 24 &&
+        u12Checks.tacAmmoAfterBeat === 30 &&
+        u12Checks.rollBeforeCancel >= 15 &&
+        u12Checks.rollMidCancel > 0.2 &&
+        u12Checks.rollMidCancel < u12Checks.rollBeforeCancel &&
+        u12Checks.rollAfterCancel < 0.5,
+      'U12 tactical reload peak roll (15..35 deg), authored beat commit, <0.5 deg settle, and 0.12 s cancel blend',
+      JSON.stringify({
+        tacPeakRoll: u12Checks.tacPeakRoll,
+        tacAfterRoll: u12Checks.tacAfterRoll,
+        tacAmmo: `${u12Checks.tacAmmoBeforeBeat}->${u12Checks.tacAmmoAfterBeat}`,
+        cancel: `${u12Checks.rollBeforeCancel}->${u12Checks.rollMidCancel}->${u12Checks.rollAfterCancel}`,
+      })
+    );
+    assertCheck(
+      checkFailures,
+      u12Checks.audioLoaded.magOut === true &&
+        u12Checks.audioLoaded.magIn === true &&
+        u12Checks.audioLoaded.bolt === true &&
+        u12Checks.emptyFoleyDeltas.magOut >= 1 &&
+        u12Checks.emptyFoleyDeltas.magIn >= 1 &&
+        u12Checks.emptyFoleyDeltas.bolt >= 1 &&
+        u12Checks.tacFoleyDeltas.magOut >= 1 &&
+        u12Checks.tacFoleyDeltas.magIn >= 1 &&
+        u12Checks.tacFoleyDeltas.bolt === 0,
+      'U12 reload foley samples loaded and played on authored beats (bolt only on empty reload)',
+      JSON.stringify({
+        loaded: u12Checks.audioLoaded,
+        emptyDeltas: u12Checks.emptyFoleyDeltas,
+        tacDeltas: u12Checks.tacFoleyDeltas,
+      })
+    );
+    const allInspectCancelsOk = Object.values(u12Checks.cancelResults).every(
+      (r) => r.wasActive === true && r.activeAfter === false
+    );
+    assertCheck(
+      checkFailures,
+      u12Checks.inspectStarted === true &&
+        u12Checks.inspectMidActive === true &&
+        u12Checks.inspectMidRoll >= 12 &&
+        u12Checks.inspectMidYaw >= 15 &&
+        u12Checks.inspectEscapementMount === 'L_wrist_03' &&
+        u12Checks.inspectImmediateAfterFire.active === false &&
+        u12Checks.inspectFireAmmoDropped === true &&
+        u12Checks.inspectRollAt010 < 0.5 &&
+        allInspectCancelsOk &&
+        u12Checks.programsAfter === u12Checks.programsBefore,
+      'U12 inspect starts on action, presents gun with Escapement attached, cancels on fire/ADS/sprint/reload/shift within 0.1 s, and 0 program growth',
+      JSON.stringify({
+        started: u12Checks.inspectStarted,
+        mid: {
+          active: u12Checks.inspectMidActive,
+          roll: u12Checks.inspectMidRoll,
+          yaw: u12Checks.inspectMidYaw,
+          mount: u12Checks.inspectEscapementMount,
+        },
+        fireCancel: u12Checks.inspectImmediateAfterFire,
+        rollAt010: u12Checks.inspectRollAt010,
+        cancelResults: u12Checks.cancelResults,
+        programs: `${u12Checks.programsBefore}->${u12Checks.programsAfter}`,
+      })
+    );
+
+    console.log('SECOND HAND verify summary (U12 Reload/Handling, U13 Shift Surge, HUD, Settings & Combat Verification):');
+    console.log(
+      `  U12 Handling:   emptyPeak=${u12Checks.emptyPeakRoll}deg->${u12Checks.emptyAfterRoll}deg (ammo ${u12Checks.emptyAmmoBeforeCommit}->${u12Checks.emptyAmmoAfterCommit}, armLag=${u12Checks.emptyMaxArmDeg}deg), tacPeak=${u12Checks.tacPeakRoll}deg->${u12Checks.tacAfterRoll}deg (cancel ${u12Checks.rollBeforeCancel}->${u12Checks.rollMidCancel}->${u12Checks.rollAfterCancel}), foley=empty(${u12Checks.emptyFoleyDeltas.magOut}/${u12Checks.emptyFoleyDeltas.magIn}/${u12Checks.emptyFoleyDeltas.bolt})/tac(${u12Checks.tacFoleyDeltas.magOut}/${u12Checks.tacFoleyDeltas.magIn}/${u12Checks.tacFoleyDeltas.bolt}), inspect=mid(roll ${u12Checks.inspectMidRoll}deg, yaw ${u12Checks.inspectMidYaw}deg)->fireCancel(${u12Checks.inspectRollAt010}deg@0.1s), strip=${SHOT_U12_RELOAD_STRIP}`
+    );
     console.log(
       `  U13 Surge:      timeScale=${u13Checks.tsImmediate}/${u13Checks.tsFrame1}/${u13Checks.tsFrame2}->${u13Checks.tsFrame3}->${u13Checks.tsAt015}->${u13Checks.tsAt040}, fovPeak=+${u13Checks.maxShiftFov.toFixed(2)}deg->${u13Checks.fovAt040.toFixed(2)}deg, shockwave=${u13Checks.shockStart}->${u13Checks.shockMid}->${u13Checks.shockMax}, worldAudio=${u13Checks.audioAtHitstop.worldLowpassHz}Hz@${u13Checks.audioAtHitstop.worldPlaybackRate}x->${u13Checks.audioAfterSurge.worldLowpassHz}Hz@${u13Checks.audioAfterSurge.worldPlaybackRate}x, ambLoaded=${u13Checks.audioAfterSurge.ambThenLoaded}/${u13Checks.audioAfterSurge.ambNowLoaded}, haptics=shift(${shiftVibOk}/${shiftRumbleOk})/deny(${denyVibOk}/${denyRumbleOk}), programs=${u13Checks.programsBefore20}->${u13Checks.programsAfter20}, shot=${SHOT_U13_SURGE}`
     );

@@ -319,6 +319,20 @@ hud = createHud({
   getEnemies: () => enemies,
   getTimeline: () => appState.timeline,
   isPlaying: () => appState.playing || appState.testMode,
+  onInspect() {
+    if (!appState.ready || player.dead) return;
+    audio.unlock();
+    if (!appState.playing) {
+      appState.playing = true;
+      input.setGameplayActive(true);
+      playOverlay.classList.add('hidden');
+      if (input.activeDevice === 'kbm' && !appState.testMode) {
+        input.requestLock();
+      }
+      hud?.sync();
+    }
+    viewmodel?.startInspect?.();
+  },
 });
 
 // Sync shadow map size whenever quality changes via HUD settings or debug API.
@@ -485,6 +499,7 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60, options = {}) {
         if (raw.shift && raw.shiftPressed !== false) scratchCmd.shiftPressed = true;
         if (raw.reload && raw.reloadPressed !== false) scratchCmd.reloadPressed = true;
         if (raw.melee && raw.meleePressed !== false) scratchCmd.meleePressed = true;
+        if (raw.inspect && raw.inspectPressed !== false) scratchCmd.inspectPressed = true;
         if (raw.fire && raw.firePressed !== false) scratchCmd.firePressed = true;
       } else {
         scratchCmd.jumpPressed = false;
@@ -495,6 +510,7 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60, options = {}) {
         scratchCmd.reloadPressed = false;
         scratchCmd.shiftPressed = false;
         scratchCmd.meleePressed = false;
+        scratchCmd.inspectPressed = false;
         scratchCmd.shiftReleased = false;
       }
     }

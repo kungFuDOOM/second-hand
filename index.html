@@ -710,6 +710,13 @@
         bottom: auto;
         min-width: 110px;
         padding: 5px 10px 6px;
+        pointer-events: auto;
+        touch-action: none;
+      }
+
+      #hud.device-touch .hud-ammo.is-inspect-hold {
+        border-color: rgba(70, 216, 210, 0.85);
+        box-shadow: 0 0 14px rgba(70, 216, 210, 0.35);
       }
 
       #hud.device-touch .hud-ammo-mag {
@@ -837,6 +844,41 @@
       .settings-gear-icon {
         display: block;
         flex: 0 0 18px;
+      }
+
+      .pause-inspect-btn {
+        position: fixed;
+        top: calc(16px + env(safe-area-inset-top, 0px));
+        left: calc(18px + env(safe-area-inset-left, 0px));
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 72px;
+        min-height: 44px;
+        padding: 0 14px;
+        border: 1px solid rgba(226, 234, 242, 0.28);
+        background: rgba(12, 16, 22, 0.84);
+        color: #e6ecf2;
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        cursor: pointer;
+        pointer-events: auto;
+        transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+      }
+
+      .pause-inspect-btn:hover,
+      .pause-inspect-btn:focus-visible {
+        border-color: rgba(244, 185, 66, 0.85);
+        background: rgba(20, 28, 36, 0.94);
+        color: #f4b942;
+        outline: none;
+      }
+
+      .pause-inspect-btn:active {
+        transform: scale(0.97);
       }
 
       /* Settings modal drawer */
@@ -1291,7 +1333,7 @@
       <div id="play-cta" class="play-cta">CLICK TO PLAY</div>
       <div id="play-status" class="overlay-status">Pointer lock required for first-person look</div>
       <div id="play-controls" class="play-controls">
-        WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | Space Jump | Shift Sprint | Esc Pause
+        WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | F Inspect | Space Jump | Shift Sprint | Esc Pause
       </div>
     </div>
 

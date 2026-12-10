@@ -23,6 +23,7 @@ const SHIFT_VOICE_FADE_SEC = 0.03;
 const MAX_GUN_VOICES = 6;
 const MAX_ENEMY_SHOT_VOICES = 8;
 const MAX_BODY_HIT_VOICES = 6;
+const MAX_RELOAD_VOICES = 4;
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
 
@@ -36,6 +37,9 @@ const BODY_HIT_URL = assetUrl('assets/audio/body-hit.mp3');
 const ENEMY_SHOT_URL = assetUrl('assets/audio/enemy-shot.mp3');
 const AMB_THEN_URL = assetUrl('assets/audio/amb-then.mp3');
 const AMB_NOW_URL = assetUrl('assets/audio/amb-now.mp3');
+const RELOAD_MAG_OUT_URL = assetUrl('assets/audio/reload-mag-out.mp3');
+const RELOAD_MAG_IN_URL = assetUrl('assets/audio/reload-mag-in.mp3');
+const RELOAD_BOLT_URL = assetUrl('assets/audio/reload-bolt.mp3');
 
 /**
  * Generates a white-noise AudioBuffer used for transients, clicks, and vents.
@@ -105,7 +109,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
   let whiteNoiseBuffer = null;
 
-  // Preloaded sample bank (shift-impact, smg-shot, body-hit, enemy-shot, amb-then, amb-now).
+  // Preloaded sample bank (shift-impact, smg-shot, body-hit, enemy-shot, amb-then, amb-now, reload foley).
   const sampleSpecs = {
     shift: { url: SHIFT_IMPACT_URL, raw: null, buffer: null, decodePromise: null },
     smgShot: { url: SMG_SHOT_URL, raw: null, buffer: null, decodePromise: null },
@@ -113,6 +117,9 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     enemyShot: { url: ENEMY_SHOT_URL, raw: null, buffer: null, decodePromise: null },
     ambThen: { url: AMB_THEN_URL, raw: null, buffer: null, decodePromise: null },
     ambNow: { url: AMB_NOW_URL, raw: null, buffer: null, decodePromise: null },
+    reloadMagOut: { url: RELOAD_MAG_OUT_URL, raw: null, buffer: null, decodePromise: null },
+    reloadMagIn: { url: RELOAD_MAG_IN_URL, raw: null, buffer: null, decodePromise: null },
+    reloadBolt: { url: RELOAD_BOLT_URL, raw: null, buffer: null, decodePromise: null },
   };
   let preloadPromise = null;
 
@@ -120,6 +127,14 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   const activeGunVoices = [];
   const activeEnemyShotVoices = [];
   const activeBodyHitVoices = [];
+  const activeReloadVoices = [];
+
+  // Deterministic LCG for subtle organic reload foley pitch variance (game-feel.md).
+  let foleyRngState = 24112650;
+  function nextFoleyRand() {
+    foleyRngState = (foleyRngState * 1664525 + 1013904223) >>> 0;
+    return foleyRngState / 4294967296;
+  }
 
   let activeTimeline = initialTimeline === 1 ? 1 : 0;
   let initialized = false;
@@ -148,6 +163,10 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let telegraphSoundCount = 0;
   let playerHurtSoundCount = 0;
   let reloadBeatSoundCount = 0;
+  let reloadSampleVoiceCount = 0;
+  let reloadMagOutPlayCount = 0;
+  let reloadMagInPlayCount = 0;
+  let reloadBoltPlayCount = 0;
   let lastShiftFilterHz = null;
   let lastDuckAmount = 0;
 
@@ -250,6 +269,9 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       loadSample('enemyShot'),
       loadSample('ambThen'),
       loadSample('ambNow'),
+      loadSample('reloadMagOut'),
+      loadSample('reloadMagIn'),
+      loadSample('reloadBolt'),
     ])
       .then((results) => results.every(Boolean))
       .catch(() => false)
@@ -1286,60 +1308,87 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   }
 
   /**
-   * Plays compact mechanical foley synchronized to authored viewmodel reload beats.
+   * Plays designed reload foley samples at offset 0 on their authored beats:
+   * - `mag_out` -> `reload-mag-out.mp3` (release/pull beat, both tactical and empty reloads)
+   * - `mag_in` -> `reload-mag-in.mp3` (seat beat, both tactical and empty reloads)
+   * - `bolt_pull` -> `reload-bolt.mp3` (empty reloads only)
+   * Quiet and close on the dry player `sfxBus` with subtle deterministic pitch variance.
    */
-  function playReloadBeat(eventName) {
+  function playReloadBeat(eventName, clipName = null) {
     reloadBeatSoundCount += 1;
+
+    let sampleKey = null;
+    let voiceGainLevel = 0.58;
+    if (eventName === 'mag_out') {
+      sampleKey = 'reloadMagOut';
+      voiceGainLevel = 0.56;
+      reloadMagOutPlayCount += 1;
+    } else if (eventName === 'mag_in') {
+      sampleKey = 'reloadMagIn';
+      voiceGainLevel = 0.62;
+      reloadMagInPlayCount += 1;
+    } else if (eventName === 'bolt_pull' && clipName !== 'reload_tac') {
+      sampleKey = 'reloadBolt';
+      voiceGainLevel = 0.60;
+      reloadBoltPlayCount += 1;
+    } else {
+      return;
+    }
+
     if (!unlock() || !ctx) return;
 
+    const buffer = sampleSpecs[sampleKey]?.buffer;
+    if (!buffer) return;
+
     const now = ctx.currentTime;
-    const profiles = {
-      mag_release: { freq: 2400, q: 4.0, dur: 0.018, amp: 0.14, tone: 980 },
-      mag_out: { freq: 1100, q: 1.8, dur: 0.048, amp: 0.13, tone: 420 },
-      mag_in: { freq: 1550, q: 2.6, dur: 0.036, amp: 0.19, tone: 580 },
-      bolt_pull: { freq: 1900, q: 2.4, dur: 0.052, amp: 0.15, tone: 760 },
-      bolt_release: { freq: 2250, q: 3.4, dur: 0.032, amp: 0.21, tone: 1180 },
-    };
-    const cfg = profiles[eventName] || profiles.mag_release;
+    enforceVoiceCap(activeReloadVoices, MAX_RELOAD_VOICES, now);
 
     const src = ctx.createBufferSource();
-    src.buffer = whiteNoiseBuffer;
+    src.buffer = buffer;
+    src.playbackRate.setValueAtTime(0.985 + nextFoleyRand() * 0.03, now);
 
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(cfg.freq, now);
-    bp.Q.value = cfg.q;
+    const voiceGain = ctx.createGain();
+    voiceGain.gain.setValueAtTime(voiceGainLevel, now);
 
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0001, now);
-    env.gain.linearRampToValueAtTime(cfg.amp, now + 0.003);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + cfg.dur);
+    src.connect(voiceGain);
+    voiceGain.connect(sfxBus);
 
-    src.connect(bp);
-    bp.connect(env);
-    env.connect(sfxBus);
-    src.start(now, randomNoiseOffset(whiteNoiseBuffer, cfg.dur), cfg.dur + 0.006);
+    const voice = {
+      src,
+      voiceGain,
+      nodes: [src, voiceGain],
+      cleaned: false,
+    };
+    activeReloadVoices.push(voice);
+    reloadSampleVoiceCount += 1;
+
     src.onended = () => {
-      src.disconnect();
-      bp.disconnect();
-      env.disconnect();
+      cleanupPooledVoice(activeReloadVoices, voice);
     };
+    src.start(now, 0);
+  }
 
-    const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(cfg.tone, now);
-    const toneEnv = ctx.createGain();
-    toneEnv.gain.setValueAtTime(0.07, now);
-    toneEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.018);
-
-    osc.connect(toneEnv);
-    toneEnv.connect(sfxBus);
-    osc.start(now);
-    osc.stop(now + 0.022);
-    osc.onended = () => {
-      osc.disconnect();
-      toneEnv.disconnect();
-    };
+  /**
+   * Cleanly fades out active reload foley voices when a reload is cancelled early
+   * so interrupted reloads never leave trailing magazine or bolt audio.
+   */
+  function stopReloadFoley() {
+    if (!ctx || activeReloadVoices.length === 0) return;
+    const now = ctx.currentTime;
+    const fadeSec = 0.03;
+    for (let i = activeReloadVoices.length - 1; i >= 0; i--) {
+      const voice = activeReloadVoices[i];
+      if (voice.cleaned) continue;
+      try {
+        const cur = Math.max(0.0001, voice.voiceGain.gain.value);
+        voice.voiceGain.gain.cancelScheduledValues(now);
+        voice.voiceGain.gain.setValueAtTime(cur, now);
+        voice.voiceGain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
+        voice.src.stop(now + fadeSec + 0.005);
+      } catch {
+        // Ignore already-stopped sources.
+      }
+    }
   }
 
   /**
@@ -1377,6 +1426,9 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     const enemyShotBuffer = sampleSpecs.enemyShot.buffer;
     const ambThenBuffer = sampleSpecs.ambThen.buffer;
     const ambNowBuffer = sampleSpecs.ambNow.buffer;
+    const reloadMagOutBuffer = sampleSpecs.reloadMagOut.buffer;
+    const reloadMagInBuffer = sampleSpecs.reloadMagIn.buffer;
+    const reloadBoltBuffer = sampleSpecs.reloadBolt.buffer;
     return {
       initialized,
       contextState: ctx ? ctx.state : 'uninitialized',
@@ -1416,6 +1468,16 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       telegraphSoundCount,
       playerHurtSoundCount,
       reloadBeatSoundCount,
+      reloadMagOutLoaded: Boolean(reloadMagOutBuffer),
+      reloadMagInLoaded: Boolean(reloadMagInBuffer),
+      reloadBoltLoaded: Boolean(reloadBoltBuffer),
+      reloadMagOutDuration: reloadMagOutBuffer ? Number(reloadMagOutBuffer.duration.toFixed(4)) : 0,
+      reloadMagInDuration: reloadMagInBuffer ? Number(reloadMagInBuffer.duration.toFixed(4)) : 0,
+      reloadBoltDuration: reloadBoltBuffer ? Number(reloadBoltBuffer.duration.toFixed(4)) : 0,
+      reloadSampleVoiceCount,
+      reloadMagOutPlayCount,
+      reloadMagInPlayCount,
+      reloadBoltPlayCount,
       lastShiftFilterHz,
       lastDuckAmount,
     };
@@ -1433,7 +1495,12 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       }
       cleanupShiftVoice(voice);
     }
-    for (const pool of [activeGunVoices, activeEnemyShotVoices, activeBodyHitVoices]) {
+    for (const pool of [
+      activeGunVoices,
+      activeEnemyShotVoices,
+      activeBodyHitVoices,
+      activeReloadVoices,
+    ]) {
       while (pool.length > 0) {
         const voice = pool[0];
         try {
@@ -1484,6 +1551,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     playEnemyTelegraph,
     playPlayerHurt,
     playReloadBeat,
+    stopReloadFoley,
     setTimelineImmediate,
     duck,
     tick,
