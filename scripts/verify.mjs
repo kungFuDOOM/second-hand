@@ -1550,26 +1550,156 @@ async function main() {
       sh.setTimeline(0);
       const programsAfter = sh.getRenderInfo().programs;
 
-      // Movement & collision smoke tests along the open central tramway lane (z = +0.8).
+      // U9 Source-style movement & collision verification on real Merrow geometry.
       sh.setTimeline(0);
-      sh.teleport(-14.0, 0, 0.8, -Math.PI / 2, 0);
-      const walk = sh.simulate({ moveZ: 1 }, 0.8);
 
+      // 1. Walk speed (5.2 to 5.6 m/s), crisp start/stop, and __sh.player.debug shape.
       sh.teleport(-14.0, 0, 0.8, -Math.PI / 2, 0);
-      const sprint = sh.simulate({ moveZ: 1, sprint: true }, 0.75);
+      const walkRamp = sh.simulate({ moveZ: 1 }, 0.14, 1 / 60, { renderNow: false });
+      const walk = sh.simulate({ moveZ: 1 }, 0.66, 1 / 60, { renderNow: false });
+      const walkDebug = sh.player.debug;
+      const walkStop = sh.simulate({}, 0.32, 1 / 60, { renderNow: false });
 
+      // 2. Sprint speed (8.5 to 9.1 m/s).
+      sh.teleport(-14.0, 0, 0.8, -Math.PI / 2, 0);
+      const sprint = sh.simulate({ moveZ: 1, sprint: true }, 0.75, 1 / 60, { renderNow: false });
+
+      // 3. Crouch slide: one-time ~1.35x boost (capped), ramping friction decay, ends below crouch speed.
       const slideStart = sh.simulate(
         { moveZ: 1, sprint: true, crouch: true, crouchPressed: true },
-        0.05
+        0.05,
+        1 / 60,
+        { renderNow: false }
       );
-      const slideTail = sh.simulate({ moveZ: 1, crouch: true }, 0.62);
+      const slideDebug = sh.player.debug;
+      const slideTail = sh.simulate({ moveZ: 1, crouch: true }, 0.62, 1 / 60, { renderNow: false });
+      const slideFinish = sh.simulate({ moveZ: 1, crouch: true }, 0.35, 1 / 60, { renderNow: false });
 
+      // 3b. Deferred air-crouch slide: press crouch in mid-air while moving at sprint speed -> slides on land.
+      sh.teleport(-14.0, 0, 0.8, -Math.PI / 2, 0);
+      sh.simulate({ moveZ: 1, sprint: true }, 0.35, 1 / 60, { renderNow: false });
+      sh.simulate({ moveZ: 1, sprint: true, jump: true, jumpPressed: true }, 0.2, 1 / 60, {
+        renderNow: false,
+      });
+      sh.simulate({ moveZ: 1, crouch: true, crouchPressed: true }, 0.05, 1 / 60, {
+        renderNow: false,
+      });
+      const deferredSlideSim = sh.simulate({ moveZ: 1, crouch: true }, 0.6, 1 / 60, {
+        renderNow: false,
+      });
+
+      // 3c. Smooth crouch eye-height transition (~0.35 s settle).
       sh.teleport(-10.0, 0, 0.8, -Math.PI / 2, 0);
-      const jump = sh.simulate({ jump: true }, 0.9);
+      const crouchMid = sh.simulate({ crouch: true }, 0.1, 1 / 60, { renderNow: false });
+      const crouchSettled = sh.simulate({ crouch: true }, 0.3, 1 / 60, { renderNow: false });
+
+      // 4. Jump height (1.0 to 1.25 m) and landing impact feeding camera landing dip.
+      sh.teleport(-10.0, 0, 0.8, -Math.PI / 2, 0);
+      const jump = sh.simulate({ jump: true }, 0.9, 1 / 60, { renderNow: false });
+      sh.teleport(-10.0, 0, 0.8, -Math.PI / 2, 0);
+      const jumpLandSnap = sh.simulate({ jump: true }, 0.78, 1 / 60, { renderNow: false });
+
+      // 5. Buffered jump pressed 0.08 s before landing fires cleanly without landing-frame friction.
+      // Exact jump flight time = 2 * 6.0 / 16.0 = 0.75 s (45 ticks @ 60 Hz); press at t = 0.67 s (0.08 s early).
+      sh.teleport(-14.0, 0, 0.8, -Math.PI / 2, 0);
+      sh.simulate({ moveZ: 1, sprint: true }, 0.3, 1 / 60, { renderNow: false });
+      const speedBeforeBufferJump = sh.player.horizSpeed;
+      let bufferedAtPress = 0;
+      let speedAcrossLandingMin = Infinity;
+      let secondJumpMaxY = 0;
+      sh.simulate(
+        (elapsed, stepIdx) => {
+          if (stepIdx === 0) {
+            return { moveZ: 1, sprint: true, jump: true, jumpPressed: true };
+          }
+          if (stepIdx === 40) {
+            return { moveZ: 1, sprint: true, jump: true, jumpPressed: true };
+          }
+          return { moveZ: 1, sprint: true };
+        },
+        0.7,
+        1 / 60,
+        { renderNow: false }
+      );
+      bufferedAtPress = sh.player.debug.buffered;
+      for (let step = 0; step < 36; step++) {
+        sh.simulate({ moveZ: 1, sprint: true }, 1 / 60, 1 / 60, { renderNow: false });
+        const st = sh.player;
+        if (step < 8 && st.horizSpeed < speedAcrossLandingMin) {
+          speedAcrossLandingMin = st.horizSpeed;
+        }
+        if (step >= 3 && st.y > secondJumpMaxY) {
+          secondJumpMaxY = st.y;
+        }
+      }
+
+      // 6. Coyote jump works 0.06 s after walking off the upper walkway west ledge (y = 3.50 m, z = -7.35).
+      sh.teleport(-11.4, 3.5, -7.35, Math.PI / 2, 0);
+      let leftLedge = false;
+      let coyoteAtEdge = 0;
+      let yAtEdge = 3.5;
+      for (let i = 0; i < 40; i++) {
+        sh.simulate({ moveZ: 1 }, 1 / 60, 1 / 60, { renderNow: false });
+        if (!sh.player.grounded) {
+          leftLedge = true;
+          coyoteAtEdge = sh.player.debug.coyote;
+          yAtEdge = sh.player.y;
+          break;
+        }
+      }
+      // Wait 0.06 s after leaving ledge (still within 0.1 s coyote window).
+      sh.simulate({ moveZ: 1 }, 0.06, 0.015, { renderNow: false });
+      const coyoteBeforeJump = sh.player.debug.coyote;
+      const groundedBeforeCoyoteJump = sh.player.grounded;
+      const coyoteJump = sh.simulate(
+        { moveZ: 1, jump: true, jumpPressed: true },
+        0.5,
+        1 / 60,
+        { renderNow: false }
+      );
+
+      // 7. Scripted air strafe: yaw turning with right strafe curves the path and respects sprintSpeed * 1.35 cap.
+      sh.teleport(-15.0, 0, 0.2, -Math.PI / 2, 0);
+      sh.simulate({ moveZ: 1, sprint: true }, 0.3, 1 / 60, { renderNow: false });
+      const airStart = sh.player;
+      const airStrafe = sh.simulate(
+        (_elapsed, stepIdx) => ({
+          moveX: 1,
+          moveZ: 0,
+          lookX: 0.022,
+          jump: stepIdx === 0,
+          jumpPressed: stepIdx === 0,
+        }),
+        0.7,
+        1 / 60,
+        { renderNow: false }
+      );
+      const airStartAngle = Math.atan2(airStart.vz, airStart.vx);
+      const airEndAngle = Math.atan2(airStrafe.end.vz, airStrafe.end.vx);
+      const airTurnRad = Math.abs(airEndAngle - airStartAngle);
+
+      // 7b. High-speed slide-jump air strafe cap test: must never exceed sprintSpeed * 1.35 (~11.88 m/s).
+      sh.teleport(-15.0, 0, 0.2, -Math.PI / 2, 0);
+      sh.simulate({ moveZ: 1, sprint: true }, 0.35, 1 / 60, { renderNow: false });
+      sh.simulate({ moveZ: 1, sprint: true, crouch: true, crouchPressed: true }, 1 / 60, 1 / 60, {
+        renderNow: false,
+      });
+      const airCapStrafe = sh.simulate(
+        (_elapsed, stepIdx) => ({
+          moveX: 1,
+          moveZ: 0,
+          lookX: 0.022,
+          jump: stepIdx === 0,
+          jumpPressed: stepIdx === 0,
+        }),
+        0.7,
+        1 / 60,
+        { renderNow: false }
+      );
 
       // Exterior stairs step-up from North arcade (y = 0.16) onto the upper walkway stairs.
       sh.teleport(-18.2, 0.16, -9.15, -Math.PI / 2, 0);
-      const stairClimb = sh.simulate({ moveZ: 1 }, 0.8);
+      const stairClimb = sh.simulate({ moveZ: 1 }, 0.8, 1 / 60, { renderNow: false });
 
       // Raycast in NOW hits Ration Block 17 bulkhead; in THEN passes cleanly past x = 4.2.
       sh.setTimeline(0);
@@ -1586,11 +1716,43 @@ async function main() {
         denialResults,
         programsBefore,
         programsAfter,
+        walkRamp,
         walk,
+        walkDebug,
+        walkStop,
         sprint,
         slideStart,
+        slideDebug,
         slideTail,
+        slideFinish,
+        deferredSlideSim,
+        crouchMid,
+        crouchSettled,
         jump,
+        jumpLandSnap,
+        bufferedJump: {
+          speedBeforeBufferJump,
+          bufferedAtPress,
+          speedAcrossLandingMin: Number(speedAcrossLandingMin.toFixed(4)),
+          secondJumpMaxY: Number(secondJumpMaxY.toFixed(4)),
+        },
+        coyote: {
+          leftLedge,
+          coyoteAtEdge,
+          yAtEdge: Number(yAtEdge.toFixed(4)),
+          coyoteBeforeJump,
+          groundedBeforeCoyoteJump,
+          maxY: coyoteJump.maxY,
+        },
+        airStrafe: {
+          startZ: airStart.z,
+          endZ: airStrafe.end.z,
+          startSpeed: airStart.horizSpeed,
+          maxHorizSpeed: airStrafe.maxHorizSpeed,
+          endVz: airStrafe.end.vz,
+          turnRad: Number(airTurnRad.toFixed(4)),
+          capTestMaxSpeed: airCapStrafe.maxHorizSpeed,
+        },
         stairClimb,
         rayThen,
         rayNow,
@@ -2233,30 +2395,79 @@ async function main() {
       `programs ${u13Checks.programsBefore20} -> ${u13Checks.programsAfter20}`
     );
 
-    // Core U2 movement assertions preserved on real Merrow geometry
+    // U9 Source-style movement assertions on real Merrow geometry
     assertCheck(
       checkFailures,
-      checks.walk.end.horizSpeed >= 5.2 && checks.walk.end.horizSpeed <= 5.6,
-      'walk speed',
-      `expected ~5.4 m/s, got ${checks.walk.end.horizSpeed}`
+      checks.walk.end.horizSpeed >= 5.2 &&
+        checks.walk.end.horizSpeed <= 5.6 &&
+        checks.walkRamp.end.horizSpeed >= 4.8 &&
+        checks.walkStop.end.horizSpeed < 0.05 &&
+        typeof checks.walkDebug?.speed === 'number' &&
+        checks.walkDebug?.grounded === true &&
+        checks.walkDebug?.sliding === false &&
+        typeof checks.walkDebug?.coyote === 'number' &&
+        typeof checks.walkDebug?.buffered === 'number',
+      'U9 walk speed, responsiveness, and __sh.player.debug',
+      `walk=${checks.walk.end.horizSpeed}, ramp=${checks.walkRamp.end.horizSpeed}, stop=${checks.walkStop.end.horizSpeed}, debug=${JSON.stringify(checks.walkDebug)}`
     );
     assertCheck(
       checkFailures,
       checks.sprint.end.horizSpeed >= 8.5 && checks.sprint.end.horizSpeed <= 9.1,
-      'sprint speed',
-      `expected ~8.8 m/s, got ${checks.sprint.end.horizSpeed}`
+      'U9 sprint speed',
+      `expected 8.5..9.1 m/s, got ${checks.sprint.end.horizSpeed}`
+    );
+    const maxAllowedSpeedCap = 8.8 * 1.35 + 0.05;
+    assertCheck(
+      checkFailures,
+      checks.slideStart.end.sliding === true &&
+        checks.slideDebug?.sliding === true &&
+        checks.slideStart.maxHorizSpeed >= 10.5 &&
+        checks.slideStart.maxHorizSpeed <= maxAllowedSpeedCap &&
+        checks.slideTail.end.horizSpeed < checks.slideStart.maxHorizSpeed - 3.0 &&
+        checks.slideFinish.end.sliding === false &&
+        checks.deferredSlideSim.maxHorizSpeed >= 10.5 &&
+        checks.crouchMid.end.eyeHeight < 1.55 &&
+        checks.crouchMid.end.eyeHeight > 1.0 &&
+        checks.crouchSettled.end.eyeHeight <= 1.02,
+      'U9 slide boost then decay, deferred air-crouch slide, and smooth crouch eye height',
+      `slidePeak=${checks.slideStart.maxHorizSpeed}, tail=${checks.slideTail.end.horizSpeed}, finishSliding=${checks.slideFinish.end.sliding}, deferredPeak=${checks.deferredSlideSim.maxHorizSpeed}, eye=${checks.crouchMid.end.eyeHeight}->${checks.crouchSettled.end.eyeHeight}`
     );
     assertCheck(
       checkFailures,
-      checks.slideStart.maxHorizSpeed >= 10.5 && checks.slideStart.maxHorizSpeed <= 11.8,
-      'slide peak speed',
-      `expected ~11.5 m/s, got ${checks.slideStart.maxHorizSpeed}`
+      checks.jump.maxY >= 1.0 &&
+        checks.jump.maxY <= 1.25 &&
+        checks.jump.end.grounded &&
+        checks.jumpLandSnap.end.dipTarget > 0.2,
+      'U9 jump height (1.0..1.25 m) and landing impact camera dip',
+      `maxY=${checks.jump.maxY}, grounded=${checks.jump.end.grounded}, dipTarget=${checks.jumpLandSnap.end.dipTarget}`
     );
     assertCheck(
       checkFailures,
-      checks.jump.maxY >= 1.02 && checks.jump.maxY <= 1.22 && checks.jump.end.grounded,
-      'jump apex and landing',
-      `expected ~1.1 m & grounded, got maxY=${checks.jump.maxY}, grounded=${checks.jump.end.grounded}`
+      checks.bufferedJump.bufferedAtPress > 0.05 &&
+        checks.bufferedJump.secondJumpMaxY >= 1.0 &&
+        checks.bufferedJump.speedAcrossLandingMin >= checks.bufferedJump.speedBeforeBufferJump - 0.3,
+      'U9 buffered jump (0.08 s pre-land) fires without landing-frame friction',
+      JSON.stringify(checks.bufferedJump)
+    );
+    assertCheck(
+      checkFailures,
+      checks.coyote.leftLedge === true &&
+        checks.coyote.coyoteAtEdge > 0.05 &&
+        checks.coyote.groundedBeforeCoyoteJump === false &&
+        checks.coyote.coyoteBeforeJump > 0 &&
+        checks.coyote.maxY >= checks.coyote.yAtEdge + 0.85,
+      'U9 coyote jump works 0.06 s after leaving ledge',
+      JSON.stringify(checks.coyote)
+    );
+    assertCheck(
+      checkFailures,
+      checks.airStrafe.turnRad >= 0.15 &&
+        checks.airStrafe.endVz > 1.0 &&
+        checks.airStrafe.endZ - checks.airStrafe.startZ > 0.4 &&
+        checks.airStrafe.maxHorizSpeed <= maxAllowedSpeedCap &&
+        checks.airStrafe.capTestMaxSpeed <= maxAllowedSpeedCap,
+      'U9 scripted air strafe curves path and respects speed cap',
+      JSON.stringify(checks.airStrafe)
     );
     assertCheck(
       checkFailures,
@@ -2332,7 +2543,7 @@ async function main() {
       `  Denial spots:   ${checks.denialResults.map((d) => `${d.id}(THEN:${d.thenClear.ok},NOW:${d.nowClear.ok}/${d.nowClear.blockingBoxId})`).join(', ')}`
     );
     console.log(
-      `  Movement:       walk=${checks.walk.end.horizSpeed} m/s, sprint=${checks.sprint.end.horizSpeed} m/s, slide=${checks.slideStart.maxHorizSpeed}->${checks.slideTail.end.horizSpeed} m/s, jump=${checks.jump.maxY} m, stairsY=${checks.stairClimb.end.y} m`
+      `  U9 Movement:    walk=${checks.walk.end.horizSpeed} m/s (ramp=${checks.walkRamp.end.horizSpeed}, stop=${checks.walkStop.end.horizSpeed}), sprint=${checks.sprint.end.horizSpeed} m/s, slide=${checks.slideStart.maxHorizSpeed}->${checks.slideTail.end.horizSpeed} m/s (deferred=${checks.deferredSlideSim.maxHorizSpeed}), jump=${checks.jump.maxY} m (dip=${checks.jumpLandSnap.end.dipTarget}), bufJump=${checks.bufferedJump.secondJumpMaxY} m (landSpd=${checks.bufferedJump.speedAcrossLandingMin}), coyote=${checks.coyote.maxY} m, airStrafe=turn ${checks.airStrafe.turnRad} rad / peak ${checks.airStrafe.maxHorizSpeed} / cap ${checks.airStrafe.capTestMaxSpeed} m/s, stairsY=${checks.stairClimb.end.y} m`
     );
     console.log(`  Checks failed:  ${checkFailures.length}`);
     console.log(`  Console errors: ${consoleErrors.length}`);
