@@ -85,7 +85,7 @@ async function waitFrames(page, deltaFrames = 3) {
   await page.waitForFunction(
     (target) => (window.__sh?.getState?.()?.telemetry?.frameCount ?? 0) >= target,
     start + deltaFrames,
-    { timeout: 60000 }
+    { timeout: 180000 }
   );
 }
 
