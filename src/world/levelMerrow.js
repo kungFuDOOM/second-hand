@@ -1944,13 +1944,9 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
 
   // --- NOW East & West Sealed Containment Walls (completely closing off THEN's open harbour sky!) ---
   // East Harbour Seal Bulkhead at x = +17.6..+20.0 (14 m tall monolithic concrete + steel blast doors)
-  addNowSolid('nowConcrete', 18.8, 7.0, 0.0, 2.4, 14.0, 30.0, { id: 'now-east-seal-wall', tag: 'bulkhead' }, {
-    bevel: 0.06,
-    boxUvScale: 0.28,
-  });
-  // Recessed twin steel blast doors at center of East seal wall
-  batcher.addBox(LAYER_NOW, 'authoritySteel', 17.52, 2.8, 0.4, 0.34, 5.6, 5.4, { bevel: 0.04 });
-  batcher.addBox(LAYER_NOW, 'darkSteel', 17.34, 2.8, 0.4, 0.14, 5.6, 0.22, {});
+  // The wall itself (and its closed blast doors) is built after the extensions run, so a
+  // section can open the doorway (see openNowEastPortal / buildNowEastSealWall below).
+  let nowEastPortalOpened = false;
   batcher.addBox(LAYER_NOW, 'darkSteel', 17.46, 5.8, 0.4, 0.52, 0.52, 6.4, { bevel: 0.04 });
   batcher.addBox(LAYER_NOW, 'safetyYellow', 17.44, 0.22, 0.4, 0.42, 0.24, 5.8, {
     castShadow: false,
@@ -2078,6 +2074,7 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
   const extraDisposers = [];
   const extraMaterials = [];
   const extraTextures = [];
+  const extraCoverPoints = [];
   const extensionContext = {
     root,
     batcher,
@@ -2095,6 +2092,12 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
     makeArchSpandrelShape,
     openThenWestPortal() {
       thenWestPortalOpened = true;
+    },
+    openNowEastPortal() {
+      nowEastPortalOpened = true;
+    },
+    addCoverPoints(list) {
+      if (Array.isArray(list)) extraCoverPoints.push(...list);
     },
     addFoliageInstances(list) {
       if (!Array.isArray(list)) return;
@@ -2131,6 +2134,24 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
         }
       }
     }
+  }
+
+  // NOW East Harbour Seal Bulkhead at x = +17.6..+20.0 (14 m tall monolithic concrete).
+  // Closed: one wall with twin steel blast doors. Opened by an extension: the doorway
+  // (z = -2.6..3.4, y < 5.2) becomes walkable while the wall stays solid around it.
+  if (nowEastPortalOpened) {
+    const sealOpts = { bevel: 0.06, boxUvScale: 0.28 };
+    addNowSolid('nowConcrete', 18.8, 7.0, -8.8, 2.4, 14.0, 12.4, { id: 'now-east-seal-wall-n', tag: 'bulkhead' }, sealOpts);
+    addNowSolid('nowConcrete', 18.8, 7.0, 9.2, 2.4, 14.0, 11.6, { id: 'now-east-seal-wall-s', tag: 'bulkhead' }, sealOpts);
+    addNowSolid('nowConcrete', 18.8, 9.6, 0.4, 2.4, 8.8, 6.0, { id: 'now-east-seal-lintel', tag: 'bulkhead' }, sealOpts);
+  } else {
+    addNowSolid('nowConcrete', 18.8, 7.0, 0.0, 2.4, 14.0, 30.0, { id: 'now-east-seal-wall', tag: 'bulkhead' }, {
+      bevel: 0.06,
+      boxUvScale: 0.28,
+    });
+    // Recessed twin steel blast doors at center of East seal wall
+    batcher.addBox(LAYER_NOW, 'authoritySteel', 17.52, 2.8, 0.4, 0.34, 5.6, 5.4, { bevel: 0.04 });
+    batcher.addBox(LAYER_NOW, 'darkSteel', 17.34, 2.8, 0.4, 0.14, 5.6, 0.22, {});
   }
 
   // Keep original west bollard boundary unless a modular THEN extension opens the portal.
@@ -2251,7 +2272,7 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
       },
     ],
     // Hand-placed tactical cover points for enemy AI in both timelines.
-    coverPoints: MERROW_COVER_POINTS,
+    coverPoints: [...MERROW_COVER_POINTS, ...extraCoverPoints],
     // Named verification camera viewpoints (identical coords for THEN vs NOW comparisons).
     vantages: {
       street: { x: -7.8, y: 0.0, z: -0.25, yaw: -1.52, pitch: 0.05 },

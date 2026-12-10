@@ -28,6 +28,7 @@ URL query flags for testing:
 
 - Section 1 (Ration Corridor): NOW 2650 tutorial corridor with queue drill, range plates, low-mag reload, side-door salvage ambush, and the sealed bulkhead that unlocks the Escapement.
 - Section 2 (First Shift): Shifting at the sealed bulkhead reveals an open sunlit 2411 stone arcade with arches, lanterns, plants, and a first-shift guidance beat leading onto Merrow market street.
+- Section 3 (THEN Market): stalls, awnings and bunting in 2411 with two ASF patrol waves; a NOW service passage and the east gate are walls in THEN and open in NOW, so shifting is the flank route out to the scrubber halls.
 
 ## Documentation
 

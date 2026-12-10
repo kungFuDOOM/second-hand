@@ -2,6 +2,7 @@
 // Currently plays:
 // - Section 1: NOW ration corridor tutorial -> sealed bulkhead (seal-ration.png)
 // - Section 2: First shift into THEN sunlit stone arcade -> market street exit (seal-arcade.png)
+// - Section 3: THEN market fight, NOW flank passage, east gate to scrubber halls (seal-market.png)
 // Verifies real input, checkpoints, death respawn, shift gate/unlock, surge, THEN market bed,
 // guidance marker, mid-wall shift denial, safe landing check, 0 shader growth, and Low-tier draw calls.
 
@@ -17,6 +18,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const SHOTS_DIR = '/workspace/second-hand-shots';
 const SHOT_S1 = path.join(SHOTS_DIR, 'seal-ration.png');
 const SHOT_S2 = path.join(SHOTS_DIR, 'seal-arcade.png');
+const SHOT_S3 = path.join(SHOTS_DIR, 'seal-market.png');
 
 const CHROME_PATH = '/usr/bin/google-chrome';
 const CHROME_ARGS = [
@@ -562,6 +564,191 @@ async function main() {
       `tl=${cp2Respawn.timeline}, x=${cp2Respawn.player.x.toFixed(2)}, hp=${cp2Respawn.player.health}, step=${cp2Respawn.mission.stepId}`
     );
 
+    // -----------------------------------------------------------------------
+    // Section 3: THEN market fight (two waves, NOW flank passage, east gate, checkpoint 3)
+    // -----------------------------------------------------------------------
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.setPaused(true);
+      sh.mission.skipTo('arcade_exited', { teleport: true, renderNow: false });
+    });
+    // Real input: walk east from the arcade mouth into the market until wave 1 triggers.
+    await page.evaluate(() => window.__sh.setPaused(false));
+    await page.keyboard.down('KeyW');
+    await waitFrames(page, 4);
+    await page.keyboard.up('KeyW');
+    const s3Engage = await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.setPaused(true);
+      if (sh.mission.state.stepId === 'arcade_exited') {
+        sh.simulate({ moveZ: 1 }, 2.5, 1 / 60, { renderNow: false });
+      }
+      const m = sh.mission.state;
+      const live = sh.enemies.filter((e) => e.id.startsWith('sealing-s3-asf') && e.active);
+      return { step: m.stepId, w1: m.wave1Remaining, w2: m.wave2Remaining, activeAsf: live.length, obj: sh.hud.objective, tl: sh.timeline };
+    });
+    assertCheck(
+      failures,
+      s3Engage.step === 'market_wave1' &&
+        s3Engage.tl === 0 &&
+        s3Engage.w1 >= 2 &&
+        s3Engage.activeAsf === s3Engage.w1 &&
+        s3Engage.w2 === 0 &&
+        /left/.test(s3Engage.obj),
+      'S3 entering the market starts wave 1 only (ASF patrol), wave 2 held back, objective shows remaining count',
+      `step=${s3Engage.step}, w1=${s3Engage.w1}, w2=${s3Engage.w2}, active=${s3Engage.activeAsf}, obj="${s3Engage.obj}"`
+    );
+
+    // Hero screenshot: THEN market mid fight.
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      const v = sh.mission.state.spawns.s3.screenshotVantage;
+      sh.teleport(v.x, v.y, v.z, v.yaw, v.pitch);
+      sh.setPaused(false);
+    });
+    await waitFrames(page, 4);
+    await page.screenshot({ path: SHOT_S3 });
+    await page.evaluate(() => window.__sh.setPaused(true));
+
+    // Flank route: NOW service passage crosses the courtyard wall that is solid in THEN.
+    const flank = await page.evaluate(() => {
+      const sh = window.__sh;
+      const sp = sh.mission.state.spawns.s3;
+      return {
+        thenMid: sh.testClearance(0, sp.flankMidWall.x, sp.flankMidWall.y, sp.flankMidWall.z),
+        nowMid: sh.testClearance(1, sp.flankMidWall.x, sp.flankMidWall.y, sp.flankMidWall.z),
+        thenGate: sh.testClearance(0, sp.gateMidWall.x, sp.gateMidWall.y, sp.gateMidWall.z),
+        nowGate: sh.testClearance(1, sp.gateMidWall.x, sp.gateMidWall.y, sp.gateMidWall.z),
+      };
+    });
+    assertCheck(
+      failures,
+      flank.thenMid.ok === false && flank.nowMid.ok === true && flank.thenGate.ok === false && flank.nowGate.ok === true,
+      'S3 flank wall and east gate are solid in THEN and open in NOW (per timeline collision)',
+      JSON.stringify({ thenMid: flank.thenMid.ok, nowMid: flank.nowMid.ok, thenGate: flank.thenGate.ok, nowGate: flank.nowGate.ok })
+    );
+
+    // Real shift into NOW at the passage mouth, walk through, shift back behind the defenders.
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      const sp = sh.mission.state.spawns.s3.flankApproach;
+      sh.setTimeline(0);
+      sh.teleport(sp.x, sp.y, sp.z, sp.yaw, sp.pitch);
+      sh.simulate({}, 0.5, 1 / 60, { renderNow: false });
+      sh.setPaused(false);
+    });
+    await page.keyboard.down('KeyQ');
+    await waitFrames(page, 3);
+    await page.keyboard.up('KeyQ');
+    await waitFrames(page, 3);
+    const flankShift = await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.setPaused(true);
+      const startX = sh.player.x;
+      const tl = sh.timeline;
+      sh.simulate({ moveZ: 1 }, 1.6, 1 / 60, { renderNow: false });
+      return { tl, startX, endX: sh.player.x, endTl: sh.timeline };
+    });
+    assertCheck(
+      failures,
+      flankShift.tl === 1 && flankShift.endX > flankShift.startX + 4.5,
+      'S3 real KeyQ shift lets the player walk through the THEN-solid wall via the NOW service passage',
+      `tl=${flankShift.tl}, x ${flankShift.startX.toFixed(2)} -> ${flankShift.endX.toFixed(2)}`
+    );
+
+    // Fight both waves with the hitscan weapon at close range.
+    const fightWave = (stepId) =>
+      page.evaluate((expected) => {
+        const sh = window.__sh;
+        sh.setTimeline(0);
+        for (let burst = 0; burst < 80; burst++) {
+          const live = sh.enemies.filter((e) => e.id.startsWith('sealing-s3-asf') && e.active && e.state !== 'DEAD');
+          if (live.length === 0 || sh.mission.state.stepId !== expected) break;
+          const t = live[0];
+          sh.setPaused(true);
+          sh.healPlayer();
+          sh.teleport(t.position.x - 3, t.position.y, t.position.z, -Math.PI * 0.5, 0);
+          const p = sh.player;
+          const dx = t.aimPoint.x - p.x;
+          const dy = t.aimPoint.y - (p.y + 1.64);
+          const dz = t.aimPoint.z - p.z;
+          sh.teleport(p.x, p.y, p.z, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)));
+          sh.fire(2, { spreadScale: 0, renderNow: false });
+          sh.simulate({}, 0.1, 1 / 60, { renderNow: false });
+        }
+        return { mission: sh.mission.state, hp: sh.player.health, dead: sh.player.dead };
+      }, stepId);
+
+    const wave1Done = await fightWave('market_wave1');
+    assertCheck(
+      failures,
+      wave1Done.mission.stepId === 'market_wave2' && wave1Done.mission.wave2Remaining >= 2 && /reinforcements/i.test(wave1Done.mission.objective),
+      'S3 clearing wave 1 launches the flanking wave 2 and updates the objective line',
+      `step=${wave1Done.mission.stepId}, w2=${wave1Done.mission.wave2Remaining}, obj="${wave1Done.mission.objective}"`
+    );
+
+    const wave2Done = await fightWave('market_wave2');
+    assertCheck(
+      failures,
+      wave2Done.mission.stepId === 'market_clear' && wave2Done.mission.exitGuideActive === true,
+      'S3 clearing wave 2 ends the fight and shows the east gate guide',
+      `step=${wave2Done.mission.stepId}, obj="${wave2Done.mission.objective}"`
+    );
+
+    // East gate: solid in THEN, shift to NOW at the gate, walk through to the scrubber entrance.
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      const sp = sh.mission.state.spawns.s3.gateApproach;
+      sh.setTimeline(0);
+      sh.teleport(sp.x, sp.y, sp.z, sp.yaw, sp.pitch);
+      sh.simulate({}, 0.5, 1 / 60, { renderNow: false });
+      sh.setPaused(false);
+    });
+    await page.keyboard.down('KeyQ');
+    await waitFrames(page, 3);
+    await page.keyboard.up('KeyQ');
+    await waitFrames(page, 3);
+    const gate = await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.setPaused(true);
+      const tl = sh.timeline;
+      sh.simulate({ moveZ: 1 }, 3.0, 1 / 60, { renderNow: false });
+      return {
+        tl,
+        x: sh.player.x,
+        mission: sh.mission.state,
+        stored: JSON.parse(window.sessionStorage.getItem('sh-sealing-checkpoint') || 'null'),
+        programsEnd: sh.programCount,
+      };
+    });
+    assertCheck(
+      failures,
+      gate.tl === 1 && gate.mission.stepId === 'scrubber_entrance' && gate.stored?.stepId === 'scrubber_entrance',
+      'S3 shifting through the east gate reaches the scrubber halls entrance and saves checkpoint 3',
+      `tl=${gate.tl}, x=${gate.x.toFixed(2)}, step=${gate.mission.stepId}, stored=${gate.stored?.stepId}`
+    );
+    assertCheck(failures, gate.programsEnd === programsStart, 'S3 adds no shader programs after warmup', `${programsStart} -> ${gate.programsEnd}`);
+
+    // Death during wave 1 respawns at the last checkpoint with the wave reset.
+    const s3Respawn = await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.mission.skipTo('arcade_exited', { teleport: true, renderNow: false });
+      sh.mission.skipTo('market_wave1', { teleport: true, renderNow: false });
+      sh.fire(2, { renderNow: false });
+      sh.damagePlayer(200);
+      sh.simulate({}, 1.35, 1 / 60, { renderNow: false });
+      return { player: sh.player, mission: sh.mission.state, timeline: sh.timeline };
+    });
+    assertCheck(
+      failures,
+      s3Respawn.player.dead === false &&
+        s3Respawn.player.health === 100 &&
+        s3Respawn.mission.stepId === 'market_wave1' &&
+        s3Respawn.mission.wave1Remaining >= 2,
+      'S3 death respawns at the market checkpoint with wave 1 reset',
+      `step=${s3Respawn.mission.stepId}, w1=${s3Respawn.mission.wave1Remaining}, hp=${s3Respawn.player.health}`
+    );
+
     // Verify debug mission API (skipTo, completeStep, checkpoint) across S1 + S2.
     const apiCheck = await page.evaluate(() => {
       const sh = window.__sh;
@@ -661,8 +848,8 @@ async function main() {
     assertCheck(failures, pageErrors.length === 0, '0 page errors', pageErrors.join(' | '));
     assertCheck(failures, failedRequests.length === 0, '0 failed requests', failedRequests.join(' | '));
 
-    console.log('\nSEALING S1 + S2 SUMMARY:');
-    console.log(`  Screenshots: ${SHOT_S1}, ${SHOT_S2}`);
+    console.log('\nSEALING S1 + S2 + S3 SUMMARY:');
+    console.log(`  Screenshots: ${SHOT_S1}, ${SHOT_S2}, ${SHOT_S3}`);
     console.log(
       `  Low calls:   Merrow THEN=${lowMetrics.merrowThenCalls}, Merrow NOW=${lowMetrics.merrowNowCalls}, Corridor NOW=${lowMetrics.corridorNowCalls}, Arcade THEN=${lowMetrics.arcadeThenCalls}`
     );

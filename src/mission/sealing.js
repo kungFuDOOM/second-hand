@@ -10,6 +10,12 @@ import {
   S2_SPAWNS,
   S2_TRIGGERS,
 } from '../world/sealing/thenArcade.js';
+import {
+  S3_SPAWNS,
+  S3_TRIGGERS,
+  S3_WAVE1_ENEMY_SPECS,
+  S3_WAVE2_ENEMY_SPECS,
+} from '../world/sealing/thenMarket.js';
 
 export const CHECKPOINT_STORAGE_KEY = 'sh-sealing-checkpoint';
 export const SHIFT_LOCKED_MESSAGE = 'The Escapement is locked. Reach the bulkhead.';
@@ -64,6 +70,30 @@ export const SEALING_STEPS = Object.freeze([
     sectionId: 's2-first-shift',
     sectionTitle: 'First Shift',
   }),
+  Object.freeze({
+    id: 'market_wave1',
+    label: 'clear the market patrol',
+    sectionId: 's3-market-fight',
+    sectionTitle: 'Market Fight',
+  }),
+  Object.freeze({
+    id: 'market_wave2',
+    label: 'repel the flanking reinforcements',
+    sectionId: 's3-market-fight',
+    sectionTitle: 'Market Fight',
+  }),
+  Object.freeze({
+    id: 'market_clear',
+    label: 'shift through the east gate',
+    sectionId: 's3-market-fight',
+    sectionTitle: 'Market Fight',
+  }),
+  Object.freeze({
+    id: 'scrubber_entrance',
+    label: 'scrubber halls entrance reached',
+    sectionId: 's3-market-fight',
+    sectionTitle: 'Market Fight',
+  }),
 ]);
 
 // Retained alias for S1 consumers.
@@ -73,6 +103,10 @@ const S1_TARGET_GROUP = 'sealing-s1';
 const S1_ENEMY_GROUP = 'sealing-s1-ambush';
 const S1_TARGET_IDS = new Set(S1_TARGET_SPECS.map((t) => t.id));
 const S1_ENEMY_IDS = new Set(S1_ENEMY_SPECS.map((e) => e.id));
+const S3_WAVE1_GROUP = 'sealing-s3-wave1';
+const S3_WAVE2_GROUP = 'sealing-s3-wave2';
+const stepIndexOf = (id) => SEALING_STEPS.findIndex((st) => st.id === id);
+const WAVE1_STEP_INDEX = stepIndexOf('market_wave1');
 const FIRST_SHIFT_STEP_INDEX = SEALING_STEPS.findIndex((s) => s.id === 'first_shift');
 
 function cloneSpawn(sp) {
@@ -96,6 +130,7 @@ function getReloadPromptByDevice(device) {
  * Implements the section/step state machine across:
  * - Section 1: NOW 2650 Ration Corridor tutorial ending at the sealed bulkhead (checkpoint 1)
  * - Section 2: First Shift through the THEN 2411 sunlit stone arcade onto Merrow market street (checkpoint 2)
+ * - Section 3: THEN market fight in two ASF patrol waves, then the NOW-only east gate (checkpoint 3)
  *
  * Exposes checkpoints in sessionStorage under "sh-sealing-checkpoint",
  * HUD objective line updates, shift locking until the bulkhead beat,
@@ -122,6 +157,7 @@ export function createSealingMission({
 }) {
   const s1Section = level?.extensions?.['sealing-s1'] || null;
   const s2Section = level?.extensions?.['sealing-s2'] || null;
+  const s3Section = level?.extensions?.['sealing-s3'] || null;
 
   // Register S1 range targets and S1 ambush enemy group up front (dormant until mission active
   // so sandbox tests see the original 6 Merrow enemies and 0 new shaders compile at runtime).
@@ -130,6 +166,8 @@ export function createSealingMission({
   }
   if (enemies) {
     enemies.spawnGroup(S1_ENEMY_GROUP, S1_ENEMY_SPECS, { active: false });
+    enemies.spawnGroup(S3_WAVE1_GROUP, S3_WAVE1_ENEMY_SPECS, { active: false });
+    enemies.spawnGroup(S3_WAVE2_GROUP, S3_WAVE2_ENEMY_SPECS, { active: false });
   }
 
   let active = false;
@@ -165,7 +203,13 @@ export function createSealingMission({
         return FIRST_SHIFT_STEP_INDEX;
       }
       if (normalized === 'checkpoint2' || normalized === 'market') {
-        return SEALING_STEPS.length - 1;
+        return stepIndexOf('arcade_exited');
+      }
+      if (normalized === 's3' || normalized === 's3-market-fight') {
+        return WAVE1_STEP_INDEX;
+      }
+      if (normalized === 'checkpoint3' || normalized === 'scrubber') {
+        return stepIndexOf('scrubber_entrance');
       }
     }
     return -1;
@@ -178,12 +222,35 @@ export function createSealingMission({
     if (stepId === 'first_shift') return S2_SPAWNS.bulkheadStart;
     if (stepId === 'cross_arcade') return S2_SPAWNS.bulkheadStart;
     if (stepId === 'arcade_exited') return S2_SPAWNS.marketExit;
+    if (stepId === 'market_wave1' || stepId === 'market_wave2') return S3_SPAWNS.wave1Start;
+    if (stepId === 'market_clear') return S3_SPAWNS.gateApproach;
+    if (stepId === 'scrubber_entrance') return S3_SPAWNS.scrubberEntrance;
     return S1_SPAWNS.entrance;
   }
 
   function getDefaultTimelineForStep(stepId) {
-    if (stepId === 'cross_arcade' || stepId === 'arcade_exited') return 0;
-    return 1;
+    return stepId === 'move_to_spot' ||
+      stepId === 'shoot_targets' ||
+      stepId === 'reload_weapon' ||
+      stepId === 'clear_ambush' ||
+      stepId === 'reach_bulkhead' ||
+      stepId === 'first_shift' ||
+      stepId === 'scrubber_entrance'
+      ? 1
+      : 0;
+  }
+
+  // Checkpoint number each step belongs to (0 = none): 1 bulkhead, 2 market, 3 scrubber entrance.
+  function getCheckpointNumberForStep(stepId) {
+    if (stepId === 'first_shift') return 1;
+    if (stepId === 'scrubber_entrance') return 3;
+    const idx = stepIndexOf(stepId);
+    return idx >= stepIndexOf('arcade_exited') ? 2 : 0;
+  }
+
+  function countAlive(groupId) {
+    if (!enemies) return 0;
+    return enemies.getGroup(groupId).filter((e) => e.active && e.state !== 'DEAD').length;
   }
 
   function getObjectiveLine() {
@@ -206,7 +273,15 @@ export function createSealingMission({
       case 'cross_arcade':
         return 'Pass through the arcade to the market street.';
       case 'arcade_exited':
-        return 'Market street reached.';
+        return 'Market street reached. Enter the market.';
+      case 'market_wave1':
+        return `Clear the ASF patrol (${countAlive(S3_WAVE1_GROUP)} left). A NOW passage runs south of the stalls.`;
+      case 'market_wave2':
+        return `ASF reinforcements on the walkway and alley (${countAlive(S3_WAVE2_GROUP)} left).`;
+      case 'market_clear':
+        return 'Market clear. Shift to NOW: the east gate is open there.';
+      case 'scrubber_entrance':
+        return 'Scrubber halls entrance reached.';
       default:
         return '';
     }
@@ -220,7 +295,12 @@ export function createSealingMission({
     }
     hud.setMissionActive(true);
     const step = getStepDef(stepIndex);
-    const kicker = step.id === 'arcade_exited' ? 'SECTION 2 COMPLETE' : 'THE SEALING';
+    const kicker =
+      step.id === 'arcade_exited'
+        ? 'SECTION 2 COMPLETE'
+        : step.id === 'scrubber_entrance'
+          ? 'SECTION 3 COMPLETE'
+          : 'THE SEALING';
     hud.setObjective(getObjectiveLine(), { kicker, visible: true });
   }
 
@@ -250,7 +330,7 @@ export function createSealingMission({
         sectionId: parsed.sectionId || step.sectionId,
         stepId: step.id,
         stepIndex: idx,
-        checkpointNumber: Number(parsed.checkpointNumber) || (idx >= SEALING_STEPS.length - 1 ? 2 : 1),
+        checkpointNumber: Number(parsed.checkpointNumber) || getCheckpointNumberForStep(step.id) || 1,
         timeline: parsed.timeline === 0 ? 0 : 1,
         spawn: cloneSpawn(parsed.spawn || getSpawnForStep(step.id)),
         escapementUnlocked: Boolean(parsed.escapementUnlocked || idx >= FIRST_SHIFT_STEP_INDEX),
@@ -277,14 +357,14 @@ export function createSealingMission({
     const step = getStepDef(stepIndex);
     const spawn = customSpawn ? cloneSpawn(customSpawn) : cloneSpawn(getSpawnForStep(step.id));
     const cpTimeline =
-      step.id === 'arcade_exited' || step.id === 'cross_arcade'
-        ? 0
-        : step.id === 'first_shift'
-          ? 1
+      step.id === 'first_shift' || step.id === 'scrubber_entrance'
+        ? 1
+        : stepIndex >= stepIndexOf('cross_arcade')
+          ? 0
           : getTimeline
             ? getTimeline()
             : 1;
-    const cpNumber = step.id === 'arcade_exited' ? 2 : step.id === 'first_shift' ? 1 : 0;
+    const cpNumber = getCheckpointNumberForStep(step.id);
     const cp = {
       version: 1,
       missionId: 'the-sealing',
@@ -314,6 +394,26 @@ export function createSealingMission({
   }
 
   /**
+   * Configures the S3 market groups and exit guide for a step. Waves activate only on their
+   * own step; any other step (including a respawn at an earlier checkpoint) leaves them dormant
+   * and fully healed. `reset` also parks the previous wave on teleports and respawns.
+   */
+  function applyMarketState(stepId, { reset = false } = {}) {
+    if (!enemies) return;
+    if (stepId === 'market_wave1') {
+      enemies.deactivateGroup(S3_WAVE2_GROUP);
+      enemies.activateGroup(S3_WAVE1_GROUP, { alertPlayer: true, resetBeforeActivate: true });
+    } else if (stepId === 'market_wave2') {
+      if (reset) enemies.deactivateGroup(S3_WAVE1_GROUP);
+      enemies.activateGroup(S3_WAVE2_GROUP, { alertPlayer: true, resetBeforeActivate: true });
+    } else if (stepIndex < WAVE1_STEP_INDEX || reset) {
+      enemies.deactivateGroup(S3_WAVE1_GROUP);
+      enemies.deactivateGroup(S3_WAVE2_GROUP);
+    }
+    s3Section?.setExitGuideVisible?.(stepId === 'market_clear');
+  }
+
+  /**
    * Configures world, targets, side door, enemies, weapon ammo, guidance marker,
    * and shift lock for a mission step.
    */
@@ -325,7 +425,7 @@ export function createSealingMission({
     const step = getStepDef(stepIndex);
     escapementUnlocked = stepIndex >= FIRST_SHIFT_STEP_INDEX;
     firstShiftDone = stepIndex > FIRST_SHIFT_STEP_INDEX;
-    sectionComplete = step.id === 'arcade_exited';
+    sectionComplete = step.id === 'arcade_exited' || step.id === 'scrubber_entrance';
 
     // Keep S1 corridor targets visible while in S1/S2 so the corridor stays populated if revisited.
     targets?.setGroupActive(S1_TARGET_GROUP, true);
@@ -387,6 +487,8 @@ export function createSealingMission({
       }
     }
 
+    applyMarketState(step.id, { reset: teleport || fromCheckpoint });
+
     if (teleport && player) {
       const targetTimeline =
         fromCheckpoint && lastCheckpoint
@@ -407,7 +509,9 @@ export function createSealingMission({
       (step.id === 'move_to_spot' ||
         step.id === 'clear_ambush' ||
         step.id === 'first_shift' ||
-        step.id === 'arcade_exited')
+        step.id === 'arcade_exited' ||
+        step.id === 'market_clear' ||
+        step.id === 'scrubber_entrance')
     ) {
       checkpoint(getSpawnForStep(step.id));
     }
@@ -455,6 +559,9 @@ export function createSealingMission({
     targetsHit.clear();
     targets?.setGroupActive(S1_TARGET_GROUP, false);
     enemies?.deactivateGroup(S1_ENEMY_GROUP);
+    enemies?.deactivateGroup(S3_WAVE1_GROUP);
+    enemies?.deactivateGroup(S3_WAVE2_GROUP);
+    s3Section?.setExitGuideVisible?.(false);
     s1Section?.setSideDoorOpen(false, { immediate: true });
     s2Section?.clearGuidance?.();
     if (restoreSandbox) {
@@ -495,6 +602,10 @@ export function createSealingMission({
       enemies?.deactivateGroup(S1_ENEMY_GROUP);
     } else if (step.id === 'first_shift') {
       firstShiftDone = true;
+    } else if (step.id === 'market_wave1') {
+      enemies?.deactivateGroup(S3_WAVE1_GROUP);
+    } else if (step.id === 'market_wave2') {
+      enemies?.deactivateGroup(S3_WAVE2_GROUP);
     }
     if (stepIndex < SEALING_STEPS.length - 1) {
       enterStep(stepIndex + 1, { teleport: false });
@@ -606,6 +717,10 @@ export function createSealingMission({
       events.on('kill', (ev) => {
         if (!active) return;
         const step = getStepDef(stepIndex);
+        if (step.id === 'market_wave1' || step.id === 'market_wave2') {
+          checkWaveClear();
+          return;
+        }
         if (step.id !== 'clear_ambush') return;
         if (S1_ENEMY_IDS.has(ev?.targetId)) {
           const remaining = enemies
@@ -619,10 +734,23 @@ export function createSealingMission({
     );
   }
 
+  // Advances the wave steps once their group is down; otherwise refreshes the remaining count.
+  function checkWaveClear() {
+    const step = getStepDef(stepIndex);
+    if (step.id !== 'market_wave1' && step.id !== 'market_wave2') return;
+    const groupId = step.id === 'market_wave1' ? S3_WAVE1_GROUP : S3_WAVE2_GROUP;
+    if (countAlive(groupId) === 0) {
+      advanceStep();
+    } else {
+      syncHudObjective();
+    }
+  }
+
   function tick(dt) {
-    // Always animate dynamic S1/S2 section geometry (sliding side door, first-shift guidance marker).
+    // Always animate dynamic section geometry (sliding side door, guidance markers).
     s1Section?.tick?.(dt);
     s2Section?.tick?.(dt);
+    s3Section?.tick?.(dt);
 
     // Keep pooled lighting zone synced with player location.
     syncLightingZoneForPlayer();
@@ -666,6 +794,19 @@ export function createSealingMission({
       if (tl === 0 && player.pos.x >= S2_TRIGGERS.arcadeExitX) {
         advanceStep();
       }
+    } else if (step.id === 'arcade_exited') {
+      // Stepping into the market street starts the first wave.
+      if (player.pos.x >= S3_TRIGGERS.marketEngageX) {
+        advanceStep();
+      }
+    } else if (step.id === 'market_wave1' || step.id === 'market_wave2') {
+      // Defensive check in case enemies were removed via debug killAllEnemies().
+      checkWaveClear();
+    } else if (step.id === 'market_clear') {
+      const tl = getTimeline ? getTimeline() : 0;
+      if (tl === 1 && player.pos.x >= S3_TRIGGERS.scrubberEnterX) {
+        advanceStep();
+      }
     }
   }
 
@@ -685,6 +826,9 @@ export function createSealingMission({
       escapementUnlocked,
       firstShiftDone,
       guidanceActive: Boolean(s2Section?.guidanceActive),
+      exitGuideActive: Boolean(s3Section?.exitGuideActive),
+      wave1Remaining: countAlive(S3_WAVE1_GROUP),
+      wave2Remaining: countAlive(S3_WAVE2_GROUP),
       sectionComplete,
       sideDoorOpen: Boolean(s1Section?.sideDoorOpen),
       denyMessage: SHIFT_LOCKED_MESSAGE,
@@ -697,6 +841,7 @@ export function createSealingMission({
         ...S1_SPAWNS,
         s1: S1_SPAWNS,
         s2: S2_SPAWNS,
+        s3: S3_SPAWNS,
       },
     };
   }

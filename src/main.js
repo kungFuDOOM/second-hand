@@ -13,6 +13,7 @@ import {
 } from './world/levelMerrow.js';
 import { buildRationCorridorSection } from './world/sealing/rationCorridor.js';
 import { buildThenArcadeSection } from './world/sealing/thenArcade.js';
+import { buildThenMarketSection } from './world/sealing/thenMarket.js';
 import { createSealingMission } from './mission/sealing.js';
 import { createShiftSystem } from './world/shift.js';
 import { createAudioEngine } from './fx/audio.js';
@@ -781,7 +782,7 @@ async function boot() {
       renderer,
       scene,
       settings,
-      extensions: [buildRationCorridorSection, buildThenArcadeSection],
+      extensions: [buildRationCorridorSection, buildThenArcadeSection, buildThenMarketSection],
     }),
     createViewmodel({ vmScene, vmCamera, renderer, initialTimeline: appState.timeline }),
     audio.preload(),
@@ -860,6 +861,7 @@ async function boot() {
       fx?.setWarmupVisible(true, camera);
       enemies?.setWarmupVisible(true, camera);
       level?.extensions?.['sealing-s2']?.setWarmupVisible?.(true);
+      level?.extensions?.['sealing-s3']?.setWarmupVisible?.(true);
       post.uniforms.uFlash.value = 0.12;
       post.uniforms.uSweepIntensity.value = 0.5;
       post.uniforms.uSweepProgress.value = 0.5;
@@ -875,6 +877,7 @@ async function boot() {
       fx?.setWarmupVisible(false, camera);
       enemies?.setWarmupVisible(false, camera);
       level?.extensions?.['sealing-s2']?.setWarmupVisible?.(false);
+      level?.extensions?.['sealing-s3']?.setWarmupVisible?.(false);
       post.uniforms.uFlash.value = 0.0;
       post.uniforms.uSweepIntensity.value = 0.0;
       post.uniforms.uSweepProgress.value = 0.0;

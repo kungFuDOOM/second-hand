@@ -523,6 +523,13 @@ export function createDebugHook({
       return { ...result, viewmodel: vm.getState() };
     },
 
+    /** Restores the player to full health (lets scripted bots survive long fights). */
+    healPlayer() {
+      if (player) player.resetHealth();
+      hud?.sync();
+      return getPlayerSnapshot();
+    },
+
     damagePlayer(amount = 25, options = {}) {
       if (!player) return { applied: false, reason: 'Player unavailable' };
       const result = player.applyDamage(amount, {
