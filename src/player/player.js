@@ -1,35 +1,56 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp } from '../core/math.js';
 
-// SECOND HAND movement tuning (campaign section 13.2 & PLAN.md section 2).
+// SECOND HAND Source-style movement tuning (PLAN.md section 2, campaign section 13.2).
 export const PLAYER_TUNING = Object.freeze({
+  // Capsule dimensions and eye heights (meters).
   radius: 0.38,
   standHeight: 1.8,
   crouchHeight: 1.05,
   standEyeHeight: 1.64,
   crouchEyeHeight: 0.96,
   slideEyeHeight: 0.8,
+  crouchTransitionTime: 0.35, // smooth eye-height settle time for crouch/uncrouch (s)
 
+  // Target horizontal movement speeds (m/s).
   walkSpeed: 5.4,
   sprintSpeed: 8.8,
   crouchSpeed: 2.7,
   adsSpeed: 3.1,
 
-  groundAccel: 12,
-  airAccel: 4,
-  slideAccel: 16,
+  // Quake/Source ground movement: friction first, then projection-clamped acceleration.
+  groundFriction: 6.0, // crisp ground stopping friction (4 to 6 range)
+  stopSpeed: 2.5, // minimum control speed so low speeds come to a crisp stop (m/s)
+  groundAccel: 11.0, // ground acceleration multiplier (reaches walk speed in ~0.12 s)
 
+  // Quake/Source air movement: zero air friction, low wish-speed cap for curved air strafes.
+  airAccel: 11.5, // air acceleration multiplier (10 to 12 range)
+  airWishSpeedCap: 0.75, // low air wish-speed cap enabling curved air strafing (m/s)
+  airSpeedCapMultiplier: 1.35, // hard air speed cap = sprintSpeed * 1.35 (~11.88 m/s)
+
+  // Jump physics (~1.125 m apex), coyote grace window, and pre-land jump buffer.
   jumpSpeed: 6.0,
   gravity: 16.0,
-  coyoteTime: 0.1,
-  jumpBufferTime: 0.12,
+  coyoteTime: 0.1, // grace window after walking off a ledge (s)
+  jumpBufferTime: 0.12, // pre-landing jump buffer window (s)
 
-  slideDuration: 0.7,
-  slideStartSpeed: 11.5,
-  slideEndSpeed: 4.5,
-  slideCooldown: 0.25,
-  slideMinEntrySpeed: 5.0,
+  // Crouch slide: one-time boost from >=90% sprint speed, ramping friction, downhill gain.
+  slideEntrySpeedRatio: 0.9, // minimum fraction of sprintSpeed required to initiate a slide
+  slideBoostMultiplier: 1.35, // one-time entry speed boost multiplier
+  slideMaxSpeed: 8.8 * 1.35, // hard cap on slide speed (~11.88 m/s)
+  slideStartFriction: 0.6, // very low opening friction for slick initial glide
+  slideEndFriction: 6.0, // normal ground friction reached by end of slide ramp
+  slideFrictionRampTime: 0.85, // duration over which slide friction ramps up (s)
+  slideSteerRate: 1.8, // gentle lateral steering rate during a slide (rad/s)
+  slideDownhillFactor: 0.45, // gravitational drop converted into speed on downhill ramps
+  slideBoostCooldown: 1.0, // cooldown before another slide boost can trigger (s)
 
+  // Landing impact scaling fed into camera.js two-stage landing dip.
+  landingMinSpeed: 1.2, // minimum downward fall speed to trigger a landing dip (m/s)
+  landingImpactDivisor: 7.0, // impact = fallSpeed / 7.0 (campaign section 13.2)
+  landingImpactMax: 2.4, // upper clamp on landing impact impulse
+
+  // Weapon & traversal helpers.
   sprintToFireTime: 0.15,
   stepHeight: 0.35,
   groundSnap: 0.35,
@@ -51,8 +72,10 @@ function wrapAngle(rad) {
 }
 
 /**
- * Grounded military sci-fi first-person movement controller.
- * Nothing resets on a timeline shift (U4 swaps only the CollisionWorld passed to tick).
+ * Grounded military sci-fi first-person movement controller with Quake/Source
+ * ground friction, projection-clamped acceleration, curved air strafing,
+ * jump buffering, coyote time, and friction-ramped crouch sliding.
+ * Nothing resets on a timeline shift (shift swaps only the CollisionWorld passed to tick).
  */
 export function createPlayer({
   settings,
@@ -84,16 +107,16 @@ export function createPlayer({
   let sprintBlend = 0;
   let coyoteTimer = 0;
   let jumpBufferTimer = 0;
-  let slideTimer = 0;
-  let slideCooldownTimer = 0;
-  let slideDirX = 0;
-  let slideDirZ = -1;
+  let deferredSlide = false;
+  let slideElapsed = 0;
+  let slideBoostCooldownTimer = 0;
   let sprintToFireTimer = 0;
   let strafeInput = 0;
 
   // Per-tick collision & motion event signals consumed by camera.js / audio / tests.
   let lastLanded = false;
   let lastLandSpeed = 0;
+  let lastLandImpact = 0;
   let lastHitWall = false;
   let lastHitCeiling = false;
   let lastSteppedUp = false;
@@ -112,6 +135,159 @@ export function createPlayer({
     if (sliding) return PLAYER_TUNING.slideEyeHeight;
     if (crouching) return PLAYER_TUNING.crouchEyeHeight;
     return PLAYER_TUNING.standEyeHeight;
+  }
+
+  function getMaxAirSpeed() {
+    return PLAYER_TUNING.sprintSpeed * PLAYER_TUNING.airSpeedCapMultiplier;
+  }
+
+  function computeLandingImpact(fallSpeed) {
+    if (fallSpeed <= PLAYER_TUNING.landingMinSpeed) return 0;
+    return clamp(
+      fallSpeed / PLAYER_TUNING.landingImpactDivisor,
+      0,
+      PLAYER_TUNING.landingImpactMax
+    );
+  }
+
+  function canStandAtCurrentPos(collision) {
+    return (
+      !collision ||
+      collision.hasHeadroom(
+        pos.x,
+        pos.y,
+        pos.z,
+        PLAYER_TUNING.radius,
+        PLAYER_TUNING.standHeight
+      )
+    );
+  }
+
+  /**
+   * Classic Quake/Source ground friction: scales drop by max(speed, stopSpeed)
+   * so low speeds come to a crisp halt without long exponential tails.
+   */
+  function applyGroundFriction(friction, dt) {
+    const speed = getHorizSpeed();
+    if (speed < 1e-4) {
+      vel.x = 0;
+      vel.z = 0;
+      return;
+    }
+
+    const control = speed < PLAYER_TUNING.stopSpeed ? PLAYER_TUNING.stopSpeed : speed;
+    const drop = control * friction * dt;
+    let newSpeed = speed - drop;
+    if (newSpeed < 0) newSpeed = 0;
+
+    const scale = newSpeed / speed;
+    vel.x *= scale;
+    vel.z *= scale;
+  }
+
+  /**
+   * Classic Quake/Source ground acceleration: projects current horizontal velocity
+   * onto wishDir (currentspeed vs addspeed) so strafing and direction changes snap cleanly.
+   */
+  function accelerateGround(wishDirX, wishDirZ, wishSpeed, dt) {
+    if (wishSpeed <= 0) return;
+    const currentSpeed = vel.x * wishDirX + vel.z * wishDirZ;
+    const addSpeed = wishSpeed - currentSpeed;
+    if (addSpeed <= 0) return;
+
+    let accelSpeed = PLAYER_TUNING.groundAccel * wishSpeed * dt;
+    if (accelSpeed > addSpeed) {
+      accelSpeed = addSpeed;
+    }
+
+    vel.x += accelSpeed * wishDirX;
+    vel.z += accelSpeed * wishDirZ;
+  }
+
+  /**
+   * Classic Quake/Source air acceleration with a low air wish-speed cap (~0.75 m/s)
+   * and zero air friction: turning the view while strafing keeps currentSpeed low so
+   * the path curves and gains modest speed, clamped by maxAirSpeed (sprintSpeed * 1.35).
+   */
+  function accelerateAir(wishDirX, wishDirZ, wishSpeed, dt) {
+    if (wishSpeed <= 0) return;
+    const cappedWishSpeed = Math.min(wishSpeed, PLAYER_TUNING.airWishSpeedCap);
+    const currentSpeed = vel.x * wishDirX + vel.z * wishDirZ;
+    const addSpeed = cappedWishSpeed - currentSpeed;
+    if (addSpeed <= 0) return;
+
+    let accelSpeed = PLAYER_TUNING.airAccel * wishSpeed * dt;
+    if (accelSpeed > addSpeed) {
+      accelSpeed = addSpeed;
+    }
+
+    vel.x += accelSpeed * wishDirX;
+    vel.z += accelSpeed * wishDirZ;
+
+    // Prevent exploitable infinite bunny-hopping by capping total horizontal air speed.
+    const maxAirSpeed = getMaxAirSpeed();
+    const speedAfter = getHorizSpeed();
+    if (speedAfter > maxAirSpeed) {
+      const capScale = maxAirSpeed / speedAfter;
+      vel.x *= capScale;
+      vel.z *= capScale;
+    }
+  }
+
+  /**
+   * Starts a crouch slide along the current horizontal velocity vector, applying
+   * a one-time 1.35x speed boost (capped at slideMaxSpeed) when boost cooldown is ready.
+   */
+  function beginSlide(currentSpeed, wishDirX, wishDirZ, wishLen, fwdX, fwdZ) {
+    sliding = true;
+    crouching = true;
+    sprinting = false;
+    ads = false;
+    deferredSlide = false;
+    slideElapsed = 0;
+    height = PLAYER_TUNING.crouchHeight;
+
+    let dirX = fwdX;
+    let dirZ = fwdZ;
+    if (currentSpeed > 0.25) {
+      dirX = vel.x / currentSpeed;
+      dirZ = vel.z / currentSpeed;
+    } else if (wishLen > 0.1) {
+      dirX = wishDirX;
+      dirZ = wishDirZ;
+    }
+
+    if (slideBoostCooldownTimer <= 0) {
+      const boostedSpeed = Math.min(
+        currentSpeed * PLAYER_TUNING.slideBoostMultiplier,
+        PLAYER_TUNING.slideMaxSpeed
+      );
+      vel.x = dirX * boostedSpeed;
+      vel.z = dirZ * boostedSpeed;
+      slideBoostCooldownTimer = PLAYER_TUNING.slideBoostCooldown;
+    }
+  }
+
+  function endSlide(wantsStand, collision) {
+    sliding = false;
+    slideElapsed = 0;
+    if (wantsStand && canStandAtCurrentPos(collision)) {
+      crouching = false;
+      height = PLAYER_TUNING.standHeight;
+    } else {
+      crouching = true;
+      height = PLAYER_TUNING.crouchHeight;
+    }
+  }
+
+  function getDebugSnapshot() {
+    return {
+      speed: Number(getHorizSpeed().toFixed(4)),
+      grounded,
+      sliding,
+      coyote: grounded ? 0 : Number(coyoteTimer.toFixed(4)),
+      buffered: Number(jumpBufferTimer.toFixed(4)),
+    };
   }
 
   function teleport(x, y, z, nextYaw = null, nextPitch = null, collision = null) {
@@ -133,13 +309,15 @@ export function createPlayer({
     height = PLAYER_TUNING.standHeight;
     coyoteTimer = 0;
     jumpBufferTimer = 0;
-    slideTimer = 0;
-    slideCooldownTimer = 0;
+    deferredSlide = false;
+    slideElapsed = 0;
+    slideBoostCooldownTimer = 0;
     sprintToFireTimer = 0;
     strafeInput = 0;
 
     lastLanded = false;
     lastLandSpeed = 0;
+    lastLandImpact = 0;
     lastHitWall = false;
     lastHitCeiling = false;
     lastSteppedUp = false;
@@ -157,6 +335,7 @@ export function createPlayer({
       }
     } else {
       grounded = y <= 0.02;
+      if (grounded) coyoteTimer = PLAYER_TUNING.coyoteTime;
     }
 
     return getState();
@@ -209,6 +388,7 @@ export function createPlayer({
       deathTimer = 0;
       sprinting = false;
       sliding = false;
+      deferredSlide = false;
       ads = false;
       vel.x *= 0.25;
       vel.z *= 0.25;
@@ -246,6 +426,7 @@ export function createPlayer({
       deathTimer = Math.min(PLAYER_HEALTH_TUNING.deathDuration, deathTimer + dt);
       sprinting = false;
       sliding = false;
+      deferredSlide = false;
       ads = false;
       adsBlend = damp(adsBlend, 0, 12, dt);
       sprintBlend = damp(sprintBlend, 0, 12, dt);
@@ -318,13 +499,16 @@ export function createPlayer({
 
     let wishX = fwdX * moveZ + rightX * moveX;
     let wishZ = fwdZ * moveZ + rightZ * moveX;
-    const wishLen = Math.hypot(wishX, wishZ);
-    if (wishLen > 1) {
-      wishX /= wishLen;
-      wishZ /= wishLen;
+    const rawWishLen = Math.hypot(wishX, wishZ);
+    const wishScale = Math.min(1, rawWishLen);
+    let wishDirX = 0;
+    let wishDirZ = 0;
+    if (rawWishLen > 1e-5) {
+      wishDirX = wishX / rawWishLen;
+      wishDirZ = wishZ / rawWishLen;
     }
 
-    // 3. Timers: coyote time, jump buffer, slide cooldown.
+    // 3. Timers: coyote time, jump buffer, slide boost cooldown.
     if (grounded) {
       coyoteTimer = PLAYER_TUNING.coyoteTime;
     } else {
@@ -333,113 +517,64 @@ export function createPlayer({
 
     if (input.jumpPressed) {
       jumpBufferTimer = PLAYER_TUNING.jumpBufferTime;
-    } else {
+    }
+
+    if (slideBoostCooldownTimer > 0) {
+      slideBoostCooldownTimer = Math.max(0, slideBoostCooldownTimer - dt);
+    }
+
+    // 4. Jump check BEFORE ground friction: a jump on the landing frame (or buffered)
+    // leaves the ground immediately without applying ground friction that frame.
+    let jumpedThisTick = false;
+    if (jumpBufferTimer > 0 && (grounded || coyoteTimer > 0)) {
+      if (sliding) {
+        endSlide(!input.crouch, collision);
+      }
+      deferredSlide = false;
+      vel.y = PLAYER_TUNING.jumpSpeed;
+      grounded = false;
+      coyoteTimer = 0;
+      jumpBufferTimer = 0;
+      jumpedThisTick = true;
+    } else if (jumpBufferTimer > 0 && !input.jumpPressed) {
       jumpBufferTimer = Math.max(0, jumpBufferTimer - dt);
     }
 
-    if (slideCooldownTimer > 0) {
-      slideCooldownTimer = Math.max(0, slideCooldownTimer - dt);
-    }
-
-    // 4. Stance: ADS, slide trigger, crouch headroom, and sprint.
+    // 5. Stance: ADS, crouch headroom, deferred air-crouch slide, slide trigger, and sprint.
     ads = Boolean(input.ads && !sliding);
     adsBlend = damp(adsBlend, ads ? 1 : 0, 14, dt);
 
+    const minSlideEntrySpeed = PLAYER_TUNING.sprintSpeed * PLAYER_TUNING.slideEntrySpeedRatio;
     const currentHorizSpeed = getHorizSpeed();
-    const canStartSlide =
-      !sliding &&
-      grounded &&
-      slideCooldownTimer <= 0 &&
-      Boolean(input.crouchPressed) &&
-      (sprinting || (Boolean(input.sprint) && currentHorizSpeed >= PLAYER_TUNING.slideMinEntrySpeed));
 
-    if (canStartSlide) {
-      sliding = true;
-      crouching = true;
-      sprinting = false;
-      ads = false;
-      slideTimer = PLAYER_TUNING.slideDuration;
-      height = PLAYER_TUNING.crouchHeight;
-
-      // Lock initial slide vector to current travel direction (or forward).
-      if (currentHorizSpeed > 0.5) {
-        slideDirX = vel.x / currentHorizSpeed;
-        slideDirZ = vel.z / currentHorizSpeed;
-      } else if (wishLen > 0.1) {
-        slideDirX = wishX / wishLen;
-        slideDirZ = wishZ / wishLen;
-      } else {
-        slideDirX = fwdX;
-        slideDirZ = fwdZ;
-      }
-
-      // Immediate slide burst at 11.5 m/s.
-      vel.x = slideDirX * PLAYER_TUNING.slideStartSpeed;
-      vel.z = slideDirZ * PLAYER_TUNING.slideStartSpeed;
+    // Pressing crouch in the air queues a slide for the landing frame.
+    if (!grounded && input.crouchPressed) {
+      deferredSlide = true;
     }
 
-    if (sliding) {
-      slideTimer -= dt;
-      const elapsed = PLAYER_TUNING.slideDuration - Math.max(0, slideTimer);
-      const progress = clamp(elapsed / PLAYER_TUNING.slideDuration, 0, 1);
-      const targetSlideSpeed = lerp(
-        PLAYER_TUNING.slideStartSpeed,
-        PLAYER_TUNING.slideEndSpeed,
-        progress
-      );
+    const wantsGroundSlide =
+      !sliding &&
+      grounded &&
+      !jumpedThisTick &&
+      currentHorizSpeed >= minSlideEntrySpeed &&
+      (deferredSlide ||
+        (Boolean(input.crouchPressed) && (sprinting || Boolean(input.sprint))));
 
-      // Allow subtle lateral steering while preserving slide momentum.
-      if (wishLen > 0.1) {
-        const steerRate = 1.6 * dt;
-        slideDirX += wishX * steerRate;
-        slideDirZ += wishZ * steerRate;
-        const dirLen = Math.hypot(slideDirX, slideDirZ);
-        if (dirLen > 1e-4) {
-          slideDirX /= dirLen;
-          slideDirZ /= dirLen;
-        }
-      }
+    if (wantsGroundSlide) {
+      beginSlide(currentHorizSpeed, wishDirX, wishDirZ, rawWishLen, fwdX, fwdZ);
+    } else if (grounded && deferredSlide) {
+      // Landed too slowly to slide: consume deferred request cleanly.
+      deferredSlide = false;
+    }
 
-      vel.x = damp(vel.x, slideDirX * targetSlideSpeed, PLAYER_TUNING.slideAccel, dt);
-      vel.z = damp(vel.z, slideDirZ * targetSlideSpeed, PLAYER_TUNING.slideAccel, dt);
-
-      const wallStalled = elapsed > 0.12 && getHorizSpeed() < 2.0;
-      if (slideTimer <= 0 || wallStalled) {
-        sliding = false;
-        slideTimer = 0;
-        slideCooldownTimer = PLAYER_TUNING.slideCooldown;
-        const wantsStand = !input.crouch;
-        const canStand =
-          !collision ||
-          collision.hasHeadroom(
-            pos.x,
-            pos.y,
-            pos.z,
-            PLAYER_TUNING.radius,
-            PLAYER_TUNING.standHeight
-          );
-        crouching = !(wantsStand && canStand);
-        height = crouching ? PLAYER_TUNING.crouchHeight : PLAYER_TUNING.standHeight;
-      }
-    } else {
-      // Standard crouch / stand headroom transition.
+    if (!sliding) {
+      // Standard crouch / uncrouch with low-ceiling capsule headroom test.
       if (input.crouch) {
         crouching = true;
         height = PLAYER_TUNING.crouchHeight;
-      } else if (crouching) {
-        const canStand =
-          !collision ||
-          collision.hasHeadroom(
-            pos.x,
-            pos.y,
-            pos.z,
-            PLAYER_TUNING.radius,
-            PLAYER_TUNING.standHeight
-          );
-        if (canStand) {
-          crouching = false;
-          height = PLAYER_TUNING.standHeight;
-        }
+      } else if (crouching && canStandAtCurrentPos(collision)) {
+        crouching = false;
+        height = PLAYER_TUNING.standHeight;
       }
 
       // Sprint allowed when moving forward, standing, not ADSing, and not firing.
@@ -462,71 +597,60 @@ export function createPlayer({
       sprintToFireTimer = Math.max(0, sprintToFireTimer - dt);
     }
 
-    // 5. Horizontal acceleration (walk 5.4, sprint 8.8, crouch 2.7, ADS 3.1).
-    if (!sliding) {
-      let targetSpeed = PLAYER_TUNING.walkSpeed;
-      if (crouching) {
-        targetSpeed = PLAYER_TUNING.crouchSpeed;
-      } else if (ads) {
-        targetSpeed = PLAYER_TUNING.adsSpeed;
-      } else if (sprinting) {
-        targetSpeed = PLAYER_TUNING.sprintSpeed;
-      }
-
-      if (grounded) {
-        const targetVx = wishX * targetSpeed;
-        const targetVz = wishZ * targetSpeed;
-        vel.x = damp(vel.x, targetVx, PLAYER_TUNING.groundAccel, dt);
-        vel.z = damp(vel.z, targetVz, PLAYER_TUNING.groundAccel, dt);
-        if (wishLen === 0 && Math.hypot(vel.x, vel.z) < 0.01) {
-          vel.x = 0;
-          vel.z = 0;
-        }
-      } else if (wishLen > 0.001) {
-        // Air control at AIR_ACCEL = 4; slide-jump excess speed decays naturally at rate 4.
-        const targetVx = wishX * targetSpeed;
-        const targetVz = wishZ * targetSpeed;
-        vel.x = damp(vel.x, targetVx, PLAYER_TUNING.airAccel, dt);
-        vel.z = damp(vel.z, targetVz, PLAYER_TUNING.airAccel, dt);
-      }
+    // 6. Horizontal velocity update (Quake/Source ground friction + accel, slide ramp, or air strafe).
+    let targetSpeed = PLAYER_TUNING.walkSpeed;
+    if (crouching) {
+      targetSpeed = PLAYER_TUNING.crouchSpeed;
+    } else if (ads) {
+      targetSpeed = PLAYER_TUNING.adsSpeed;
+    } else if (sprinting) {
+      targetSpeed = PLAYER_TUNING.sprintSpeed;
     }
 
-    // 6. Jump execution (grounded or within 0.1 s coyote window, plus jump buffer).
-    let wasGroundedForMove = grounded;
-    if (jumpBufferTimer > 0 && (grounded || coyoteTimer > 0)) {
-      if (sliding) {
-        sliding = false;
-        slideTimer = 0;
-        slideCooldownTimer = PLAYER_TUNING.slideCooldown;
-        const canStand =
-          !collision ||
-          collision.hasHeadroom(
-            pos.x,
-            pos.y,
-            pos.z,
-            PLAYER_TUNING.radius,
-            PLAYER_TUNING.standHeight
-          );
-        if (canStand && !input.crouch) {
-          crouching = false;
-          height = PLAYER_TUNING.standHeight;
-        }
+    if (sliding && grounded) {
+      slideElapsed += dt;
+      // Friction ramps smoothly from very low to normal over the slide.
+      const rampT = clamp(slideElapsed / PLAYER_TUNING.slideFrictionRampTime, 0, 1);
+      const slideFriction = lerp(
+        PLAYER_TUNING.slideStartFriction,
+        PLAYER_TUNING.slideEndFriction,
+        rampT * rampT
+      );
+      applyGroundFriction(slideFriction, dt);
+
+      // Gentle lateral steering along slide direction without adding free forward speed.
+      const spd = getHorizSpeed();
+      if (spd > 0.25 && rawWishLen > 0.05) {
+        const curDirX = vel.x / spd;
+        const curDirZ = vel.z / spd;
+        const cross = curDirX * wishDirZ - curDirZ * wishDirX;
+        const turnAngle = clamp(cross, -1, 1) * PLAYER_TUNING.slideSteerRate * dt;
+        const cosA = Math.cos(turnAngle);
+        const sinA = Math.sin(turnAngle);
+        const nextDirX = curDirX * cosA - curDirZ * sinA;
+        const nextDirZ = curDirX * sinA + curDirZ * cosA;
+        vel.x = nextDirX * spd;
+        vel.z = nextDirZ * spd;
       }
-      vel.y = PLAYER_TUNING.jumpSpeed;
-      grounded = false;
-      wasGroundedForMove = false;
-      coyoteTimer = 0;
-      jumpBufferTimer = 0;
+    } else if (grounded) {
+      // Ground: friction applied first, then Source projection-clamped acceleration.
+      applyGroundFriction(PLAYER_TUNING.groundFriction, dt);
+      accelerateGround(wishDirX, wishDirZ, targetSpeed * wishScale, dt);
+    } else {
+      // Air: zero air friction, low wish-speed cap enables curved air strafing.
+      accelerateAir(wishDirX, wishDirZ, targetSpeed * wishScale, dt);
     }
 
     // 7. Vertical gravity integration (exact midpoint parabola -> ~1.125 m apex at any FPS).
+    const wasGroundedForMove = grounded;
+    const prevY = pos.y;
     let dy = 0;
     if (!grounded) {
       dy = vel.y * dt - 0.5 * PLAYER_TUNING.gravity * dt * dt;
       vel.y -= PLAYER_TUNING.gravity * dt;
     }
 
-    // 8. Swept capsule collision resolution against active CollisionWorld.
+    // 8. Swept capsule collision resolution against active CollisionWorld (stairs/step-up unchanged).
     if (collision) {
       const result = collision.moveCapsule(pos, vel, dt, {
         radius: PLAYER_TUNING.radius,
@@ -540,6 +664,7 @@ export function createPlayer({
       grounded = result.grounded;
       lastLanded = result.landed;
       lastLandSpeed = result.landSpeed;
+      lastLandImpact = result.landed ? computeLandingImpact(result.landSpeed) : 0;
       lastHitWall = result.hitWall;
       lastHitCeiling = result.hitCeiling;
       lastSteppedUp = result.steppedUp;
@@ -557,13 +682,52 @@ export function createPlayer({
       if (pos.y <= 0) {
         lastLanded = !wasGroundedForMove && vel.y < 0;
         lastLandSpeed = lastLanded ? -vel.y : 0;
+        lastLandImpact = lastLanded ? computeLandingImpact(lastLandSpeed) : 0;
         pos.y = 0;
         vel.y = 0;
         grounded = true;
       } else {
         lastLanded = false;
         lastLandSpeed = 0;
+        lastLandImpact = 0;
         grounded = false;
+      }
+    }
+
+    // 9. Post-move slide updates: downhill ramp gain, slide exit, and deferred landing slide.
+    if (sliding) {
+      if (!grounded) {
+        // Slid off a ledge: exit ground slide while carrying momentum cleanly into the air.
+        endSlide(!input.crouch, collision);
+      } else {
+        // Slight downhill speed gain on ramps/descents via gravitational potential conversion.
+        const verticalDrop = prevY - pos.y;
+        const spdNow = getHorizSpeed();
+        if (wasGroundedForMove && verticalDrop > 0.0005 && spdNow > 0.25) {
+          const gainedSpeed = Math.min(
+            PLAYER_TUNING.slideMaxSpeed,
+            Math.sqrt(
+              spdNow * spdNow +
+                2 * PLAYER_TUNING.gravity * PLAYER_TUNING.slideDownhillFactor * verticalDrop
+            )
+          );
+          const scale = gainedSpeed / spdNow;
+          vel.x *= scale;
+          vel.z *= scale;
+        }
+
+        // Slide ends naturally once horizontal speed drops below crouch walk speed.
+        if (getHorizSpeed() < PLAYER_TUNING.crouchSpeed) {
+          endSlide(!input.crouch, collision);
+        }
+      }
+    } else if (lastLanded && deferredSlide && jumpBufferTimer <= 0) {
+      // Crouch was pressed in the air: trigger deferred slide immediately on landing frame.
+      const landingHorizSpeed = getHorizSpeed();
+      if (landingHorizSpeed >= minSlideEntrySpeed) {
+        beginSlide(landingHorizSpeed, wishDirX, wishDirZ, rawWishLen, fwdX, fwdZ);
+      } else {
+        deferredSlide = false;
       }
     }
   }
@@ -592,7 +756,10 @@ export function createPlayer({
       canFire: !dead && !sprinting && sprintToFireTimer <= 0,
       sprintToFireTimer: Number(sprintToFireTimer.toFixed(4)),
       coyoteTimer: Number(coyoteTimer.toFixed(4)),
-      slideTimer: Number(slideTimer.toFixed(4)),
+      jumpBufferTimer: Number(jumpBufferTimer.toFixed(4)),
+      slideElapsed: Number(slideElapsed.toFixed(4)),
+      slideBoostCooldown: Number(slideBoostCooldownTimer.toFixed(4)),
+      deferredSlide,
       height,
       targetEyeHeight: getTargetEyeHeight(),
       health: Number(health.toFixed(2)),
@@ -608,9 +775,11 @@ export function createPlayer({
       lastDamageAmount,
       lastLanded,
       lastLandSpeed: Number(lastLandSpeed.toFixed(4)),
+      lastLandImpact: Number(lastLandImpact.toFixed(4)),
       lastHitWall,
       lastSteppedUp,
       lastBlockingBoxId,
+      debug: getDebugSnapshot(),
     };
   }
 
@@ -700,6 +869,9 @@ export function createPlayer({
     get lastLandSpeed() {
       return lastLandSpeed;
     },
+    get lastLandImpact() {
+      return lastLandImpact;
+    },
     get lastHitWall() {
       return lastHitWall;
     },
@@ -714,6 +886,9 @@ export function createPlayer({
     },
     get lastBlockingBoxId() {
       return lastBlockingBoxId;
+    },
+    get debug() {
+      return getDebugSnapshot();
     },
 
     setLook(nextYaw, nextPitch) {

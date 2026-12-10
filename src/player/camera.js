@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { clamp, damp, lerp } from '../core/math.js';
 import { PLAYER_TUNING } from './player.js';
 
-const EYE_DAMP_RATE = 14;
+// Smooth eye height settle over PLAYER_TUNING.crouchTransitionTime (~0.35 s -> >98% settled).
+const EYE_DAMP_RATE = 4.0 / (PLAYER_TUNING.crouchTransitionTime || 0.35);
 const STEP_SMOOTH_RATE = 18;
 const BOB_WEIGHT_RATE = 10;
 const LAND_DIP_TARGET_RATE = 7;
@@ -236,9 +237,17 @@ export function createCameraRig({ camera, settings }) {
       bobWeight = damp(bobWeight, 0, BOB_WEIGHT_RATE, dt);
     }
 
-    // Two-stage landing dip: falling / 7, target decays at 7, view chases at 22.
-    if (player.lastLanded && player.lastLandSpeed > 1.2) {
-      dipTarget = clamp(dipTarget + player.lastLandSpeed / 7, 0, 2.4);
+    // Two-stage landing dip fed by player.lastLandImpact (scaled by fall speed).
+    if (player.lastLanded) {
+      const impact =
+        typeof player.lastLandImpact === 'number'
+          ? player.lastLandImpact
+          : player.lastLandSpeed > 1.2
+            ? player.lastLandSpeed / 7
+            : 0;
+      if (impact > 0) {
+        dipTarget = clamp(dipTarget + impact, 0, PLAYER_TUNING.landingImpactMax ?? 2.4);
+      }
     }
     dipTarget = damp(dipTarget, 0, LAND_DIP_TARGET_RATE, dt);
     dipView = damp(dipView, dipTarget, LAND_DIP_VIEW_RATE, dt);
