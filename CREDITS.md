@@ -17,19 +17,35 @@
 
 ## Architectural PBR Textures
 
-- **Source:** ambientCG (https://ambientcg.com/)
-- **License:** CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/)
-- **Poured Concrete:** `Concrete034` (1K-JPG: Color, NormalGL, Roughness, `public/assets/textures/concrete/`, https://ambientcg.com/view?id=Concrete034)
-- **Harbourside Sandstone:** `Bricks084` (1K-JPG: Color, NormalGL, Roughness, `public/assets/textures/sandstone/`, https://ambientcg.com/view?id=Bricks084)
-- **Harbourside Brick:** `Bricks059` (1K-JPG: Color, NormalGL, Roughness, `public/assets/textures/brick/`, https://ambientcg.com/view?id=Bricks059)
-- **Street Asphalt:** `Asphalt031` (1K-JPG: Color, NormalGL, Roughness, `public/assets/textures/asphalt/`, https://ambientcg.com/view?id=Asphalt031)
-- **Painted Industrial Metal:** `PaintedMetal012` (1K-JPG: Color, NormalGL, Roughness, Metalness, `public/assets/textures/painted_metal/`, https://ambientcg.com/view?id=PaintedMetal012)
+### Generated for SECOND HAND
+
+Seamless 1024x1024 albedos generated for SECOND HAND with derived OpenGL normal maps (blurred luminance height and periodic Sobel filter) and subtle roughness maps (inverted local contrast) via `tools/textures/process.py`, shipped as 1K and 512 WebP pairs:
+
+- **Harbour Cobbles (THEN roadway):** `public/assets/textures/harbour_cobbles/` (generated for SECOND HAND)
+- **Warm Brick Facade (THEN buildings):** `public/assets/textures/warm_brick/` (generated for SECOND HAND)
+- **Painted Plaster (THEN facades and trim):** `public/assets/textures/painted_plaster/` (generated for SECOND HAND)
+- **Grimy Board-Formed Concrete (NOW bulkheads and walls):** `public/assets/textures/grimy_concrete/` (generated for SECOND HAND)
+- **Hazard Painted Steel (NOW safety strips and ledges):** `public/assets/textures/hazard_steel/` (generated for SECOND HAND)
+
+### CC0 PBR Sets (Poly Haven and ambientCG)
+
+Shipped as 1K and 512 WebP pairs via `tools/textures/process.py`:
+
+- **Source:** Poly Haven (https://polyhaven.com/), License: CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/)
+  - **Sunlit Dressed Stone (THEN arcade, seawall, sidewalks, planters):** `sandstone_blocks_05` (`public/assets/textures/sunlit_stone/`, https://polyhaven.com/a/sandstone_blocks_05)
+  - **Weathered Maritime Wood (THEN crates, shopfronts, tram bench):** `brown_planks_07` (`public/assets/textures/weathered_wood/`, https://polyhaven.com/a/brown_planks_07)
+  - **Corroded Metal Panels (NOW Authority steel, ducts, trim normals):** `blue_metal_plate` (`public/assets/textures/corroded_metal/`, https://polyhaven.com/a/blue_metal_plate)
+  - **Tree Bark (THEN tree trunks and branches):** `bark_brown_01` (`public/assets/textures/tree_bark/`, https://polyhaven.com/a/bark_brown_01)
+- **Source:** ambientCG (https://ambientcg.com/), License: CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/)
+  - **Street Asphalt (NOW roadway):** `Asphalt031` (`public/assets/textures/asphalt/`, https://ambientcg.com/view?id=Asphalt031)
+  - **Foliage Cluster Card (THEN instanced tree canopies and planter shrubs):** Composited cluster card with alpha, normal, roughness, and mip-safe edge bleed from `LeafSet010` (https://ambientcg.com/view?id=LeafSet010) and `LeafSet009` (https://ambientcg.com/view?id=LeafSet009), stored in `public/assets/textures/foliage_card/`.
 
 ## Audio and Procedural Geometry
 
 - Time shift (`shift-impact.mp3`), SMG shot (`smg-shot.mp3`), enemy shot (`enemy-shot.mp3`), body hit (`body-hit.mp3`), reload foley (`reload-mag-out.mp3`, `reload-mag-in.mp3`, `reload-bolt.mp3`), and THEN/NOW ambience loops (`amb-then.mp3`, `amb-now.mp3`): source takes generated with ElevenLabs Sound Effects v3 for SECOND HAND, then sound designed offline with spotify/pedalboard (layering, distortion, compression, room reverb, limiting, seamless equal-power loop crossfades) and librosa (transient aligned to frame 0). Script: `tools/sound/design.py`.
-- Authored in-repo: Web Audio procedural synthesis, Three.js architectural extrusions and Escapement mesh, and canvas-generated signage, Authority notices, and bronze plaque textures.
+- Authored in-repo: Web Audio procedural synthesis, Three.js architectural extrusions and Escapement mesh, instanced foliage cluster cards, and canvas-generated signage, Authority notices, and bronze plaque textures.
 
 ## Asset Compression
 
 - The first person arms model is compressed with gltfpack (zeux/meshoptimizer, MIT): meshopt geometry and animation, quantized, WebP textures (22 MB to 2.9 MB). Loaded with three's MeshoptDecoder. WebP textures need a modern browser.
+- Level PBR textures are compressed to 1K WebP for High quality and 512 WebP for Low quality (`public/assets/textures/`).
