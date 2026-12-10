@@ -372,7 +372,9 @@ export function createDebugHook({
       player.teleport(x, y, z, yaw, pitch, collision);
       const lightRig = getLighting ? getLighting() : null;
       if (lightRig?.setZone) {
-        lightRig.setZone(player.pos.x < -19.5 ? 'ration-corridor' : 'merrow');
+        const zone =
+          player.pos.x < -19.5 ? 'ration-corridor' : player.pos.x < -16.2 ? 'then-arcade' : 'merrow';
+        lightRig.setZone(zone);
       }
       if (cameraRig) cameraRig.snap(player);
       post.render(1 / 60);

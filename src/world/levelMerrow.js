@@ -1708,47 +1708,8 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
     }
   }
 
-  const foliageClusterGeom = createFoliageClusterGeometry();
-  const foliageInstanced = new THREE.InstancedMesh(
-    foliageClusterGeom,
-    materials.foliageCard,
-    foliageInstances.length
-  );
-  foliageInstanced.name = 'merrow-L1-foliage-instanced';
-  foliageInstanced.layers.set(LAYER_THEN);
-  foliageInstanced.castShadow = true;
-  foliageInstanced.receiveShadow = true;
-
-  const _fMat = new THREE.Matrix4();
-  const _fPos = new THREE.Vector3();
-  const _fQuat = new THREE.Quaternion();
-  const _fEuler = new THREE.Euler();
-  const _fScale = new THREE.Vector3();
-  const _fCol = new THREE.Color();
-
-  for (let idx = 0; idx < foliageInstances.length; idx++) {
-    const inst = foliageInstances[idx];
-    _fPos.set(inst.x, inst.y, inst.z);
-    _fEuler.set(inst.rx, inst.ry, inst.rz, 'YXZ');
-    _fQuat.setFromEuler(_fEuler);
-    _fScale.set(inst.sx, inst.sy, inst.sz);
-    _fMat.compose(_fPos, _fQuat, _fScale);
-    foliageInstanced.setMatrixAt(idx, _fMat);
-
-    // Subtle per-cluster luminance jitter so adjacent leaf clouds read cleanly
-    const jitter = 0.92 + rand() * 0.16;
-    _fCol.copy(inst.color).multiplyScalar(jitter);
-    _fCol.r = Math.min(1, _fCol.r);
-    _fCol.g = Math.min(1, _fCol.g);
-    _fCol.b = Math.min(1, _fCol.b);
-    foliageInstanced.setColorAt(idx, _fCol);
-  }
-  foliageInstanced.instanceMatrix.needsUpdate = true;
-  if (foliageInstanced.instanceColor) {
-    foliageInstanced.instanceColor.needsUpdate = true;
-  }
-  foliageInstanced.computeBoundingSphere();
-  root.add(foliageInstanced);
+  // Foliage instances are finalized into one InstancedMesh after extensions run so
+  // modular sections share the exact same single draw call for plants and trees.
 
   // --- THEN Street Lamps, Market Cover Crates & Harbour Fountain Plinth ---
   const thenLampPosts = [
@@ -1795,11 +1756,7 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
   addThenSolid('sandstone', -19.2, 3.6, 7.8, 1.6, 7.2, 5.6, { id: 'then-west-pier-s', tag: 'wall' }, { bevel: 0.06 });
   batcher.addBox(LAYER_THEN, 'sandstone', -19.2, 6.7, 0.0, 1.7, 1.4, 10.4, { bevel: 0.06 });
   batcher.addBox(LAYER_THEN, 'sandstoneTrim', -19.2, 7.5, 0.0, 1.95, 0.34, 21.6, { bevel: 0.04 });
-  // Iron bollard boundary across West portal (keeps player in block while letting sunlight stream through)
-  for (let bz = -4.2; bz <= 4.2; bz += 1.4) {
-    batcher.addCylinder(LAYER_THEN, 'ironWork', -18.7, 0.55, bz, 0.11, 0.14, 1.1, 8);
-  }
-  collisionThen.addFromCenterSize(-19.5, 5.0, 0.0, 1.0, 10.0, 30.0, { id: 'then-west-bound', tag: 'bound' });
+  let thenWestPortalOpened = false;
 
   // =========================================================================
   // 3. NOW (2650) - MERROW ARC RATION BLOCK 17 POURED OVER THEN (Layer 2)
@@ -2135,6 +2092,16 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
     LAYER_SHARED,
     LAYER_THEN,
     LAYER_NOW,
+    makeArchSpandrelShape,
+    openThenWestPortal() {
+      thenWestPortalOpened = true;
+    },
+    addFoliageInstances(list) {
+      if (!Array.isArray(list)) return;
+      for (let i = 0; i < list.length; i++) {
+        foliageInstances.push(list[i]);
+      }
+    },
     registerMaterial(key, mat) {
       materials[key] = mat;
       extraMaterials.push(mat);
@@ -2165,6 +2132,57 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
       }
     }
   }
+
+  // Keep original west bollard boundary unless a modular THEN extension opens the portal.
+  if (!thenWestPortalOpened) {
+    for (let bz = -4.2; bz <= 4.2; bz += 1.4) {
+      batcher.addCylinder(LAYER_THEN, 'ironWork', -18.7, 0.55, bz, 0.11, 0.14, 1.1, 8);
+    }
+    collisionThen.addFromCenterSize(-19.5, 5.0, 0.0, 1.0, 10.0, 30.0, { id: 'then-west-bound', tag: 'bound' });
+  }
+
+  // Build single-draw-call instanced foliage mesh across Merrow and all modular THEN sections.
+  const foliageClusterGeom = createFoliageClusterGeometry();
+  const foliageInstanced = new THREE.InstancedMesh(
+    foliageClusterGeom,
+    materials.foliageCard,
+    foliageInstances.length
+  );
+  foliageInstanced.name = 'merrow-L1-foliage-instanced';
+  foliageInstanced.layers.set(LAYER_THEN);
+  foliageInstanced.castShadow = true;
+  foliageInstanced.receiveShadow = true;
+
+  const _fMat = new THREE.Matrix4();
+  const _fPos = new THREE.Vector3();
+  const _fQuat = new THREE.Quaternion();
+  const _fEuler = new THREE.Euler();
+  const _fScale = new THREE.Vector3();
+  const _fCol = new THREE.Color();
+
+  for (let idx = 0; idx < foliageInstances.length; idx++) {
+    const inst = foliageInstances[idx];
+    _fPos.set(inst.x, inst.y, inst.z);
+    _fEuler.set(inst.rx, inst.ry, inst.rz, 'YXZ');
+    _fQuat.setFromEuler(_fEuler);
+    _fScale.set(inst.sx, inst.sy, inst.sz);
+    _fMat.compose(_fPos, _fQuat, _fScale);
+    foliageInstanced.setMatrixAt(idx, _fMat);
+
+    // Subtle per-cluster luminance jitter so adjacent leaf clouds read cleanly
+    const jitter = 0.92 + rand() * 0.16;
+    _fCol.copy(inst.color).multiplyScalar(jitter);
+    _fCol.r = Math.min(1, _fCol.r);
+    _fCol.g = Math.min(1, _fCol.g);
+    _fCol.b = Math.min(1, _fCol.b);
+    foliageInstanced.setColorAt(idx, _fCol);
+  }
+  foliageInstanced.instanceMatrix.needsUpdate = true;
+  if (foliageInstanced.instanceColor) {
+    foliageInstanced.instanceColor.needsUpdate = true;
+  }
+  foliageInstanced.computeBoundingSphere();
+  root.add(foliageInstanced);
 
   // Merge all static architectural buckets and shared-material signs into low-draw-call meshes.
   flushSignPlanes();

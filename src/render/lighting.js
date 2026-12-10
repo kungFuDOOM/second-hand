@@ -81,10 +81,11 @@ const TIMELINE_PRESETS = Object.freeze({
   },
 });
 
-// Zone lighting overrides for NOW interior spaces using the exact same fixed light pool
+// Zone lighting overrides reusing the exact same 4 pooled PointLights
 // (zero added lights, zero shader program changes).
 const NOW_ZONE_OVERRIDES = Object.freeze({
   merrow: null,
+  'then-arcade': null,
   'ration-corridor': Object.freeze({
     keyIntensity: 0.24,
     hemiIntensity: 0.34,
@@ -100,6 +101,27 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
       // 3: Mid-range target lane cold LED (also muzzle-flash borrow slot)
       Object.freeze({ position: [-35.6, 2.75, 0.0], color: '#9fdcff', intensity: 14.0, distance: 11, decay: 2 }),
     ]),
+  }),
+});
+
+const THEN_ARCADE_POINTS = Object.freeze([
+  // 0: West stone arcade hanging lantern glow
+  Object.freeze({ position: [-22.4, 3.85, 0.0], color: '#ffd078', intensity: 12.0, distance: 14, decay: 2 }),
+  // 1: East stone arcade archway lantern onto Merrow market street
+  Object.freeze({ position: [-18.0, 3.85, 0.0], color: '#ffd27a', intensity: 11.5, distance: 14, decay: 2 }),
+  // 2: Nearby Merrow North arcade warm cafe lantern
+  Object.freeze({ position: [-9.5, 2.85, -7.8], color: '#ffca6b', intensity: 8.0, distance: 13, decay: 2 }),
+  // 3: Tram stop canopy warm overhead lamp (also muzzle-flash borrow slot)
+  Object.freeze({ position: [0.0, 2.95, 4.1], color: '#ffd27a', intensity: 5.5, distance: 11, decay: 2 }),
+]);
+
+const THEN_ZONE_OVERRIDES = Object.freeze({
+  merrow: null,
+  'ration-corridor': Object.freeze({
+    points: THEN_ARCADE_POINTS,
+  }),
+  'then-arcade': Object.freeze({
+    points: THEN_ARCADE_POINTS,
   }),
 });
 
@@ -409,8 +431,11 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   const MUZZLE_POOL_INDEX = 3;
 
   function getActivePoints(timeline = currentTimeline) {
-    if (timeline === 1 && NOW_ZONE_OVERRIDES[currentZone]) {
+    if (timeline === 1 && NOW_ZONE_OVERRIDES[currentZone]?.points) {
       return NOW_ZONE_OVERRIDES[currentZone].points;
+    }
+    if (timeline === 0 && THEN_ZONE_OVERRIDES[currentZone]?.points) {
+      return THEN_ZONE_OVERRIDES[currentZone].points;
     }
     return TIMELINE_PRESETS[timeline === 1 ? 1 : 0].points;
   }
@@ -429,12 +454,12 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   function applyZoneLighting() {
     const t = currentTimeline;
     const preset = TIMELINE_PRESETS[t];
-    const override = t === 1 ? NOW_ZONE_OVERRIDES[currentZone] : null;
+    const override = t === 1 ? NOW_ZONE_OVERRIDES[currentZone] : THEN_ZONE_OVERRIDES[currentZone];
 
-    keyLight.intensity = override ? override.keyIntensity : preset.key.intensity;
-    hemiLight.intensity = override ? override.hemiIntensity : preset.hemi.intensity;
-    scene.environmentIntensity = override ? override.envIntensity : preset.envIntensity;
-    fog.density = override ? override.fogDensity : preset.fogDensity;
+    keyLight.intensity = override?.keyIntensity ?? preset.key.intensity;
+    hemiLight.intensity = override?.hemiIntensity ?? preset.hemi.intensity;
+    scene.environmentIntensity = override?.envIntensity ?? preset.envIntensity;
+    fog.density = override?.fogDensity ?? preset.fogDensity;
 
     for (let i = 0; i < pointLights.length; i++) {
       if (i === MUZZLE_POOL_INDEX && muzzleLightActive) continue;
@@ -443,9 +468,11 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   }
 
   function setZone(zoneName = 'merrow') {
-    const nextZone = Object.prototype.hasOwnProperty.call(NOW_ZONE_OVERRIDES, zoneName)
-      ? zoneName
-      : 'merrow';
+    const nextZone =
+      Object.prototype.hasOwnProperty.call(NOW_ZONE_OVERRIDES, zoneName) ||
+      Object.prototype.hasOwnProperty.call(THEN_ZONE_OVERRIDES, zoneName)
+        ? zoneName
+        : 'merrow';
     if (nextZone === currentZone) return currentZone;
     currentZone = nextZone;
     applyZoneLighting();

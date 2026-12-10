@@ -435,8 +435,21 @@ export function createShiftSystem({
         SHIFT_TUNING.clearanceMaxPush
       );
 
-      if (!clearance.ok) {
+      // Final safe landing check so a shift can never place the player inside destination geometry.
+      const landingCheck =
+        clearance.ok && typeof destCollision.isSafeLanding === 'function'
+          ? destCollision.isSafeLanding(
+              clearance.x,
+              clearance.y,
+              clearance.z,
+              player.tuning.radius,
+              player.height
+            )
+          : { ok: clearance.ok, blockingBox: clearance.blockingBox };
+
+      if (!clearance.ok || !landingCheck.ok) {
         // Denial: refuse loudly, flash blocking AABB ghost wireframe for 0.4 s, set 0.35 s lockout.
+        const blockingBox = clearance.blockingBox || landingCheck.blockingBox || null;
         lockoutTimer = SHIFT_TUNING.denialLockoutSeconds;
         lockoutDuration = SHIFT_TUNING.denialLockoutSeconds;
         lockoutCuePending = true;
@@ -444,7 +457,7 @@ export function createShiftSystem({
         denyCount += 1;
         lastDenyFrame = frame;
 
-        showDenialGhost(clearance.blockingBox);
+        showDenialGhost(blockingBox);
         audio?.playDeny();
         if (input?.triggerDenyHaptics) {
           input.triggerDenyHaptics();
@@ -456,14 +469,14 @@ export function createShiftSystem({
           );
         }
 
-        const blockingBoxId = clearance.blockingBox ? clearance.blockingBox.id : null;
+        const blockingBoxId = blockingBox ? blockingBox.id : null;
         emit('deny', {
           type: 'deny',
           from,
           to,
           fromLabel: from === 0 ? 'THEN' : 'NOW',
           toLabel: to === 0 ? 'THEN' : 'NOW',
-          blockingBox: clearance.blockingBox,
+          blockingBox,
           blockingBoxId,
           duration: SHIFT_TUNING.denialWireframeDuration,
           lockout: SHIFT_TUNING.denialLockoutSeconds,
