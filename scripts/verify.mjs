@@ -694,6 +694,138 @@ async function main() {
       };
     });
 
+    // 3d. Verify U7a Sexton-45 combat core: 30-round mag empties, dry-fire + auto-reload on beat,
+    // tactical reload on beat, sprint-to-fire 0.15 s delay, THEN/NOW target hits + 3 s pop-up,
+    // and 0 shader program growth.
+    const u7aChecks = await page.evaluate(() => {
+      const sh = window.__sh;
+      const s = sh.level.spawn;
+      sh.setPaused(true);
+      sh.setTimeline(0);
+      sh.vm.resume();
+      sh.vm.play('idle', { fade: 0, renderNow: false });
+      sh.resetCombat();
+      sh.simulate({}, 0.25, 1 / 60);
+
+      const programsBefore = sh.programCount;
+      const initialWeapon = sh.weapon;
+
+      // Aim directly at THEN target `then-range-1` from (-2.0, 0, -0.6).
+      const thenTarget = sh.targets.list.find((t) => t.id === 'then-range-1');
+      const dxThen = thenTarget.aimPoint.x - -2.0;
+      const dyThen = thenTarget.aimPoint.y - 1.64;
+      const dzThen = thenTarget.aimPoint.z - -0.6;
+      const yawThen = Math.atan2(-dxThen, -dzThen);
+      const pitchThen = Math.atan2(dyThen, Math.hypot(dxThen, dzThen));
+      sh.teleport(-2.0, 0, -0.6, yawThen, pitchThen);
+
+      const singleShotThen = sh.fire(1, { spreadScale: 0 });
+      const thenTargetAfterHit = sh.targets.list.find((t) => t.id === 'then-range-1');
+
+      // Advance 3.2 s so target pops back up after 3.0 s.
+      sh.simulate({}, 3.2, 1 / 60);
+      const thenTargetAfterReset = sh.targets.list.find((t) => t.id === 'then-range-1');
+
+      // Shift to NOW and hit NOW-only target `now-range-1` from (-2.0, 0, 0.9).
+      sh.setTimeline(1);
+      const nowTarget = sh.targets.list.find((t) => t.id === 'now-range-1');
+      const dxNow = nowTarget.aimPoint.x - -2.0;
+      const dyNow = nowTarget.aimPoint.y - 1.64;
+      const dzNow = nowTarget.aimPoint.z - 0.9;
+      const yawNow = Math.atan2(-dxNow, -dzNow);
+      const pitchNow = Math.atan2(dyNow, Math.hypot(dxNow, dzNow));
+      sh.teleport(-2.0, 0, 0.9, yawNow, pitchNow);
+      const singleShotNow = sh.fire(1, { spreadScale: 0 });
+      const nowTargetAfterHit = sh.targets.list.find((t) => t.id === 'now-range-1');
+
+      // Verify sprint-to-fire 0.15 s delay (firing cancels sprint and waits 0.15 s before firing).
+      sh.setTimeline(0);
+      sh.resetCombat();
+      sh.teleport(-14.0, 0, 0.8, -Math.PI / 2, 0);
+      sh.simulate({ moveZ: 1, sprint: true }, 0.3, 1 / 60);
+      const ammoBeforeSprintFire = sh.weapon.ammo;
+      const sprintCancelEarly = sh.simulate(
+        { moveZ: 1, sprint: true, fire: true, firePressed: true },
+        0.05,
+        1 / 60
+      );
+      const ammoDuringDelay = sh.weapon.ammo;
+      const sprintingAfterFirePress = sh.player.sprinting;
+      sh.simulate({ moveZ: 1, fire: true }, 0.16, 1 / 60);
+      const ammoAfterDelay = sh.weapon.ammo;
+
+      // Fire 30 rounds empties the mag (30 -> 0).
+      sh.resetCombat();
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      const before30 = sh.weapon;
+      const fire30Res = sh.fire(30);
+      const after30 = sh.weapon;
+
+      // Next press at 0 ammo triggers dry fire click and auto-starts empty reload.
+      sh.simulate({ fire: true, firePressed: true }, 1 / 60, 1 / 60);
+      const afterDryPress = sh.weapon;
+
+      // Before reload_empty commit beat (1.93 s): ammo must still be 0.
+      sh.simulate({}, 1.5, 1 / 60);
+      const reloadBeforeBeat = sh.weapon;
+
+      // Past reload_empty commit beat (1.93 s -> ~2.08 s): ammo commits to 30, reserve drops to 90.
+      sh.simulate({}, 0.56, 1 / 60);
+      const reloadAfterBeat = sh.weapon;
+
+      // Past clip end (2.43 s): reloading finishes cleanly.
+      sh.simulate({}, 0.5, 1 / 60);
+      const reloadComplete = sh.weapon;
+
+      // Tactical reload (ammo > 0): fire 5 rounds (25/90), reload commits at 1.07 s beat -> 30/85.
+      sh.fire(5);
+      const beforeTacReload = sh.weapon;
+      sh.reload();
+      sh.simulate({}, 0.7, 1 / 60);
+      const tacBeforeBeat = sh.weapon;
+      sh.simulate({}, 0.5, 1 / 60);
+      const tacAfterBeat = sh.weapon;
+      sh.simulate({}, 0.6, 1 / 60);
+      const tacComplete = sh.weapon;
+
+      const audioAfterCombat = sh.getState().audio;
+      const fxAfterCombat = sh.getState().fx;
+      const programsAfter = sh.programCount;
+
+      sh.resetCombat();
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      sh.setPaused(false);
+
+      return {
+        programsBefore,
+        programsAfter,
+        initialWeapon,
+        singleShotThen,
+        thenTargetAfterHit,
+        thenTargetAfterReset,
+        singleShotNow,
+        nowTargetAfterHit,
+        ammoBeforeSprintFire,
+        ammoDuringDelay,
+        sprintingAfterFirePress,
+        ammoAfterDelay,
+        sprintCancelEarly: sprintCancelEarly.end,
+        before30,
+        fire30Res,
+        after30,
+        afterDryPress,
+        reloadBeforeBeat,
+        reloadAfterBeat,
+        reloadComplete,
+        beforeTacReload,
+        tacBeforeBeat,
+        tacAfterBeat,
+        tacComplete,
+        audioAfterCombat,
+        fxAfterCombat,
+      };
+    });
+
     // 4. Verify timeline swap invariance, denial zones, and movement/collision in Merrow.
     const checks = await page.evaluate(() => {
       const sh = window.__sh;
@@ -1035,6 +1167,82 @@ async function main() {
       `inspectOn=${JSON.stringify(u6Checks.inspectOn)}, inspectOff=${JSON.stringify(u6Checks.inspectOff)}, programs ${u6Checks.programsBefore}->${u6Checks.programsAfter}`
     );
 
+    // U7a Sexton-45 combat & target assertions
+    assertCheck(
+      checkFailures,
+      u7aChecks.initialWeapon?.ammo === 30 &&
+        u7aChecks.initialWeapon?.reserve === 120 &&
+        u7aChecks.initialWeapon?.reloading === false,
+      'U7a initial Sexton-45 30/120 ammo state',
+      `got ${JSON.stringify(u7aChecks.initialWeapon)}`
+    );
+    assertCheck(
+      checkFailures,
+      u7aChecks.singleShotThen?.ok === true &&
+        u7aChecks.singleShotThen?.hits === 1 &&
+        u7aChecks.thenTargetAfterHit?.down === true &&
+        u7aChecks.thenTargetAfterReset?.down === false,
+      'U7a THEN target hit flips down and pops up after 3 s',
+      `shot=${JSON.stringify(u7aChecks.singleShotThen)}, afterHit=${JSON.stringify(u7aChecks.thenTargetAfterHit)}, afterReset=${JSON.stringify(u7aChecks.thenTargetAfterReset)}`
+    );
+    assertCheck(
+      checkFailures,
+      u7aChecks.singleShotNow?.ok === true &&
+        u7aChecks.singleShotNow?.hits === 1 &&
+        u7aChecks.nowTargetAfterHit?.down === true,
+      'U7a NOW target hit flips down in NOW timeline',
+      `shot=${JSON.stringify(u7aChecks.singleShotNow)}, afterHit=${JSON.stringify(u7aChecks.nowTargetAfterHit)}`
+    );
+    assertCheck(
+      checkFailures,
+      u7aChecks.sprintingAfterFirePress === false &&
+        u7aChecks.ammoDuringDelay === u7aChecks.ammoBeforeSprintFire &&
+        u7aChecks.ammoAfterDelay < u7aChecks.ammoBeforeSprintFire,
+      'U7a sprint cancel and 0.15 s sprint-to-fire delay',
+      `sprinting=${u7aChecks.sprintingAfterFirePress}, ammo ${u7aChecks.ammoBeforeSprintFire}->${u7aChecks.ammoDuringDelay}->${u7aChecks.ammoAfterDelay}`
+    );
+    assertCheck(
+      checkFailures,
+      u7aChecks.fire30Res?.fired === 30 &&
+        u7aChecks.after30?.ammo === 0 &&
+        u7aChecks.after30?.reloading === false &&
+        u7aChecks.after30?.shotsFired >= u7aChecks.before30.shotsFired + 30,
+      'U7a firing 30 rounds empties magazine',
+      `fire30=${JSON.stringify(u7aChecks.fire30Res)}, after30=${JSON.stringify(u7aChecks.after30)}`
+    );
+    assertCheck(
+      checkFailures,
+      u7aChecks.afterDryPress?.dryFireCount >= 1 &&
+        u7aChecks.afterDryPress?.reloading === true &&
+        u7aChecks.afterDryPress?.reloadType === 'reload_empty' &&
+        u7aChecks.reloadBeforeBeat?.ammo === 0 &&
+        u7aChecks.reloadAfterBeat?.ammo === 30 &&
+        u7aChecks.reloadAfterBeat?.reserve === 90 &&
+        u7aChecks.reloadComplete?.reloading === false,
+      'U7a dry fire click + empty auto-reload commits on beat',
+      `dry=${JSON.stringify(u7aChecks.afterDryPress)}, beforeBeat=${JSON.stringify(u7aChecks.reloadBeforeBeat)}, afterBeat=${JSON.stringify(u7aChecks.reloadAfterBeat)}, complete=${JSON.stringify(u7aChecks.reloadComplete)}`
+    );
+    assertCheck(
+      checkFailures,
+      u7aChecks.beforeTacReload?.ammo === 25 &&
+        u7aChecks.tacBeforeBeat?.ammo === 25 &&
+        u7aChecks.tacAfterBeat?.ammo === 30 &&
+        u7aChecks.tacAfterBeat?.reserve === 85 &&
+        u7aChecks.tacComplete?.reloading === false,
+      'U7a tactical reload commits on beat',
+      `before=${JSON.stringify(u7aChecks.beforeTacReload)}, mid=${JSON.stringify(u7aChecks.tacBeforeBeat)}, after=${JSON.stringify(u7aChecks.tacAfterBeat)}, done=${JSON.stringify(u7aChecks.tacComplete)}`
+    );
+    assertCheck(
+      checkFailures,
+      u7aChecks.programsAfter === u7aChecks.programsBefore &&
+        u7aChecks.audioAfterCombat?.shotSoundCount >= 35 &&
+        u7aChecks.audioAfterCombat?.dryClickCount >= 1 &&
+        u7aChecks.audioAfterCombat?.targetHitSoundCount >= 2 &&
+        u7aChecks.fxAfterCombat?.shotsSpawned >= 35,
+      'U7a audio, FX pools, and 0 shader program growth',
+      `programs ${u7aChecks.programsBefore}->${u7aChecks.programsAfter}, audio=${JSON.stringify(u7aChecks.audioAfterCombat)}, fx=${JSON.stringify(u7aChecks.fxAfterCombat)}`
+    );
+
     // Core U2 movement assertions preserved on real Merrow geometry
     assertCheck(
       checkFailures,
@@ -1067,7 +1275,10 @@ async function main() {
       `expected stair step-up >= 1.2 m, got y=${checks.stairClimb.end.y}, steppedUpCount=${checks.stairClimb.steppedUpCount}`
     );
 
-    console.log('SECOND HAND verify summary (U6 Escapement LONGCASE ESC-2):');
+    console.log('SECOND HAND verify summary (U7a Sexton-45 Combat Core):');
+    console.log(
+      `  U7a Combat:     30->${u7aChecks.after30.ammo} rounds, dryClick=${u7aChecks.afterDryPress.dryFireCount}, emptyReload=${u7aChecks.reloadBeforeBeat.ammo}->${u7aChecks.reloadAfterBeat.ammo}/${u7aChecks.reloadAfterBeat.reserve}, tacReload=${u7aChecks.tacBeforeBeat.ammo}->${u7aChecks.tacAfterBeat.ammo}/${u7aChecks.tacAfterBeat.reserve}, targets(THEN=${u7aChecks.thenTargetAfterHit.down}->${u7aChecks.thenTargetAfterReset.down}, NOW=${u7aChecks.nowTargetAfterHit.down}), programs ${u7aChecks.programsBefore}->${u7aChecks.programsAfter}`
+    );
     console.log(`  URL:            ${targetUrl}`);
     console.log(
       `  U6 Shots:       ${SHOT_U6_CLOSE}, ${SHOT_U6_HIP}, ${SHOT_U6_RELOAD_10}, ${SHOT_U6_RELOAD_17}, ${SHOT_U6_DENY}`

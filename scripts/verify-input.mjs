@@ -228,7 +228,41 @@ async function runDesktopCheck(browser, baseUrl, errors, failures) {
       JSON.stringify(postKeyInput)
     );
 
-    return { desktopInfo, postKeyInput };
+    // Desktop shooting test: aim at THEN target via __sh.teleport and hold LMB on canvas.
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.setTimeline(0);
+      sh.resetCombat();
+      const t = sh.targets.list.find((item) => item.id === 'then-range-1');
+      const sx = -2.0;
+      const sz = -0.6;
+      const dx = t.aimPoint.x - sx;
+      const dy = t.aimPoint.y - 1.64;
+      const dz = t.aimPoint.z - sz;
+      const yaw = Math.atan2(-dx, -dz);
+      const pitch = Math.atan2(dy, Math.hypot(dx, dz));
+      sh.teleport(sx, 0, sz, yaw, pitch);
+    });
+    await waitFrames(page, 2);
+
+    const desktopWeaponBefore = await page.evaluate(() => window.__sh.weapon);
+    await page.mouse.move(640, 360);
+    await page.mouse.down({ button: 'left' });
+    await waitFrames(page, 6);
+    await page.mouse.up({ button: 'left' });
+    await waitFrames(page, 1);
+    const desktopWeaponAfter = await page.evaluate(() => window.__sh.weapon);
+
+    assertCheck(
+      failures,
+      desktopWeaponAfter.shotsFired > desktopWeaponBefore.shotsFired &&
+        desktopWeaponAfter.ammo < desktopWeaponBefore.ammo &&
+        desktopWeaponAfter.hits > desktopWeaponBefore.hits,
+      'desktop mouse down fires, drops ammo, and hits target',
+      `before=${JSON.stringify(desktopWeaponBefore)}, after=${JSON.stringify(desktopWeaponAfter)}`
+    );
+
+    return { desktopInfo, postKeyInput, desktopWeaponBefore, desktopWeaponAfter };
   } finally {
     await context.close();
   }
@@ -412,6 +446,90 @@ async function runMobileCheck(browser, baseUrl, errors, failures) {
       `pos (${posBeforeMove.x}, ${posBeforeMove.z}) -> (${posAfterMove.x}, ${posAfterMove.z}), dist=${movedDist.toFixed(3)}`
     );
 
+    // Touch FIRE button hold: aim at THEN target, hold FIRE continuously, and verify
+    // shots fire, ammo drops, target hit registers, and multi-touch move still works.
+    const touchFireSetup = await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.setTimeline(0);
+      sh.resetCombat();
+      const t = sh.targets.list.find((item) => item.id === 'then-range-1');
+      const sx = -2.0;
+      const sz = -0.6;
+      const dx = t.aimPoint.x - sx;
+      const dy = t.aimPoint.y - 1.64;
+      const dz = t.aimPoint.z - sz;
+      const yaw = Math.atan2(-dx, -dz);
+      const pitch = Math.atan2(dy, Math.hypot(dx, dz));
+      sh.teleport(sx, 0, sz, yaw, pitch);
+      const fireBtn = document.querySelector('[data-touch-action="fire"]');
+      const rect = fireBtn ? fireBtn.getBoundingClientRect() : null;
+      return {
+        weaponBefore: sh.weapon,
+        posBefore: { x: sh.player.x, z: sh.player.z },
+        fireRect: rect
+          ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+          : null,
+      };
+    });
+    await waitFrames(page, 2);
+
+    const fireX = touchFireSetup.fireRect
+      ? Math.round(touchFireSetup.fireRect.x + touchFireSetup.fireRect.width * 0.5)
+      : 780;
+    const fireY = touchFireSetup.fireRect
+      ? Math.round(touchFireSetup.fireRect.y + touchFireSetup.fireRect.height * 0.5)
+      : 325;
+
+    // Hold FIRE finger down: first 3 frames aimed dead-center to register target hit,
+    // then add a second finger dragging the left stick while STILL holding FIRE.
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: fireX, y: fireY, id: 10, radiusX: 14, radiusY: 14, force: 1 }],
+    });
+    await waitFrames(page, 4);
+
+    // Add second simultaneous touch on left stick while keeping FIRE finger held.
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [
+        { x: fireX, y: fireY, id: 10, radiusX: 14, radiusY: 14, force: 1 },
+        { x: Math.round(stickCenterX), y: Math.round(stickCenterY), id: 11, radiusX: 12, radiusY: 12, force: 1 },
+      ],
+    });
+    await waitFrames(page, 1);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [
+        { x: fireX, y: fireY, id: 10, radiusX: 14, radiusY: 14, force: 1 },
+        { x: Math.round(stickCenterX), y: Math.round(stickCenterY - 44), id: 11, radiusX: 12, radiusY: 12, force: 1 },
+      ],
+    });
+    await waitFrames(page, 5);
+
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    });
+    await waitFrames(page, 1);
+
+    const touchFireAfter = await page.evaluate(() => ({
+      weapon: window.__sh.weapon,
+      pos: { x: window.__sh.player.x, z: window.__sh.player.z },
+    }));
+    const touchFireMoveDist = Math.hypot(
+      touchFireAfter.pos.x - touchFireSetup.posBefore.x,
+      touchFireAfter.pos.z - touchFireSetup.posBefore.z
+    );
+    assertCheck(
+      failures,
+      touchFireAfter.weapon.shotsFired >= touchFireSetup.weaponBefore.shotsFired + 2 &&
+        touchFireAfter.weapon.ammo <= touchFireSetup.weaponBefore.ammo - 2 &&
+        touchFireAfter.weapon.hits >= touchFireSetup.weaponBefore.hits + 1 &&
+        touchFireMoveDist > 0.1,
+      'mobile touch FIRE hold fires continuously, drops ammo, hits target, and allows simultaneous move',
+      `before=${JSON.stringify(touchFireSetup.weaponBefore)}, after=${JSON.stringify(touchFireAfter.weapon)}, moveDist=${touchFireMoveDist.toFixed(3)}`
+    );
+
     // Confirm touch UI hides when keyboard becomes active and reappears on next touch.
     await page.evaluate(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'w', bubbles: true }));
@@ -454,6 +572,8 @@ async function runMobileCheck(browser, baseUrl, errors, failures) {
       overrideQuality,
       yawDelta: Number(yawDelta.toFixed(4)),
       movedDist: Number(movedDist.toFixed(4)),
+      touchShotsFired: touchFireAfter.weapon.shotsFired - touchFireSetup.weaponBefore.shotsFired,
+      touchHits: touchFireAfter.weapon.hits - touchFireSetup.weaponBefore.hits,
       screenshot: SHOT_MOBILE,
     };
   } finally {
@@ -579,20 +699,53 @@ async function runGamepadCheck(browser, baseUrl, errors, failures) {
       `yaw ${yawBefore} -> ${yawAfter} (delta=${padYawDelta.toFixed(4)})`
     );
 
-    // Hold RT (7) fire and LT (6) aim -> confirm actions + fire counter + player.ads.
+    // Hold RT (7) fire and LT (6) aim aimed directly at THEN target `then-range-1`:
+    // confirm actions, shots fired, ammo drop, target hit, and player.ads.
+    const padWeaponBefore = await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.setTimeline(0);
+      sh.resetCombat();
+      const t = sh.targets.list.find((item) => item.id === 'then-range-1');
+      const sx = -2.0;
+      const sz = -0.6;
+      const dx = t.aimPoint.x - sx;
+      const dy = t.aimPoint.y - 1.64;
+      const dz = t.aimPoint.z - sz;
+      const yaw = Math.atan2(-dx, -dz);
+      const pitch = Math.atan2(dy, Math.hypot(dx, dz));
+      sh.teleport(sx, 0, sz, yaw, pitch);
+      return sh.weapon;
+    });
+    await waitFrames(page, 2);
+
     await page.evaluate(() => {
       window.__fakePad.buttons[7] = { pressed: true, touched: true, value: 1 };
       window.__fakePad.buttons[6] = { pressed: true, touched: true, value: 1 };
       window.__fakePad.timestamp = performance.now();
     });
-    await waitFrames(page, 3);
+    await waitFrames(page, 6);
     const triggerState = await page.evaluate(() => ({
       input: window.__sh.input,
       playerAds: window.__sh.player.ads,
+      weapon: window.__sh.weapon,
     }));
     await page.evaluate(() => {
       window.__fakePad.buttons[7] = { pressed: false, touched: false, value: 0 };
       window.__fakePad.buttons[6] = { pressed: false, touched: false, value: 0 };
+      window.__fakePad.timestamp = performance.now();
+    });
+    await waitFrames(page, 2);
+
+    // Also verify analog RT trigger value > 0.5 (without pressed boolean) fires.
+    const shotsBeforeAnalogRt = triggerState.weapon.shotsFired;
+    await page.evaluate(() => {
+      window.__fakePad.buttons[7] = { pressed: false, touched: true, value: 0.75 };
+      window.__fakePad.timestamp = performance.now();
+    });
+    await waitFrames(page, 3);
+    const analogRtWeapon = await page.evaluate(() => window.__sh.weapon);
+    await page.evaluate(() => {
+      window.__fakePad.buttons[7] = { pressed: false, touched: false, value: 0 };
       window.__fakePad.timestamp = performance.now();
     });
     await waitFrames(page, 1);
@@ -602,6 +755,15 @@ async function runGamepadCheck(browser, baseUrl, errors, failures) {
       triggerState.input.actions.fire === true && triggerState.input.counts.fire >= 1,
       'gamepad RT fire action and counter',
       JSON.stringify({ fire: triggerState.input.actions.fire, fireCount: triggerState.input.counts.fire })
+    );
+    assertCheck(
+      failures,
+      triggerState.weapon.shotsFired > padWeaponBefore.shotsFired &&
+        triggerState.weapon.ammo < padWeaponBefore.ammo &&
+        triggerState.weapon.hits > padWeaponBefore.hits &&
+        analogRtWeapon.shotsFired > shotsBeforeAnalogRt,
+      'gamepad RT fires, drops ammo, hits target, and responds to analog value > 0.5',
+      `before=${JSON.stringify(padWeaponBefore)}, during=${JSON.stringify(triggerState.weapon)}, analog=${JSON.stringify(analogRtWeapon)}`
     );
     assertCheck(
       failures,
@@ -659,6 +821,8 @@ async function runGamepadCheck(browser, baseUrl, errors, failures) {
       padMovedDist: Number(padMovedDist.toFixed(4)),
       padYawDelta: Number(padYawDelta.toFixed(4)),
       fireCount: triggerState.input.counts.fire,
+      shotsFired: analogRtWeapon.shotsFired - padWeaponBefore.shotsFired,
+      hits: triggerState.weapon.hits - padWeaponBefore.hits,
       playerAds: triggerState.playerAds,
       shiftedTimeline: `${tlBefore} -> ${tlAfter}`,
     };
@@ -706,6 +870,8 @@ async function main() {
         quality: desktop.desktopInfo.quality,
         activeDevice: desktop.desktopInfo.input.activeDevice,
         cta: desktop.desktopInfo.cta,
+        shotsFired: desktop.desktopWeaponAfter.shotsFired - desktop.desktopWeaponBefore.shotsFired,
+        hits: desktop.desktopWeaponAfter.hits - desktop.desktopWeaponBefore.hits,
       },
       mobile,
       gamepad,

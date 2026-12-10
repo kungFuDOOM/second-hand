@@ -11,6 +11,9 @@ import {
 } from './world/levelMerrow.js';
 import { createShiftSystem } from './world/shift.js';
 import { createAudioEngine } from './fx/audio.js';
+import { createCombatFx } from './fx/fx.js';
+import { createTargets } from './combat/targets.js';
+import { createWeapon, WEAPON_TUNING } from './combat/weapon.js';
 import { createPlayer } from './player/player.js';
 import { createCameraRig } from './player/camera.js';
 import { createLightingRig } from './render/lighting.js';
@@ -82,6 +85,8 @@ const vmCamera = new THREE.PerspectiveCamera(
 let level = null;
 let lighting = null;
 let viewmodel = null;
+let targets = null;
+let fx = null;
 let activeCollision = null;
 
 function updatePlayOverlayCopy(device) {
@@ -206,6 +211,19 @@ post.setTimeline(appState.timeline);
 // Procedural Web Audio engine (shift transient/tick, E5/A4 tones, sub, tail, dual ambience beds).
 const audio = createAudioEngine({ initialTimeline: appState.timeline });
 
+// Sexton-45 weapon controller (30/120 ammo, hitscan, spread, clip-synced reload).
+const weapon = createWeapon({
+  player,
+  cameraRig,
+  getViewmodel: () => viewmodel,
+  getCollision: () => activeCollision,
+  getTargets: () => targets,
+  getFx: () => fx,
+  audio,
+  input,
+  getTimeline: () => appState.timeline,
+});
+
 /**
  * Performs the instant world swap (no load, no compile):
  * camera layer flip + active CollisionWorld swap + shared light pool + fog/env + AO history reset.
@@ -283,19 +301,23 @@ function tickPlayerStage(dt, cmd) {
   player.tick(dt, cmd, activeCollision);
 }
 
-function tickCombatStage(_dt, _cmd) {
-  // Weapon firing and target logic land in U7.
+function tickCombatStage(dt, cmd) {
+  weapon.tick(dt, cmd);
+  if (targets) {
+    targets.tick(dt);
+  }
 }
 
 function tickPresentationStage(dt, cmd) {
   cameraRig.tick(dt, player);
   if (viewmodel) {
-    if (cmd?.reloadPressed && !viewmodel.getState().reloading) {
-      viewmodel.startReload('tac');
-    } else if (cmd?.meleePressed) {
+    if (cmd?.meleePressed) {
       viewmodel.playMelee();
     }
     viewmodel.tick(dt, player, cmd);
+  }
+  if (fx) {
+    fx.tick(dt);
   }
   post.tickEffects(dt);
   shift.tickEffects(dt);
@@ -413,6 +435,7 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60) {
     timeline: appState.timeline,
     shift: shift.getState(),
     shiftFx: post.getShiftFxState(),
+    weapon: weapon.getState(),
   };
 }
 
@@ -428,11 +451,64 @@ createDebugHook({
   cameraRig,
   shift,
   audio,
+  weapon,
   getCollision: () => activeCollision,
   getLevel: () => level,
   getLighting: () => lighting,
   getViewmodel: () => viewmodel,
+  getTargets: () => targets,
+  getFx: () => fx,
   simulate,
+  onFire(n = 1, options = {}) {
+    const count = Math.max(1, Math.floor(Number(n) || 1));
+    const hitsBefore = weapon.getState().hits;
+    let fired = 0;
+    let lastShot = null;
+
+    for (let i = 0; i < count; i++) {
+      const st = weapon.getState();
+      if (st.reloading) break;
+      if (st.ammo <= 0) {
+        if (i === 0) {
+          weapon.tick(0, { fire: true, firePressed: true });
+        }
+        break;
+      }
+
+      lastShot = weapon.fireRound({
+        spreadScale: options.spreadScale ?? 1.0,
+      });
+      if (!lastShot.fired) break;
+      fired += 1;
+
+      const stepDt = count > 1 ? WEAPON_TUNING.fireInterval : 1 / 60;
+      targets?.tick(stepDt);
+      cameraRig.tick(stepDt, player);
+      viewmodel?.tick(stepDt, player, null);
+      fx?.tick(stepDt);
+    }
+
+    if (options.renderNow !== false && appState.ready) {
+      post.render(1 / 60);
+    }
+
+    const afterState = weapon.getState();
+    return {
+      ok: fired > 0,
+      requested: count,
+      fired,
+      hits: afterState.hits - hitsBefore,
+      lastShot,
+      weapon: afterState,
+    };
+  },
+  onReload(options = {}) {
+    const result = weapon.startReload();
+    if (options.renderNow !== false && appState.ready) {
+      post.render(1 / 60);
+    }
+    return { ...result, weapon: weapon.getState() };
+  },
   onShift(options = {}) {
     const frame = loop.telemetry.frameCount;
     const result = shift.attemptShift({
@@ -531,6 +607,11 @@ async function boot() {
   viewmodel = loadedViewmodel;
   activeCollision = level.collision.then;
 
+  // Build reactive range targets and pooled combat FX, then bind weapon reload beats.
+  targets = createTargets({ scene });
+  fx = createCombatFx({ scene, vmScene, camera, lighting, viewmodel });
+  weapon.attachViewmodel(viewmodel);
+
   player.teleport(
     level.spawn.x,
     level.spawn.y,
@@ -556,11 +637,13 @@ async function boot() {
     lighting,
     beforeWarmup() {
       shift.setWarmupVisible(true, camera);
+      fx?.setWarmupVisible(true, camera);
       post.uniforms.uSweepIntensity.value = 0.5;
       post.uniforms.uSweepProgress.value = 0.5;
     },
     afterWarmup() {
       shift.setWarmupVisible(false, camera);
+      fx?.setWarmupVisible(false, camera);
       post.uniforms.uSweepIntensity.value = 0.0;
       post.uniforms.uSweepProgress.value = 0.0;
     },

@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { clamp, damp, lerp } from '../core/math.js';
 import { PLAYER_TUNING } from './player.js';
 
@@ -18,7 +19,11 @@ const ADS_FOV_RATE = 14;
 const SHIFT_FOV_TARGET_RATE = 9;
 const SHIFT_FOV_VIEW_RATE = 24;
 const PITCH_BUMP_RATE = 18;
+const RECOIL_KICK_TARGET_RATE = 16;
+const RECOIL_KICK_VIEW_RATE = 34;
 const ROLL_RATE = 10;
+
+const _aimEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
 /**
  * First-person camera rig driving damped eye height, step-up smoothing,
@@ -45,8 +50,12 @@ export function createCameraRig({ camera, settings }) {
   let shiftFovTarget = 0;
   let shiftFovView = 0;
 
-  // Subtle shift pitch bump & slide/strafe roll.
+  // Subtle shift pitch bump, weapon camera recoil kick, & slide/strafe roll.
   let pitchBump = 0;
+  let recoilPitchTarget = 0;
+  let recoilPitchView = 0;
+  let recoilYawTarget = 0;
+  let recoilYawView = 0;
   let roll = 0;
 
   function applyTransform(player) {
@@ -77,11 +86,11 @@ export function createCameraRig({ camera, settings }) {
     );
 
     const finalPitch = clamp(
-      player.pitch - dipPitch + pitchBump,
+      player.pitch - dipPitch + pitchBump + recoilPitchView,
       -PLAYER_TUNING.maxPitch,
       PLAYER_TUNING.maxPitch
     );
-    camera.rotation.set(finalPitch, player.yaw, roll);
+    camera.rotation.set(finalPitch, player.yaw + recoilYawView, roll);
   }
 
   function snap(player) {
@@ -96,6 +105,10 @@ export function createCameraRig({ camera, settings }) {
     shiftFovTarget = 0;
     shiftFovView = 0;
     pitchBump = 0;
+    recoilPitchTarget = 0;
+    recoilPitchView = 0;
+    recoilYawTarget = 0;
+    recoilYawView = 0;
     roll = 0;
     applyTransform(player);
   }
@@ -157,6 +170,10 @@ export function createCameraRig({ camera, settings }) {
     shiftFovView = damp(shiftFovView, shiftFovTarget, SHIFT_FOV_VIEW_RATE, dt);
 
     pitchBump = damp(pitchBump, 0, PITCH_BUMP_RATE, dt);
+    recoilPitchTarget = damp(recoilPitchTarget, 0, RECOIL_KICK_TARGET_RATE, dt);
+    recoilPitchView = damp(recoilPitchView, recoilPitchTarget, RECOIL_KICK_VIEW_RATE, dt);
+    recoilYawTarget = damp(recoilYawTarget, 0, RECOIL_KICK_TARGET_RATE, dt);
+    recoilYawView = damp(recoilYawView, recoilYawTarget, RECOIL_KICK_VIEW_RATE, dt);
 
     // Subtle camera roll on slide and strafe (suppressed during ADS).
     const strafeRoll = -player.strafeInput * 0.014 * (1 - player.adsBlend);
@@ -181,6 +198,43 @@ export function createCameraRig({ camera, settings }) {
     pitchBump = clamp(pitchBump + radians, -0.025, 0.025);
   }
 
+  /**
+   * Adds a small damped weapon-fire camera kick (pitch up, subtle horizontal jitter).
+   */
+  function addRecoilKick(pitchRad = 0.012, yawRad = 0) {
+    recoilPitchTarget = clamp(recoilPitchTarget + pitchRad, -0.06, 0.09);
+    recoilYawTarget = clamp(recoilYawTarget + yawRad, -0.04, 0.04);
+  }
+
+  /**
+   * Computes the current frame's eye origin and crosshair forward ray directly from
+   * player state + active camera kick, so combat hitscans match the exact tick aim
+   * even before presentation runs.
+   */
+  function getAimRay(player, originOut = new THREE.Vector3(), dirOut = new THREE.Vector3()) {
+    const bobVert = Math.sin(bobPhase * 2) * 0.032 * bobWeight;
+    const bobSide = Math.cos(bobPhase) * 0.022 * bobWeight;
+    const rightX = Math.cos(player.yaw);
+    const rightZ = -Math.sin(player.yaw);
+    const dipOffset = dipView * LAND_DIP_HEIGHT_SCALE;
+    const dipPitch = dipView * LAND_DIP_PITCH_SCALE;
+
+    originOut.set(
+      player.pos.x + rightX * bobSide,
+      player.pos.y + eyeHeight + stepSmoothOffset + bobVert - dipOffset,
+      player.pos.z + rightZ * bobSide
+    );
+
+    const finalPitch = clamp(
+      player.pitch - dipPitch + pitchBump + recoilPitchView,
+      -PLAYER_TUNING.maxPitch,
+      PLAYER_TUNING.maxPitch
+    );
+    _aimEuler.set(finalPitch, player.yaw + recoilYawView, 0, 'YXZ');
+    dirOut.set(0, 0, -1).applyEuler(_aimEuler).normalize();
+    return { origin: originOut, dir: dirOut };
+  }
+
   function getState() {
     return {
       fov: Number(camera.fov.toFixed(3)),
@@ -192,6 +246,7 @@ export function createCameraRig({ camera, settings }) {
       shiftFovTarget: Number(shiftFovTarget.toFixed(3)),
       shiftFovView: Number(shiftFovView.toFixed(3)),
       pitchBump: Number(pitchBump.toFixed(5)),
+      recoilPitch: Number(recoilPitchView.toFixed(5)),
       roll: Number(roll.toFixed(4)),
     };
   }
@@ -201,6 +256,8 @@ export function createCameraRig({ camera, settings }) {
     tick,
     punchFov,
     addPitchBump,
+    addRecoilKick,
+    getAimRay,
     getState,
   };
 }

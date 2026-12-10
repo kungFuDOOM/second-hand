@@ -457,6 +457,8 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   mixer.addEventListener('finished', (event) => {
     if (frozen) return;
     const finishedAction = event.action;
+    // Ignore stale actions finishing while crossfading out (e.g. `fire` fading into `reload_empty`).
+    if (finishedAction !== currentAction) return;
     const finishedName = finishedAction?.getClip?.().name;
 
     if (finishedName === 'reload_tac' || finishedName === 'reload_empty') {
