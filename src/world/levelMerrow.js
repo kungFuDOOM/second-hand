@@ -1165,15 +1165,50 @@ export async function buildLevelMerrow({ renderer, scene, settings = null }) {
   signGroup.name = 'merrow-signage';
   root.add(signGroup);
 
+  // Batch duplicate sign planes sharing the same (layer, matKey) to save draw calls on mobile.
+  const signBuckets = new Map();
+  const _signMat4 = new THREE.Matrix4();
+  const _signPos = new THREE.Vector3();
+  const _signQuat = new THREE.Quaternion();
+  const _signEuler = new THREE.Euler();
+  const _signScale = new THREE.Vector3(1, 1, 1);
+
   function addSignPlane(layer, matKey, w, h, pos, rotY = 0) {
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), signMaterials[matKey]);
-    mesh.position.set(pos[0], pos[1], pos[2]);
-    mesh.rotation.y = rotY;
-    mesh.layers.set(layer);
-    mesh.castShadow = false;
-    mesh.receiveShadow = true;
-    signGroup.add(mesh);
-    return mesh;
+    const geom = new THREE.PlaneGeometry(w, h);
+    _signPos.set(pos[0], pos[1], pos[2]);
+    _signEuler.set(0, rotY, 0, 'YXZ');
+    _signQuat.setFromEuler(_signEuler);
+    _signMat4.compose(_signPos, _signQuat, _signScale);
+    const normalized = normalizeForMerge(geom, _signMat4, { boxUvScale: null });
+    geom.dispose();
+    const key = `${layer}|${matKey}`;
+    let bucket = signBuckets.get(key);
+    if (!bucket) {
+      bucket = { layer, matKey, geometries: [] };
+      signBuckets.set(key, bucket);
+    }
+    bucket.geometries.push(normalized);
+  }
+
+  function flushSignPlanes() {
+    for (const bucket of signBuckets.values()) {
+      if (bucket.geometries.length === 0) continue;
+      const merged =
+        bucket.geometries.length === 1
+          ? bucket.geometries[0]
+          : mergeGeometries(bucket.geometries, false);
+      if (bucket.geometries.length > 1) {
+        for (const g of bucket.geometries) g.dispose();
+      }
+      if (!merged) continue;
+      const mesh = new THREE.Mesh(merged, signMaterials[bucket.matKey]);
+      mesh.name = `merrow-L${bucket.layer}-sign-${bucket.matKey}`;
+      mesh.layers.set(bucket.layer);
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      signGroup.add(mesh);
+    }
+    signBuckets.clear();
   }
 
   // Solid AABB helpers ensuring collision boxes and rendered boxes match identically.
@@ -2081,7 +2116,8 @@ export async function buildLevelMerrow({ renderer, scene, settings = null }) {
     batcher.addBox(LAYER_NOW, 'sodiumEmissive', sx, 4.38, 8.86, 0.50, 0.14, 0.22, { castShadow: false });
   }
 
-  // Merge all static architectural buckets into low-draw-call meshes.
+  // Merge all static architectural buckets and shared-material signs into low-draw-call meshes.
+  flushSignPlanes();
   const mergedMeshes = batcher.flush(root);
   scene.add(root);
 

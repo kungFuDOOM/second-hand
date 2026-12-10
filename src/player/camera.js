@@ -2,6 +2,27 @@ import * as THREE from 'three';
 import { clamp, damp, lerp } from '../core/math.js';
 import { PLAYER_TUNING } from './player.js';
 
+const REF_ASPECT_16_9 = 16 / 9;
+
+/**
+ * Converts a horizontal FOV (degrees at 16:9 reference aspect) into Three.js vertical FOV (degrees).
+ * 80 deg horizontal at 16:9 -> ~50.53 deg vertical (Hor+ scaling on ultrawide phones).
+ */
+export function horizontalToVerticalFov(hFovDeg, aspect = REF_ASPECT_16_9) {
+  const safeAspect = Math.max(0.5, Number(aspect) || REF_ASPECT_16_9);
+  const halfH = THREE.MathUtils.degToRad(clamp(hFovDeg, 30, 140) * 0.5);
+  return THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(halfH) / safeAspect));
+}
+
+/**
+ * Converts Three.js vertical FOV (degrees) to horizontal FOV (degrees) at the given viewport aspect.
+ */
+export function verticalToHorizontalFov(vFovDeg, aspect = REF_ASPECT_16_9) {
+  const safeAspect = Math.max(0.5, Number(aspect) || REF_ASPECT_16_9);
+  const halfV = THREE.MathUtils.degToRad(clamp(vFovDeg, 20, 140) * 0.5);
+  return THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(halfV) * safeAspect));
+}
+
 // Smooth eye height settle over PLAYER_TUNING.crouchTransitionTime (~0.35 s -> >98% settled).
 const EYE_DAMP_RATE = 4.0 / (PLAYER_TUNING.crouchTransitionTime || 0.35);
 const STEP_SMOOTH_RATE = 18;
@@ -105,12 +126,13 @@ export function createCameraRig({ camera, settings }) {
   }
 
   function applyTransform(player) {
-    const baseFov = settings?.state?.fov ?? 80;
-    const nextFov = clamp(
-      baseFov + moveFovOffset + fallFovOffset + adsFovOffset + shiftFovView,
-      50,
+    const baseHFov = settings?.state?.fov ?? 80;
+    const effectiveHFov = clamp(
+      baseHFov + moveFovOffset + fallFovOffset + adsFovOffset + shiftFovView,
+      52,
       115
     );
+    const nextFov = horizontalToVerticalFov(effectiveHFov, REF_ASPECT_16_9);
     if (Math.abs(camera.fov - nextFov) > 1e-4) {
       camera.fov = nextFov;
       camera.updateProjectionMatrix();
@@ -411,6 +433,7 @@ export function createCameraRig({ camera, settings }) {
   function getState() {
     return {
       fov: Number(camera.fov.toFixed(3)),
+      hFov: Number(verticalToHorizontalFov(camera.fov, camera.aspect || REF_ASPECT_16_9).toFixed(3)),
       eyeHeight: Number(eyeHeight.toFixed(4)),
       dipTarget: Number(dipTarget.toFixed(4)),
       dipView: Number(dipView.toFixed(4)),

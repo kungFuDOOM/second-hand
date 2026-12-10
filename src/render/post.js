@@ -13,7 +13,7 @@ const THEN_ACCENT = new THREE.Color('#f4b942');
 const NOW_ACCENT = new THREE.Color('#46d8d2');
 const _scratchClearColor = new THREE.Color();
 
-const BASE_CA = 0.0024;
+const BASE_CA = 0.0; // Zero chromatic aberration at rest; small CA during shifts only
 const SHIFT_EDGE_TINT_PEAK = 0.12;
 const SHIFT_EDGE_TINT_DURATION = 0.28; // edge-only destination tint decay
 const SHIFT_SHOCKWAVE_DURATION = 0.35; // expanding radial shockwave ring
@@ -21,10 +21,10 @@ const SHIFT_SURGE_DURATION = 0.5; // full 0.5 s shift surge (4 hard clockwise ti
 const SHIFT_SWEEP_PEAK = 0.42;
 const SHIFT_SWEEP_DURATION = 0.12;
 const SHIFT_CA_DURATION = 0.35; // CA spike follows the shockwave ring
-const SHIFT_CA_MULTIPLIER = 4.0;
-const REDUCED_FLASH_CA_MULTIPLIER = 1.5;
-const EXIT_CA_SNAP_MULTIPLIER = 2.6;
-const LOCKOUT_CA_SNAP_MULTIPLIER = 1.75;
+const SHIFT_CA_PEAK = 0.0068;
+const REDUCED_FLASH_CA_PEAK = 0.0024;
+const EXIT_CA_SNAP = 0.0042;
+const LOCKOUT_CA_SNAP = 0.0028;
 
 /**
  * Half-resolution GTAOPass wrapper so world ambient occlusion stays fast
@@ -37,7 +37,7 @@ class HalfResGTAOPass extends GTAOPass {
     super(scene, camera, halfW, halfH);
 
     this.output = GTAOPass.OUTPUT.Default;
-    this.blendIntensity = 0.85;
+    this.blendIntensity = 0.52;
     this.updateGtaoMaterial({
       radius: 0.45,
       distanceExponent: 1.4,
@@ -125,7 +125,7 @@ const GradeShader = {
     uTickStep: { value: 0.0 },
     uTickStepDecay: { value: 0.0 },
     uChromaticFringe: { value: BASE_CA },
-    uVignette: { value: 0.24 },
+    uVignette: { value: 0.06 },
     uFlashScale: { value: 1.0 },
     uCaScale: { value: 1.0 },
     uLowHealth: { value: 0.0 },
@@ -187,9 +187,10 @@ const GradeShader = {
         ? exp(-(ringRimDist * ringRimDist)) * uShockwaveStrength
         : 0.0;
 
-      // Chromatic aberration: base radial edge CA + shockwave ring CA spike.
-      float ringCa = ringBand * 0.015 * uCaScale;
+      // Chromatic aberration: small CA during shifts only (0 at rest).
+      float ringCa = ringBand * 0.009 * uCaScale;
       vec2 caOffset = centered * distSq * (uChromaticFringe * uCaScale) + radialUvDir * ringCa;
+      float caMag = abs(caOffset.x) + abs(caOffset.y);
 
       vec3 color;
       float alpha;
@@ -198,17 +199,21 @@ const GradeShader = {
         // Low tier: no refraction, fewer texture taps (1 tap at rest, 2 taps during CA spike).
         vec4 centerSample = texture2D(tDiffuse, vUv);
         alpha = centerSample.a;
-        float caMag = abs(caOffset.x) + abs(caOffset.y);
-        if (caMag > 0.0012) {
+        if (caMag > 0.0005) {
           float rShift = texture2D(tDiffuse, clamp(vUv + caOffset, 0.001, 0.999)).r;
           color = vec3(rShift, centerSample.g, centerSample.b);
         } else {
           color = centerSample.rgb;
         }
+      } else if (caMag <= 0.00015 && ringBand <= 0.001) {
+        // High tier at rest: crisp single tap with zero CA blur.
+        vec4 centerSample = texture2D(tDiffuse, vUv);
+        color = centerSample.rgb;
+        alpha = centerSample.a;
       } else {
-        // High tier: subtle radial refraction inside the expanding shockwave ring + 3-tap CA.
+        // High tier during shift: subtle radial refraction inside the shockwave ring + 3-tap CA.
         float refractGain = max(uFlashScale, 0.25);
-        vec2 refractOffset = radialUvDir * (ringBand * 0.022 * refractGain);
+        vec2 refractOffset = radialUvDir * (ringBand * 0.020 * refractGain);
         vec2 sampleUv = clamp(vUv - refractOffset, 0.001, 0.999);
         float r = texture2D(tDiffuse, clamp(sampleUv + caOffset, 0.001, 0.999)).r;
         vec4 centerSample = texture2D(tDiffuse, sampleUv);
@@ -217,22 +222,36 @@ const GradeShader = {
         alpha = centerSample.a;
       }
 
-      // Hard-cut THEN (0.0) vs NOW (1.0) split-tone in HDR linear space.
+      // Clean per-timeline HDR grade (lifted shadows, split-tone, saturation, moderate contrast).
       float isNow = step(0.5, uTimeline);
       float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+      float shadowMask = 1.0 - smoothstep(0.0, 0.18, luma);
       float hiMask = smoothstep(0.08, 0.85, luma);
 
-      // THEN: warm sunlit autumn highlights, cool green-slate shadows.
-      vec3 thenTint = mix(vec3(0.95, 1.00, 0.98), vec3(1.07, 1.01, 0.91), hiMask);
-      // NOW: cool concrete/steel shadows, crisp cold highlights (stays within 10% brightness of baseline).
-      vec3 nowTint = mix(vec3(0.88, 0.96, 1.07), vec3(0.95, 1.00, 1.04), hiMask);
+      // Lifted cool shadow floor so tree trunks & shade crevices stay readable without milking midtones.
+      vec3 shadowLift = mix(vec3(0.005, 0.009, 0.015), vec3(0.003, 0.005, 0.008), isNow);
+      color += shadowLift * shadowMask;
+
+      // Split tone: THEN cool cyan shade vs warm sunlit accents; NOW cold steel shadows vs crisp LEDs.
+      vec3 thenTint = mix(vec3(0.93, 1.00, 1.08), vec3(1.04, 1.01, 0.94), hiMask);
+      vec3 nowTint = mix(vec3(0.88, 0.96, 1.08), vec3(0.96, 1.00, 1.04), hiMask);
       color *= mix(thenTint, nowTint, isNow);
 
-      // Persistent subtle cold desaturation in NOW + low-health desaturation.
-      float nowDesat = mix(0.0, 0.19, isNow);
-      float lowHealthDesat = clamp(uLowHealth, 0.0, 1.0) * 0.30;
+      // Moderate crisp contrast keeping midtones bright and clean.
+      float contrastPivot = mix(0.22, 0.20, isNow);
+      float contrastSlope = mix(1.06, 1.08, isNow);
+      color = max(contrastPivot + (color - contrastPivot) * contrastSlope, 0.0);
+
+      // Per-timeline saturation: THEN vivid saturated midtones (moderated in HDR sky whites),
+      // NOW colder industrial desaturation + low-health desaturation.
       float gradedLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-      color = mix(color, vec3(gradedLuma), clamp(nowDesat + lowHealthDesat, 0.0, 0.48));
+      float hdrTap = 1.0 - smoothstep(0.88, 2.0, gradedLuma);
+      float thenSat = 1.0 + 0.28 * hdrTap;
+      float nowSat = 0.84;
+      float targetSat = mix(thenSat, nowSat, isNow);
+      float lowHealthDesat = clamp(uLowHealth, 0.0, 1.0) * 0.30;
+      targetSat = max(0.45, targetSat - lowHealthDesat);
+      color = max(mix(vec3(gradedLuma), color, targetSat), 0.0);
 
       // Crisp optical rim highlight along the expanding shockwave ring crest (never blinds center).
       if (ringRim > 0.001) {
@@ -308,9 +327,9 @@ const GradeShader = {
         color = mix(color, color + uFlashColor * 0.9, edgeTintAlpha);
       }
 
-      // Subtle vignette grounding frame corners (slightly deeper soft edge vignette in NOW).
-      float activeVignette = mix(uVignette, uVignette + 0.06, isNow);
-      float vig = 1.0 - smoothstep(0.18, 0.72, distSq) * activeVignette;
+      // Very subtle corner vignette (keeps frame open and high-key in THEN, slightly deeper in NOW).
+      float activeVignette = mix(uVignette, uVignette + 0.05, isNow);
+      float vig = 1.0 - smoothstep(0.28, 0.84, distSq) * activeVignette;
       color *= vig;
 
       // Death camera drop fade to black (0 during alive gameplay).
@@ -371,16 +390,16 @@ export function createPostStack({
   const viewmodelPass = new ViewmodelPass(vmScene, vmCamera);
   composer.addPass(viewmodelPass);
 
-  // 4. Bloom on HDR highlights, muzzle flash, emissive dial/LEDs
+  // 4. Very mild selective HDR bloom (lamps, sun core, muzzle flash, Escapement ring only; never blooms sunlit foliage/stone)
   const bloomPass = new UnrealBloomPass(
     new THREE.Vector2(Math.max(1, width), Math.max(1, height)),
-    0.35, // strength
-    0.4, // radius
-    1.05 // threshold
+    0.14, // very mild strength
+    0.26, // tight halo radius
+    1.55 // high threshold: true HDR emissives & sun disc only
   );
   composer.addPass(bloomPass);
 
-  // 5. Split-tone grade + shift surge shockwave/ticks/edge-tint/CA + vignette
+  // 5. Split-tone grade + shift surge shockwave/ticks/edge-tint/CA + very subtle vignette
   const gradePass = new ShaderPass(GradeShader);
   gradePass.uniforms.uAspect.value = width / Math.max(1, height);
   composer.addPass(gradePass);
@@ -389,9 +408,48 @@ export function createPostStack({
   const outputPass = new OutputPass();
   composer.addPass(outputPass);
 
-  // 7. Clean anti-aliasing on tone-mapped LDR
+  // 7. Clean anti-aliasing on tone-mapped LDR (High tier only)
   const smaaPass = new SMAAPass();
   composer.addPass(smaaPass);
+
+  // Per-pass timing telemetry and optional performance.mark profiling.
+  let profilingEnabled = false;
+  const passNames = ['world', 'gtao', 'viewmodel', 'bloom', 'grade', 'output', 'smaa'];
+  const passTimings = Object.fromEntries(passNames.map((k) => [k, { lastMs: 0, avgMs: 0, samples: 0 }]));
+
+  function recordPassTiming(key, elapsedMs) {
+    const slot = passTimings[key];
+    if (!slot) return;
+    slot.lastMs = elapsedMs;
+    slot.samples += 1;
+    const alpha = slot.samples <= 1 ? 1.0 : Math.max(0.08, 1.0 / Math.min(slot.samples, 30));
+    slot.avgMs = slot.avgMs + (elapsedMs - slot.avgMs) * alpha;
+  }
+
+  function instrumentPass(pass, key) {
+    const origRender = pass.render.bind(pass);
+    pass.render = function measuredPassRender(...args) {
+      const start = performance.now();
+      if (profilingEnabled) {
+        performance.mark(`sh:pass:${key}:start`);
+      }
+      origRender(...args);
+      const elapsed = performance.now() - start;
+      if (profilingEnabled) {
+        performance.mark(`sh:pass:${key}:end`);
+        performance.measure(`sh:pass:${key}`, `sh:pass:${key}:start`, `sh:pass:${key}:end`);
+      }
+      recordPassTiming(key, elapsed);
+    };
+  }
+
+  instrumentPass(renderPass, 'world');
+  instrumentPass(gtaoPass, 'gtao');
+  instrumentPass(viewmodelPass, 'viewmodel');
+  instrumentPass(bloomPass, 'bloom');
+  instrumentPass(gradePass, 'grade');
+  instrumentPass(outputPass, 'output');
+  instrumentPass(smaaPass, 'smaa');
 
   let currentWidth = width;
   let currentHeight = height;
@@ -405,6 +463,7 @@ export function createPostStack({
   function applySettings() {
     const isLow = settings.quality === QUALITY_TIERS.LOW;
     gtaoPass.enabled = !isLow;
+    bloomPass.enabled = !isLow;
     smaaPass.enabled = !isLow;
     gradePass.uniforms.uLowQuality.value = isLow ? 1.0 : 0.0;
 
@@ -464,9 +523,7 @@ export function createPostStack({
     shiftFxFirstFrame = true;
     exitCaSnapFrames = 0;
 
-    const caMult = settings.state.reducedFlash
-      ? REDUCED_FLASH_CA_MULTIPLIER
-      : SHIFT_CA_MULTIPLIER;
+    const caPeak = settings.state.reducedFlash ? REDUCED_FLASH_CA_PEAK : SHIFT_CA_PEAK;
 
     gradePass.uniforms.uFlash.value = SHIFT_EDGE_TINT_PEAK;
     gradePass.uniforms.uSweepProgress.value = 0.06;
@@ -477,7 +534,7 @@ export function createPostStack({
     gradePass.uniforms.uSurgeIntensity.value = 1.0;
     gradePass.uniforms.uTickStep.value = (Math.PI * 2) / 48.0; // Step 1 of 4
     gradePass.uniforms.uTickStepDecay.value = 1.0;
-    gradePass.uniforms.uChromaticFringe.value = BASE_CA * caMult;
+    gradePass.uniforms.uChromaticFringe.value = caPeak;
   }
 
   /**
@@ -485,11 +542,11 @@ export function createPostStack({
    * when the 0.5 s shift surge ends (or a softer micro-snap when lockout clears).
    */
   function triggerExitCue(isFullSurgeEnd = true) {
-    const mult = settings.state.reducedFlash
-      ? 1.25
+    const snapCa = settings.state.reducedFlash
+      ? REDUCED_FLASH_CA_PEAK * 0.65
       : isFullSurgeEnd
-        ? EXIT_CA_SNAP_MULTIPLIER
-        : LOCKOUT_CA_SNAP_MULTIPLIER;
+        ? EXIT_CA_SNAP
+        : LOCKOUT_CA_SNAP;
     if (isFullSurgeEnd) {
       shiftFxActive = false;
       gradePass.uniforms.uFlash.value = 0.0;
@@ -502,7 +559,7 @@ export function createPostStack({
       gradePass.uniforms.uTickStep.value = 0.0;
       gradePass.uniforms.uTickStepDecay.value = 0.0;
     }
-    gradePass.uniforms.uChromaticFringe.value = BASE_CA * mult;
+    gradePass.uniforms.uChromaticFringe.value = snapCa;
     exitCaSnapFrames = 1;
   }
 
@@ -561,17 +618,14 @@ export function createPostStack({
       gradePass.uniforms.uShockwaveStrength.value = 0.0;
     }
 
-    // 4. Edge chromatic fringe spike following the ring over 0.35 s (or 1-frame lockout snap).
+    // 4. Edge chromatic fringe spike following the ring over 0.35 s (0 at rest).
     if (exitCaSnapFrames > 0) {
       exitCaSnapFrames -= 1;
     } else {
-      const caMult = settings.state.reducedFlash
-        ? REDUCED_FLASH_CA_MULTIPLIER
-        : SHIFT_CA_MULTIPLIER;
+      const caPeak = settings.state.reducedFlash ? REDUCED_FLASH_CA_PEAK : SHIFT_CA_PEAK;
       if (shiftFxElapsed < SHIFT_CA_DURATION) {
         const u = 1.0 - shiftFxElapsed / SHIFT_CA_DURATION;
-        gradePass.uniforms.uChromaticFringe.value =
-          BASE_CA * (1.0 + (caMult - 1.0) * Math.pow(u, 1.4));
+        gradePass.uniforms.uChromaticFringe.value = caPeak * Math.pow(u, 1.4);
       } else {
         gradePass.uniforms.uChromaticFringe.value = BASE_CA;
       }
@@ -644,6 +698,38 @@ export function createPostStack({
     renderer.setRenderTarget(prevTarget);
   }
 
+  function setProfiling(enabled) {
+    profilingEnabled = Boolean(enabled);
+    if (profilingEnabled) {
+      for (const k of passNames) {
+        passTimings[k].lastMs = 0;
+        passTimings[k].avgMs = 0;
+        passTimings[k].samples = 0;
+      }
+    }
+    return profilingEnabled;
+  }
+
+  function getPassTimings() {
+    const out = {};
+    for (const k of passNames) {
+      const enabled =
+        k === 'gtao'
+          ? gtaoPass.enabled
+          : k === 'bloom'
+            ? bloomPass.enabled
+            : k === 'smaa'
+              ? smaaPass.enabled
+              : true;
+      out[k] = {
+        enabled,
+        lastMs: Number(passTimings[k].lastMs.toFixed(3)),
+        avgMs: Number(passTimings[k].avgMs.toFixed(3)),
+      };
+    }
+    return out;
+  }
+
   function render(dt) {
     renderer.info.reset();
     composer.render(dt);
@@ -686,6 +772,8 @@ export function createPostStack({
     getShiftFxState,
     resetTemporalHistory,
     applySettings,
+    setProfiling,
+    getPassTimings,
     render,
     dispose() {
       unsubscribe();
