@@ -68,7 +68,8 @@
 
       #hud.hud-paused > .hud-panel,
       #hud.hud-paused > .hud-reticle-layer,
-      #hud.hud-paused > .hud-area-clear {
+      #hud.hud-paused > .hud-area-clear,
+      #hud.hud-paused > .hud-deny-banner {
         opacity: 0;
         transition: opacity 140ms ease;
       }
@@ -142,10 +143,22 @@
         border-left-color: var(--accent-now);
       }
 
+      .hud-shift.is-locked {
+        border-left-color: #d08c3a;
+      }
+
+      .hud-shift.is-locked .hud-shift-status {
+        color: #f4b942;
+      }
+
       .hud-shift.is-denied {
         border-color: rgba(255, 59, 59, 0.85);
         border-left-color: var(--accent-danger);
         box-shadow: 0 0 16px rgba(255, 59, 59, 0.28);
+      }
+
+      .hud-shift.is-denied .hud-shift-status {
+        color: #ff6b6b;
       }
 
       .hud-shift-dial {
@@ -344,6 +357,56 @@
         font-weight: 600;
         letter-spacing: 0.18em;
         color: var(--accent-now);
+      }
+
+      /* Top-left below shift badge: compact single-line mission objective */
+      .hud-objective {
+        top: calc(82px + env(safe-area-inset-top, 0px));
+        left: calc(20px + env(safe-area-inset-left, 0px));
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 7px 12px 7px 10px;
+        max-width: min(380px, 46vw);
+        border-left: 2px solid var(--accent-now);
+      }
+
+      .hud-objective-kicker {
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: 0.18em;
+        color: var(--accent-now);
+      }
+
+      .hud-objective-text {
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        color: var(--hud-text);
+        line-height: 1.25;
+      }
+
+      /* Upper-center alert banner for shift-lock deny messages */
+      .hud-deny-banner {
+        position: fixed;
+        top: calc(68px + env(safe-area-inset-top, 0px));
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 7px 16px;
+        background: rgba(24, 12, 14, 0.88);
+        border: 1px solid rgba(255, 76, 76, 0.72);
+        border-left: 3px solid var(--accent-danger);
+        box-shadow: 0 6px 22px rgba(0, 0, 0, 0.45);
+        text-align: center;
+        max-width: min(460px, 86vw);
+        pointer-events: none;
+      }
+
+      .hud-deny-banner-text {
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        color: #ffd0d0;
       }
 
       /* Center: Reticle, Hitmarker, Directional Damage */
@@ -741,6 +804,30 @@
 
       #hud.device-touch .hud-area-clear-title {
         font-size: 13px;
+      }
+
+      #hud.device-touch .hud-objective {
+        top: calc(58px + env(safe-area-inset-top, 0px));
+        left: calc(14px + env(safe-area-inset-left, 0px));
+        padding: 5px 9px 5px 8px;
+        max-width: min(280px, 48vw);
+      }
+
+      #hud.device-touch .hud-objective-kicker {
+        font-size: 8px;
+      }
+
+      #hud.device-touch .hud-objective-text {
+        font-size: 11px;
+      }
+
+      #hud.device-touch .hud-deny-banner {
+        top: calc(50px + env(safe-area-inset-top, 0px));
+        padding: 5px 12px;
+      }
+
+      #hud.device-touch .hud-deny-banner-text {
+        font-size: 11px;
       }
 
       /* Death and Respawn overlay */

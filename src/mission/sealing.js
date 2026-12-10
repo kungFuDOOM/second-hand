@@ -1,0 +1,584 @@
+import {
+  S1_BOUNDS,
+  S1_ENEMY_SPECS,
+  S1_SPAWNS,
+  S1_TARGET_SPECS,
+  S1_TRIGGERS,
+} from '../world/sealing/rationCorridor.js';
+
+export const CHECKPOINT_STORAGE_KEY = 'sh-sealing-checkpoint';
+export const SHIFT_LOCKED_MESSAGE = 'The Escapement is locked. Reach the bulkhead.';
+
+export const SEALING_S1_STEPS = Object.freeze([
+  Object.freeze({ id: 'move_to_spot', label: 'move to marked spot', sectionId: 's1-ration-corridor' }),
+  Object.freeze({ id: 'shoot_targets', label: 'shoot three target plates', sectionId: 's1-ration-corridor' }),
+  Object.freeze({ id: 'reload_weapon', label: 'reload weapon', sectionId: 's1-ration-corridor' }),
+  Object.freeze({ id: 'clear_ambush', label: 'fight salvage crew', sectionId: 's1-ration-corridor' }),
+  Object.freeze({ id: 'reach_bulkhead', label: 'reach sealed bulkhead', sectionId: 's1-ration-corridor' }),
+  Object.freeze({ id: 'bulkhead_reached', label: 'bulkhead reached', sectionId: 's1-ration-corridor' }),
+]);
+
+const S1_TARGET_GROUP = 'sealing-s1';
+const S1_ENEMY_GROUP = 'sealing-s1-ambush';
+const S1_TARGET_IDS = new Set(S1_TARGET_SPECS.map((t) => t.id));
+const S1_ENEMY_IDS = new Set(S1_ENEMY_SPECS.map((e) => e.id));
+
+function cloneSpawn(sp) {
+  return {
+    x: Number(sp.x) || 0,
+    y: Number(sp.y) || 0,
+    z: Number(sp.z) || 0,
+    yaw: Number(sp.yaw) || 0,
+    pitch: Number(sp.pitch) || 0,
+  };
+}
+
+function getReloadPromptByDevice(device) {
+  if (device === 'gamepad') return 'Magazine low. Press X to reload.';
+  if (device === 'touch') return 'Magazine low. Tap RLD to reload.';
+  return 'Magazine low. Press R to reload.';
+}
+
+function getUnlockPromptByDevice(device) {
+  if (device === 'gamepad') return 'Bulkhead sealed. Escapement unlocked. Press Y to shift.';
+  if (device === 'touch') return 'Bulkhead sealed. Escapement unlocked. Tap SHIFT.';
+  return 'Bulkhead sealed. Escapement unlocked. Press Q to shift.';
+}
+
+/**
+ * Mission controller for Map 1: "The Sealing".
+ * Currently implements the section/step state machine framework and Section 1
+ * (NOW 2650 Ration Corridor tutorial ending at the sealed bulkhead).
+ *
+ * Exposes checkpoints in sessionStorage under "sh-sealing-checkpoint",
+ * HUD objective line updates, shift locking until the bulkhead beat,
+ * checkpoint respawn on death, and the window.__sh.mission debug surface.
+ */
+export function createSealingMission({
+  level,
+  player,
+  cameraRig,
+  weapon,
+  targets,
+  enemies,
+  shift,
+  hud,
+  lighting,
+  post,
+  time,
+  audio,
+  events,
+  input,
+  applyTimeline,
+  getTimeline,
+  getCollision,
+}) {
+  const s1Section = level?.extensions?.['sealing-s1'] || null;
+
+  // Register S1 range targets and S1 ambush enemy group up front (dormant until mission active
+  // so sandbox tests see the original 6 Merrow enemies and 0 new shaders compile at runtime).
+  if (targets) {
+    targets.addGroup(S1_TARGET_GROUP, S1_TARGET_SPECS, { active: false, stayDown: true });
+  }
+  if (enemies) {
+    enemies.spawnGroup(S1_ENEMY_GROUP, S1_ENEMY_SPECS, { active: false });
+  }
+
+  let active = false;
+  let stepIndex = 0;
+  let escapementUnlocked = false;
+  let sectionComplete = false;
+  let lastCheckpoint = null;
+  let lastDevice = input ? input.activeDevice : 'kbm';
+  const targetsHit = new Set();
+
+  function getStepDef(idx = stepIndex) {
+    return SEALING_S1_STEPS[Math.max(0, Math.min(SEALING_S1_STEPS.length - 1, idx))];
+  }
+
+  function resolveStepIndex(stepOrIndex) {
+    if (typeof stepOrIndex === 'number' && Number.isFinite(stepOrIndex)) {
+      return Math.max(0, Math.min(SEALING_S1_STEPS.length - 1, Math.floor(stepOrIndex)));
+    }
+    if (typeof stepOrIndex === 'string') {
+      const normalized = stepOrIndex.trim().toLowerCase();
+      const byId = SEALING_S1_STEPS.findIndex((s) => s.id === normalized || s.label === normalized);
+      if (byId !== -1) return byId;
+      if (normalized === 's1' || normalized === 's1-ration-corridor' || normalized === 'ration') {
+        return 0;
+      }
+    }
+    return -1;
+  }
+
+  function getSpawnForStep(stepId) {
+    if (stepId === 'move_to_spot') return S1_SPAWNS.entrance;
+    if (stepId === 'shoot_targets' || stepId === 'reload_weapon') return S1_SPAWNS.station;
+    if (stepId === 'clear_ambush') return S1_SPAWNS.ambush;
+    if (stepId === 'reach_bulkhead') return S1_SPAWNS.ambush;
+    if (stepId === 'bulkhead_reached') return S1_SPAWNS.bulkhead;
+    return S1_SPAWNS.entrance;
+  }
+
+  function getObjectiveLine() {
+    if (!active) return '';
+    const step = getStepDef(stepIndex);
+    const device = input ? input.activeDevice : 'kbm';
+    switch (step.id) {
+      case 'move_to_spot':
+        return 'Move to the marked queue station.';
+      case 'shoot_targets':
+        return `Shoot the three target plates (${targetsHit.size}/${S1_TARGET_SPECS.length}).`;
+      case 'reload_weapon':
+        return getReloadPromptByDevice(device);
+      case 'clear_ambush':
+        return 'Clear the salvage crew ambush.';
+      case 'reach_bulkhead':
+        return 'Reach the sealed bulkhead.';
+      case 'bulkhead_reached':
+        return getUnlockPromptByDevice(device);
+      default:
+        return '';
+    }
+  }
+
+  function syncHudObjective() {
+    if (!hud) return;
+    if (!active) {
+      hud.setMissionActive(false);
+      return;
+    }
+    hud.setMissionActive(true);
+    const step = getStepDef(stepIndex);
+    const kicker = step.id === 'bulkhead_reached' ? 'SECTION 1 COMPLETE' : 'THE SEALING';
+    hud.setObjective(getObjectiveLine(), { kicker, visible: true });
+  }
+
+  function writeCheckpointToStorage(cp) {
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        window.sessionStorage.setItem(CHECKPOINT_STORAGE_KEY, JSON.stringify(cp));
+      }
+    } catch {
+      // Ignore storage errors in restricted environments.
+    }
+  }
+
+  function readCheckpointFromStorage() {
+    try {
+      if (typeof window === 'undefined' || !window.sessionStorage) return null;
+      const raw = window.sessionStorage.getItem(CHECKPOINT_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+      const idx = resolveStepIndex(parsed.stepId);
+      if (idx === -1) return null;
+      return {
+        version: 1,
+        missionId: 'the-sealing',
+        sectionId: parsed.sectionId || 's1-ration-corridor',
+        stepId: SEALING_S1_STEPS[idx].id,
+        stepIndex: idx,
+        timeline: parsed.timeline === 0 ? 0 : 1,
+        spawn: cloneSpawn(parsed.spawn || getSpawnForStep(SEALING_S1_STEPS[idx].id)),
+        escapementUnlocked: Boolean(parsed.escapementUnlocked),
+        savedAt: Number(parsed.savedAt) || Date.now(),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function clearCheckpoint() {
+    lastCheckpoint = null;
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        window.sessionStorage.removeItem(CHECKPOINT_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+    return true;
+  }
+
+  function checkpoint(customSpawn = null) {
+    const step = getStepDef(stepIndex);
+    const spawn = customSpawn
+      ? cloneSpawn(customSpawn)
+      : cloneSpawn(getSpawnForStep(step.id));
+    const cp = {
+      version: 1,
+      missionId: 'the-sealing',
+      sectionId: step.sectionId,
+      stepId: step.id,
+      stepIndex,
+      timeline: step.id === 'bulkhead_reached' ? (getTimeline ? getTimeline() : 1) : 1,
+      spawn,
+      escapementUnlocked,
+      savedAt: Date.now(),
+    };
+    lastCheckpoint = cp;
+    writeCheckpointToStorage(cp);
+    return { ...cp, spawn: { ...cp.spawn } };
+  }
+
+  function syncLightingZoneForPlayer() {
+    if (!lighting || !player) return;
+    lighting.setZone(player.pos.x < S1_BOUNDS.zoneCutoffX ? 'ration-corridor' : 'merrow');
+  }
+
+  /**
+   * Configures world, targets, side door, enemies, weapon ammo, and shift lock for a step.
+   */
+  function enterStep(nextIndex, { teleport = false, fromCheckpoint = false, immediateDoor = false } = {}) {
+    stepIndex = Math.max(0, Math.min(SEALING_S1_STEPS.length - 1, nextIndex));
+    const step = getStepDef(stepIndex);
+    sectionComplete = step.id === 'bulkhead_reached';
+    escapementUnlocked = step.id === 'bulkhead_reached';
+
+    // Keep S1 corridor targets visible during active S1 mission.
+    targets?.setGroupActive(S1_TARGET_GROUP, true);
+
+    if (step.id === 'move_to_spot') {
+      targetsHit.clear();
+      targets?.resetGroup(S1_TARGET_GROUP);
+      s1Section?.setSideDoorOpen(false, { immediate: true });
+      enemies?.deactivateGroup(S1_ENEMY_GROUP);
+      if (teleport) {
+        weapon?.reset({ nextAmmo: 30, nextReserve: 120 });
+      }
+    } else if (step.id === 'shoot_targets') {
+      targetsHit.clear();
+      targets?.resetGroup(S1_TARGET_GROUP);
+      s1Section?.setSideDoorOpen(false, { immediate: immediateDoor });
+      enemies?.deactivateGroup(S1_ENEMY_GROUP);
+    } else if (step.id === 'reload_weapon') {
+      s1Section?.setSideDoorOpen(false, { immediate: immediateDoor });
+      enemies?.deactivateGroup(S1_ENEMY_GROUP);
+      // Force a real low magazine so the reload prompt is genuine.
+      const w = weapon ? weapon.getState() : null;
+      const nextReserve = Math.max(w ? w.reserve : 120, 90);
+      weapon?.setAmmo(3, nextReserve);
+    } else if (step.id === 'clear_ambush') {
+      s1Section?.setSideDoorOpen(true, { immediate: immediateDoor });
+      enemies?.activateGroup(S1_ENEMY_GROUP, {
+        alertPlayer: true,
+        resetBeforeActivate: true,
+      });
+    } else if (step.id === 'reach_bulkhead') {
+      s1Section?.setSideDoorOpen(true, { immediate: true });
+      // Keep the defeated ambush enemy corpse visible (only hide if jumping straight here via skipTo).
+      if (teleport) {
+        enemies?.deactivateGroup(S1_ENEMY_GROUP);
+      }
+    } else if (step.id === 'bulkhead_reached') {
+      s1Section?.setSideDoorOpen(true, { immediate: true });
+      if (teleport) {
+        enemies?.deactivateGroup(S1_ENEMY_GROUP);
+      }
+    }
+
+    if (teleport && player) {
+      const targetTimeline =
+        fromCheckpoint && lastCheckpoint && step.id === 'bulkhead_reached'
+          ? lastCheckpoint.timeline
+          : 1;
+      applyTimeline(targetTimeline, { renderNow: false });
+      const sp =
+        fromCheckpoint && lastCheckpoint ? lastCheckpoint.spawn : getSpawnForStep(step.id);
+      const col = getCollision ? getCollision() : null;
+      player.teleport(sp.x, sp.y, sp.z, sp.yaw, sp.pitch, col);
+      cameraRig?.snap(player);
+      syncLightingZoneForPlayer();
+    }
+
+    // Auto-save checkpoints at key section boundaries (start, ambush combat, bulkhead reached).
+    if (!fromCheckpoint && (step.id === 'move_to_spot' || step.id === 'clear_ambush' || step.id === 'bulkhead_reached')) {
+      checkpoint(getSpawnForStep(step.id));
+    }
+
+    syncHudObjective();
+    hud?.sync();
+    return getState();
+  }
+
+  function advanceStep() {
+    if (!active) return getState();
+    if (stepIndex >= SEALING_S1_STEPS.length - 1) return getState();
+    return enterStep(stepIndex + 1, { teleport: false });
+  }
+
+  function start({ fresh = false, useSavedCheckpoint = true, renderNow = false } = {}) {
+    active = true;
+    if (fresh) {
+      clearCheckpoint();
+    }
+
+    // Keep Merrow sandbox enemies dormant during S1 so combat & HUD stay clean.
+    enemies?.deactivateGroup('merrow');
+    targets?.setGroupActive(S1_TARGET_GROUP, true);
+
+    const saved = useSavedCheckpoint && !fresh ? readCheckpointFromStorage() : null;
+    if (saved) {
+      lastCheckpoint = saved;
+      enterStep(saved.stepIndex, { teleport: true, fromCheckpoint: true, immediateDoor: true });
+    } else {
+      enterStep(0, { teleport: true, fromCheckpoint: false, immediateDoor: true });
+    }
+
+    if (renderNow && post) {
+      post.render(1 / 60);
+    }
+    return getState();
+  }
+
+  function stop({ restoreSandbox = true } = {}) {
+    active = false;
+    escapementUnlocked = false;
+    sectionComplete = false;
+    targetsHit.clear();
+    targets?.setGroupActive(S1_TARGET_GROUP, false);
+    enemies?.deactivateGroup(S1_ENEMY_GROUP);
+    s1Section?.setSideDoorOpen(false, { immediate: true });
+    if (restoreSandbox) {
+      enemies?.activateGroup('merrow', { alertPlayer: false, resetBeforeActivate: true });
+    }
+    syncHudObjective();
+    hud?.sync();
+    return getState();
+  }
+
+  function skipTo(stepIdOrIndex, { teleport = true, renderNow = true } = {}) {
+    const idx = resolveStepIndex(stepIdOrIndex);
+    if (idx === -1) {
+      return { ok: false, reason: `Unknown mission step: ${stepIdOrIndex}`, state: getState() };
+    }
+    if (!active) {
+      active = true;
+      enemies?.deactivateGroup('merrow');
+      targets?.setGroupActive(S1_TARGET_GROUP, true);
+    }
+    const nextState = enterStep(idx, { teleport, immediateDoor: true });
+    // Always store a checkpoint at the skipped-to step so respawn tests match this section state.
+    checkpoint(getSpawnForStep(SEALING_S1_STEPS[idx].id));
+    if (renderNow && post) {
+      post.render(1 / 60);
+    }
+    return { ok: true, state: nextState };
+  }
+
+  function completeStep({ renderNow = true } = {}) {
+    if (!active) {
+      return { ok: false, reason: 'Mission is not active', state: getState() };
+    }
+    const step = getStepDef(stepIndex);
+    if (step.id === 'shoot_targets') {
+      for (const id of S1_TARGET_IDS) targetsHit.add(id);
+    } else if (step.id === 'clear_ambush') {
+      enemies?.deactivateGroup(S1_ENEMY_GROUP);
+    }
+    if (stepIndex < SEALING_S1_STEPS.length - 1) {
+      enterStep(stepIndex + 1, { teleport: false });
+    }
+    if (renderNow && post) {
+      post.render(1 / 60);
+    }
+    return { ok: true, state: getState() };
+  }
+
+  /**
+   * Resets the current section to the last saved checkpoint (used on death respawn
+   * and debug resetSection). Restores player health, weapon, enemies, targets, and door.
+   */
+  function handleRespawn() {
+    if (!active) return false;
+    const cp = lastCheckpoint || readCheckpointFromStorage() || checkpoint(S1_SPAWNS.entrance);
+    lastCheckpoint = cp;
+
+    time?.reset();
+    audio?.setTimeScale?.(1.0);
+    player.resetHealth();
+    post?.setDeathFade?.(0);
+
+    // Restore timeline and player position from checkpoint.
+    applyTimeline(cp.timeline, { renderNow: false });
+    const col = getCollision ? getCollision() : null;
+    player.teleport(cp.spawn.x, cp.spawn.y, cp.spawn.z, cp.spawn.yaw, cp.spawn.pitch, col);
+    cameraRig?.snap(player);
+    syncLightingZoneForPlayer();
+
+    // Reset weapon cleanly before entering the checkpoint step (which applies low-mag if needed).
+    weapon?.reset({ nextAmmo: 30, nextReserve: 120 });
+
+    const idx = resolveStepIndex(cp.stepId);
+    enterStep(idx === -1 ? 0 : idx, {
+      teleport: false,
+      fromCheckpoint: true,
+      immediateDoor: true,
+    });
+
+    events?.emit('playerRespawned', {
+      health: player.health,
+      maxHealth: player.maxHealth,
+      spawn: { ...cp.spawn },
+      timeline: getTimeline ? getTimeline() : cp.timeline,
+      checkpoint: { ...cp, spawn: { ...cp.spawn } },
+    });
+    return true;
+  }
+
+  // Install the mission shift gate on shift.js:
+  // Blocks shifting inside the S1 ration corridor until the bulkhead beat unlocks the Escapement.
+  if (shift?.setGate) {
+    shift.setGate(() => {
+      if (!active || escapementUnlocked) return null;
+      if (player && player.pos.x >= S1_BOUNDS.zoneCutoffX) return null;
+      return {
+        locked: true,
+        message: SHIFT_LOCKED_MESSAGE,
+        messageDuration: 2.5,
+      };
+    });
+  }
+
+  // Event listeners for step completion triggers (targets hit, weapon reloaded, ambush killed).
+  const unsubs = [];
+  if (events) {
+    unsubs.push(
+      events.on('hit', (ev) => {
+        if (!active) return;
+        const step = getStepDef(stepIndex);
+        if (step.id !== 'shoot_targets') return;
+        if (ev?.kind === 'steel-plate' && S1_TARGET_IDS.has(ev.targetId)) {
+          targetsHit.add(ev.targetId);
+          syncHudObjective();
+          if (targetsHit.size >= S1_TARGET_SPECS.length) {
+            advanceStep();
+          }
+        }
+      })
+    );
+
+    unsubs.push(
+      events.on('weaponReloaded', () => {
+        if (!active) return;
+        const step = getStepDef(stepIndex);
+        if (step.id === 'reload_weapon') {
+          advanceStep();
+        }
+      })
+    );
+
+    unsubs.push(
+      events.on('kill', (ev) => {
+        if (!active) return;
+        const step = getStepDef(stepIndex);
+        if (step.id !== 'clear_ambush') return;
+        if (S1_ENEMY_IDS.has(ev?.targetId)) {
+          const remaining = enemies
+            ? enemies.getGroup(S1_ENEMY_GROUP).filter((e) => e.active && e.state !== 'DEAD').length
+            : 0;
+          if (remaining === 0) {
+            advanceStep();
+          }
+        }
+      })
+    );
+  }
+
+  function tick(dt) {
+    // Always animate dynamic S1 corridor geometry (sliding side door).
+    s1Section?.tick?.(dt);
+
+    // Keep pooled NOW lighting zone synced with player location.
+    syncLightingZoneForPlayer();
+
+    if (!active || !player || player.dead) return;
+
+    // Update device-specific prompts if the active input device changed.
+    const curDevice = input ? input.activeDevice : 'kbm';
+    if (curDevice !== lastDevice) {
+      lastDevice = curDevice;
+      syncHudObjective();
+    }
+
+    const step = getStepDef(stepIndex);
+    if (step.id === 'move_to_spot') {
+      const sp = S1_TRIGGERS.markedSpot;
+      const dist = Math.hypot(player.pos.x - sp.x, player.pos.z - sp.z);
+      const passedStation =
+        player.pos.x >= sp.passX &&
+        player.pos.x <= S1_BOUNDS.maxX &&
+        Math.abs(player.pos.z) <= S1_BOUNDS.maxZ;
+      if (dist <= sp.radius || passedStation) {
+        advanceStep();
+      }
+    } else if (step.id === 'clear_ambush') {
+      // Defensive check in case enemy was killed via debug killAllEnemies().
+      const group = enemies ? enemies.getGroup(S1_ENEMY_GROUP) : [];
+      if (group.length > 0 && group.every((e) => !e.active || e.state === 'DEAD')) {
+        advanceStep();
+      }
+    } else if (step.id === 'reach_bulkhead') {
+      if (
+        player.pos.x >= S1_TRIGGERS.bulkheadReachX &&
+        player.pos.x <= S1_BOUNDS.zoneCutoffX &&
+        Math.abs(player.pos.z) <= S1_BOUNDS.maxZ + 0.4
+      ) {
+        advanceStep();
+      }
+    }
+  }
+
+  function getState() {
+    const step = getStepDef(stepIndex);
+    return {
+      active,
+      missionId: 'the-sealing',
+      sectionId: step.sectionId,
+      sectionTitle: 'Ration Corridor',
+      stepId: step.id,
+      stepIndex,
+      stepLabel: step.label,
+      objective: getObjectiveLine(),
+      targetsHit: targetsHit.size,
+      targetsTotal: S1_TARGET_SPECS.length,
+      escapementUnlocked,
+      sectionComplete,
+      sideDoorOpen: Boolean(s1Section?.sideDoorOpen),
+      denyMessage: SHIFT_LOCKED_MESSAGE,
+      checkpointKey: CHECKPOINT_STORAGE_KEY,
+      checkpoint: lastCheckpoint
+        ? { ...lastCheckpoint, spawn: { ...lastCheckpoint.spawn } }
+        : null,
+      steps: SEALING_S1_STEPS.map((s) => s.id),
+      spawns: S1_SPAWNS,
+    };
+  }
+
+  function dispose() {
+    for (const unsub of unsubs) unsub();
+    unsubs.length = 0;
+    shift?.setGate?.(null);
+  }
+
+  return {
+    get isActive() {
+      return active;
+    },
+    get state() {
+      return getState();
+    },
+    getState,
+    start,
+    stop,
+    skipTo,
+    completeStep,
+    checkpoint,
+    clearCheckpoint,
+    resetSection: handleRespawn,
+    handleRespawn,
+    tick,
+    dispose,
+  };
+}

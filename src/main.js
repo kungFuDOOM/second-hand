@@ -11,6 +11,8 @@ import {
   LAYER_SHARED,
   LAYER_THEN,
 } from './world/levelMerrow.js';
+import { buildRationCorridorSection } from './world/sealing/rationCorridor.js';
+import { createSealingMission } from './mission/sealing.js';
 import { createShiftSystem } from './world/shift.js';
 import { createAudioEngine } from './fx/audio.js';
 import { createCombatFx } from './fx/fx.js';
@@ -30,6 +32,9 @@ import { createDebugHook } from './debug/hook.js';
 const params = new URLSearchParams(window.location.search);
 const isTestMode = params.get('test') === '1';
 const isProfileMode = params.get('profile') === '1';
+const missionParam = params.get('mission');
+const isSandboxMode = params.get('sandbox') === '1';
+const startInSealingMission = missionParam === 'sealing' || (!isTestMode && !isSandboxMode);
 
 const canvas = document.getElementById('viewport');
 const loadingScreen = document.getElementById('loading-screen');
@@ -101,6 +106,7 @@ let targets = null;
 let enemies = null;
 let fx = null;
 let hud = null;
+let mission = null;
 let activeCollision = null;
 
 // Scratch vectors for per-frame Web Audio spatial listener sync.
@@ -373,6 +379,9 @@ function applyTimeline(timeline, { renderNow = false } = {}) {
 
 function respawnPlayer() {
   if (!level) return;
+  if (mission?.isActive && mission.handleRespawn()) {
+    return;
+  }
   time.reset();
   audio.setTimeScale(1.0);
   player.resetHealth();
@@ -421,6 +430,9 @@ function tickCombatStage(dt, cmd) {
   }
   if (enemies) {
     enemies.tick(worldDt, appState.timeline);
+  }
+  if (mission) {
+    mission.tick(worldDt);
   }
 }
 
@@ -613,6 +625,7 @@ createDebugHook({
   getTargets: () => targets,
   getEnemies: () => enemies,
   getFx: () => fx,
+  getMission: () => mission,
   simulate,
   onFire(n = 1, options = {}) {
     const count = Math.max(1, Math.floor(Number(n) || 1));
@@ -763,7 +776,12 @@ async function boot() {
 
   const [loadedLighting, loadedLevel, loadedViewmodel] = await Promise.all([
     createLightingRig({ renderer, scene, vmScene, settings }),
-    buildLevelMerrow({ renderer, scene, settings }),
+    buildLevelMerrow({
+      renderer,
+      scene,
+      settings,
+      extensions: [buildRationCorridorSection],
+    }),
     createViewmodel({ vmScene, vmCamera, renderer, initialTimeline: appState.timeline }),
     audio.preload(),
   ]);
@@ -792,6 +810,26 @@ async function boot() {
     events,
   });
   weapon.attachViewmodel(viewmodel);
+
+  mission = createSealingMission({
+    level,
+    player,
+    cameraRig,
+    weapon,
+    targets,
+    enemies,
+    shift,
+    hud,
+    lighting,
+    post,
+    time,
+    audio,
+    events,
+    input,
+    applyTimeline,
+    getTimeline: () => appState.timeline,
+    getCollision: () => activeCollision,
+  });
 
   player.teleport(
     level.spawn.x,
@@ -847,9 +885,14 @@ async function boot() {
     warmFrames: 2,
   });
 
-  // Clear warmup AO history before the first live THEN frame.
+  // Clear warmup AO history before the first live frame.
   post.resetTemporalHistory();
   audio.unlock();
+
+  // Start "The Sealing" mission on normal launch or ?mission=sealing; keep ?test=1 in Merrow sandbox.
+  if (startInSealingMission && mission) {
+    mission.start({ useSavedCheckpoint: true, renderNow: false });
+  }
 
   // Play authored weapon draw animation on start (enters EQUIP weapon state).
   weapon.startEquip();

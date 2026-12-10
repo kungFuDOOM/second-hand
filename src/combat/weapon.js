@@ -187,7 +187,23 @@ export function createWeapon({
     reserve -= taken;
     reloadCommitted = true;
     reloadCount += 1;
+    events?.emit('weaponReloaded', {
+      ammo,
+      reserve,
+      reloadCount,
+      reloadType,
+    });
     return true;
+  }
+
+  /**
+   * Adjusts magazine/reserve counts directly (used by mission drills such as the
+   * S1 low-mag reload beat) without clearing weapon counters.
+   */
+  function setAmmo(nextAmmo, nextReserve = reserve) {
+    ammo = clamp(Math.floor(Number(nextAmmo)), 0, WEAPON_TUNING.magSize);
+    reserve = clamp(Math.floor(Number(nextReserve)), 0, WEAPON_TUNING.maxReserve);
+    return { ammo, reserve };
   }
 
   /**
@@ -744,6 +760,7 @@ export function createWeapon({
     startReload,
     cancelReload,
     fireRound,
+    setAmmo,
     tick,
     reset,
     getState,

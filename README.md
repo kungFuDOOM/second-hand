@@ -16,11 +16,17 @@ npm run dev
 ```bash
 npm run build
 npm run verify
+node scripts/verify-sealing.mjs
 ```
 
 URL query flags for testing:
-- `?test=1`: skips the pointer lock overlay and renders immediately.
+- `?test=1`: skips the pointer lock overlay and renders the Merrow sandbox immediately.
+- `?mission=sealing`: starts Map 1 ("The Sealing") directly (also active by default on normal launch).
 - `?low=1`: selects the Low quality tier (disables GTAO and SMAA, lowers shadow resolution and pixel ratio cap).
+
+## Map 1: The Sealing
+
+- Section 1 (Ration Corridor): NOW 2650 tutorial corridor with queue drill, range plates, low-mag reload, side-door salvage ambush, and the sealed bulkhead that unlocks the Escapement.
 
 ## Documentation
 

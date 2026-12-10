@@ -265,7 +265,10 @@ export function createTargets({ scene, specs = MERROW_TARGET_SPECS } = {}) {
    * Builds a single reactive steel range target implementing the shared hittable API:
    *   `hit(point, normal, damage, isHead)`
    */
-  function buildSteelTarget(spec) {
+  function buildSteelTarget(spec, options = {}) {
+    const groupId = options.groupId ?? spec.groupId ?? 'merrow';
+    const stayDown = Boolean(options.stayDown ?? spec.stayDown);
+    let active = options.active !== undefined ? Boolean(options.active) : spec.active !== false;
     const layer =
       spec.timeline === 1 ? LAYER_NOW : spec.timeline === 0 ? LAYER_THEN : LAYER_SHARED;
 
@@ -296,6 +299,7 @@ export function createTargets({ scene, specs = MERROW_TARGET_SPECS } = {}) {
     pivot.add(plateMesh);
 
     applyLayer(group, layer);
+    group.visible = active;
     root.add(group);
     group.updateMatrixWorld(true);
 
@@ -316,12 +320,16 @@ export function createTargets({ scene, specs = MERROW_TARGET_SPECS } = {}) {
 
     const entity = {
       id: spec.id,
+      groupId,
       kind: 'steel-plate',
       timeline: spec.timeline,
       layer,
       group,
       pivot,
 
+      get active() {
+        return active;
+      },
       get isDown() {
         return down;
       },
@@ -332,8 +340,14 @@ export function createTargets({ scene, specs = MERROW_TARGET_SPECS } = {}) {
         return resetTimer;
       },
 
+      setActive(nextActive) {
+        active = Boolean(nextActive);
+        group.visible = active;
+        return active;
+      },
+
       isHittable() {
-        return !down;
+        return active && !down;
       },
 
       getWorldAimPoint(out = aimPoint) {
@@ -473,7 +487,7 @@ export function createTargets({ scene, specs = MERROW_TARGET_SPECS } = {}) {
           plateMat.emissiveIntensity = 0;
         }
 
-        if (down) {
+        if (down && !stayDown) {
           resetTimer = Math.max(0, resetTimer - dt);
           if (resetTimer <= 0) {
             down = false;
@@ -504,6 +518,8 @@ export function createTargets({ scene, specs = MERROW_TARGET_SPECS } = {}) {
         const pt = entity.getWorldAimPoint();
         return {
           id: entity.id,
+          groupId,
+          active,
           kind: entity.kind,
           timeline: entity.timeline,
           down,
@@ -531,7 +547,49 @@ export function createTargets({ scene, specs = MERROW_TARGET_SPECS } = {}) {
   }
 
   for (const spec of specs) {
-    entities.push(buildSteelTarget(spec));
+    entities.push(buildSteelTarget(spec, { groupId: spec.groupId ?? 'merrow', active: spec.active !== false }));
+  }
+
+  function addGroup(groupId, groupSpecs, { active = true, stayDown = false } = {}) {
+    const added = [];
+    for (let i = 0; i < groupSpecs.length; i++) {
+      const spec = groupSpecs[i];
+      const existing = entities.find((e) => e.id === spec.id);
+      if (existing) {
+        existing.setActive?.(active);
+        added.push(existing);
+        continue;
+      }
+      const entity = buildSteelTarget(spec, {
+        groupId,
+        active,
+        stayDown: spec.stayDown !== undefined ? spec.stayDown : stayDown,
+      });
+      entities.push(entity);
+      added.push(entity);
+    }
+    return added.map((e) => e.getState());
+  }
+
+  function setGroupActive(groupId, nextActive) {
+    let count = 0;
+    for (let i = 0; i < entities.length; i++) {
+      if (entities[i].groupId !== groupId) continue;
+      entities[i].setActive?.(nextActive);
+      count += 1;
+    }
+    return count;
+  }
+
+  function resetGroup(groupId) {
+    for (let i = 0; i < entities.length; i++) {
+      if (entities[i].groupId !== groupId) continue;
+      entities[i].reset?.();
+    }
+  }
+
+  function getGroup(groupId) {
+    return entities.filter((e) => e.groupId === groupId).map((e) => e.getState());
   }
 
   function registerTarget(entity) {
@@ -575,6 +633,7 @@ export function createTargets({ scene, specs = MERROW_TARGET_SPECS } = {}) {
 
   function tick(dt) {
     for (let i = 0; i < entities.length; i++) {
+      if (entities[i].active === false) continue;
       entities[i].tick(dt);
     }
   }
@@ -621,6 +680,10 @@ export function createTargets({ scene, specs = MERROW_TARGET_SPECS } = {}) {
   return {
     root,
     entities,
+    addGroup,
+    setGroupActive,
+    resetGroup,
+    getGroup,
     registerTarget,
     unregisterTarget,
     raycast,
