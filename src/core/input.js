@@ -331,7 +331,7 @@ export function createInput({
 
   function isOverlayTarget(target) {
     if (!target || typeof target.closest !== 'function') return false;
-    return Boolean(target.closest('#play-overlay, #loading-screen'));
+    return Boolean(target.closest('#play-overlay, #loading-screen, #settings-panel, #settings-toggle'));
   }
 
   function onPointerLockChange() {

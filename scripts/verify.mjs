@@ -34,6 +34,7 @@ const SHOT_U6B_RELOAD_10 = path.join(SHOTS_DIR, 'u6b-reload-1.0.png');
 const SHOT_U6B_RELOAD_17 = path.join(SHOTS_DIR, 'u6b-reload-1.7.png');
 const SHOT_U7_TELEGRAPH = path.join(SHOTS_DIR, 'u7-enemy-telegraph.png');
 const SHOT_U7_COMBAT = path.join(SHOTS_DIR, 'u7-combat.png');
+const SHOT_U8_HUD = path.join(SHOTS_DIR, 'u8-hud.png');
 
 const CHROME_PATH = '/usr/bin/google-chrome';
 const CHROME_ARGS = [
@@ -1112,6 +1113,227 @@ async function main() {
       };
     });
 
+    // 3f. Verify U8 HUD elements exist and update dynamically: ammo, timeline shift + denial vignette,
+    // health damage/regen, hitmarker & killmarker, AREA CLEAR banner, death/respawn screen, settings,
+    // and capture u8-hud.png (1280x720, mid-fight with an enemy in view and hitmarker visible).
+    const u8Checks = await page.evaluate(() => {
+      const sh = window.__sh;
+      const s = sh.level.spawn;
+      sh.setPaused(true);
+      sh.setTimeline(0);
+      sh.vm.resume();
+      sh.vm.play('idle', { fade: 0, renderNow: false });
+      sh.resetCombat();
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
+
+      const requiredIds = [
+        'hud',
+        'hud-shift',
+        'hud-timeline-tag',
+        'hud-timeline-sub',
+        'hud-shift-lockout-fill',
+        'hud-combat-strip',
+        'hud-kills',
+        'hud-score',
+        'hud-area-clear',
+        'hud-crosshair',
+        'hud-crosshair-pip',
+        'hud-hitmarker',
+        'hud-health',
+        'hud-health-value',
+        'hud-health-fill',
+        'hud-ammo',
+        'hud-ammo-mag',
+        'hud-ammo-reserve',
+        'hud-reload-prompt',
+        'hud-death-screen',
+        'settings-toggle',
+        'settings-panel',
+      ];
+      const missingIds = requiredIds.filter((id) => !document.getElementById(id));
+
+      // 1. Timeline label & crosshair pip change on shift (THEN -> NOW).
+      const thenTag = document.getElementById('hud-timeline-tag')?.textContent?.trim();
+      const thenSub = document.getElementById('hud-timeline-sub')?.textContent?.trim();
+      const thenXhairClass = document.getElementById('hud-crosshair')?.classList.contains('is-then');
+
+      sh.shift({ renderNow: false });
+      const nowTag = document.getElementById('hud-timeline-tag')?.textContent?.trim();
+      const nowSub = document.getElementById('hud-timeline-sub')?.textContent?.trim();
+      const nowXhairClass = document.getElementById('hud-crosshair')?.classList.contains('is-now');
+
+      // 2. Denied shift triggers shift meter denied class and subtle red vignette (<= 0.16 alpha).
+      const spot = sh.level.denialSpots[0];
+      sh.setTimeline(0);
+      sh.teleport(spot.x, spot.y, spot.z, -0.88, 0.08);
+      sh.shift({ renderNow: false });
+      const denyHudFlag = document.getElementById('hud-shift')?.classList.contains('is-denied');
+      const denyVigOpacity = parseFloat(
+        document.getElementById('hud-vignette-deny')?.style.opacity || '0'
+      );
+      sh.simulate({}, 0.45, 1 / 60, { renderNow: false });
+
+      // 3. Ammo drops when firing and shows device-correct RELOAD prompt when empty.
+      sh.setTimeline(1);
+      sh.resetCombat();
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      const ammoBefore = document.getElementById('hud-ammo-mag')?.textContent?.trim();
+      sh.fire(3, { renderNow: false });
+      const ammoAfter3 = document.getElementById('hud-ammo-mag')?.textContent?.trim();
+      sh.fire(27, { renderNow: false });
+      const ammoEmpty = document.getElementById('hud-ammo-mag')?.textContent?.trim();
+      const reloadPromptEl = document.getElementById('hud-reload-prompt');
+      const reloadPromptVisible = reloadPromptEl ? !reloadPromptEl.hidden : false;
+      const reloadPromptText = reloadPromptEl?.textContent?.trim() || '';
+
+      // 4. Health changes on damage, directional damage arc shows, and death screen shows on death then hides on respawn.
+      sh.resetCombat();
+      const healthBefore = document.getElementById('hud-health-value')?.textContent?.trim();
+      sh.damagePlayer(30, { sourcePos: { x: s.x + 6, y: 1.5, z: s.z }, renderNow: false });
+      const healthAfter30 = document.getElementById('hud-health-value')?.textContent?.trim();
+      const visibleDamageArcs = Array.from(document.querySelectorAll('.hud-damage-arc')).filter(
+        (el) => !el.hidden
+      ).length;
+
+      sh.damagePlayer(200, { renderNow: false });
+      const deathScreenVisible = !document.getElementById('hud-death-screen')?.hidden;
+      sh.simulate({}, 1.35, 1 / 60, { renderNow: false });
+      const deathScreenAfterRespawn = !document.getElementById('hud-death-screen')?.hidden;
+      const healthAfterRespawn = document.getElementById('hud-health-value')?.textContent?.trim();
+
+      // 5. Hitmarker on enemy hit, red X on kill, and AREA CLEAR when all enemies in both timelines die.
+      sh.setTimeline(1);
+      sh.resetCombat();
+      const e1 = sh.enemies.find((e) => e.id === 'now-salvage-1');
+      const aimEnemy = (pt) => {
+        const dx = pt.x - 7.8;
+        const dy = pt.y - 1.64;
+        const dz = pt.z - 2.8;
+        sh.teleport(7.8, 0, 2.8, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)));
+      };
+      aimEnemy(e1.aimPoint);
+      sh.fire(1, { spreadScale: 0, renderNow: false });
+      const hmEl = document.getElementById('hud-hitmarker');
+      const hitmarkerVisibleOnHit = Boolean(
+        hmEl && !hmEl.hidden && window.getComputedStyle(hmEl).display !== 'none'
+      );
+      const hitmarkerKillOnFirstShot = hmEl ? hmEl.classList.contains('is-kill') : false;
+
+      // Kill remaining HP with headshots to verify red X killmarker.
+      for (let i = 0; i < 4; i++) {
+        const cur = sh.enemies.find((e) => e.id === 'now-salvage-1');
+        if (!cur || cur.state === 'DEAD') break;
+        aimEnemy(cur.headAimPoint);
+        sh.fire(1, { spreadScale: 0, renderNow: false });
+      }
+      const killmarkerVisible = Boolean(
+        hmEl &&
+          !hmEl.hidden &&
+          window.getComputedStyle(hmEl).display !== 'none' &&
+          hmEl.classList.contains('is-kill')
+      );
+      const killsAfterOne = document.getElementById('hud-kills')?.textContent?.trim();
+      const scoreAfterOne = document.getElementById('hud-score')?.textContent?.trim();
+
+      // Kill all remaining enemies across both timelines -> AREA CLEAR banner appears.
+      sh.killAllEnemies({ renderNow: false });
+      const areaClearVisible = !document.getElementById('hud-area-clear')?.hidden;
+
+      // 6. Settings panel controls update quality (Auto/High/Low), photosensitivity sliders, and sensitivity.
+      const toggleBtn = document.getElementById('settings-toggle');
+      const panelEl = document.getElementById('settings-panel');
+      toggleBtn?.click();
+      const settingsOpened = panelEl ? !panelEl.hidden : false;
+      const lowBtn = panelEl?.querySelector('[data-quality-mode="Low"]');
+      lowBtn?.click();
+      const qualityAfterLowClick = sh.getState().settings.quality;
+      const autoBtn = panelEl?.querySelector('[data-quality-mode="Auto"]');
+      autoBtn?.click();
+      const qualityModeAfterAutoClick = sh.getState().settings.qualityMode;
+      const qualityAfterAutoClick = sh.getState().settings.quality;
+
+      const flashSlider = document.getElementById('settings-flash-slider');
+      if (flashSlider) {
+        flashSlider.value = '50';
+        flashSlider.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      const flashAfterSlider = sh.getState().settings.flashIntensity;
+      if (flashSlider) {
+        flashSlider.value = '100';
+        flashSlider.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+
+      const closeBtn = document.getElementById('settings-close');
+      closeBtn?.click();
+      const settingsClosed = panelEl ? panelEl.hidden : false;
+
+      // 7. Stage crisp mid-fight HUD screenshot: NOW timeline, enemy clearly in view,
+      // partial health + ammo used + active white hitmarker + muzzle flash.
+      sh.setTimeline(1);
+      sh.resetCombat();
+      const stageEnemy = sh.enemies.find((e) => e.id === 'now-salvage-1');
+      if (stageEnemy) {
+        aimEnemy(stageEnemy.aimPoint);
+      }
+      // Take a light graze from enemy direction so health bar + damage indicator show mid-fight state.
+      sh.damagePlayer(22, { sourcePos: stageEnemy.position, renderNow: false });
+      sh.simulate({}, 0.2, 1 / 60, { renderNow: false });
+      // Re-aim straight at now-salvage-1 from (7.8, 0, 2.8) and fire a crisp hit with hitmarker live.
+      const liveEnemy = sh.enemies.find((e) => e.id === 'now-salvage-1');
+      if (liveEnemy) {
+        aimEnemy(liveEnemy.aimPoint);
+      }
+      sh.fire(1, { spreadScale: 0, renderNow: true });
+      const shotHudState = sh.hud;
+
+      return {
+        missingIds,
+        thenTag,
+        thenSub,
+        thenXhairClass,
+        nowTag,
+        nowSub,
+        nowXhairClass,
+        denyHudFlag,
+        denyVigOpacity,
+        ammoBefore,
+        ammoAfter3,
+        ammoEmpty,
+        reloadPromptVisible,
+        reloadPromptText,
+        healthBefore,
+        healthAfter30,
+        visibleDamageArcs,
+        deathScreenVisible,
+        deathScreenAfterRespawn,
+        healthAfterRespawn,
+        hitmarkerVisibleOnHit,
+        hitmarkerKillOnFirstShot,
+        killmarkerVisible,
+        killsAfterOne,
+        scoreAfterOne,
+        areaClearVisible,
+        settingsOpened,
+        qualityAfterLowClick,
+        qualityModeAfterAutoClick,
+        qualityAfterAutoClick,
+        flashAfterSlider,
+        settingsClosed,
+        shotHudState,
+      };
+    });
+    await page.screenshot({ path: SHOT_U8_HUD, type: 'png', timeout: 60000 });
+
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      const s = sh.level.spawn;
+      sh.resetCombat();
+      sh.setTimeline(0);
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      sh.setPaused(false);
+    });
+
     // 4. Verify timeline swap invariance, denial zones, and movement/collision in Merrow.
     const checks = await page.evaluate(() => {
       const sh = window.__sh;
@@ -1662,6 +1884,77 @@ async function main() {
       `programs ${u7bSetup.programsBefore}->${u7bChecks.programsAfter}, audio=${JSON.stringify(u7bChecks.audioState)}`
     );
 
+    // U8 HUD assertions
+    assertCheck(
+      checkFailures,
+      u8Checks.missingIds.length === 0,
+      'U8 all HUD & settings DOM elements exist',
+      `missingIds=${JSON.stringify(u8Checks.missingIds)}`
+    );
+    assertCheck(
+      checkFailures,
+      u8Checks.thenTag === 'THEN' &&
+        u8Checks.thenSub === '26 SEP 2411' &&
+        u8Checks.thenXhairClass === true &&
+        u8Checks.nowTag === 'NOW' &&
+        u8Checks.nowSub === 'MERROW ARC 2650' &&
+        u8Checks.nowXhairClass === true,
+      'U8 timeline label & crosshair pip update on shift',
+      `then=${u8Checks.thenTag}/${u8Checks.thenSub} (${u8Checks.thenXhairClass}), now=${u8Checks.nowTag}/${u8Checks.nowSub} (${u8Checks.nowXhairClass})`
+    );
+    assertCheck(
+      checkFailures,
+      u8Checks.denyHudFlag === true &&
+        u8Checks.denyVigOpacity > 0.02 &&
+        u8Checks.denyVigOpacity <= 0.16,
+      'U8 denied shift flashes shift meter and subtle red edge vignette (<= 0.15 alpha)',
+      `denyHudFlag=${u8Checks.denyHudFlag}, denyVigOpacity=${u8Checks.denyVigOpacity}`
+    );
+    assertCheck(
+      checkFailures,
+      u8Checks.ammoBefore === '30' &&
+        u8Checks.ammoAfter3 === '27' &&
+        u8Checks.ammoEmpty === '0' &&
+        u8Checks.reloadPromptVisible === true &&
+        u8Checks.reloadPromptText.includes('R'),
+      'U8 ammo readout drops when firing and shows device-correct RELOAD prompt when empty',
+      `ammo ${u8Checks.ammoBefore}->${u8Checks.ammoAfter3}->${u8Checks.ammoEmpty}, prompt=${u8Checks.reloadPromptVisible} ("${u8Checks.reloadPromptText}")`
+    );
+    assertCheck(
+      checkFailures,
+      u8Checks.healthBefore === '100' &&
+        u8Checks.healthAfter30 === '70' &&
+        u8Checks.visibleDamageArcs >= 1 &&
+        u8Checks.deathScreenVisible === true &&
+        u8Checks.deathScreenAfterRespawn === false &&
+        u8Checks.healthAfterRespawn === '100',
+      'U8 health bar, directional damage arc, death screen on death, and clean respawn reset',
+      `hp ${u8Checks.healthBefore}->${u8Checks.healthAfter30}->${u8Checks.healthAfterRespawn}, arcs=${u8Checks.visibleDamageArcs}, death=${u8Checks.deathScreenVisible}->${u8Checks.deathScreenAfterRespawn}`
+    );
+    assertCheck(
+      checkFailures,
+      u8Checks.hitmarkerVisibleOnHit === true &&
+        u8Checks.hitmarkerKillOnFirstShot === false &&
+        u8Checks.killmarkerVisible === true &&
+        u8Checks.killsAfterOne === '1 / 6' &&
+        Number(u8Checks.scoreAfterOne) >= 100 &&
+        u8Checks.areaClearVisible === true &&
+        u8Checks.shotHudState?.hitmarkerVisible === true,
+      'U8 hitmarker on enemy hit, red X on kill, score/kills update, AREA CLEAR banner, and u8-hud.png hitmarker',
+      `hit=${u8Checks.hitmarkerVisibleOnHit}, kill=${u8Checks.killmarkerVisible}, kills="${u8Checks.killsAfterOne}", score="${u8Checks.scoreAfterOne}", clear=${u8Checks.areaClearVisible}, shotHm=${u8Checks.shotHudState?.hitmarkerVisible}`
+    );
+    assertCheck(
+      checkFailures,
+      u8Checks.settingsOpened === true &&
+        u8Checks.qualityAfterLowClick === 'Low' &&
+        u8Checks.qualityModeAfterAutoClick === 'Auto' &&
+        u8Checks.qualityAfterAutoClick === 'High' &&
+        Math.abs(u8Checks.flashAfterSlider - 0.5) < 0.01 &&
+        u8Checks.settingsClosed === true,
+      'U8 settings drawer toggles quality (Auto/High/Low) and photosensitivity sliders',
+      `open=${u8Checks.settingsOpened}, low=${u8Checks.qualityAfterLowClick}, auto=${u8Checks.qualityModeAfterAutoClick}/${u8Checks.qualityAfterAutoClick}, flash=${u8Checks.flashAfterSlider}, closed=${u8Checks.settingsClosed}`
+    );
+
     // Core U2 movement assertions preserved on real Merrow geometry
     assertCheck(
       checkFailures,
@@ -1694,7 +1987,10 @@ async function main() {
       `expected stair step-up >= 1.2 m, got y=${checks.stairClimb.end.y}, steppedUpCount=${checks.stairClimb.steppedUpCount}`
     );
 
-    console.log('SECOND HAND verify summary (U7b Enemies, Health, Weapon FSM & Sample Audio):');
+    console.log('SECOND HAND verify summary (U8 HUD, Settings & Combat Verification):');
+    console.log(
+      `  U8 HUD:         timeline=${u8Checks.thenTag}->${u8Checks.nowTag}, ammo=${u8Checks.ammoBefore}->${u8Checks.ammoAfter3}->${u8Checks.ammoEmpty} (${u8Checks.reloadPromptText}), hp=${u8Checks.healthBefore}->${u8Checks.healthAfter30}, hitmarker=${u8Checks.hitmarkerVisibleOnHit}/kill=${u8Checks.killmarkerVisible}, areaClear=${u8Checks.areaClearVisible}, death=${u8Checks.deathScreenVisible}->${u8Checks.deathScreenAfterRespawn}, denyVig=${u8Checks.denyVigOpacity}, shot=${SHOT_U8_HUD}`
+    );
     console.log(
       `  U7b Enemies:    total=${u7bSetup.enemyCount} (NOW=${u7bSetup.nowCount}, THEN=${u7bSetup.thenCount}), ${u7bSetup.initialState}->${u7bSetup.alertState}->${u7bSetup.telegraphSnap?.state} (telegraph=${u7bSetup.telegraphSnap?.telegraphActive}, shotsBefore=${u7bSetup.telegraphSnap?.shotsFired}), killed=${u7bChecks.killedEnemy?.state}, programs ${u7bSetup.programsBefore}->${u7bChecks.programsAfter}`
     );

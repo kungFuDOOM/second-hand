@@ -1,0 +1,956 @@
+import { clamp, damp } from '../core/math.js';
+import { PLAYER_HEALTH_TUNING } from '../player/player.js';
+import { QUALITY_MODES } from '../core/settings.js';
+import { WEAPON_STATES, WEAPON_TUNING } from '../combat/weapon.js';
+
+const HITMARKER_DURATION = 0.17;
+const KILL_HITMARKER_DURATION = 0.28;
+const DENY_VIGNETTE_DURATION = 0.4;
+const DENY_VIGNETTE_MAX_ALPHA = 0.15;
+const DAMAGE_FLASH_DURATION = 0.34;
+const DAMAGE_ARC_DURATION = 0.85;
+const DAMAGE_ARC_POOL_SIZE = 4;
+
+const SCORE_ENEMY_KILL = 100;
+const SCORE_HEADSHOT_BONUS = 50;
+const SCORE_TARGET_HIT = 25;
+
+// SVG dial circumference for r = 10 circle: 2 * PI * 10.
+const DIAL_CIRCUMFERENCE = 2 * Math.PI * 10;
+
+const TIMELINE_COPY = Object.freeze({
+  0: Object.freeze({
+    tag: 'THEN',
+    sub: '26 SEP 2411',
+  }),
+  1: Object.freeze({
+    tag: 'NOW',
+    sub: 'MERROW ARC 2650',
+  }),
+});
+
+const RELOAD_PROMPTS = Object.freeze({
+  kbm: 'RELOAD [R]',
+  gamepad: 'RELOAD [X / SQUARE]',
+  touch: 'RELOAD [RLD]',
+});
+
+const SHIFT_HINTS = Object.freeze({
+  kbm: 'Q',
+  gamepad: 'Y / LB',
+  touch: '',
+});
+
+/**
+ * Creates the SECOND HAND military sci-fi DOM HUD and settings overlay:
+ * - Safe-area aware layout for desktop, gamepad, and touch (never overlaps touch buttons)
+ * - Health bar with damage flash, trailing drain, regen indicator, and calm low-health vignette
+ * - Large mag / small reserve ammo readout, low-ammo warning, and device-correct RELOAD prompt
+ * - Shift timeline badge (THEN 26 SEP 2411 gold / NOW MERROW ARC 2650 teal), 0.18 s lockout fill,
+ *   red flash on denial, and subtle max 0.15 alpha red edge vignette pulse
+ * - Dynamic spread crosshair (hidden in ADS), THEN gold dot / NOW hollow teal ring pip,
+ *   white hitmarker / red X killmarker, and pooled directional damage arcs
+ * - Top-center kills and score, AREA CLEAR banner when all enemies in both timelines are dead,
+ *   death/respawn screen, and photosensitivity/quality/sensitivity settings drawer
+ */
+export function createHud({
+  container = document.getElementById('hud'),
+  playOverlay = document.getElementById('play-overlay'),
+  settings,
+  input,
+  player,
+  shift,
+  weapon,
+  post,
+  events,
+  getEnemies = null,
+  getTimeline = () => 0,
+  isPlaying = () => true,
+  onSettingsOpenChange = null,
+} = {}) {
+  const root = container;
+  if (!root) {
+    throw new Error('HUD mount container #hud not found');
+  }
+
+  root.innerHTML = `
+    <div id="hud-vignette-damage" class="hud-vignette hud-vignette-damage" aria-hidden="true"></div>
+    <div id="hud-vignette-low-health" class="hud-vignette hud-vignette-low-health" aria-hidden="true"></div>
+    <div id="hud-vignette-deny" class="hud-vignette hud-vignette-deny" aria-hidden="true"></div>
+
+    <div id="hud-shift" class="hud-panel hud-shift is-then" data-timeline="THEN">
+      <div class="hud-shift-dial" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="24" height="24">
+          <circle class="hud-dial-track" cx="12" cy="12" r="10"></circle>
+          <circle
+            id="hud-shift-dial-arc"
+            class="hud-dial-arc"
+            cx="12"
+            cy="12"
+            r="10"
+            stroke-dasharray="${DIAL_CIRCUMFERENCE.toFixed(2)}"
+            stroke-dashoffset="0"
+          ></circle>
+          <circle class="hud-dial-core" cx="12" cy="12" r="2.2"></circle>
+        </svg>
+      </div>
+      <div class="hud-shift-copy">
+        <div class="hud-shift-row">
+          <span id="hud-timeline-tag" class="hud-timeline-tag">THEN</span>
+          <span id="hud-shift-hint" class="hud-keycap">Q</span>
+          <span id="hud-shift-status" class="hud-shift-status" hidden>DENIED</span>
+        </div>
+        <div id="hud-timeline-sub" class="hud-timeline-sub">26 SEP 2411</div>
+        <div class="hud-shift-lockout-track">
+          <div id="hud-shift-lockout-fill" class="hud-shift-lockout-fill"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="hud-combat-strip" class="hud-panel hud-combat-strip">
+      <div class="hud-stat">
+        <span class="hud-stat-label">KILLS</span>
+        <span id="hud-kills" class="hud-stat-value">0 / 6</span>
+      </div>
+      <span class="hud-stat-divider" aria-hidden="true"></span>
+      <div class="hud-stat">
+        <span class="hud-stat-label">SCORE</span>
+        <span id="hud-score" class="hud-stat-value">0000</span>
+      </div>
+    </div>
+
+    <div id="hud-area-clear" class="hud-area-clear" hidden>
+      <div class="hud-area-clear-title">AREA CLEAR</div>
+      <div class="hud-area-clear-sub">ALL HOSTILES NEUTRALIZED</div>
+    </div>
+
+    <div id="hud-reticle-layer" class="hud-reticle-layer" aria-hidden="true">
+      <div id="hud-damage-arcs" class="hud-damage-arcs"></div>
+
+      <div id="hud-crosshair" class="hud-crosshair is-then">
+        <span class="xhair-tick xhair-t"></span>
+        <span class="xhair-tick xhair-r"></span>
+        <span class="xhair-tick xhair-b"></span>
+        <span class="xhair-tick xhair-l"></span>
+        <span id="hud-crosshair-pip" class="xhair-pip"></span>
+      </div>
+
+      <div id="hud-hitmarker" class="hud-hitmarker" hidden>
+        <svg viewBox="0 0 48 48" width="48" height="48" aria-hidden="true">
+          <g class="hm-shadow">
+            <line x1="8" y1="8" x2="17" y2="17"></line>
+            <line x1="40" y1="8" x2="31" y2="17"></line>
+            <line x1="8" y1="40" x2="17" y2="31"></line>
+            <line x1="40" y1="40" x2="31" y2="31"></line>
+          </g>
+          <g class="hm-stroke">
+            <line x1="8" y1="8" x2="17" y2="17"></line>
+            <line x1="40" y1="8" x2="31" y2="17"></line>
+            <line x1="8" y1="40" x2="17" y2="31"></line>
+            <line x1="40" y1="40" x2="31" y2="31"></line>
+          </g>
+        </svg>
+      </div>
+    </div>
+
+    <div id="hud-health" class="hud-panel hud-health">
+      <div class="hud-health-header">
+        <span class="hud-label">INTEGRITY</span>
+        <span id="hud-health-regen-tag" class="hud-regen-tag" hidden>REGEN</span>
+        <span id="hud-health-value" class="hud-health-value">100</span>
+      </div>
+      <div class="hud-health-track">
+        <div id="hud-health-trail" class="hud-health-trail"></div>
+        <div id="hud-health-fill" class="hud-health-fill"></div>
+      </div>
+    </div>
+
+    <div id="hud-ammo" class="hud-panel hud-ammo">
+      <div id="hud-reload-prompt" class="hud-reload-prompt" hidden>RELOAD [R]</div>
+      <div class="hud-ammo-top">
+        <span class="hud-label">SEXTON-45</span>
+        <span id="hud-weapon-state" class="hud-weapon-state" hidden>RELOADING</span>
+      </div>
+      <div class="hud-ammo-counts">
+        <span id="hud-ammo-mag" class="hud-ammo-mag">30</span>
+        <span class="hud-ammo-sep">/</span>
+        <span id="hud-ammo-reserve" class="hud-ammo-reserve">120</span>
+      </div>
+    </div>
+
+    <div id="hud-death-screen" class="hud-death-screen" hidden>
+      <div class="hud-death-card">
+        <div class="hud-death-kicker">ESC-2 BIO-LINK INTERRUPTED</div>
+        <div class="hud-death-title">SIGNAL LOST</div>
+        <div id="hud-death-sub" class="hud-death-sub">REDEPLOYING TO MERROW BLOCK</div>
+        <div class="hud-death-bar-track">
+          <div id="hud-death-bar-fill" class="hud-death-bar-fill"></div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  // Query cached DOM nodes.
+  const elVigDamage = root.querySelector('#hud-vignette-damage');
+  const elVigLowHealth = root.querySelector('#hud-vignette-low-health');
+  const elVigDeny = root.querySelector('#hud-vignette-deny');
+
+  const elShift = root.querySelector('#hud-shift');
+  const elShiftDialArc = root.querySelector('#hud-shift-dial-arc');
+  const elTimelineTag = root.querySelector('#hud-timeline-tag');
+  const elTimelineSub = root.querySelector('#hud-timeline-sub');
+  const elShiftHint = root.querySelector('#hud-shift-hint');
+  const elShiftStatus = root.querySelector('#hud-shift-status');
+  const elShiftLockoutFill = root.querySelector('#hud-shift-lockout-fill');
+
+  const elKills = root.querySelector('#hud-kills');
+  const elScore = root.querySelector('#hud-score');
+  const elAreaClear = root.querySelector('#hud-area-clear');
+
+  const elDamageArcs = root.querySelector('#hud-damage-arcs');
+  const elCrosshair = root.querySelector('#hud-crosshair');
+  const elCrosshairPip = root.querySelector('#hud-crosshair-pip');
+  const elHitmarker = root.querySelector('#hud-hitmarker');
+
+  const elHealth = root.querySelector('#hud-health');
+  const elHealthValue = root.querySelector('#hud-health-value');
+  const elHealthRegenTag = root.querySelector('#hud-health-regen-tag');
+  const elHealthTrail = root.querySelector('#hud-health-trail');
+  const elHealthFill = root.querySelector('#hud-health-fill');
+
+  const elAmmo = root.querySelector('#hud-ammo');
+  const elReloadPrompt = root.querySelector('#hud-reload-prompt');
+  const elWeaponState = root.querySelector('#hud-weapon-state');
+  const elAmmoMag = root.querySelector('#hud-ammo-mag');
+  const elAmmoReserve = root.querySelector('#hud-ammo-reserve');
+
+  const elDeathScreen = root.querySelector('#hud-death-screen');
+  const elDeathBarFill = root.querySelector('#hud-death-bar-fill');
+
+  // Build pooled directional damage arc indicators (zero per-hit DOM allocation).
+  const damageArcSlots = [];
+  for (let i = 0; i < DAMAGE_ARC_POOL_SIZE; i++) {
+    const slotEl = document.createElement('div');
+    slotEl.className = 'hud-damage-arc';
+    slotEl.hidden = true;
+    slotEl.innerHTML = '<span class="hud-damage-arc-wedge"></span>';
+    elDamageArcs.appendChild(slotEl);
+    damageArcSlots.push({
+      el: slotEl,
+      timer: 0,
+      yaw: 0,
+    });
+  }
+  let nextArcIndex = 0;
+
+  // Build settings toggle button on the play/pause overlay and the settings modal drawer.
+  let settingsToggleBtn = null;
+  let settingsPanel = null;
+  let settingsOpen = false;
+  let qualityButtons = [];
+  let qualityHintEl = null;
+  let flashSliderEl = null;
+  let flashValueEl = null;
+  let caSliderEl = null;
+  let caValueEl = null;
+  let sensSliderEl = null;
+  let sensValueEl = null;
+
+  function buildSettingsUi() {
+    if (playOverlay) {
+      const existingBtn = document.getElementById('settings-toggle');
+      if (existingBtn) existingBtn.remove();
+
+      settingsToggleBtn = document.createElement('button');
+      settingsToggleBtn.id = 'settings-toggle';
+      settingsToggleBtn.type = 'button';
+      settingsToggleBtn.className = 'settings-toggle-btn';
+      settingsToggleBtn.setAttribute('aria-label', 'Settings');
+      settingsToggleBtn.setAttribute('aria-expanded', 'false');
+      settingsToggleBtn.innerHTML = `
+        <svg class="settings-gear-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Zm7.4-3.2a7.5 7.5 0 0 0-.1-1.2l2-1.5-1.9-3.3-2.4.9a7.6 7.6 0 0 0-2-1.2l-.4-2.5h-3.8l-.4 2.5a7.6 7.6 0 0 0-2 1.2l-2.4-.9-1.9 3.3 2 1.5a7.5 7.5 0 0 0 0 2.4l-2 1.5 1.9 3.3 2.4-.9a7.6 7.6 0 0 0 2 1.2l.4 2.5h3.8l.4-2.5a7.6 7.6 0 0 0 2-1.2l2.4.9 1.9-3.3-2-1.5c.1-.4.1-.8.1-1.2Z"
+          />
+        </svg>
+        <span class="settings-toggle-label">SETTINGS</span>
+      `;
+      playOverlay.appendChild(settingsToggleBtn);
+
+      const stopOverlayBubble = (ev) => {
+        ev.stopPropagation();
+      };
+      settingsToggleBtn.addEventListener('pointerdown', stopOverlayBubble);
+      settingsToggleBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        setSettingsOpen(!settingsOpen);
+      });
+    }
+
+    const existingPanel = document.getElementById('settings-panel');
+    if (existingPanel) existingPanel.remove();
+
+    settingsPanel = document.createElement('div');
+    settingsPanel.id = 'settings-panel';
+    settingsPanel.className = 'settings-backdrop';
+    settingsPanel.hidden = true;
+    settingsPanel.setAttribute('role', 'dialog');
+    settingsPanel.setAttribute('aria-modal', 'true');
+    settingsPanel.setAttribute('aria-labelledby', 'settings-panel-title');
+    settingsPanel.innerHTML = `
+      <div class="settings-card">
+        <div class="settings-header">
+          <div>
+            <div class="settings-kicker">ESC-2 CALIBRATION</div>
+            <div id="settings-panel-title" class="settings-title">SETTINGS</div>
+          </div>
+          <button id="settings-close" type="button" class="settings-close-btn" aria-label="Close settings">CLOSE</button>
+        </div>
+
+        <div class="settings-body">
+          <div class="settings-group">
+            <div class="settings-row">
+              <span class="settings-label">QUALITY</span>
+              <span id="settings-quality-hint" class="settings-value">AUTO (HIGH)</span>
+            </div>
+            <div class="settings-segmented" role="radiogroup" aria-label="Graphics quality">
+              <button type="button" class="settings-seg-btn" data-quality-mode="Auto">AUTO</button>
+              <button type="button" class="settings-seg-btn" data-quality-mode="High">HIGH</button>
+              <button type="button" class="settings-seg-btn" data-quality-mode="Low">LOW</button>
+            </div>
+          </div>
+
+          <div class="settings-group">
+            <div class="settings-row">
+              <label for="settings-flash-slider" class="settings-label">SHIFT FLASH (PHOTOSENSITIVITY)</label>
+              <span id="settings-flash-value" class="settings-value">100%</span>
+            </div>
+            <input id="settings-flash-slider" class="settings-slider" type="range" min="0" max="100" step="5" value="100" />
+          </div>
+
+          <div class="settings-group">
+            <div class="settings-row">
+              <label for="settings-ca-slider" class="settings-label">CHROMATIC FRINGE (PHOTOSENSITIVITY)</label>
+              <span id="settings-ca-value" class="settings-value">100%</span>
+            </div>
+            <input id="settings-ca-slider" class="settings-slider" type="range" min="0" max="100" step="5" value="100" />
+          </div>
+
+          <div class="settings-group">
+            <div class="settings-row">
+              <label for="settings-sens-slider" class="settings-label">LOOK SENSITIVITY</label>
+              <span id="settings-sens-value" class="settings-value">1.00x</span>
+            </div>
+            <input id="settings-sens-slider" class="settings-slider" type="range" min="0.2" max="3.0" step="0.05" value="1.0" />
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(settingsPanel);
+
+    qualityButtons = Array.from(settingsPanel.querySelectorAll('[data-quality-mode]'));
+    qualityHintEl = settingsPanel.querySelector('#settings-quality-hint');
+    flashSliderEl = settingsPanel.querySelector('#settings-flash-slider');
+    flashValueEl = settingsPanel.querySelector('#settings-flash-value');
+    caSliderEl = settingsPanel.querySelector('#settings-ca-slider');
+    caValueEl = settingsPanel.querySelector('#settings-ca-value');
+    sensSliderEl = settingsPanel.querySelector('#settings-sens-slider');
+    sensValueEl = settingsPanel.querySelector('#settings-sens-value');
+    const closeBtn = settingsPanel.querySelector('#settings-close');
+
+    settingsPanel.addEventListener('pointerdown', (ev) => {
+      ev.stopPropagation();
+    });
+    settingsPanel.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (ev.target === settingsPanel) {
+        setSettingsOpen(false);
+      }
+    });
+
+    closeBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      setSettingsOpen(false);
+    });
+
+    for (const btn of qualityButtons) {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const mode = btn.dataset.qualityMode;
+        settings?.setQualityMode?.(mode);
+        syncSettingsControls();
+      });
+    }
+
+    flashSliderEl.addEventListener('input', () => {
+      const pct = clamp(Number(flashSliderEl.value) || 0, 0, 100);
+      settings?.setFlashIntensity?.(pct / 100);
+      settings?.setReducedFlash?.(pct === 0);
+      syncSettingsControls();
+    });
+
+    caSliderEl.addEventListener('input', () => {
+      const pct = clamp(Number(caSliderEl.value) || 0, 0, 100);
+      settings?.setCaIntensity?.(pct / 100);
+      syncSettingsControls();
+    });
+
+    sensSliderEl.addEventListener('input', () => {
+      const val = clamp(Number(sensSliderEl.value) || 1.0, 0.2, 3.0);
+      settings?.setSensitivity?.(val);
+      syncSettingsControls();
+    });
+
+    syncSettingsControls();
+  }
+
+  function syncSettingsControls() {
+    if (!settings || !settingsPanel) return;
+    const snap = settings.snapshot();
+    const mode = snap.qualityMode || QUALITY_MODES.AUTO;
+    const tier = (snap.quality || 'High').toUpperCase();
+
+    if (qualityHintEl) {
+      qualityHintEl.textContent = mode === QUALITY_MODES.AUTO ? `AUTO (${tier})` : tier;
+    }
+    for (const btn of qualityButtons) {
+      const active = btn.dataset.qualityMode === mode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+
+    const flashPct = snap.reducedFlash ? 0 : Math.round(clamp(snap.flashIntensity, 0, 1) * 100);
+    if (flashSliderEl) flashSliderEl.value = String(flashPct);
+    if (flashValueEl) flashValueEl.textContent = `${flashPct}%`;
+
+    const caPct = Math.round(clamp(snap.caIntensity, 0, 1) * 100);
+    if (caSliderEl) caSliderEl.value = String(caPct);
+    if (caValueEl) caValueEl.textContent = `${caPct}%`;
+
+    const sens = clamp(Number(snap.sensitivity) || 1.0, 0.2, 3.0);
+    if (sensSliderEl) sensSliderEl.value = sens.toFixed(2);
+    if (sensValueEl) sensValueEl.textContent = `${sens.toFixed(2)}x`;
+  }
+
+  function setSettingsOpen(open) {
+    const next = Boolean(open);
+    if (settingsOpen === next) return settingsOpen;
+    settingsOpen = next;
+    if (settingsPanel) {
+      settingsPanel.hidden = !settingsOpen;
+    }
+    if (settingsToggleBtn) {
+      settingsToggleBtn.setAttribute('aria-expanded', settingsOpen ? 'true' : 'false');
+    }
+    if (settingsOpen) {
+      syncSettingsControls();
+    }
+    if (onSettingsOpenChange) {
+      onSettingsOpenChange(settingsOpen);
+    }
+    return settingsOpen;
+  }
+
+  function onSettingsKeyDown(ev) {
+    if (settingsOpen && ev.code === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setSettingsOpen(false);
+    }
+  }
+  window.addEventListener('keydown', onSettingsKeyDown, true);
+
+  buildSettingsUi();
+
+  // Runtime HUD feedback state (single source of truth stays in player/weapon/shift/enemies).
+  let killsCount = 0;
+  let totalEnemies = 6;
+  let score = 0;
+  let areaClear = false;
+
+  let displayHealthTrail = player ? player.health : PLAYER_HEALTH_TUNING.maxHealth;
+  let damageFlashTimer = 0;
+  let lowHealthIntensity = 0;
+
+  let hitmarkerTimer = 0;
+  let hitmarkerDuration = HITMARKER_DURATION;
+  let hitmarkerIsKill = false;
+  let hitmarkerIsHead = false;
+  let hitmarkerCount = 0;
+
+  let denyTimer = 0;
+  let denyDuration = DENY_VIGNETTE_DURATION;
+
+  let deadActive = false;
+  let deathRespawnDelay = PLAYER_HEALTH_TUNING.deathDuration;
+  let deathElapsed = 0;
+
+  let smoothedSpreadPx = 8;
+
+  // Cached DOM state to minimize redundant style/text writes per frame.
+  let lastTimeline = -1;
+  let lastDevice = '';
+  let lastHealthText = '';
+  let lastAmmoMag = -1;
+  let lastAmmoReserve = -1;
+  let lastReloadPromptText = '';
+  let lastReloadPromptVisible = false;
+  let lastWeaponStateText = '';
+  let lastKillsText = '';
+  let lastScoreText = '';
+  let lastAreaClear = false;
+  let lastRegenVisible = false;
+
+  function getFlashScale() {
+    if (!settings) return 1.0;
+    return settings.state.reducedFlash ? 0.0 : clamp(settings.state.flashIntensity, 0, 1);
+  }
+
+  function applyHitmarkerDom() {
+    if (hitmarkerTimer <= 0) {
+      elHitmarker.hidden = true;
+      elHitmarker.classList.remove('is-kill', 'is-head');
+      elHitmarker.style.opacity = '0';
+      return;
+    }
+    const norm = clamp(hitmarkerTimer / Math.max(0.01, hitmarkerDuration), 0, 1);
+    const scale = hitmarkerIsKill ? 1.04 + 0.32 * norm * norm : 1.0 + 0.18 * norm * norm;
+    elHitmarker.hidden = false;
+    elHitmarker.classList.toggle('is-kill', hitmarkerIsKill);
+    elHitmarker.classList.toggle('is-head', !hitmarkerIsKill && hitmarkerIsHead);
+    elHitmarker.style.opacity = clamp(norm * 1.35, 0, 1).toFixed(3);
+    elHitmarker.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
+  }
+
+  function applyDenyDom() {
+    if (denyTimer <= 0) {
+      elVigDeny.style.opacity = '0';
+      elShift.classList.remove('is-denied');
+      elShiftStatus.hidden = true;
+      return;
+    }
+    const norm = clamp(denyTimer / Math.max(0.01, denyDuration), 0, 1);
+    // Subtle red edge vignette pulse capped at ~0.15 alpha, scaled by photosensitivity setting.
+    const pulse = 0.78 + 0.22 * Math.sin(norm * Math.PI * 5);
+    const scale = Math.max(getFlashScale(), settings?.state?.reducedFlash ? 0.25 : 0.35);
+    const alpha = Math.min(DENY_VIGNETTE_MAX_ALPHA, DENY_VIGNETTE_MAX_ALPHA * norm * pulse * scale);
+    elVigDeny.style.opacity = alpha.toFixed(4);
+    elShift.classList.add('is-denied');
+    elShiftStatus.hidden = false;
+  }
+
+  function applyDamageArcsDom() {
+    for (let i = 0; i < damageArcSlots.length; i++) {
+      const slot = damageArcSlots[i];
+      if (slot.timer <= 0) {
+        if (!slot.el.hidden) slot.el.hidden = true;
+        continue;
+      }
+      const norm = clamp(slot.timer / DAMAGE_ARC_DURATION, 0, 1);
+      slot.el.hidden = false;
+      slot.el.style.opacity = (norm * 0.92).toFixed(3);
+      slot.el.style.transform = `translate(-50%, -50%) rotate(${slot.yaw.toFixed(4)}rad)`;
+    }
+  }
+
+  function applyDeathDom() {
+    elDeathScreen.hidden = !deadActive;
+    root.classList.toggle('is-dead', deadActive);
+    if (deadActive) {
+      const progress = clamp(
+        player && player.dead ? player.deathProgress : deathElapsed / Math.max(0.1, deathRespawnDelay),
+        0,
+        1
+      );
+      elDeathBarFill.style.transform = `scaleX(${(1 - progress).toFixed(4)})`;
+    } else {
+      elDeathBarFill.style.transform = 'scaleX(1)';
+    }
+  }
+
+  function syncEnemyClearState() {
+    const enemyMgr = getEnemies ? getEnemies() : null;
+    if (!enemyMgr) return;
+    const list = enemyMgr.getList();
+    if (!Array.isArray(list) || list.length === 0) return;
+    totalEnemies = list.length;
+    let deadCount = 0;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].state === 'DEAD') deadCount += 1;
+    }
+    killsCount = deadCount;
+    areaClear = totalEnemies > 0 && deadCount >= totalEnemies;
+  }
+
+  function syncDom() {
+    const device = input ? input.activeDevice : 'kbm';
+    if (device !== lastDevice) {
+      lastDevice = device;
+      root.classList.toggle('device-touch', device === 'touch');
+      root.classList.toggle('device-gamepad', device === 'gamepad');
+      root.classList.toggle('device-kbm', device === 'kbm');
+      const hint = SHIFT_HINTS[device] ?? 'Q';
+      elShiftHint.textContent = hint;
+      elShiftHint.hidden = !hint;
+    }
+
+    // Hide active gameplay chrome cleanly behind the title/pause overlay when not in test mode,
+    // while keeping the death screen or active gameplay HUD crisp during play.
+    const activePlay = Boolean(isPlaying ? isPlaying() : true);
+    root.classList.toggle('hud-paused', !activePlay);
+
+    // 1. Timeline & Shift lockout meter.
+    const tl = getTimeline() === 1 ? 1 : 0;
+    if (tl !== lastTimeline) {
+      lastTimeline = tl;
+      const copy = TIMELINE_COPY[tl];
+      const isNow = tl === 1;
+      elTimelineTag.textContent = copy.tag;
+      elTimelineSub.textContent = copy.sub;
+      elShift.dataset.timeline = copy.tag;
+      elShift.classList.toggle('is-now', isNow);
+      elShift.classList.toggle('is-then', !isNow);
+      elCrosshair.classList.toggle('is-now', isNow);
+      elCrosshair.classList.toggle('is-then', !isNow);
+    }
+
+    const shiftState = shift ? shift.getState() : null;
+    const lockoutProgress = shiftState ? clamp(shiftState.lockoutProgress, 0, 1) : 1;
+    const inLockout = shiftState ? shiftState.lockoutTimer > 0 : false;
+    elShift.classList.toggle('is-lockout', inLockout);
+    elShiftLockoutFill.style.transform = `scaleX(${lockoutProgress.toFixed(4)})`;
+    const dashOffset = DIAL_CIRCUMFERENCE * (1 - lockoutProgress);
+    elShiftDialArc.style.strokeDashoffset = dashOffset.toFixed(2);
+    applyDenyDom();
+
+    // 2. Health bar, damage flash, regen sheen, low-health vignette.
+    const hp = player ? clamp(player.health, 0, player.maxHealth) : 100;
+    const maxHp = player ? Math.max(1, player.maxHealth) : 100;
+    const hpRatio = clamp(hp / maxHp, 0, 1);
+    const trailRatio = clamp(Math.max(hp, displayHealthTrail) / maxHp, 0, 1);
+    const hpInt = Math.ceil(hp);
+    const hpText = String(hpInt);
+    if (hpText !== lastHealthText) {
+      lastHealthText = hpText;
+      elHealthValue.textContent = hpText;
+    }
+
+    const isLowHealth = hp > 0 && hp <= PLAYER_HEALTH_TUNING.lowHealthThreshold;
+    const isMidHealth = hp > PLAYER_HEALTH_TUNING.lowHealthThreshold && hp <= 55;
+    const isRegenerating =
+      player &&
+      !player.dead &&
+      hp < maxHp &&
+      player.timeSinceDamage >= PLAYER_HEALTH_TUNING.regenDelay;
+
+    elHealthFill.style.transform = `scaleX(${hpRatio.toFixed(4)})`;
+    elHealthTrail.style.transform = `scaleX(${trailRatio.toFixed(4)})`;
+    elHealth.classList.toggle('is-low', isLowHealth);
+    elHealth.classList.toggle('is-mid', isMidHealth);
+    elHealth.classList.toggle('is-regen', Boolean(isRegenerating));
+    elHealth.classList.toggle('is-damaged', damageFlashTimer > 0);
+    if (Boolean(isRegenerating) !== lastRegenVisible) {
+      lastRegenVisible = Boolean(isRegenerating);
+      elHealthRegenTag.hidden = !lastRegenVisible;
+    }
+
+    const dmgVigAlpha =
+      damageFlashTimer > 0
+        ? clamp((damageFlashTimer / DAMAGE_FLASH_DURATION) * 0.22, 0, 0.22)
+        : 0;
+    elVigDamage.style.opacity = dmgVigAlpha.toFixed(4);
+    elVigLowHealth.style.opacity = clamp(lowHealthIntensity * 0.24, 0, 0.24).toFixed(4);
+
+    // 3. Ammo readout, low-ammo warning, weapon state machine, device-correct RELOAD prompt.
+    const wState = weapon ? weapon.getState() : null;
+    const mag = wState ? wState.ammo : WEAPON_TUNING.magSize;
+    const reserve = wState ? wState.reserve : WEAPON_TUNING.maxReserve;
+    const magSize = wState ? wState.magSize : WEAPON_TUNING.magSize;
+    const weaponFsm = wState ? wState.state : WEAPON_STATES.IDLE;
+    const isReloading = weaponFsm === WEAPON_STATES.RELOADING || Boolean(wState?.reloading);
+
+    if (mag !== lastAmmoMag) {
+      lastAmmoMag = mag;
+      elAmmoMag.textContent = String(mag);
+    }
+    if (reserve !== lastAmmoReserve) {
+      lastAmmoReserve = reserve;
+      elAmmoReserve.textContent = String(reserve);
+    }
+
+    const lowThreshold = Math.max(6, Math.round(magSize * 0.27));
+    elAmmo.classList.toggle('is-low', mag > 0 && mag <= lowThreshold);
+    elAmmo.classList.toggle('is-empty', mag === 0);
+    elAmmo.classList.toggle('is-reloading', isReloading);
+
+    const stateLabel = isReloading ? 'RELOADING' : weaponFsm === WEAPON_STATES.EQUIP ? 'EQUIP' : '';
+    if (stateLabel !== lastWeaponStateText) {
+      lastWeaponStateText = stateLabel;
+      elWeaponState.textContent = stateLabel;
+      elWeaponState.hidden = !stateLabel;
+    }
+
+    const showReloadPrompt = mag === 0 && !isReloading && !deadActive;
+    const promptText = reserve > 0 ? RELOAD_PROMPTS[device] || RELOAD_PROMPTS.kbm : 'NO AMMO';
+    if (showReloadPrompt !== lastReloadPromptVisible || promptText !== lastReloadPromptText) {
+      lastReloadPromptVisible = showReloadPrompt;
+      lastReloadPromptText = promptText;
+      elReloadPrompt.textContent = promptText;
+      elReloadPrompt.hidden = !showReloadPrompt;
+    }
+
+    // 4. Kills, score, and AREA CLEAR banner.
+    syncEnemyClearState();
+    const killsText = `${killsCount} / ${totalEnemies}`;
+    if (killsText !== lastKillsText) {
+      lastKillsText = killsText;
+      elKills.textContent = killsText;
+    }
+    const scoreText = String(score).padStart(4, '0');
+    if (scoreText !== lastScoreText) {
+      lastScoreText = scoreText;
+      elScore.textContent = scoreText;
+    }
+    if (areaClear !== lastAreaClear) {
+      lastAreaClear = areaClear;
+      elAreaClear.hidden = !areaClear;
+    }
+
+    // 5. Dynamic crosshair (opens with spread, tightens & hides in ADS, reflects weapon state).
+    const adsBlend = player ? clamp(player.adsBlend, 0, 1) : 0;
+    const spreadRad = wState ? wState.spread : WEAPON_TUNING.hipSpreadBase;
+    const targetGapPx = clamp(5.5 + spreadRad * 460 * (1 - adsBlend * 0.65), 4.5, 36);
+    smoothedSpreadPx = targetGapPx;
+    elCrosshair.style.setProperty('--xhair-gap', `${smoothedSpreadPx.toFixed(1)}px`);
+
+    const adsFade = 1 - clamp((adsBlend - 0.35) / 0.38, 0, 1);
+    const stateFade =
+      weaponFsm === WEAPON_STATES.RELOADING || weaponFsm === WEAPON_STATES.SPRINT_LOCK ? 0.42 : 1.0;
+    const xhairOpacity = deadActive || !activePlay ? 0 : adsFade * stateFade;
+    elCrosshair.style.opacity = xhairOpacity.toFixed(3);
+    elCrosshair.classList.toggle('is-ads-hidden', adsBlend > 0.72 || deadActive);
+
+    // 6. Hitmarker, directional damage arcs, and death screen.
+    applyHitmarkerDom();
+    applyDamageArcsDom();
+    applyDeathDom();
+  }
+
+  // Event wiring: U7b events (hitmarker, kill, playerDamaged, playerDied, playerRespawned) + shift events.
+  const unsubs = [];
+
+  if (events) {
+    unsubs.push(
+      events.on('hitmarker', (ev) => {
+        hitmarkerIsKill = Boolean(ev?.killed);
+        hitmarkerIsHead = Boolean(ev?.isHead);
+        hitmarkerDuration = hitmarkerIsKill ? KILL_HITMARKER_DURATION : HITMARKER_DURATION;
+        hitmarkerTimer = hitmarkerDuration;
+        hitmarkerCount += 1;
+        if (ev?.kind === 'steel-plate') {
+          score += SCORE_TARGET_HIT;
+        }
+        applyHitmarkerDom();
+        syncDom();
+      })
+    );
+
+    unsubs.push(
+      events.on('kill', (ev) => {
+        score += SCORE_ENEMY_KILL + (ev?.isHead ? SCORE_HEADSHOT_BONUS : 0);
+        syncEnemyClearState();
+        syncDom();
+      })
+    );
+
+    unsubs.push(
+      events.on('playerDamaged', (ev) => {
+        damageFlashTimer = DAMAGE_FLASH_DURATION;
+        const slot = damageArcSlots[nextArcIndex];
+        nextArcIndex = (nextArcIndex + 1) % damageArcSlots.length;
+        slot.timer = DAMAGE_ARC_DURATION;
+        slot.yaw = Number(ev?.yaw) || 0;
+        applyDamageArcsDom();
+        syncDom();
+      })
+    );
+
+    unsubs.push(
+      events.on('playerDied', (ev) => {
+        deadActive = true;
+        deathRespawnDelay = Number(ev?.respawnDelay) || PLAYER_HEALTH_TUNING.deathDuration;
+        deathElapsed = 0;
+        hitmarkerTimer = 0;
+        applyDeathDom();
+        syncDom();
+      })
+    );
+
+    unsubs.push(
+      events.on('playerRespawned', () => {
+        reset({ preserveSettings: true });
+        syncDom();
+      })
+    );
+  }
+
+  if (shift) {
+    unsubs.push(
+      shift.on('shift', () => {
+        denyTimer = 0;
+        syncDom();
+      })
+    );
+    unsubs.push(
+      shift.on('deny', (ev) => {
+        denyDuration = Number(ev?.duration) || DENY_VIGNETTE_DURATION;
+        denyTimer = denyDuration;
+        applyDenyDom();
+        syncDom();
+      })
+    );
+  }
+
+  if (settings) {
+    unsubs.push(
+      settings.onChange(() => {
+        syncSettingsControls();
+        applyDenyDom();
+      })
+    );
+  }
+
+  function tick(dt) {
+    if (dt > 0) {
+      if (hitmarkerTimer > 0) {
+        hitmarkerTimer = Math.max(0, hitmarkerTimer - dt);
+      }
+      if (denyTimer > 0) {
+        denyTimer = Math.max(0, denyTimer - dt);
+      }
+      if (damageFlashTimer > 0) {
+        damageFlashTimer = Math.max(0, damageFlashTimer - dt);
+      }
+      for (let i = 0; i < damageArcSlots.length; i++) {
+        if (damageArcSlots[i].timer > 0) {
+          damageArcSlots[i].timer = Math.max(0, damageArcSlots[i].timer - dt);
+        }
+      }
+      if (deadActive) {
+        deathElapsed = Math.min(deathRespawnDelay, deathElapsed + dt);
+      }
+
+      const hp = player ? clamp(player.health, 0, player.maxHealth) : 100;
+      if (displayHealthTrail > hp) {
+        displayHealthTrail = damp(displayHealthTrail, hp, 4.5, dt);
+        if (displayHealthTrail - hp < 0.25) displayHealthTrail = hp;
+      } else {
+        displayHealthTrail = hp;
+      }
+
+      const targetLowHealth =
+        player && !player.dead && hp > 0 && hp <= PLAYER_HEALTH_TUNING.lowHealthThreshold
+          ? clamp(
+              (PLAYER_HEALTH_TUNING.lowHealthThreshold - hp) /
+                PLAYER_HEALTH_TUNING.lowHealthThreshold +
+                0.25,
+              0,
+              1
+            )
+          : 0;
+      lowHealthIntensity = damp(lowHealthIntensity, targetLowHealth, 6.0, dt);
+      if (lowHealthIntensity < 0.002) lowHealthIntensity = 0;
+      post?.setLowHealth?.(lowHealthIntensity);
+    }
+
+    // Keep dead flag aligned if simulation resets player directly.
+    if (player && !player.dead && deadActive) {
+      deadActive = false;
+    }
+
+    syncDom();
+  }
+
+  function reset() {
+    killsCount = 0;
+    score = 0;
+    areaClear = false;
+    displayHealthTrail = player ? player.health : PLAYER_HEALTH_TUNING.maxHealth;
+    damageFlashTimer = 0;
+    lowHealthIntensity = 0;
+    hitmarkerTimer = 0;
+    hitmarkerIsKill = false;
+    hitmarkerIsHead = false;
+    denyTimer = 0;
+    deadActive = Boolean(player?.dead);
+    deathElapsed = 0;
+    for (let i = 0; i < damageArcSlots.length; i++) {
+      damageArcSlots[i].timer = 0;
+      damageArcSlots[i].el.hidden = true;
+    }
+    post?.setLowHealth?.(0);
+    syncDom();
+  }
+
+  function getState() {
+    const tl = getTimeline() === 1 ? 1 : 0;
+    return {
+      timeline: tl,
+      timelineLabel: TIMELINE_COPY[tl].tag,
+      timelineSub: TIMELINE_COPY[tl].sub,
+      health: Number((player ? player.health : 100).toFixed(2)),
+      ammo: lastAmmoMag,
+      reserve: lastAmmoReserve,
+      weaponState: weapon ? weapon.getState().state : WEAPON_STATES.IDLE,
+      kills: killsCount,
+      totalEnemies,
+      score,
+      areaClear,
+      hitmarkerVisible: !elHitmarker.hidden,
+      hitmarkerIsKill,
+      hitmarkerCount,
+      denyActive: denyTimer > 0,
+      deathScreenVisible: !elDeathScreen.hidden,
+      settingsOpen,
+      reloadPromptVisible: !elReloadPrompt.hidden,
+      reloadPromptText: elReloadPrompt.textContent || '',
+      lowHealthIntensity: Number(lowHealthIntensity.toFixed(3)),
+    };
+  }
+
+  function dispose() {
+    window.removeEventListener('keydown', onSettingsKeyDown, true);
+    for (const unsub of unsubs) {
+      unsub();
+    }
+    unsubs.length = 0;
+    if (settingsToggleBtn && settingsToggleBtn.parentNode) {
+      settingsToggleBtn.parentNode.removeChild(settingsToggleBtn);
+    }
+    if (settingsPanel && settingsPanel.parentNode) {
+      settingsPanel.parentNode.removeChild(settingsPanel);
+    }
+    root.innerHTML = '';
+  }
+
+  // Initial synchronous DOM sync so HUD is ready on frame 0.
+  syncDom();
+
+  return {
+    tick,
+    sync: syncDom,
+    reset,
+    setSettingsOpen,
+    get settingsOpen() {
+      return settingsOpen;
+    },
+    getState,
+    dispose,
+  };
+}
