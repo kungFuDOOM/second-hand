@@ -208,7 +208,7 @@ const post = createPostStack({
 });
 post.setTimeline(appState.timeline);
 
-// Procedural Web Audio engine (shift transient/tick, E5/A4 tones, sub, tail, dual ambience beds).
+// Web Audio engine (preloaded shift-impact sample, sub thump, tick, dual ambience beds).
 const audio = createAudioEngine({ initialTimeline: appState.timeline });
 
 // Sexton-45 weapon controller (30/120 ammo, hitscan, spread, clip-synced reload).
@@ -600,6 +600,7 @@ async function boot() {
     createLightingRig({ renderer, scene, vmScene, settings }),
     buildLevelMerrow({ renderer, scene }),
     createViewmodel({ vmScene, vmCamera, renderer, initialTimeline: appState.timeline }),
+    audio.preload(),
   ]);
 
   lighting = loadedLighting;

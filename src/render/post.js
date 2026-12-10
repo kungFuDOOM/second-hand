@@ -13,8 +13,9 @@ const THEN_ACCENT = new THREE.Color('#f4b942');
 const NOW_ACCENT = new THREE.Color('#46d8d2');
 
 const BASE_CA = 0.0024;
-const SHIFT_FLASH_PEAK = 0.25;
+const SHIFT_FLASH_PEAK = 0.12;
 const SHIFT_FLASH_DURATION = 0.09; // 90 ms decay
+const SHIFT_SWEEP_PEAK = 0.48;
 const SHIFT_SWEEP_DURATION = 0.12; // 120 ms clockwise edge sweep
 const SHIFT_CA_DURATION = 0.12; // 120 ms x4 edge CA spike
 const SHIFT_CA_MULTIPLIER = 4.0;
@@ -164,25 +165,25 @@ const GradeShader = {
       float gradedLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
       color = mix(color, vec3(gradedLuma), nowDesat);
 
-      // Clockwise screen-edge sweep (starts at 12 o'clock and sweeps 360 deg over 120 ms).
+      // Clockwise screen-edge sweep (thin perimeter accent, 360 deg over 120 ms).
       if (uSweepIntensity > 0.001) {
         float angle = atan(centered.x, centered.y); // 0 at top, clockwise positive
         float cwNorm = fract(angle / TWO_PI);
         float headDist = uSweepProgress - cwNorm;
-        float trailLen = 0.34;
+        float trailLen = 0.24;
         float inArc = step(0.0, headDist) * step(headDist, trailLen);
         float arcTail = smoothstep(trailLen, 0.0, headDist) * inArc;
-        float arcHead = smoothstep(0.04, 0.0, headDist) * inArc;
+        float arcHead = smoothstep(0.035, 0.0, headDist) * inArc;
         float edgeDist = max(abs(centered.x), abs(centered.y)) * 2.0;
-        float borderMask = smoothstep(0.72, 0.985, edgeDist);
-        float outerRim = smoothstep(0.92, 0.995, edgeDist);
-        float sweepMask = arcTail * borderMask * 0.78 + arcHead * (borderMask * 0.65 + outerRim * 0.85);
+        float borderMask = smoothstep(0.94, 0.995, edgeDist);
+        float outerRim = smoothstep(0.975, 0.998, edgeDist);
+        float sweepMask = arcTail * borderMask * 0.42 + arcHead * (borderMask * 0.35 + outerRim * 0.65);
         float sweepGain = max(uFlashScale, 0.35);
         color += uSweepColor * (sweepMask * uSweepIntensity * sweepGain);
       }
 
-      // Arrival flash capped at <= 0.25 and scaled by photosensitivity setting.
-      float flashAmount = clamp(uFlash, 0.0, 0.25) * uFlashScale;
+      // Subtle arrival flash scaled by photosensitivity setting.
+      float flashAmount = clamp(uFlash, 0.0, 0.15) * uFlashScale;
       color += uFlashColor * flashAmount;
 
       // Subtle vignette grounding frame corners.
@@ -330,7 +331,7 @@ export function createPostStack({
 
     gradePass.uniforms.uFlash.value = SHIFT_FLASH_PEAK;
     gradePass.uniforms.uSweepProgress.value = 0.06;
-    gradePass.uniforms.uSweepIntensity.value = 1.0;
+    gradePass.uniforms.uSweepIntensity.value = SHIFT_SWEEP_PEAK;
     gradePass.uniforms.uChromaticFringe.value = BASE_CA * caMult;
   }
 
@@ -349,7 +350,7 @@ export function createPostStack({
     if (dt <= 0) return;
     shiftFxElapsed += dt;
 
-    // 1. Flash: 0.25 -> 0 over 90 ms.
+    // 1. Flash: SHIFT_FLASH_PEAK -> 0 over 90 ms.
     if (shiftFxElapsed < SHIFT_FLASH_DURATION) {
       const u = 1.0 - shiftFxElapsed / SHIFT_FLASH_DURATION;
       gradePass.uniforms.uFlash.value = SHIFT_FLASH_PEAK * u * u;
@@ -362,7 +363,7 @@ export function createPostStack({
       const p = shiftFxElapsed / SHIFT_SWEEP_DURATION;
       gradePass.uniforms.uSweepProgress.value = 0.06 + p * 1.12;
       const tailFade = p > 0.72 ? 1.0 - (p - 0.72) / 0.28 : 1.0;
-      gradePass.uniforms.uSweepIntensity.value = Math.max(0, tailFade);
+      gradePass.uniforms.uSweepIntensity.value = SHIFT_SWEEP_PEAK * Math.max(0, tailFade);
     } else {
       gradePass.uniforms.uSweepProgress.value = 0.0;
       gradePass.uniforms.uSweepIntensity.value = 0.0;

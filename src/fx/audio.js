@@ -6,10 +6,22 @@ const XFADE_STEPS = 4;
 const XFADE_IN_GAIN = [0.0, 0.3827, 0.7071, 0.9239, 1.0];
 const XFADE_OUT_GAIN = [1.0, 0.9239, 0.7071, 0.3827, 0.0];
 
-// Subtle, tasteful mix levels (no harsh sirens or sweeping whines).
-const MASTER_GAIN = 0.58;
-const SFX_GAIN = 0.62;
-const AMBIENCE_BUS_GAIN = 0.24;
+// Bus mix levels routed into unity master -> gentle master limiter (no clipping).
+const MASTER_GAIN = 1.0;
+const SHIFT_BUS_GAIN = 0.5; // ~ -6 dB under full scale
+const SFX_GAIN = 0.36;
+const AMBIENCE_BUS_GAIN = 0.14;
+
+const MAX_SHIFT_VOICES = 2;
+const SHIFT_VOICE_FADE_SEC = 0.03;
+
+const BASE_URL = import.meta.env.BASE_URL || '/';
+
+function assetUrl(relativePath) {
+  return `${BASE_URL}${relativePath.replace(/^\/+/, '')}`;
+}
+
+const SHIFT_IMPACT_URL = assetUrl('assets/audio/shift-impact.mp3');
 
 /**
  * Generates a white-noise AudioBuffer used for transients, clicks, and vents.
@@ -104,33 +116,38 @@ function scheduleEqualPowerRamp(param, now, toTarget, duration = XFADE_SECONDS) 
 }
 
 /**
- * Procedural Web Audio engine for SECOND HAND (campaign sections 4.2, 4.4, 13.3):
- * - Shift transient: 15 ms highpass noise (6 -> 3 kHz) + 4 ms 3.2 kHz escapement tick
- * - Arrival tones: THEN E5 sweep up (659 -> 698 Hz), NOW A4 sweep down (466 -> 440 Hz), 140 ms
- * - Sub thump: 80 -> 40 Hz (90 ms)
- * - Tail: 250 ms lowpassed snapshot tapped directly from the departed ambience bed
+ * Web Audio engine for SECOND HAND:
+ * - Shift impact: preloaded `shift-impact.mp3` played immediately at offset 0 through a
+ *   subtle timeline filter (THEN ~14 kHz lowpass; NOW ~7 kHz lowpass + subtle low shelf),
+ *   layered with a short dry sub thump (55 -> 38 Hz over 65 ms) and a 4 ms escapement tick
+ * - Voice management: previous shift sample voice fades over 30 ms on rapid shifts (max 2 voices)
  * - Two always-running ambience beds (THEN harbour air/gulls/tram; NOW scrubber/vents/PA tone)
  *   swapped with a 25 ms equal-power crossfade
- * - Denial: dry 110 Hz square buzz (120 ms) + bandpass click
+ * - Denial: dry 110 Hz square buzz (120 ms) + bandpass click (no sweeps)
  */
 export function createAudioEngine({ initialTimeline = 0 } = {}) {
   let ctx = null;
   let masterGain = null;
   let limiter = null;
+  let shiftBus = null;
   let sfxBus = null;
   let ambienceBus = null;
 
-  // Dual always-running ambience beds + pre-fader taps for the 250 ms departed-timeline tail.
+  // Dual always-running ambience beds.
   let thenBedSourceBus = null;
   let nowBedSourceBus = null;
   let thenBedGain = null;
   let nowBedGain = null;
-  let thenTailGain = null;
-  let nowTailGain = null;
-  let tailFilter = null;
 
   let whiteNoiseBuffer = null;
   let pinkNoiseBuffer = null;
+
+  // Preloaded shift impact sample state.
+  let rawShiftImpactBytes = null;
+  let shiftImpactBuffer = null;
+  let shiftLoadPromise = null;
+  let shiftDecodePromise = null;
+  const activeShiftVoices = [];
 
   let activeTimeline = initialTimeline === 1 ? 1 : 0;
   let initialized = false;
@@ -143,15 +160,74 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
 
   // Telemetry counters for verification and debugging.
   let shiftSoundCount = 0;
+  let shiftSampleVoiceCount = 0;
+  let maxActiveShiftVoices = 0;
   let denySoundCount = 0;
   let shotSoundCount = 0;
   let dryClickCount = 0;
   let targetHitSoundCount = 0;
   let reloadBeatSoundCount = 0;
-  let lastShiftTone = null;
+  let lastShiftFilterHz = null;
   let lastDuckAmount = 0;
 
   const continuousNodes = [];
+
+  function decodeShiftSample() {
+    if (disposed || shiftImpactBuffer || !ctx || !rawShiftImpactBytes) {
+      return Promise.resolve(shiftImpactBuffer);
+    }
+    if (shiftDecodePromise) return shiftDecodePromise;
+
+    const bytesCopy = rawShiftImpactBytes.slice(0);
+    shiftDecodePromise = ctx
+      .decodeAudioData(bytesCopy)
+      .then((decoded) => {
+        if (!disposed) {
+          shiftImpactBuffer = decoded;
+        }
+        return shiftImpactBuffer;
+      })
+      .catch(() => null)
+      .finally(() => {
+        shiftDecodePromise = null;
+      });
+    return shiftDecodePromise;
+  }
+
+  /**
+   * Fetches and decodes `public/assets/audio/shift-impact.mp3` once at boot so
+   * every shift starts immediately at ctx.currentTime with zero fetch latency.
+   */
+  function preload() {
+    if (disposed) return Promise.resolve(false);
+    if (shiftImpactBuffer) return Promise.resolve(true);
+    if (shiftLoadPromise) return shiftLoadPromise;
+
+    initGraph();
+
+    shiftLoadPromise = (async () => {
+      try {
+        if (!rawShiftImpactBytes && typeof fetch === 'function') {
+          const response = await fetch(SHIFT_IMPACT_URL);
+          if (!response.ok) return false;
+          rawShiftImpactBytes = await response.arrayBuffer();
+        }
+        if (disposed || !rawShiftImpactBytes) return false;
+        if (!ctx) initGraph();
+        if (!ctx) return false;
+        const decoded = await decodeShiftSample();
+        return Boolean(decoded);
+      } catch {
+        return false;
+      } finally {
+        if (!shiftImpactBuffer) {
+          shiftLoadPromise = null;
+        }
+      }
+    })();
+
+    return shiftLoadPromise;
+  }
 
   function initGraph() {
     if (initialized || disposed) return Boolean(ctx);
@@ -167,19 +243,24 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
     whiteNoiseBuffer = createWhiteNoiseBuffer(ctx, 2.0);
     pinkNoiseBuffer = createLoopingPinkNoiseBuffer(ctx, 4.0);
 
-    // Master bus -> gentle dynamics limiter -> destination.
+    // Master bus -> gentle dynamics limiter -> destination so shift hits hard without clipping.
     masterGain = ctx.createGain();
     masterGain.gain.value = MASTER_GAIN;
 
     limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -8;
-    limiter.knee.value = 10;
-    limiter.ratio.value = 6;
-    limiter.attack.value = 0.003;
+    limiter.threshold.value = -6;
+    limiter.knee.value = 8;
+    limiter.ratio.value = 8;
+    limiter.attack.value = 0.002;
     limiter.release.value = 0.08;
 
     masterGain.connect(limiter);
     limiter.connect(ctx.destination);
+
+    // Dedicated shift gain node (~ -6 dB under full scale).
+    shiftBus = ctx.createGain();
+    shiftBus.gain.value = SHIFT_BUS_GAIN;
+    shiftBus.connect(masterGain);
 
     sfxBus = ctx.createGain();
     sfxBus.gain.value = SFX_GAIN;
@@ -188,13 +269,6 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
     ambienceBus = ctx.createGain();
     ambienceBus.gain.value = AMBIENCE_BUS_GAIN;
     ambienceBus.connect(masterGain);
-
-    // Shared lowpass tail filter fed by whichever bed was just departed.
-    tailFilter = ctx.createBiquadFilter();
-    tailFilter.type = 'lowpass';
-    tailFilter.frequency.value = 520;
-    tailFilter.Q.value = 0.8;
-    tailFilter.connect(ambienceBus);
 
     buildThenAmbienceBed();
     buildNowAmbienceBed();
@@ -205,6 +279,9 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
     nowBedGain.gain.setValueAtTime(activeTimeline === 1 ? 1.0 : 0.0, now);
 
     initialized = true;
+    if (rawShiftImpactBytes && !shiftImpactBuffer) {
+      decodeShiftSample();
+    }
     return true;
   }
 
@@ -220,12 +297,6 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
     thenBedGain.gain.value = activeTimeline === 0 ? 1.0 : 0.0;
     thenBedSourceBus.connect(thenBedGain);
     thenBedGain.connect(ambienceBus);
-
-    // Pre-fader tail send (opened for 250 ms when leaving THEN).
-    thenTailGain = ctx.createGain();
-    thenTailGain.gain.value = 0.0;
-    thenBedSourceBus.connect(thenTailGain);
-    thenTailGain.connect(tailFilter);
 
     // 1. Open harbour air bed (warm pink noise, lowpassed & gently breeze-modulated).
     const airSrc = ctx.createBufferSource();
@@ -245,8 +316,10 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
     breezeLfo.frequency.value = 0.11;
     const breezeDepth = ctx.createGain();
     breezeDepth.gain.value = 75;
+    // Breeze modulates level only (no filter sweep), so the bed never reads as a wail.
+    breezeDepth.gain.value = 0.06;
     breezeLfo.connect(breezeDepth);
-    breezeDepth.connect(airFilter.frequency);
+    breezeDepth.connect(airGain.gain);
 
     airSrc.connect(airFilter);
     airFilter.connect(airGain);
@@ -298,12 +371,6 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
     nowBedGain.gain.value = activeTimeline === 1 ? 1.0 : 0.0;
     nowBedSourceBus.connect(nowBedGain);
     nowBedGain.connect(ambienceBus);
-
-    // Pre-fader tail send (opened for 250 ms when leaving NOW).
-    nowTailGain = ctx.createGain();
-    nowTailGain.gain.value = 0.0;
-    nowBedSourceBus.connect(nowTailGain);
-    nowTailGain.connect(tailFilter);
 
     // 1. Scrubber machinery low hum (steady 55 Hz + subtle 110 Hz, softly lowpassed).
     const humFund = ctx.createOscillator();
@@ -532,53 +599,162 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
     }
   }
 
+  function cleanupShiftVoice(voice) {
+    if (voice.cleaned) return;
+    voice.cleaned = true;
+    const idx = activeShiftVoices.indexOf(voice);
+    if (idx !== -1) {
+      activeShiftVoices.splice(idx, 1);
+    }
+    try {
+      voice.src.disconnect();
+    } catch {
+      // Ignore already-disconnected nodes.
+    }
+    try {
+      voice.lp.disconnect();
+    } catch {
+      // Ignore already-disconnected nodes.
+    }
+    try {
+      voice.lowShelf?.disconnect();
+    } catch {
+      // Ignore already-disconnected nodes.
+    }
+    try {
+      voice.voiceGain.disconnect();
+    } catch {
+      // Ignore already-disconnected nodes.
+    }
+  }
+
+  function startShiftSampleVoice(now, to) {
+    if (!ctx || !shiftImpactBuffer || !shiftBus) return false;
+
+    // Fade any active shift sample voice over 30 ms so rapid shifts never stack into mush.
+    for (const voice of activeShiftVoices) {
+      if (!voice.stopping) {
+        voice.stopping = true;
+        const currentGain = Math.max(0.0001, voice.voiceGain.gain.value);
+        voice.voiceGain.gain.cancelScheduledValues(now);
+        voice.voiceGain.gain.setValueAtTime(currentGain, now);
+        voice.voiceGain.gain.linearRampToValueAtTime(0.0001, now + SHIFT_VOICE_FADE_SEC);
+        try {
+          voice.src.stop(now + SHIFT_VOICE_FADE_SEC + 0.005);
+        } catch {
+          // Ignore already-stopped sources.
+        }
+      }
+    }
+
+    // Hard cap at MAX_SHIFT_VOICES (2): immediately release oldest voice if needed.
+    while (activeShiftVoices.length >= MAX_SHIFT_VOICES) {
+      const oldest = activeShiftVoices[0];
+      try {
+        oldest.src.onended = null;
+        oldest.src.stop(now);
+      } catch {
+        // Ignore already-stopped sources.
+      }
+      cleanupShiftVoice(oldest);
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = shiftImpactBuffer;
+
+    // Subtle timeline coloration: THEN slightly brighter (~14 kHz), NOW darker (~7 kHz) + low end.
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(to === 0 ? 14000 : 7000, now);
+    lp.Q.value = 0.707;
+
+    let lowShelf = null;
+    const voiceGain = ctx.createGain();
+    voiceGain.gain.setValueAtTime(1.0, now);
+
+    src.connect(lp);
+    if (to === 1) {
+      lowShelf = ctx.createBiquadFilter();
+      lowShelf.type = 'lowshelf';
+      lowShelf.frequency.setValueAtTime(140, now);
+      lowShelf.gain.setValueAtTime(2.5, now);
+      lp.connect(lowShelf);
+      lowShelf.connect(voiceGain);
+    } else {
+      lp.connect(voiceGain);
+    }
+    voiceGain.connect(shiftBus);
+
+    const voice = {
+      src,
+      lp,
+      lowShelf,
+      voiceGain,
+      stopping: false,
+      cleaned: false,
+    };
+
+    activeShiftVoices.push(voice);
+    shiftSampleVoiceCount += 1;
+    if (activeShiftVoices.length > maxActiveShiftVoices) {
+      maxActiveShiftVoices = activeShiftVoices.length;
+    }
+
+    src.onended = () => {
+      cleanupShiftVoice(voice);
+    };
+
+    src.start(now, 0);
+    return true;
+  }
+
   /**
-   * Plays all procedural audio channels for a timeline shift (campaign 4.2):
-   * 1) 15 ms highpass noise transient (6 -> 3 kHz), zero delay
-   * 2) 4 ms dry escapement tick (bandpass click at 3.2 kHz), zero delay
-   * 3) Arrival tone: THEN E5 sweep (659 -> 698 Hz) or NOW A4 sweep (466 -> 440 Hz), 140 ms
-   * 4) Sub thump: 80 -> 40 Hz (90 ms)
-   * 5) 250 ms lowpassed snapshot tail of the departed timeline
-   * 6) 25 ms equal-power crossfade between THEN and NOW ambience beds
+   * Plays all audio channels for a timeline shift:
+   * 1) Preloaded shift-impact sample immediately at ctx.currentTime (offset 0),
+   *    filtered per arrival timeline (THEN 14 kHz lowpass; NOW 7 kHz lowpass + subtle low shelf),
+   *    with 30 ms fade-out on rapid re-shifts (max 2 voices)
+   * 2) Layered dry sub thump (55 -> 38 Hz over 65 ms, fast exponential decay)
+   * 3) Layered 4 ms dry escapement tick (bandpass click at 3.2 kHz)
+   * 4) 25 ms equal-power crossfade between THEN and NOW ambience beds
+   * Falls back cleanly to sub thump + tick if the sample has not decoded yet.
    */
   function playShift(toTimeline) {
     const to = toTimeline === 1 || toTimeline === 'NOW' ? 1 : 0;
-    const from = activeTimeline;
     activeTimeline = to;
     shiftSoundCount += 1;
-    lastShiftTone = to === 0 ? 'E5(659->698)' : 'A4(466->440)';
+    lastShiftFilterHz = to === 0 ? 14000 : 7000;
 
     if (!unlock() || !ctx) return;
 
     const now = ctx.currentTime;
+    const samplePlayed = startShiftSampleVoice(now, to);
 
-    // 1. 15 ms highpass noise transient (6 -> 3 kHz) at ctx.currentTime (no delay).
+    // Short dry sub thump: sine 55 Hz -> 38 Hz over 65 ms (< 70 ms impact, not a sweep).
     {
-      const dur = 0.015;
-      const src = ctx.createBufferSource();
-      src.buffer = whiteNoiseBuffer;
-      const hp = ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.setValueAtTime(6000, now);
-      hp.frequency.exponentialRampToValueAtTime(3000, now + dur);
-      hp.Q.value = 0.8;
+      const pitchDur = 0.065;
+      const envDur = 0.068;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(55, now);
+      osc.frequency.exponentialRampToValueAtTime(38, now + pitchDur);
 
       const env = ctx.createGain();
-      env.gain.setValueAtTime(0.24, now);
-      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      const peakGain = samplePlayed ? 0.34 : 0.52;
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(peakGain, now + 0.003);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + envDur);
 
-      src.connect(hp);
-      hp.connect(env);
-      env.connect(sfxBus);
-      src.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.005);
-      src.onended = () => {
-        src.disconnect();
-        hp.disconnect();
+      osc.connect(env);
+      env.connect(shiftBus);
+      osc.start(now);
+      osc.stop(now + envDur + 0.008);
+      osc.onended = () => {
+        osc.disconnect();
         env.disconnect();
       };
     }
 
-    // 2. 4 ms dry escapement tick (bandpass click at 3.2 kHz), layered on the transient.
+    // 4 ms dry escapement tick (bandpass click at 3.2 kHz) for crisp wrist snap.
     {
       const dur = 0.004;
       const src = ctx.createBufferSource();
@@ -590,12 +766,12 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
       bp.Q.value = 5.5;
 
       const env = ctx.createGain();
-      env.gain.setValueAtTime(0.42, now);
+      env.gain.setValueAtTime(samplePlayed ? 0.42 : 0.54, now);
       env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
 
       src.connect(bp);
       bp.connect(env);
-      env.connect(sfxBus);
+      env.connect(shiftBus);
       src.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.004);
       src.onended = () => {
         src.disconnect();
@@ -604,77 +780,7 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
       };
     }
 
-    // 3. Arrival tone: THEN E5 sweep up (659 -> 698 Hz) / NOW A4 sweep down (466 -> 440 Hz), 140 ms.
-    {
-      const dur = 0.14;
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      if (to === 0) {
-        osc.frequency.setValueAtTime(659, now);
-        osc.frequency.exponentialRampToValueAtTime(698, now + dur);
-      } else {
-        osc.frequency.setValueAtTime(466, now);
-        osc.frequency.exponentialRampToValueAtTime(440, now + dur);
-      }
-
-      const env = ctx.createGain();
-      env.gain.setValueAtTime(0.0001, now);
-      env.gain.linearRampToValueAtTime(0.16, now + 0.008);
-      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-
-      osc.connect(env);
-      env.connect(sfxBus);
-      osc.start(now);
-      osc.stop(now + dur + 0.01);
-      osc.onended = () => {
-        osc.disconnect();
-        env.disconnect();
-      };
-    }
-
-    // 4. Sub thump: 80 -> 40 Hz over 90 ms.
-    {
-      const dur = 0.09;
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(80, now);
-      osc.frequency.exponentialRampToValueAtTime(40, now + dur);
-
-      const env = ctx.createGain();
-      env.gain.setValueAtTime(0.0001, now);
-      env.gain.linearRampToValueAtTime(0.28, now + 0.005);
-      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-
-      osc.connect(env);
-      env.connect(sfxBus);
-      osc.start(now);
-      osc.stop(now + dur + 0.01);
-      osc.onended = () => {
-        osc.disconnect();
-        env.disconnect();
-      };
-    }
-
-    // 5. 250 ms lowpassed snapshot tail of the timeline we just left.
-    if (thenTailGain && nowTailGain && tailFilter) {
-      const departedGain = from === 0 ? thenTailGain : nowTailGain;
-      const arrivingTail = from === 0 ? nowTailGain : thenTailGain;
-
-      // Quiet the opposite tail send if spamming rapidly.
-      arrivingTail.gain.cancelScheduledValues(now);
-      arrivingTail.gain.setValueAtTime(0.0, now);
-
-      tailFilter.frequency.cancelScheduledValues(now);
-      tailFilter.frequency.setValueAtTime(from === 0 ? 680 : 540, now);
-      tailFilter.frequency.exponentialRampToValueAtTime(220, now + 0.25);
-
-      departedGain.gain.cancelScheduledValues(now);
-      departedGain.gain.setValueAtTime(0.55, now);
-      departedGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.25);
-      departedGain.gain.setValueAtTime(0.0, now + 0.255);
-    }
-
-    // 6. 25 ms equal-power crossfade between the two always-running ambience beds.
+    // 25 ms equal-power crossfade between the two always-running ambience beds.
     if (thenBedGain && nowBedGain) {
       scheduleEqualPowerRamp(thenBedGain.gain, now, to === 0 ? 1.0 : 0.0, XFADE_SECONDS);
       scheduleEqualPowerRamp(nowBedGain.gain, now, to === 1 ? 1.0 : 0.0, XFADE_SECONDS);
@@ -1087,11 +1193,7 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
     if (disposed || dt <= 0) return;
     if (!ctx || ctx.state !== 'running') return;
 
-    gullCooldown -= dt;
-    if (gullCooldown <= 0) {
-      triggerDistantGull();
-      gullCooldown = 5.5 + Math.random() * 6.5;
-    }
+    // Synthesized gull calls are disabled: their pitch glides read as a wailing sweep.
 
     tramCooldown -= dt;
     if (tramCooldown <= 0) {
@@ -1113,19 +1215,34 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
       activeTimeline,
       thenBedGain: thenBedGain ? Number(thenBedGain.gain.value.toFixed(3)) : activeTimeline === 0 ? 1 : 0,
       nowBedGain: nowBedGain ? Number(nowBedGain.gain.value.toFixed(3)) : activeTimeline === 1 ? 1 : 0,
+      shiftSampleLoaded: Boolean(shiftImpactBuffer),
+      shiftSampleDuration: shiftImpactBuffer ? Number(shiftImpactBuffer.duration.toFixed(4)) : 0,
+      shiftSampleVoiceCount,
+      activeShiftVoices: activeShiftVoices.length,
+      maxActiveShiftVoices,
       shiftSoundCount,
       denySoundCount,
       shotSoundCount,
       dryClickCount,
       targetHitSoundCount,
       reloadBeatSoundCount,
-      lastShiftTone,
+      lastShiftFilterHz,
       lastDuckAmount,
     };
   }
 
   function dispose() {
     disposed = true;
+    while (activeShiftVoices.length > 0) {
+      const voice = activeShiftVoices[0];
+      try {
+        voice.src.onended = null;
+        voice.src.stop();
+      } catch {
+        // Ignore already-stopped voices.
+      }
+      cleanupShiftVoice(voice);
+    }
     for (const node of continuousNodes) {
       try {
         node.stop();
@@ -1147,6 +1264,7 @@ export function createAudioEngine({ initialTimeline = 0 } = {}) {
   }
 
   return {
+    preload,
     unlock,
     playShift,
     playDeny,
