@@ -283,16 +283,22 @@
         font-size: 10px;
       }
 
-      .touch-btn-sprint {
-        left: calc(22px + env(safe-area-inset-left, 0px));
-        bottom: calc(150px + env(safe-area-inset-bottom, 0px));
-        min-width: 64px;
+      /* Vertical stance stack near left edge, kept well above the move stick zone. */
+      .touch-stance-stack {
+        position: fixed;
+        left: calc(18px + env(safe-area-inset-left, 0px));
+        top: calc(min(68px, 16vh) + env(safe-area-inset-top, 0px));
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        pointer-events: none;
+        touch-action: none;
       }
 
-      .touch-btn-crouch {
-        left: calc(94px + env(safe-area-inset-left, 0px));
-        bottom: calc(150px + env(safe-area-inset-bottom, 0px));
-        min-width: 64px;
+      .touch-stance-stack .touch-btn-sprint,
+      .touch-stance-stack .touch-btn-crouch {
+        position: static;
+        min-width: 72px;
       }
 
       .touch-btn-pause {

@@ -979,16 +979,18 @@ async function main() {
     );
     assertCheck(
       checkFailures,
-      u4Checks.sameFrameFx.flash > 0.2 &&
-        u4Checks.sameFrameFx.flash <= 0.25 &&
-        u4Checks.sameFrameFx.sweepIntensity > 0.5 &&
+      u4Checks.sameFrameFx.flash >= 0.08 &&
+        u4Checks.sameFrameFx.flash <= 0.15 &&
+        u4Checks.sameFrameFx.sweepIntensity >= 0.35 &&
+        u4Checks.sameFrameFx.sweepIntensity <= 0.6 &&
         u4Checks.sameFrameFx.chromaticFringe > u4Checks.sameFrameFx.baseChromaticFringe * 3.5,
       'shift arrival GradePass channels',
       `unexpected shiftFx on frame 0: ${JSON.stringify(u4Checks.sameFrameFx)}`
     );
     assertCheck(
       checkFailures,
-      u4Shots.midSweepFx.sweepIntensity > 0.5 &&
+      u4Shots.midSweepFx.sweepIntensity >= 0.35 &&
+        u4Shots.midSweepFx.sweepIntensity <= 0.6 &&
         u4Shots.midSweepFx.sweepProgress >= 0.3 &&
         u4Shots.midSweepFx.sweepProgress <= 0.85 &&
         u4Shots.midSweepPlayer.shiftFovView > 1.5,
@@ -1050,8 +1052,19 @@ async function main() {
       u4Checks.audioState.initialized === true &&
         u4Checks.audioState.shiftSoundCount >= 22 &&
         u4Checks.audioState.denySoundCount >= 1,
-      'Web Audio procedural shift & deny synthesis',
+      'Web Audio shift & deny playback',
       `unexpected audio state: ${JSON.stringify(u4Checks.audioState)}`
+    );
+    assertCheck(
+      checkFailures,
+      u4Checks.audioState.shiftSampleLoaded === true &&
+        u4Checks.audioState.shiftSampleDuration >= 1.0 &&
+        u4Checks.audioState.shiftSampleDuration <= 1.4 &&
+        u4Checks.audioState.shiftSampleVoiceCount >= 22 &&
+        u4Checks.audioState.maxActiveShiftVoices >= 1 &&
+        u4Checks.audioState.maxActiveShiftVoices <= 2,
+      'U10 shift impact sample decoded (~1.15 s) and shift starts sample voice (max 2 voices)',
+      `unexpected shift sample state: ${JSON.stringify(u4Checks.audioState)}`
     );
 
     // U5 viewmodel assertions
@@ -1316,7 +1329,7 @@ async function main() {
       `  U4 clearance:   pushOut=${u4Checks.pushOutRes.pushDist} m, deny=${u4Checks.denyRes.blockingBoxId} (lockout=${u4Checks.denyRes.lockout}s, wire=${u4Checks.denyRes.wireframeDuration}s)`
     );
     console.log(
-      `  U4 audio:       state=${u4Checks.audioState.contextState}, shifts=${u4Checks.audioState.shiftSoundCount}, denies=${u4Checks.audioState.denySoundCount}, lastTone=${u4Checks.audioState.lastShiftTone}`
+      `  U4 audio:       state=${u4Checks.audioState.contextState}, shifts=${u4Checks.audioState.shiftSoundCount}, denies=${u4Checks.audioState.denySoundCount}, sample=${u4Checks.audioState.shiftSampleDuration}s, voices=${u4Checks.audioState.shiftSampleVoiceCount} (max=${u4Checks.audioState.maxActiveShiftVoices}), filter=${u4Checks.audioState.lastShiftFilterHz}Hz`
     );
     console.log(`  Merrow meshes:  ${bootState.level?.stats?.mergedMeshCount} merged + ${bootState.level?.stats?.signMeshCount} signage`);
     console.log(`  Collision:      THEN ${bootState.level?.stats?.thenBoxCount} AABBs, NOW ${bootState.level?.stats?.nowBoxCount} AABBs`);

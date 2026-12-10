@@ -13,8 +13,20 @@ const BUTTON_SPECS = [
   { action: 'ads', label: 'AIM', className: 'touch-btn touch-btn-aim', toggle: true, alias: 'aim' },
   { action: 'jump', label: 'JUMP', className: 'touch-btn touch-btn-jump', toggle: false },
   { action: 'reload', label: 'RLD', className: 'touch-btn touch-btn-reload', toggle: false },
-  { action: 'sprint', label: 'SPRINT', className: 'touch-btn touch-btn-pill touch-btn-sprint', toggle: true },
-  { action: 'crouch', label: 'CROUCH', className: 'touch-btn touch-btn-pill touch-btn-crouch', toggle: true },
+  {
+    action: 'sprint',
+    label: 'SPRINT',
+    className: 'touch-btn touch-btn-pill touch-btn-sprint',
+    toggle: true,
+    group: 'stance',
+  },
+  {
+    action: 'crouch',
+    label: 'CROUCH',
+    className: 'touch-btn touch-btn-pill touch-btn-crouch',
+    toggle: true,
+    group: 'stance',
+  },
   { action: 'pause', label: 'II', className: 'touch-btn touch-btn-pause', toggle: false, ariaLabel: 'Pause' },
 ];
 
@@ -72,6 +84,7 @@ export function createTouchControls({
   // Build DOM elements inside #touch-controls.
   let stickBaseEl = null;
   let stickKnobEl = null;
+  let stanceStackEl = null;
 
   if (root) {
     root.innerHTML = '';
@@ -86,6 +99,11 @@ export function createTouchControls({
     stickBaseEl.appendChild(stickKnobEl);
     root.appendChild(stickBaseEl);
 
+    stanceStackEl = document.createElement('div');
+    stanceStackEl.id = 'touch-stance-stack';
+    stanceStackEl.className = 'touch-stance-stack';
+    root.appendChild(stanceStackEl);
+
     for (const spec of BUTTON_SPECS) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -97,7 +115,11 @@ export function createTouchControls({
       }
       btn.setAttribute('aria-label', spec.ariaLabel || spec.label);
       btn.setAttribute('tabindex', '-1');
-      root.appendChild(btn);
+      if (spec.group === 'stance') {
+        stanceStackEl.appendChild(btn);
+      } else {
+        root.appendChild(btn);
+      }
       buttonEls[spec.action] = btn;
     }
   }
@@ -116,8 +138,16 @@ export function createTouchControls({
     const halfSize = 58;
     const vw = window.innerWidth || 844;
     const vh = window.innerHeight || 390;
+    const maxY = Math.max(halfSize + 8, vh - halfSize - 8);
+    let minY = halfSize + 8;
+    if (stanceStackEl) {
+      const stackRect = stanceStackEl.getBoundingClientRect();
+      if (stackRect.height > 0) {
+        minY = Math.min(maxY, Math.max(minY, stackRect.bottom + halfSize + 10));
+      }
+    }
     const clampedX = clamp(originX, halfSize + 8, Math.max(halfSize + 8, vw * 0.5 - halfSize));
-    const clampedY = clamp(originY, halfSize + 8, Math.max(halfSize + 8, vh - halfSize - 8));
+    const clampedY = clamp(originY, minY, maxY);
 
     stickBaseEl.classList.add('active');
     stickBaseEl.style.left = `${Math.round(clampedX - halfSize)}px`;
