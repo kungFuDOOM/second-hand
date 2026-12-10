@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { QUALITY_TIERS } from '../core/settings.js';
 import { CollisionWorld } from './collision.js';
 
 export const LAYER_SHARED = 0;
@@ -44,30 +45,109 @@ function assetUrl(relativePath) {
 }
 
 /**
- * Loads an ambientCG 1K-JPG PBR texture set (color, normalGL, roughness, optional metalness).
+ * Loads a phone-friendly WebP PBR texture set (1K on High quality, 512 on Low quality):
+ * color, normalGL, and roughness.
  */
-async function loadPbrSet(loader, folder, { hasMetalness = false, anisotropy = 8 } = {}) {
-  const loadTex = async (file, isColor = false) => {
-    const tex = await loader.loadAsync(assetUrl(`assets/textures/${folder}/${file}`));
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
+async function loadPbrSet(loader, folder, { isLow = false, anisotropy = 8, clamp = false } = {}) {
+  const suffix = isLow ? '_512.webp' : '.webp';
+  const wrap = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+
+  const loadTex = async (stem, isColor = false) => {
+    const tex = await loader.loadAsync(assetUrl(`assets/textures/${folder}/${stem}${suffix}`));
+    tex.wrapS = wrap;
+    tex.wrapT = wrap;
     tex.anisotropy = anisotropy;
     tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.needsUpdate = true;
     return tex;
   };
 
-  const promises = [
-    loadTex('color.jpg', true),
-    loadTex('normalgl.jpg', false),
-    loadTex('roughness.jpg', false),
+  const [map, normalMap, roughnessMap] = await Promise.all([
+    loadTex('color', true),
+    loadTex('normalgl', false),
+    loadTex('roughness', false),
+  ]);
+  return { map, normalMap, roughnessMap };
+}
+
+/**
+ * Deterministic PRNG for repeatable instanced tree foliage cluster placement.
+ */
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Builds a single 2-plane crossed foliage cluster geometry using tight-fitting
+ * hexagonal discs (24 triangles total across explicit front + back faces) sharing
+ * upward-biased spherical vertex normals. Keeps overdraw low for phones while
+ * preventing DoubleSide normal-flipping into dark ground shade.
+ */
+function createFoliageClusterGeometry() {
+  const cards = [];
+  const configs = [
+    { rotY: 0, rotX: 0.22, rotZ: 0.06 },
+    { rotY: Math.PI * 0.5, rotX: -0.18, rotZ: 0.12 },
   ];
-  if (hasMetalness) {
-    promises.push(loadTex('metalness.jpg', false));
+
+  const mat = new THREE.Matrix4();
+  const euler = new THREE.Euler();
+  const v = new THREE.Vector3();
+
+  for (const cfg of configs) {
+    // Tight 6-sided disc matches the circular leaf cluster silhouette with minimal overdraw.
+    const disc = new THREE.CircleGeometry(0.5, 6);
+    euler.set(cfg.rotX, cfg.rotY, cfg.rotZ, 'YXZ');
+    mat.makeRotationFromEuler(euler);
+    disc.applyMatrix4(mat);
+
+    const front = disc.toNonIndexed();
+    disc.dispose();
+
+    const pos = front.attributes.position;
+    const norm = front.attributes.normal;
+    for (let i = 0; i < pos.count; i++) {
+      v.set(pos.getX(i), pos.getY(i) + 0.78, pos.getZ(i)).normalize();
+      norm.setXYZ(i, v.x, v.y, v.z);
+    }
+    norm.needsUpdate = true;
+
+    // Duplicate with reversed triangle winding while preserving upward-biased normals.
+    const back = front.clone();
+    const bPos = back.attributes.position;
+    const bNorm = back.attributes.normal;
+    const bUv = back.attributes.uv;
+    for (let i = 0; i < bPos.count; i += 3) {
+      const i1 = i + 1;
+      const i2 = i + 2;
+      const px = bPos.getX(i1), py = bPos.getY(i1), pz = bPos.getZ(i1);
+      bPos.setXYZ(i1, bPos.getX(i2), bPos.getY(i2), bPos.getZ(i2));
+      bPos.setXYZ(i2, px, py, pz);
+
+      const nx = bNorm.getX(i1), ny = bNorm.getY(i1), nz = bNorm.getZ(i1);
+      bNorm.setXYZ(i1, bNorm.getX(i2), bNorm.getY(i2), bNorm.getZ(i2));
+      bNorm.setXYZ(i2, nx, ny, nz);
+
+      const ux = bUv.getX(i1), uy = bUv.getY(i1);
+      bUv.setXY(i1, bUv.getX(i2), bUv.getY(i2));
+      bUv.setXY(i2, ux, uy);
+    }
+    bPos.needsUpdate = true;
+    bNorm.needsUpdate = true;
+    bUv.needsUpdate = true;
+
+    cards.push(front, back);
   }
 
-  const [map, normalMap, roughnessMap, metalnessMap = null] = await Promise.all(promises);
-  return { map, normalMap, roughnessMap, metalnessMap };
+  const merged = mergeGeometries(cards, false);
+  for (const g of cards) g.dispose();
+  return merged;
 }
 
 /**
@@ -663,174 +743,205 @@ function makeJerseyBarrierShape(baseHalfW = 0.34, topHalfW = 0.14, height = 1.02
  *
  * Exposes `level.collision.then` and `level.collision.now`.
  */
-export async function buildLevelMerrow({ renderer, scene }) {
+export async function buildLevelMerrow({ renderer, scene, settings = null }) {
   const root = new THREE.Group();
   root.name = 'level-merrow';
 
   const collisionThen = new CollisionWorld('merrow-then');
   const collisionNow = new CollisionWorld('merrow-now');
 
-  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const maxGpuAniso = renderer.capabilities.getMaxAnisotropy();
   const texLoader = new THREE.TextureLoader();
 
-  // Load all 5 ambientCG CC0 1K-JPG PBR sets in parallel.
-  const [concreteSet, sandstoneSet, brickSet, asphaltSet, metalSet] = await Promise.all([
-    loadPbrSet(texLoader, 'concrete', { anisotropy: maxAniso }),
-    loadPbrSet(texLoader, 'sandstone', { anisotropy: maxAniso }),
-    loadPbrSet(texLoader, 'brick', { anisotropy: maxAniso }),
-    loadPbrSet(texLoader, 'asphalt', { anisotropy: maxAniso }),
-    loadPbrSet(texLoader, 'painted_metal', { hasMetalness: true, anisotropy: maxAniso }),
-  ]);
+  const PBR_FOLDERS = [
+    { key: 'cobbles', folder: 'harbour_cobbles' },
+    { key: 'brick', folder: 'warm_brick' },
+    { key: 'plaster', folder: 'painted_plaster' },
+    { key: 'stone', folder: 'sunlit_stone' },
+    { key: 'wood', folder: 'weathered_wood' },
+    { key: 'bark', folder: 'tree_bark' },
+    { key: 'foliage', folder: 'foliage_card', clamp: true },
+    { key: 'concrete', folder: 'grimy_concrete' },
+    { key: 'metal', folder: 'corroded_metal' },
+    { key: 'hazard', folder: 'hazard_steel' },
+    { key: 'asphalt', folder: 'asphalt' },
+  ];
 
-  const loadedTextures = [
-    concreteSet.map,
-    concreteSet.normalMap,
-    concreteSet.roughnessMap,
-    sandstoneSet.map,
-    sandstoneSet.normalMap,
-    sandstoneSet.roughnessMap,
-    brickSet.map,
-    brickSet.normalMap,
-    brickSet.roughnessMap,
-    asphaltSet.map,
-    asphaltSet.normalMap,
-    asphaltSet.roughnessMap,
-    metalSet.map,
-    metalSet.normalMap,
-    metalSet.roughnessMap,
-    metalSet.metalnessMap,
-  ].filter(Boolean);
+  async function loadAllPbrSets(isLow) {
+    const aniso = Math.min(isLow ? 4 : 8, maxGpuAniso);
+    const entries = await Promise.all(
+      PBR_FOLDERS.map(async (item) => [
+        item.key,
+        await loadPbrSet(texLoader, item.folder, {
+          isLow,
+          anisotropy: aniso,
+          clamp: Boolean(item.clamp),
+        }),
+      ])
+    );
+    return Object.fromEntries(entries);
+  }
 
-  // Shared PBR material palette (kept compact so merged draw calls stay ~35-55 total).
+  let currentIsLow = settings?.quality === QUALITY_TIERS.LOW;
+  let activeSets = await loadAllPbrSets(currentIsLow);
+  let disposed = false;
+  let qualityRequestId = 0;
+
+  // Shared PBR material palette (kept compact so merged draw calls stay low on mobile and desktop).
   const materials = {
-    // Shared street & curb materials
+    // Street, sidewalk, and rail materials
+    harbourCobbles: new THREE.MeshStandardMaterial({
+      color: '#e8e4dc',
+      map: activeSets.cobbles.map,
+      normalMap: activeSets.cobbles.normalMap,
+      normalScale: new THREE.Vector2(1.05, 1.05),
+      roughnessMap: activeSets.cobbles.roughnessMap,
+      roughness: 0.86,
+      metalness: 0.04,
+    }),
     asphalt: new THREE.MeshStandardMaterial({
-      color: '#c2c5c8',
-      map: asphaltSet.map,
-      normalMap: asphaltSet.normalMap,
+      color: '#b4bac0',
+      map: activeSets.asphalt.map,
+      normalMap: activeSets.asphalt.normalMap,
       normalScale: new THREE.Vector2(0.85, 0.85),
-      roughnessMap: asphaltSet.roughnessMap,
+      roughnessMap: activeSets.asphalt.roughnessMap,
       roughness: 0.92,
       metalness: 0.04,
     }),
-    sidewalkStone: new THREE.MeshStandardMaterial({
-      color: '#cec6b8',
-      map: concreteSet.map,
-      normalMap: concreteSet.normalMap,
-      normalScale: new THREE.Vector2(0.65, 0.65),
-      roughnessMap: concreteSet.roughnessMap,
-      roughness: 0.85,
-      metalness: 0.03,
+    thenSidewalk: new THREE.MeshStandardMaterial({
+      color: '#d8ceb9',
+      map: activeSets.stone.map,
+      normalMap: activeSets.stone.normalMap,
+      normalScale: new THREE.Vector2(0.78, 0.78),
+      roughnessMap: activeSets.stone.roughnessMap,
+      roughness: 0.88,
+      metalness: 0.02,
     }),
     railSteel: new THREE.MeshStandardMaterial({
-      color: '#5b636a',
-      map: metalSet.map,
-      normalMap: metalSet.normalMap,
-      roughnessMap: metalSet.roughnessMap,
-      metalnessMap: metalSet.metalnessMap,
+      color: '#737d86',
+      normalMap: activeSets.metal.normalMap,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughnessMap: activeSets.metal.roughnessMap,
       roughness: 0.36,
-      metalness: 0.88,
+      metalness: 0.84,
     }),
 
-    // THEN (2411) harbourside architectural materials
+    // THEN (2411) bright stylized coastal harbour materials
     sandstone: new THREE.MeshStandardMaterial({
-      color: '#ebd9bd',
-      map: sandstoneSet.map,
-      normalMap: sandstoneSet.normalMap,
+      color: '#dfd5c0',
+      map: activeSets.stone.map,
+      normalMap: activeSets.stone.normalMap,
       normalScale: new THREE.Vector2(0.95, 0.95),
-      roughnessMap: sandstoneSet.roughnessMap,
+      roughnessMap: activeSets.stone.roughnessMap,
+      roughness: 0.88,
+      metalness: 0.02,
+    }),
+    paintedPlaster: new THREE.MeshStandardMaterial({
+      color: '#d4b282',
+      map: activeSets.plaster.map,
+      normalMap: activeSets.plaster.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: activeSets.plaster.roughnessMap,
       roughness: 0.88,
       metalness: 0.02,
     }),
     sandstoneTrim: new THREE.MeshStandardMaterial({
-      color: '#f2e5ce',
-      map: concreteSet.map,
-      normalMap: concreteSet.normalMap,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughnessMap: concreteSet.roughnessMap,
-      roughness: 0.78,
+      color: '#d6cab2',
+      map: activeSets.plaster.map,
+      normalMap: activeSets.plaster.normalMap,
+      normalScale: new THREE.Vector2(0.65, 0.65),
+      roughnessMap: activeSets.plaster.roughnessMap,
+      roughness: 0.86,
       metalness: 0.02,
     }),
     brick: new THREE.MeshStandardMaterial({
-      color: '#d48d72',
-      map: brickSet.map,
-      normalMap: brickSet.normalMap,
+      color: '#eadbd0',
+      map: activeSets.brick.map,
+      normalMap: activeSets.brick.normalMap,
       normalScale: new THREE.Vector2(1.05, 1.05),
-      roughnessMap: brickSet.roughnessMap,
+      roughnessMap: activeSets.brick.roughnessMap,
       roughness: 0.9,
       metalness: 0.02,
     }),
     tramRed: new THREE.MeshStandardMaterial({
-      color: '#a8362a',
-      map: metalSet.map,
-      normalMap: metalSet.normalMap,
-      roughnessMap: metalSet.roughnessMap,
-      metalnessMap: metalSet.metalnessMap,
-      roughness: 0.42,
-      metalness: 0.55,
+      color: '#bd3a2c',
+      normalMap: activeSets.metal.normalMap,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughnessMap: activeSets.metal.roughnessMap,
+      roughness: 0.46,
+      metalness: 0.38,
     }),
     ironWork: new THREE.MeshStandardMaterial({
-      color: '#2b343c',
-      map: metalSet.map,
-      normalMap: metalSet.normalMap,
-      roughnessMap: metalSet.roughnessMap,
-      metalnessMap: metalSet.metalnessMap,
-      roughness: 0.4,
-      metalness: 0.78,
+      color: '#2a343d',
+      normalMap: activeSets.metal.normalMap,
+      normalScale: new THREE.Vector2(0.5, 0.5),
+      roughnessMap: activeSets.metal.roughnessMap,
+      roughness: 0.42,
+      metalness: 0.72,
     }),
     warmWood: new THREE.MeshStandardMaterial({
-      color: '#7a5233',
-      normalMap: concreteSet.normalMap,
-      normalScale: new THREE.Vector2(0.35, 0.35),
-      roughness: 0.78,
-      metalness: 0.04,
+      color: '#c99462',
+      map: activeSets.wood.map,
+      normalMap: activeSets.wood.normalMap,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughnessMap: activeSets.wood.roughnessMap,
+      roughness: 0.82,
+      metalness: 0.03,
     }),
     windowGlass: new THREE.MeshStandardMaterial({
-      color: '#2b4454',
-      roughness: 0.14,
-      metalness: 0.35,
+      color: '#2d5068',
+      roughness: 0.12,
+      metalness: 0.45,
     }),
     awningWarm: new THREE.MeshStandardMaterial({
-      color: '#b44e39',
-      roughness: 0.86,
-      metalness: 0.02,
-    }),
-    awningGreen: new THREE.MeshStandardMaterial({
-      color: '#345e4c',
-      roughness: 0.86,
-      metalness: 0.02,
-    }),
-    awningCream: new THREE.MeshStandardMaterial({
-      color: '#d9c59a',
+      color: '#c94935',
+      normalMap: activeSets.plaster.normalMap,
+      normalScale: new THREE.Vector2(0.28, 0.28),
       roughness: 0.84,
       metalness: 0.02,
     }),
+    awningGreen: new THREE.MeshStandardMaterial({
+      color: '#2e6c54',
+      normalMap: activeSets.plaster.normalMap,
+      normalScale: new THREE.Vector2(0.28, 0.28),
+      roughness: 0.84,
+      metalness: 0.02,
+    }),
+    awningCream: new THREE.MeshStandardMaterial({
+      color: '#e8d4a6',
+      normalMap: activeSets.plaster.normalMap,
+      normalScale: new THREE.Vector2(0.28, 0.28),
+      roughness: 0.82,
+      metalness: 0.02,
+    }),
     planterSoil: new THREE.MeshStandardMaterial({
-      color: '#3f3124',
+      color: '#463526',
+      normalMap: activeSets.bark.normalMap,
+      normalScale: new THREE.Vector2(0.55, 0.55),
       roughness: 0.96,
       metalness: 0.0,
     }),
     treeBark: new THREE.MeshStandardMaterial({
-      color: '#574230',
-      normalMap: sandstoneSet.normalMap,
-      normalScale: new THREE.Vector2(0.8, 0.8),
+      color: '#9c7d5f',
+      map: activeSets.bark.map,
+      normalMap: activeSets.bark.normalMap,
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      roughnessMap: activeSets.bark.roughnessMap,
       roughness: 0.92,
       metalness: 0.0,
     }),
-    foliageGreen: new THREE.MeshStandardMaterial({
-      color: '#436e36',
+    foliageCard: new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: activeSets.foliage.map,
+      normalMap: activeSets.foliage.normalMap,
+      normalScale: new THREE.Vector2(0.32, 0.32),
+      roughnessMap: activeSets.foliage.roughnessMap,
       roughness: 0.86,
       metalness: 0.0,
-    }),
-    foliageBright: new THREE.MeshStandardMaterial({
-      color: '#638c41',
-      roughness: 0.84,
-      metalness: 0.0,
-    }),
-    foliageGold: new THREE.MeshStandardMaterial({
-      color: '#c98d2d',
-      roughness: 0.82,
-      metalness: 0.0,
+      emissive: new THREE.Color('#2d3d16'),
+      emissiveIntensity: 0.14,
+      alphaTest: 0.48,
+      side: THREE.FrontSide,
     }),
     thenLampGlow: new THREE.MeshStandardMaterial({
       color: '#fff2cf',
@@ -840,59 +951,60 @@ export async function buildLevelMerrow({ renderer, scene }) {
       metalness: 0.1,
     }),
 
-    // NOW (2650) poured concrete & Authority megastructure materials
+    // NOW (2650) board-formed concrete & corroded Authority megastructure materials
     nowConcrete: new THREE.MeshStandardMaterial({
-      color: '#8c949b',
-      map: concreteSet.map,
-      normalMap: concreteSet.normalMap,
+      color: '#b4bcc4',
+      map: activeSets.concrete.map,
+      normalMap: activeSets.concrete.normalMap,
       normalScale: new THREE.Vector2(1.05, 1.05),
-      roughnessMap: concreteSet.roughnessMap,
-      roughness: 0.88,
+      roughnessMap: activeSets.concrete.roughnessMap,
+      roughness: 0.9,
       metalness: 0.04,
     }),
     nowConcreteDark: new THREE.MeshStandardMaterial({
-      color: '#5a636c',
-      map: concreteSet.map,
-      normalMap: concreteSet.normalMap,
+      color: '#757f89',
+      map: activeSets.concrete.map,
+      normalMap: activeSets.concrete.normalMap,
       normalScale: new THREE.Vector2(0.95, 0.95),
-      roughnessMap: concreteSet.roughnessMap,
-      roughness: 0.9,
+      roughnessMap: activeSets.concrete.roughnessMap,
+      roughness: 0.92,
       metalness: 0.06,
     }),
     authoritySteel: new THREE.MeshStandardMaterial({
-      color: '#586775',
-      map: metalSet.map,
-      normalMap: metalSet.normalMap,
-      normalScale: new THREE.Vector2(0.55, 0.55),
-      roughnessMap: metalSet.roughnessMap,
-      roughness: 0.62,
-      metalness: 0.52,
+      color: '#a3b5c4',
+      map: activeSets.metal.map,
+      normalMap: activeSets.metal.normalMap,
+      normalScale: new THREE.Vector2(0.72, 0.72),
+      roughnessMap: activeSets.metal.roughnessMap,
+      roughness: 0.56,
+      metalness: 0.54,
     }),
     ductMetal: new THREE.MeshStandardMaterial({
-      color: '#79858f',
-      map: metalSet.map,
-      normalMap: metalSet.normalMap,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughnessMap: metalSet.roughnessMap,
-      roughness: 0.52,
+      color: '#becad4',
+      map: activeSets.metal.map,
+      normalMap: activeSets.metal.normalMap,
+      normalScale: new THREE.Vector2(0.58, 0.58),
+      roughnessMap: activeSets.metal.roughnessMap,
+      roughness: 0.48,
       metalness: 0.62,
     }),
     darkSteel: new THREE.MeshStandardMaterial({
-      color: '#2c353e',
-      map: metalSet.map,
-      normalMap: metalSet.normalMap,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughnessMap: metalSet.roughnessMap,
-      roughness: 0.64,
-      metalness: 0.5,
+      color: '#5b6875',
+      map: activeSets.metal.map,
+      normalMap: activeSets.metal.normalMap,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: activeSets.metal.roughnessMap,
+      roughness: 0.58,
+      metalness: 0.55,
     }),
     safetyYellow: new THREE.MeshStandardMaterial({
-      color: '#d6a428',
-      map: metalSet.map,
-      normalMap: metalSet.normalMap,
-      roughnessMap: metalSet.roughnessMap,
-      roughness: 0.56,
-      metalness: 0.18,
+      color: '#f2f0ea',
+      map: activeSets.hazard.map,
+      normalMap: activeSets.hazard.normalMap,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughnessMap: activeSets.hazard.roughnessMap,
+      roughness: 0.52,
+      metalness: 0.22,
     }),
     lidPanelLit: new THREE.MeshStandardMaterial({
       color: '#cddbe3',
@@ -930,6 +1042,66 @@ export async function buildLevelMerrow({ renderer, scene }) {
       metalness: 0.1,
     }),
   };
+
+  // Binding table so switching 1K <-> 512 WebP variants updates all materials cleanly with 0 shader churn.
+  const materialBindings = [
+    { mat: materials.harbourCobbles, setKey: 'cobbles', map: true, normal: true, rough: true },
+    { mat: materials.asphalt, setKey: 'asphalt', map: true, normal: true, rough: true },
+    { mat: materials.thenSidewalk, setKey: 'stone', map: true, normal: true, rough: true },
+    { mat: materials.railSteel, setKey: 'metal', map: false, normal: true, rough: true },
+    { mat: materials.sandstone, setKey: 'stone', map: true, normal: true, rough: true },
+    { mat: materials.paintedPlaster, setKey: 'plaster', map: true, normal: true, rough: true },
+    { mat: materials.sandstoneTrim, setKey: 'plaster', map: true, normal: true, rough: true },
+    { mat: materials.brick, setKey: 'brick', map: true, normal: true, rough: true },
+    { mat: materials.tramRed, setKey: 'metal', map: false, normal: true, rough: true },
+    { mat: materials.ironWork, setKey: 'metal', map: false, normal: true, rough: true },
+    { mat: materials.warmWood, setKey: 'wood', map: true, normal: true, rough: true },
+    { mat: materials.awningWarm, setKey: 'plaster', map: false, normal: true, rough: false },
+    { mat: materials.awningGreen, setKey: 'plaster', map: false, normal: true, rough: false },
+    { mat: materials.awningCream, setKey: 'plaster', map: false, normal: true, rough: false },
+    { mat: materials.planterSoil, setKey: 'bark', map: false, normal: true, rough: false },
+    { mat: materials.treeBark, setKey: 'bark', map: true, normal: true, rough: true },
+    { mat: materials.foliageCard, setKey: 'foliage', map: true, normal: true, rough: true },
+    { mat: materials.nowConcrete, setKey: 'concrete', map: true, normal: true, rough: true },
+    { mat: materials.nowConcreteDark, setKey: 'concrete', map: true, normal: true, rough: true },
+    { mat: materials.authoritySteel, setKey: 'metal', map: true, normal: true, rough: true },
+    { mat: materials.ductMetal, setKey: 'metal', map: true, normal: true, rough: true },
+    { mat: materials.darkSteel, setKey: 'metal', map: true, normal: true, rough: true },
+    { mat: materials.safetyYellow, setKey: 'hazard', map: true, normal: true, rough: true },
+  ];
+
+  function disposePbrSets(sets) {
+    for (const s of Object.values(sets)) {
+      s.map?.dispose();
+      s.normalMap?.dispose();
+      s.roughnessMap?.dispose();
+    }
+  }
+
+  async function setQuality(tier) {
+    const nextIsLow = tier === QUALITY_TIERS.LOW;
+    if (nextIsLow === currentIsLow || disposed) return;
+    const reqId = ++qualityRequestId;
+    try {
+      const nextSets = await loadAllPbrSets(nextIsLow);
+      if (disposed || reqId !== qualityRequestId) {
+        disposePbrSets(nextSets);
+        return;
+      }
+      const prevSets = activeSets;
+      activeSets = nextSets;
+      currentIsLow = nextIsLow;
+      for (const b of materialBindings) {
+        const s = nextSets[b.setKey];
+        if (b.map) b.mat.map = s.map;
+        if (b.normal) b.mat.normalMap = s.normalMap;
+        if (b.rough) b.mat.roughnessMap = s.roughnessMap;
+      }
+      disposePbrSets(prevSets);
+    } catch {
+      // Keep active texture set if a live tier swap is interrupted.
+    }
+  }
 
   // Bespoke CanvasTexture materials for signs, notices, and the bronze plaque.
   const tramDateTex = createTramDateBoardTexture();
@@ -1005,8 +1177,21 @@ export async function buildLevelMerrow({ renderer, scene }) {
   }
 
   // Solid AABB helpers ensuring collision boxes and rendered boxes match identically.
+  // Supports optional per-timeline visual materials on shared collision surfaces (zero extra
+  // draw calls per active timeline view, zero z-fighting).
   function addSharedSolid(matKey, cx, cy, cz, sx, sy, sz, meta = {}, opts = {}) {
-    batcher.addBox(LAYER_SHARED, matKey, cx, cy, cz, sx, sy, sz, opts);
+    if (opts.thenMatKey && opts.nowMatKey) {
+      batcher.addBox(LAYER_THEN, opts.thenMatKey, cx, cy, cz, sx, sy, sz, {
+        ...opts,
+        boxUvScale: opts.thenUvScale ?? opts.boxUvScale,
+      });
+      batcher.addBox(LAYER_NOW, opts.nowMatKey, cx, cy, cz, sx, sy, sz, {
+        ...opts,
+        boxUvScale: opts.nowUvScale ?? opts.boxUvScale,
+      });
+    } else {
+      batcher.addBox(LAYER_SHARED, matKey, cx, cy, cz, sx, sy, sz, opts);
+    }
     collisionThen.addFromCenterSize(cx, cy, cz, sx, sy, sz, meta);
     collisionNow.addFromCenterSize(cx, cy, cz, sx, sy, sz, meta);
   }
@@ -1022,43 +1207,64 @@ export async function buildLevelMerrow({ renderer, scene }) {
   }
 
   // =========================================================================
-  // 1. SHARED GROUND & INFRASTRUCTURE (Layer 0, both CollisionWorlds)
+  // 1. SHARED GROUND & INFRASTRUCTURE (Both CollisionWorlds)
   // =========================================================================
-  // Roadbed asphalt (40 x 30 m footprint, top surface y = 0.0).
+  // Roadbed (40 x 30 m footprint, top surface y = 0.0): harbour cobbles in THEN, asphalt in NOW.
   addSharedSolid('asphalt', 0, -0.25, 0, 40.4, 0.5, 30.4, { id: 'shared-roadbed', tag: 'floor' }, {
+    thenMatKey: 'harbourCobbles',
+    nowMatKey: 'asphalt',
+    thenUvScale: 0.42,
+    nowUvScale: 0.25,
     castShadow: false,
     receiveShadow: true,
-    boxUvScale: 0.25,
   });
 
   // North sidewalk & arcade floor (y = 0.16 <= 0.35 m step-up limit).
-  addSharedSolid('sidewalkStone', 0, 0.08, -10.6, 40.0, 0.16, 8.8, { id: 'shared-sidewalk-north', tag: 'floor' }, {
+  addSharedSolid('thenSidewalk', 0, 0.08, -10.6, 40.0, 0.16, 8.8, { id: 'shared-sidewalk-north', tag: 'floor' }, {
+    thenMatKey: 'thenSidewalk',
+    nowMatKey: 'nowConcrete',
+    thenUvScale: 0.4,
+    nowUvScale: 0.32,
     bevel: 0.03,
     castShadow: false,
     receiveShadow: true,
-    boxUvScale: 0.34,
   });
 
   // South sidewalk (y = 0.16).
-  addSharedSolid('sidewalkStone', 0, 0.08, 10.6, 40.0, 0.16, 8.8, { id: 'shared-sidewalk-south', tag: 'floor' }, {
+  addSharedSolid('thenSidewalk', 0, 0.08, 10.6, 40.0, 0.16, 8.8, { id: 'shared-sidewalk-south', tag: 'floor' }, {
+    thenMatKey: 'thenSidewalk',
+    nowMatKey: 'nowConcrete',
+    thenUvScale: 0.4,
+    nowUvScale: 0.32,
     bevel: 0.03,
     castShadow: false,
     receiveShadow: true,
-    boxUvScale: 0.34,
   });
 
   // Beveled stone curb edgings along both sides of the central avenue (visual trim).
-  batcher.addBox(LAYER_SHARED, 'sandstoneTrim', 0, 0.10, -6.14, 39.6, 0.18, 0.24, {
+  batcher.addBox(LAYER_THEN, 'sandstoneTrim', 0, 0.10, -6.14, 39.6, 0.18, 0.24, {
     bevel: 0.035,
     castShadow: true,
     receiveShadow: true,
-    boxUvScale: 0.4,
+    boxUvScale: 0.36,
   });
-  batcher.addBox(LAYER_SHARED, 'sandstoneTrim', 0, 0.10, 6.14, 39.6, 0.18, 0.24, {
+  batcher.addBox(LAYER_THEN, 'sandstoneTrim', 0, 0.10, 6.14, 39.6, 0.18, 0.24, {
     bevel: 0.035,
     castShadow: true,
     receiveShadow: true,
-    boxUvScale: 0.4,
+    boxUvScale: 0.36,
+  });
+  batcher.addBox(LAYER_NOW, 'nowConcreteDark', 0, 0.10, -6.14, 39.6, 0.18, 0.24, {
+    bevel: 0.035,
+    castShadow: true,
+    receiveShadow: true,
+    boxUvScale: 0.36,
+  });
+  batcher.addBox(LAYER_NOW, 'nowConcreteDark', 0, 0.10, 6.14, 39.6, 0.18, 0.24, {
+    bevel: 0.035,
+    castShadow: true,
+    receiveShadow: true,
+    boxUvScale: 0.36,
   });
 
   // Embedded steel tram rails running down the entire avenue (shared continuity anchor).
@@ -1071,7 +1277,12 @@ export async function buildLevelMerrow({ renderer, scene }) {
     });
   }
   for (let tx = -18; tx <= 18; tx += 2.2) {
-    batcher.addBox(LAYER_SHARED, 'asphalt', tx, 0.012, 1.15, 0.28, 0.024, 1.65, {
+    batcher.addBox(LAYER_THEN, 'thenSidewalk', tx, 0.012, 1.15, 0.28, 0.024, 1.65, {
+      castShadow: false,
+      receiveShadow: true,
+      boxUvScale: 0.5,
+    });
+    batcher.addBox(LAYER_NOW, 'asphalt', tx, 0.012, 1.15, 0.28, 0.024, 1.65, {
       castShadow: false,
       receiveShadow: true,
       boxUvScale: 0.5,
@@ -1090,7 +1301,7 @@ export async function buildLevelMerrow({ renderer, scene }) {
     const topY = 0.16 + (i + 1) * stepRise;
     const cx = stairStartX + i * stepTread + stepTread * 0.5;
     addSharedSolid(
-      'sidewalkStone',
+      'thenSidewalk',
       cx,
       topY * 0.5,
       stairZ,
@@ -1098,13 +1309,21 @@ export async function buildLevelMerrow({ renderer, scene }) {
       topY,
       stairWidth,
       { id: `shared-stair-${i + 1}`, tag: 'step' },
-      { bevel: 0.015, castShadow: true, receiveShadow: true, boxUvScale: 0.45 }
+      {
+        thenMatKey: 'thenSidewalk',
+        nowMatKey: 'nowConcrete',
+        thenUvScale: 0.45,
+        nowUvScale: 0.36,
+        bevel: 0.015,
+        castShadow: true,
+        receiveShadow: true,
+      }
     );
   }
 
   // Shared upper walkway deck slab (top surface at y = 3.50 m, x = -12.0 to +17.4, z = -10.2 to -6.5).
   addSharedSolid(
-    'sidewalkStone',
+    'thenSidewalk',
     2.7,
     3.32,
     -8.35,
@@ -1112,7 +1331,15 @@ export async function buildLevelMerrow({ renderer, scene }) {
     0.36,
     3.7,
     { id: 'shared-upper-walkway', tag: 'floor' },
-    { bevel: 0.03, castShadow: true, receiveShadow: true, boxUvScale: 0.36 }
+    {
+      thenMatKey: 'thenSidewalk',
+      nowMatKey: 'nowConcrete',
+      thenUvScale: 0.38,
+      nowUvScale: 0.32,
+      bevel: 0.03,
+      castShadow: true,
+      receiveShadow: true,
+    }
   );
 
   // =========================================================================
@@ -1231,10 +1458,10 @@ export async function buildLevelMerrow({ renderer, scene }) {
     bevel: 0.06,
     boxUvScale: 0.42,
   });
-  // Center Sandstone Building (x = -5..+9, h = 10.6 m)
-  addThenSolid('sandstone', 2.0, 5.3, 12.2, 14.0, 10.6, 5.6, { id: 'then-south-mid-bldg', tag: 'wall' }, {
+  // Center Painted Plaster Building (x = -5..+9, h = 10.6 m) for coastal facade variety
+  addThenSolid('paintedPlaster', 2.0, 5.3, 12.2, 14.0, 10.6, 5.6, { id: 'then-south-mid-bldg', tag: 'wall' }, {
     bevel: 0.06,
-    boxUvScale: 0.34,
+    boxUvScale: 0.3,
   });
   // East Harbour Brick Building (x = +9..+20, h = 9.4 m)
   addThenSolid('brick', 14.5, 4.7, 12.2, 11.0, 9.4, 5.6, { id: 'then-south-east-bldg', tag: 'wall' }, {
@@ -1304,7 +1531,7 @@ export async function buildLevelMerrow({ renderer, scene }) {
   addSignPlane(LAYER_THEN, 'tramTotem', 1.18, 1.78, [-3.67, 1.72, 3.35], -Math.PI / 2);
   addSignPlane(LAYER_THEN, 'tramTotem', 1.18, 1.78, [-3.43, 1.72, 3.35], Math.PI / 2);
 
-  // --- THEN Planters & Autumn Trees (beveled stone basins + layered green/gold crowns) ---
+  // --- THEN Planters & Autumn Trees (beveled stone basins + instanced layered foliage clusters) ---
   const treeSpots = [
     { x: -10.5, z: -4.6, h: 4.9, gold: false },
     { x: -1.8, z: -4.6, h: 5.4, gold: true },
@@ -1313,49 +1540,180 @@ export async function buildLevelMerrow({ renderer, scene }) {
     { x: 9.2, z: 4.6, h: 5.3, gold: false },
     { x: -15.2, z: 4.6, h: 5.0, gold: true },
   ];
+
+  // Collect foliage cluster transforms and per-instance colors into one single-draw-call InstancedMesh.
+  const foliageInstances = [];
+  const rand = mulberry32(24110926);
+
+  const greenPalette = [
+    new THREE.Color('#3b7c2f'), // shaded inner emerald
+    new THREE.Color('#5da838'), // lush sunlit green
+    new THREE.Color('#86cc44'), // bright chartreuse crown tips
+    new THREE.Color('#4c9234'), // mid foliage green
+    new THREE.Color('#e6a832'), // subtle early-autumn golden spray
+  ];
+  const goldPalette = [
+    new THREE.Color('#a86e20'), // warm shaded bronze-gold
+    new THREE.Color('#e29d26'), // rich autumn gold
+    new THREE.Color('#f4c43e'), // bright sunlit yellow-gold
+    new THREE.Color('#d96f28'), // warm coastal maple amber
+    new THREE.Color('#6ca83a'), // late-summer green accent spray
+  ];
+  const shrubPalette = [
+    new THREE.Color('#488c34'),
+    new THREE.Color('#62ab3e'),
+    new THREE.Color('#7ec446'),
+  ];
+
   for (let i = 0; i < treeSpots.length; i++) {
     const t = treeSpots[i];
     // Beveled sandstone planter box + coping lip + soil bed
     addThenSolid('sandstone', t.x, 0.34, t.z, 1.85, 0.68, 1.85, { id: `then-planter-${i}`, tag: 'cover' }, {
       bevel: 0.05,
-      boxUvScale: 0.5,
+      boxUvScale: 0.48,
     });
     batcher.addBox(LAYER_THEN, 'sandstoneTrim', t.x, 0.68, t.z, 1.98, 0.12, 1.98, { bevel: 0.03 });
     batcher.addBox(LAYER_THEN, 'planterSoil', t.x, 0.66, t.z, 1.62, 0.12, 1.62, { castShadow: false });
 
-    // Multi-segment tapered trunk + branches
-    const trunkH = t.h * 0.56;
-    batcher.addCylinder(LAYER_THEN, 'treeBark', t.x, 0.68 + trunkH * 0.5, t.z, 0.16, 0.24, trunkH, 8);
-    batcher.addCylinder(LAYER_THEN, 'treeBark', t.x + 0.38, 0.68 + trunkH * 0.85, t.z + 0.22, 0.08, 0.13, 1.4, 6, {
-      rot: [0.35, 0, -0.45],
+    // Multi-segment tapered trunk + organic reaching boughs (merged into treeBark bucket)
+    const trunkH = t.h * 0.54;
+    batcher.addCylinder(LAYER_THEN, 'treeBark', t.x, 0.68 + trunkH * 0.5, t.z, 0.15, 0.24, trunkH, 8, {
+      boxUvScale: 0.55,
     });
-    batcher.addCylinder(LAYER_THEN, 'treeBark', t.x - 0.35, 0.68 + trunkH * 0.82, t.z - 0.24, 0.08, 0.13, 1.35, 6, {
-      rot: [-0.32, 0, 0.42],
+    batcher.addCylinder(LAYER_THEN, 'treeBark', t.x + 0.42, 0.68 + trunkH * 0.88, t.z + 0.24, 0.07, 0.13, 1.55, 6, {
+      rot: [0.38, 0, -0.52],
+      boxUvScale: 0.55,
+    });
+    batcher.addCylinder(LAYER_THEN, 'treeBark', t.x - 0.38, 0.68 + trunkH * 0.84, t.z - 0.26, 0.07, 0.13, 1.5, 6, {
+      rot: [-0.36, 0, 0.48],
+      boxUvScale: 0.55,
+    });
+    batcher.addCylinder(LAYER_THEN, 'treeBark', t.x - 0.16, 0.68 + trunkH * 0.92, t.z + 0.38, 0.06, 0.11, 1.35, 6, {
+      rot: [0.46, 0, 0.22],
+      boxUvScale: 0.55,
+    });
+    batcher.addCylinder(LAYER_THEN, 'treeBark', t.x + 0.18, 0.68 + trunkH * 0.94, t.z - 0.36, 0.06, 0.11, 1.3, 6, {
+      rot: [-0.44, 0, -0.24],
+      boxUvScale: 0.55,
     });
 
-    // Layered multi-cluster organic autumn foliage crown (deep green + sunlit moss + autumn gold)
+    // Build a dense, multi-lobed organic crown using crossed alpha-tested leaf clusters.
     const baseLeafY = 0.68 + trunkH;
-    const mainMat = t.gold ? 'foliageGold' : 'foliageGreen';
-    const midMat = t.gold ? 'foliageBright' : 'foliageBright';
-    const accentMat = t.gold ? 'foliageGreen' : 'foliageGold';
-    const canopyClusters = [
-      { dx: 0.0, dy: 0.95, dz: 0.0, sx: 2.15, sy: 1.45, sz: 2.15, mat: mainMat, r: 0.25 },
-      { dx: 0.95, dy: 0.42, dz: 0.58, sx: 1.45, sy: 1.08, sz: 1.4, mat: midMat, r: 0.65 },
-      { dx: -0.92, dy: 0.48, dz: -0.45, sx: 1.5, sy: 1.12, sz: 1.45, mat: accentMat, r: 1.1 },
-      { dx: -0.45, dy: 0.35, dz: 0.88, sx: 1.38, sy: 1.02, sz: 1.35, mat: mainMat, r: 0.4 },
-      { dx: 0.55, dy: 0.45, dz: -0.82, sx: 1.42, sy: 1.05, sz: 1.38, mat: accentMat, r: 0.9 },
-      { dx: -0.35, dy: 1.48, dz: 0.38, sx: 1.45, sy: 1.05, sz: 1.4, mat: midMat, r: 0.7 },
-      { dx: 0.48, dy: 1.40, dz: -0.45, sx: 1.38, sy: 1.0, sz: 1.35, mat: mainMat, r: 1.3 },
-      { dx: 0.05, dy: 1.88, dz: -0.05, sx: 1.25, sy: 0.92, sz: 1.25, mat: accentMat, r: 0.5 },
+    const palette = t.gold ? goldPalette : greenPalette;
+
+    // 5 main canopy lobes (15 well-spaced larger clusters per tree -> lush silhouette with low overdraw)
+    const lobes = [
+      { cx: 0.0, cy: 1.38, cz: 0.0, rx: 0.95, ry: 0.70, rz: 0.95, count: 5, scale: [1.65, 2.05] },
+      { cx: 0.96, cy: 0.65, cz: 0.54, rx: 0.65, ry: 0.48, rz: 0.65, count: 3, scale: [1.45, 1.82] },
+      { cx: -0.94, cy: 0.70, cz: -0.50, rx: 0.68, ry: 0.50, rz: 0.68, count: 3, scale: [1.45, 1.82] },
+      { cx: -0.46, cy: 0.56, cz: 0.90, rx: 0.60, ry: 0.45, rz: 0.60, count: 2, scale: [1.38, 1.72] },
+      { cx: 0.50, cy: 0.64, cz: -0.86, rx: 0.60, ry: 0.45, rz: 0.60, count: 2, scale: [1.38, 1.72] },
     ];
-    for (const c of canopyClusters) {
-      batcher.addBox(LAYER_THEN, c.mat, t.x + c.dx, baseLeafY + c.dy, t.z + c.dz, c.sx, c.sy, c.sz, {
-        bevel: 0.32,
-        segments: 2,
-        rot: [0.14, c.r + i * 0.55, 0.11],
+
+    for (const lobe of lobes) {
+      for (let k = 0; k < lobe.count; k++) {
+        // Uniform spherical distribution inside each lobe ellipsoid
+        const u = rand() * Math.PI * 2;
+        const cosPhi = rand() * 2 - 1;
+        const sinPhi = Math.sqrt(Math.max(0, 1 - cosPhi * cosPhi));
+        const rad = Math.cbrt(rand());
+
+        const lx = lobe.cx + rad * sinPhi * Math.cos(u) * lobe.rx;
+        const ly = lobe.cy + rad * cosPhi * lobe.ry;
+        const lz = lobe.cz + rad * sinPhi * Math.sin(u) * lobe.rz;
+
+        const sc = lobe.scale[0] + rand() * (lobe.scale[1] - lobe.scale[0]);
+        const sy = sc * (0.86 + rand() * 0.24);
+
+        // Higher/outer clusters catch brighter sunlit crown hues; inner/lower stay deeper shaded
+        const heightNorm = THREE.MathUtils.clamp((ly - 0.1) / 1.9, 0, 1);
+        let color;
+        if (heightNorm < 0.32 && rad < 0.68) {
+          color = palette[0];
+        } else {
+          const pick = rand();
+          if (pick < 0.14) color = palette[4];
+          else if (heightNorm > 0.65 && pick < 0.65) color = palette[2];
+          else if (pick < 0.62) color = palette[1];
+          else color = palette[3];
+        }
+
+        foliageInstances.push({
+          x: t.x + lx,
+          y: baseLeafY + ly,
+          z: t.z + lz,
+          rx: (rand() - 0.5) * 0.42,
+          ry: rand() * Math.PI * 2,
+          rz: (rand() - 0.5) * 0.42,
+          sx: sc,
+          sy,
+          sz: sc,
+          color,
+        });
+      }
+    }
+
+    // Lush low shrub tufts tucked around the tree base inside each stone planter
+    for (let s = 0; s < 3; s++) {
+      const a = (s / 3) * Math.PI * 2 + rand() * 0.45;
+      const r = 0.44 + rand() * 0.18;
+      const sc = 0.70 + rand() * 0.22;
+      foliageInstances.push({
+        x: t.x + Math.cos(a) * r,
+        y: 0.92 + rand() * 0.06,
+        z: t.z + Math.sin(a) * r,
+        rx: (rand() - 0.5) * 0.25,
+        ry: rand() * Math.PI * 2,
+        rz: (rand() - 0.5) * 0.25,
+        sx: sc,
+        sy: sc * 0.72,
+        sz: sc,
+        color: shrubPalette[s % shrubPalette.length],
       });
     }
   }
+
+  const foliageClusterGeom = createFoliageClusterGeometry();
+  const foliageInstanced = new THREE.InstancedMesh(
+    foliageClusterGeom,
+    materials.foliageCard,
+    foliageInstances.length
+  );
+  foliageInstanced.name = 'merrow-L1-foliage-instanced';
+  foliageInstanced.layers.set(LAYER_THEN);
+  foliageInstanced.castShadow = true;
+  foliageInstanced.receiveShadow = true;
+
+  const _fMat = new THREE.Matrix4();
+  const _fPos = new THREE.Vector3();
+  const _fQuat = new THREE.Quaternion();
+  const _fEuler = new THREE.Euler();
+  const _fScale = new THREE.Vector3();
+  const _fCol = new THREE.Color();
+
+  for (let idx = 0; idx < foliageInstances.length; idx++) {
+    const inst = foliageInstances[idx];
+    _fPos.set(inst.x, inst.y, inst.z);
+    _fEuler.set(inst.rx, inst.ry, inst.rz, 'YXZ');
+    _fQuat.setFromEuler(_fEuler);
+    _fScale.set(inst.sx, inst.sy, inst.sz);
+    _fMat.compose(_fPos, _fQuat, _fScale);
+    foliageInstanced.setMatrixAt(idx, _fMat);
+
+    // Subtle per-cluster luminance jitter so adjacent leaf clouds read cleanly
+    const jitter = 0.92 + rand() * 0.16;
+    _fCol.copy(inst.color).multiplyScalar(jitter);
+    _fCol.r = Math.min(1, _fCol.r);
+    _fCol.g = Math.min(1, _fCol.g);
+    _fCol.b = Math.min(1, _fCol.b);
+    foliageInstanced.setColorAt(idx, _fCol);
+  }
+  foliageInstanced.instanceMatrix.needsUpdate = true;
+  if (foliageInstanced.instanceColor) {
+    foliageInstanced.instanceColor.needsUpdate = true;
+  }
+  foliageInstanced.computeBoundingSphere();
+  root.add(foliageInstanced);
 
   // --- THEN Street Lamps, Market Cover Crates & Harbour Fountain Plinth ---
   const thenLampPosts = [
@@ -1370,12 +1728,18 @@ export async function buildLevelMerrow({ renderer, scene }) {
   }
 
   // Low tactical cover in THEN (framed wooden market crates & east harbour fountain plinth)
-  addThenSolid('warmWood', -5.4, 0.50, -1.75, 1.32, 1.00, 0.92, { id: 'then-crate-west', tag: 'cover' }, { bevel: 0.02 });
+  addThenSolid('warmWood', -5.4, 0.50, -1.75, 1.32, 1.00, 0.92, { id: 'then-crate-west', tag: 'cover' }, {
+    bevel: 0.02,
+    boxUvScale: 0.68,
+  });
   // Iron corner straps & wood rail trim on foreground crate
   batcher.addBox(LAYER_THEN, 'ironWork', -5.4, 0.98, -1.75, 1.36, 0.07, 0.96, { bevel: 0.01 });
   batcher.addBox(LAYER_THEN, 'ironWork', -5.4, 0.06, -1.75, 1.36, 0.08, 0.96, { bevel: 0.01 });
   batcher.addBox(LAYER_THEN, 'ironWork', -5.4, 0.50, -1.75, 1.36, 0.06, 0.96, {});
-  addThenSolid('warmWood', -4.2, 0.38, -2.15, 0.9, 0.76, 0.85, { id: 'then-crate-west-2', tag: 'cover' }, { bevel: 0.02 });
+  addThenSolid('warmWood', -4.2, 0.38, -2.15, 0.9, 0.76, 0.85, { id: 'then-crate-west-2', tag: 'cover' }, {
+    bevel: 0.02,
+    boxUvScale: 0.68,
+  });
   batcher.addBox(LAYER_THEN, 'ironWork', -4.2, 0.74, -2.15, 0.94, 0.06, 0.89, {});
   addThenSolid('sandstone', 13.5, 0.55, -0.9, 2.2, 1.1, 2.2, { id: 'then-harbour-plinth', tag: 'cover' }, { bevel: 0.06 });
   batcher.addBox(LAYER_THEN, 'sandstoneTrim', 13.5, 1.15, -0.9, 2.45, 0.16, 2.45, { bevel: 0.04 });
@@ -1436,7 +1800,10 @@ export async function buildLevelMerrow({ renderer, scene }) {
     }
     // Sealed ground-floor shopfront shutters on South facade
     batcher.addBox(LAYER_NOW, 'authoritySteel', wx, 1.8, 9.22, 2.5, 2.9, 0.28, { bevel: 0.03 });
-    batcher.addBox(LAYER_NOW, 'safetyYellow', wx, 0.38, 9.06, 2.5, 0.16, 0.08, { castShadow: false });
+    batcher.addBox(LAYER_NOW, 'safetyYellow', wx, 0.38, 9.06, 2.5, 0.16, 0.08, {
+      castShadow: false,
+      boxUvScale: 0.9,
+    });
   }
 
   // Horizontal steel cable trays & utility pipe runs along both facades.
@@ -1470,7 +1837,10 @@ export async function buildLevelMerrow({ renderer, scene }) {
 
   // Upper Walkway reinforced industrial parapet & safety-yellow lip (same deck height y = 3.5 m!).
   batcher.addBox(LAYER_NOW, 'nowConcreteDark', 2.7, 3.88, -6.58, 29.4, 0.78, 0.22, { bevel: 0.03 });
-  batcher.addBox(LAYER_NOW, 'safetyYellow', 2.7, 4.30, -6.58, 29.4, 0.08, 0.24, { castShadow: false });
+  batcher.addBox(LAYER_NOW, 'safetyYellow', 2.7, 4.30, -6.58, 29.4, 0.08, 0.24, {
+    castShadow: false,
+    boxUvScale: 0.9,
+  });
   batcher.addBox(LAYER_NOW, 'darkSteel', 2.7, 4.62, -6.58, 29.4, 0.07, 0.08, {});
   for (let rx = -11.8; rx <= 17.2; rx += 2.4) {
     batcher.addBox(LAYER_NOW, 'darkSteel', rx, 4.35, -6.58, 0.08, 0.65, 0.08, {});
@@ -1485,7 +1855,10 @@ export async function buildLevelMerrow({ renderer, scene }) {
   });
   // Chamfered architectural concrete ribs & lower steel plinth around the bulkhead
   batcher.addBox(LAYER_NOW, 'nowConcreteDark', 6.2, 0.45, -3.2, 4.24, 0.9, 5.04, { bevel: 0.06 });
-  batcher.addBox(LAYER_NOW, 'safetyYellow', 6.2, 0.14, -3.2, 4.28, 0.16, 5.08, { castShadow: false });
+  batcher.addBox(LAYER_NOW, 'safetyYellow', 6.2, 0.14, -3.2, 4.28, 0.16, 5.08, {
+    castShadow: false,
+    boxUvScale: 0.9,
+  });
   batcher.addBox(LAYER_NOW, 'nowConcreteDark', 6.2, 7.0, -0.74, 4.18, 14.0, 0.26, { bevel: 0.04 });
   batcher.addBox(LAYER_NOW, 'nowConcreteDark', 4.14, 7.0, -1.25, 0.26, 14.0, 0.68, { bevel: 0.04 });
   batcher.addBox(LAYER_NOW, 'nowConcreteDark', 4.14, 7.0, -5.15, 0.26, 14.0, 0.68, { bevel: 0.04 });
@@ -1506,7 +1879,10 @@ export async function buildLevelMerrow({ renderer, scene }) {
     boxUvScale: 0.3,
   });
   batcher.addBox(LAYER_NOW, 'nowConcreteDark', -10.8, 0.4, 4.3, 4.6, 0.8, 3.6, { bevel: 0.05 });
-  batcher.addBox(LAYER_NOW, 'safetyYellow', -10.8, 0.14, 4.3, 4.64, 0.14, 3.64, { castShadow: false });
+  batcher.addBox(LAYER_NOW, 'safetyYellow', -10.8, 0.14, 4.3, 4.64, 0.14, 3.64, {
+    castShadow: false,
+    boxUvScale: 0.9,
+  });
   batcher.addBox(LAYER_NOW, 'authoritySteel', -10.8, 6.95, 4.3, 4.5, 0.36, 3.5, { bevel: 0.04 });
   // Stencilled Containment Seal notice facing East (+X) toward central plaza
   batcher.addBox(LAYER_NOW, 'darkSteel', -8.56, 2.2, 4.3, 0.08, 1.62, 2.38, {});
@@ -1516,7 +1892,10 @@ export async function buildLevelMerrow({ renderer, scene }) {
   addNowSolid('nowConcreteDark', 0.0, 0.12, 4.15, 7.6, 0.24, 2.6, { id: 'now-checkpoint-platform', tag: 'floor' }, {
     bevel: 0.03,
   });
-  batcher.addBox(LAYER_NOW, 'safetyYellow', 0.0, 0.22, 2.88, 7.6, 0.08, 0.12, { castShadow: false });
+  batcher.addBox(LAYER_NOW, 'safetyYellow', 0.0, 0.22, 2.88, 7.6, 0.08, 0.12, {
+    castShadow: false,
+    boxUvScale: 0.9,
+  });
   // Encased checkpoint booth posts & heavy flat Authority steel roof (same 4 corner anchors as THEN tram shelter)
   for (let i = 0; i < shelterPosts.length; i++) {
     const [px, pz] = shelterPosts[i];
@@ -1581,7 +1960,10 @@ export async function buildLevelMerrow({ renderer, scene }) {
   batcher.addBox(LAYER_NOW, 'authoritySteel', 17.52, 2.8, 0.4, 0.34, 5.6, 5.4, { bevel: 0.04 });
   batcher.addBox(LAYER_NOW, 'darkSteel', 17.34, 2.8, 0.4, 0.14, 5.6, 0.22, {});
   batcher.addBox(LAYER_NOW, 'darkSteel', 17.46, 5.8, 0.4, 0.52, 0.52, 6.4, { bevel: 0.04 });
-  batcher.addBox(LAYER_NOW, 'safetyYellow', 17.44, 0.22, 0.4, 0.42, 0.24, 5.8, { castShadow: false });
+  batcher.addBox(LAYER_NOW, 'safetyYellow', 17.44, 0.22, 0.4, 0.42, 0.24, 5.8, {
+    castShadow: false,
+    boxUvScale: 0.9,
+  });
   // Vertical structural concrete piers framing the East blast door
   batcher.addBox(LAYER_NOW, 'nowConcreteDark', 17.35, 7.0, -3.2, 0.9, 14.0, 1.2, { bevel: 0.06 });
   batcher.addBox(LAYER_NOW, 'nowConcreteDark', 17.35, 7.0, 4.0, 0.9, 14.0, 1.2, { bevel: 0.06 });
@@ -1594,7 +1976,10 @@ export async function buildLevelMerrow({ renderer, scene }) {
     boxUvScale: 0.28,
   });
   batcher.addBox(LAYER_NOW, 'authoritySteel', -18.12, 2.7, 0.6, 0.28, 5.4, 5.2, { bevel: 0.03 });
-  batcher.addBox(LAYER_NOW, 'safetyYellow', -18.06, 0.20, 0.6, 0.32, 0.22, 5.4, { castShadow: false });
+  batcher.addBox(LAYER_NOW, 'safetyYellow', -18.06, 0.20, 0.6, 0.32, 0.22, 5.4, {
+    castShadow: false,
+    boxUvScale: 0.9,
+  });
 
   // --- NOW THE LID CEILING (~14 m up, spanning entire 40 x 30 m block, zero open sky!) ---
   // Solid roof slab at y = 14.25 m
@@ -1703,14 +2088,17 @@ export async function buildLevelMerrow({ renderer, scene }) {
   const allMaterials = [...Object.values(materials), ...Object.values(signMaterials)];
 
   function dispose() {
+    disposed = true;
+    qualityRequestId += 1;
     for (const mesh of mergedMeshes) {
       mesh.geometry.dispose();
     }
+    foliageInstanced.geometry.dispose();
     signGroup.traverse((obj) => {
       if (obj.isMesh) obj.geometry.dispose();
     });
     for (const mat of allMaterials) mat.dispose();
-    for (const tex of loadedTextures) tex.dispose();
+    disposePbrSets(activeSets);
     for (const tex of canvasTextures) tex.dispose();
     scene.remove(root);
   }
@@ -1763,10 +2151,13 @@ export async function buildLevelMerrow({ renderer, scene }) {
     },
     stats: {
       mergedMeshCount: mergedMeshes.length,
+      instancedMeshCount: 1,
+      foliageClusterCount: foliageInstances.length,
       signMeshCount: signGroup.children.length,
       thenBoxCount: collisionThen.boxes.length,
       nowBoxCount: collisionNow.boxes.length,
     },
+    setQuality,
     dispose,
   };
 }

@@ -335,10 +335,11 @@ hud = createHud({
   },
 });
 
-// Sync shadow map size whenever quality changes via HUD settings or debug API.
-settings.onChange((_state, changedKey) => {
+// Sync shadow map size and texture tier whenever quality changes via HUD settings or debug API.
+settings.onChange((state, changedKey) => {
   if (changedKey === 'quality') {
     lighting?.updateShadowResolution();
+    level?.setQuality?.(state.quality);
   }
 });
 
@@ -660,8 +661,9 @@ createDebugHook({
   onTimelineChange(timeline) {
     return applyTimeline(timeline, { renderNow: true });
   },
-  onQualityChange() {
+  onQualityChange(tier) {
     lighting?.updateShadowResolution();
+    level?.setQuality?.(tier);
   },
 });
 
@@ -734,7 +736,7 @@ async function boot() {
 
   const [loadedLighting, loadedLevel, loadedViewmodel] = await Promise.all([
     createLightingRig({ renderer, scene, vmScene, settings }),
-    buildLevelMerrow({ renderer, scene }),
+    buildLevelMerrow({ renderer, scene, settings }),
     createViewmodel({ vmScene, vmCamera, renderer, initialTimeline: appState.timeline }),
     audio.preload(),
   ]);
