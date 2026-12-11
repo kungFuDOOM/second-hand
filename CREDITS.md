@@ -8,6 +8,14 @@
 - **License:** CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
 - **Adaptations:** Renamed in-world as the Sexton-45 carbine, sliced into runtime animation subclips via Three.js `AnimationUtils.subclip`, and fitted with the wrist-mounted LONGCASE ESC-2 Escapement hardware mesh.
 
+## Enemy Soldier Model
+
+- **Asset:** "SWAT" animated character (`public/assets/models/enemy_soldier.glb`)
+- **Author:** Quaternius (https://quaternius.com/)
+- **Source:** https://poly.pizza/m/Btfn3G5Xv4
+- **License:** CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/)
+- **Adaptations:** Shipped as the original GLB (not recompressed). At runtime its skinned parts are merged into one mesh, scaled to the 1.8 m enemy height, tinted per faction (ASF troopers cold grey blue with a pale visor, salvage crew worn olive and rust browns), given an in-repo primitive sidearm on the right hand, and its animation clips are remapped to the enemy AI states (idle, patrol, run, aim, shoot, hit flinch, death) with a procedural cover crouch.
+
 ## Environment Maps (HDRIs)
 
 - **Source:** Poly Haven (https://polyhaven.com/)

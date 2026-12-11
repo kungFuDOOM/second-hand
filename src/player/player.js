@@ -65,6 +65,12 @@ export const PLAYER_HEALTH_TUNING = Object.freeze({
   deathDuration: 1.2, // seconds of slow camera drop and fade before respawn
 });
 
+export const PLAYER_ARMOR_TUNING = Object.freeze({
+  maxArmor: 100,
+  startArmor: 50, // fresh mission, respawn, and the floor after a checkpoint restore
+  absorb: 0.75, // share of each hit taken by armor until it is depleted
+});
+
 function wrapAngle(rad) {
   let a = (rad + Math.PI) % (Math.PI * 2);
   if (a < 0) a += Math.PI * 2;
@@ -90,6 +96,7 @@ export function createPlayer({
 
   // Health, regeneration, and death/respawn state (never reset by timeline shift).
   let health = PLAYER_HEALTH_TUNING.maxHealth;
+  let armor = PLAYER_ARMOR_TUNING.startArmor; // never regenerates, only pickups add to it
   let dead = false;
   let deathTimer = 0;
   let timeSinceDamage = PLAYER_HEALTH_TUNING.regenDelay;
@@ -344,10 +351,14 @@ export function createPlayer({
   function applyDamage(amount, { sourcePos = null, sourceId = null, timeline = null } = {}) {
     const dmg = Math.max(0, Number(amount) || 0);
     if (dead || dmg <= 0) {
-      return { applied: false, damage: 0, health, dead, yaw: 0 };
+      return { applied: false, damage: 0, absorbed: 0, health, armor, dead, yaw: 0 };
     }
 
-    health = Math.max(0, health - dmg);
+    // Armor soaks its share first; whatever it cannot cover spills over to health.
+    const absorbed = Math.min(armor, dmg * PLAYER_ARMOR_TUNING.absorb);
+    armor = Math.max(0, armor - absorbed);
+    if (armor < 1e-6) armor = 0;
+    health = Math.max(0, health - (dmg - absorbed));
     timeSinceDamage = 0;
 
     // Direction bearing relative to player's current yaw (0 = front, +PI/2 = right, -PI/2 = left).
@@ -367,6 +378,8 @@ export function createPlayer({
     const lowHealth = health > 0 && health <= PLAYER_HEALTH_TUNING.lowHealthThreshold;
     events?.emit('playerDamaged', {
       amount: dmg,
+      absorbed: Number(absorbed.toFixed(2)),
+      armor: Number(armor.toFixed(2)),
       yaw: Number(relYaw.toFixed(4)),
       worldYaw: Number(worldYaw.toFixed(4)),
       health: Number(health.toFixed(2)),
@@ -402,7 +415,9 @@ export function createPlayer({
     return {
       applied: true,
       damage: dmg,
+      absorbed: Number(absorbed.toFixed(2)),
       health: Number(health.toFixed(2)),
+      armor: Number(armor.toFixed(2)),
       dead,
       lowHealth,
       yaw: Number(relYaw.toFixed(4)),
@@ -416,6 +431,24 @@ export function createPlayer({
     timeSinceDamage = PLAYER_HEALTH_TUNING.regenDelay;
     lastDamageYaw = 0;
     lastDamageAmount = 0;
+  }
+
+  /** Sets armor to the starting amount (or an explicit value). */
+  function resetArmor(value = PLAYER_ARMOR_TUNING.startArmor) {
+    armor = clamp(Number(value) || 0, 0, PLAYER_ARMOR_TUNING.maxArmor);
+    return armor;
+  }
+
+  /** Checkpoint restore: a death starts over at 50, otherwise armor is topped up to at least 50. */
+  function refillArmor() {
+    return resetArmor(dead ? undefined : Math.max(armor, PLAYER_ARMOR_TUNING.startArmor));
+  }
+
+  /** Adds armor up to the cap and returns the amount actually gained. */
+  function addArmor(amount) {
+    const before = armor;
+    if (!dead) resetArmor(armor + Math.max(0, Number(amount) || 0));
+    return armor - before;
   }
 
   function tick(dt, cmd, collision) {
@@ -764,6 +797,8 @@ export function createPlayer({
       targetEyeHeight: getTargetEyeHeight(),
       health: Number(health.toFixed(2)),
       maxHealth: PLAYER_HEALTH_TUNING.maxHealth,
+      armor: Number(armor.toFixed(2)),
+      maxArmor: PLAYER_ARMOR_TUNING.maxArmor,
       dead,
       lowHealth: health > 0 && health <= PLAYER_HEALTH_TUNING.lowHealthThreshold,
       deathTimer: Number(deathTimer.toFixed(4)),
@@ -839,6 +874,12 @@ export function createPlayer({
     get maxHealth() {
       return PLAYER_HEALTH_TUNING.maxHealth;
     },
+    get armor() {
+      return armor;
+    },
+    get maxArmor() {
+      return PLAYER_ARMOR_TUNING.maxArmor;
+    },
     get dead() {
       return dead;
     },
@@ -902,6 +943,9 @@ export function createPlayer({
 
     applyDamage,
     resetHealth,
+    resetArmor,
+    refillArmor,
+    addArmor,
     teleport,
     tick,
     getState,

@@ -92,6 +92,13 @@ const DEVICE_PROMPTS = Object.freeze({
     controls:
       'WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | F Inspect | Space Jump | Shift Sprint | C Crouch | V Melee | Esc Pause',
     shiftPrompt: 'SHIFT: Q',
+    hints: Object.freeze({
+      move: 'WASD to move, mouse to look',
+      shoot: 'Left mouse to fire, right mouse to aim',
+      reload: 'Press R to reload',
+      cover: 'Hold C to crouch behind cover',
+      shift: 'Press Q to SHIFT',
+    }),
   }),
   gamepad: Object.freeze({
     cta: 'PRESS ANY BUTTON TO PLAY',
@@ -99,6 +106,13 @@ const DEVICE_PROMPTS = Object.freeze({
     controls:
       'L-Stick Move | R-Stick Look | RT Fire | LT Aim | Y / LB Shift | X Reload | D-Pad Down / Hold Y Inspect | A Jump | L3 Sprint | R3 / B Melee | Start Pause',
     shiftPrompt: 'SHIFT: Y',
+    hints: Object.freeze({
+      move: 'Left stick to move, right stick to look',
+      shoot: 'RT to fire, LT to aim',
+      reload: 'Press X to reload',
+      cover: 'Hold RB to crouch behind cover',
+      shift: 'Press Y to SHIFT',
+    }),
   }),
   touch: Object.freeze({
     cta: 'TAP TO PLAY',
@@ -106,6 +120,13 @@ const DEVICE_PROMPTS = Object.freeze({
     controls:
       'Left Stick Move | Drag Right to Look | On-screen Fire, Aim, Shift, Reload, Jump, Sprint | Hold Ammo Inspect',
     shiftPrompt: 'SHIFT: TOUCH BUTTON',
+    hints: Object.freeze({
+      move: 'Left thumb moves, drag right to look',
+      shoot: 'Hold FIRE to shoot',
+      reload: 'Tap RELOAD',
+      cover: 'Tap CROUCH behind cover',
+      shift: 'Tap SHIFT',
+    }),
   }),
 });
 

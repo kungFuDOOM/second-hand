@@ -163,6 +163,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let enemyShotSampleVoiceCount = 0;
   let telegraphSoundCount = 0;
   let playerHurtSoundCount = 0;
+  let armorPickupSoundCount = 0;
   let reloadBeatSoundCount = 0;
   let reloadSampleVoiceCount = 0;
   let reloadMagOutPlayCount = 0;
@@ -1064,6 +1065,16 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     synthTone(o, { type: 'triangle', f0: 1320, f1: 1280, dur: 0.14, gain: 0.35, delay: 0.12 });
   }
 
+  /** Armor plate pickup: a short metallic clack, then two rising tones. */
+  function playArmorPickup() {
+    armorPickupSoundCount += 1;
+    if (!unlock() || !ctx) return;
+    const o = synthOut(0.8);
+    synthBurst(o, { type: 'bandpass', f0: 2200, f1: 900, dur: 0.06, gain: 0.8, q: 2 });
+    synthTone(o, { type: 'triangle', f0: 520, f1: 540, dur: 0.09, gain: 0.35, delay: 0.03 });
+    synthTone(o, { type: 'triangle', f0: 780, f1: 800, dur: 0.16, gain: 0.35, delay: 0.1 });
+  }
+
   /** Short bright ricochet sizzle for rounds that hit the world (BVS ricochet). */
   function playRicochet() {
     if (!unlock() || !ctx) return;
@@ -1516,6 +1527,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       enemyShotSampleVoiceCount,
       telegraphSoundCount,
       playerHurtSoundCount,
+      armorPickupSoundCount,
       reloadBeatSoundCount,
       reloadMagOutLoaded: Boolean(reloadMagOutBuffer),
       reloadMagInLoaded: Boolean(reloadMagInBuffer),
@@ -1608,6 +1620,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     playBodyHit,
     playKillConfirm,
     playRicochet,
+    playArmorPickup,
     playEnemyShot,
     playEnemyTelegraph,
     playPlayerHurt,

@@ -1,6 +1,9 @@
+import { getControlPrompts } from '../core/input.js';
 import {
+  S1_ARMOR_SPECS,
   S1_BOUNDS,
-  S1_ENEMY_SPECS,
+  S1_CONTACT_ENEMY_SPECS,
+  S1_PUSH_ENEMY_SPECS,
   S1_SPAWNS,
   S1_TARGET_SPECS,
   S1_TRIGGERS,
@@ -11,6 +14,7 @@ import {
   S2_TRIGGERS,
 } from '../world/sealing/thenArcade.js';
 import {
+  S3_ARMOR_SPECS,
   S3_SPAWNS,
   S3_TRIGGERS,
   S3_WAVE1_ENEMY_SPECS,
@@ -18,37 +22,46 @@ import {
 } from '../world/sealing/thenMarket.js';
 
 export const CHECKPOINT_STORAGE_KEY = 'sh-sealing-checkpoint';
-export const SHIFT_LOCKED_MESSAGE = 'The Escapement is locked. Reach the bulkhead.';
+export const SHIFT_LOCKED_MESSAGE = 'The Escapement is locked. Fight through to the bulkhead.';
+export const SHIFT_CYCLING_MESSAGE = 'The Escapement is cycling. Hold at the bulkhead.';
 export const FIRST_SHIFT_OBJECTIVE = 'Shift. The wall is a door in 2411.';
+
+// Cold open pacing.
+const OPEN_MAG = 15; // partial magazine, so the first contact really drains it
+const OPEN_RESERVE = 120;
+const LOW_MAG = 5;
+const WAKE_FADE_SECONDS = 1.1;
+const WAKE_MIN_SECONDS = 1.4;
+const WAKE_MAX_SECONDS = 3.5; // a player who stays put still gets a moment before the ASF turn
+const WAKE_MOVE_METERS = 0.8;
+const HINT_MOVED_METERS = 1.2;
+const COVER_HINT_SECONDS = 4.0; // a suggestion, so it gives up instead of nagging
+// Pinned at the bulkhead before the Escapement comes back, shorter once the push is beaten.
+const CORNER_HOLD_SECONDS = 3.5;
+const CORNER_CLEAR_SECONDS = 2.0;
 
 export const SEALING_STEPS = Object.freeze([
   Object.freeze({
-    id: 'move_to_spot',
-    label: 'move to marked spot',
+    id: 'wake',
+    label: 'wake in the ration line',
     sectionId: 's1-ration-corridor',
     sectionTitle: 'Ration Corridor',
   }),
   Object.freeze({
-    id: 'shoot_targets',
-    label: 'shoot three target plates',
+    id: 'ration_contact',
+    label: 'break the first ASF contact',
     sectionId: 's1-ration-corridor',
     sectionTitle: 'Ration Corridor',
   }),
   Object.freeze({
-    id: 'reload_weapon',
-    label: 'reload weapon',
+    id: 'push_through',
+    label: 'push through to the bulkhead',
     sectionId: 's1-ration-corridor',
     sectionTitle: 'Ration Corridor',
   }),
   Object.freeze({
-    id: 'clear_ambush',
-    label: 'fight salvage crew',
-    sectionId: 's1-ration-corridor',
-    sectionTitle: 'Ration Corridor',
-  }),
-  Object.freeze({
-    id: 'reach_bulkhead',
-    label: 'reach sealed bulkhead',
+    id: 'bulkhead_corner',
+    label: 'hold at the sealed bulkhead',
     sectionId: 's1-ration-corridor',
     sectionTitle: 'Ration Corridor',
   }),
@@ -98,12 +111,11 @@ export const SEALING_STEPS = Object.freeze([
 
 // HUD callouts per step: the big centre banner (title, subtitle) and a radio line (speaker, text).
 const STEP_CALLOUTS = Object.freeze({
-  move_to_spot: { banner: ['THE SEALING', 'RATION CORRIDOR'], radio: ['CONTROL', 'ESC-2 online. Walk to the marked spot.'] },
-  shoot_targets: { radio: ['CONTROL', 'Three plates ahead. Put rounds on them.'] },
-  reload_weapon: { radio: ['CONTROL', 'Magazine is nearly dry. Reload.'] },
-  clear_ambush: { banner: ['AMBUSH', 'SALVAGE CREW'], radio: ['CONTROL', 'Salvage crew at the side door. Hold the corridor.'] },
-  reach_bulkhead: { radio: ['CONTROL', 'Corridor clear. Go to the sealed bulkhead.'] },
-  first_shift: { banner: ['FIRST SHIFT', 'THE WALL IS A DOOR IN 2411'], radio: ['CONTROL', 'The Escapement is unlocked. Shift when ready.'] },
+  wake: { banner: ['RATION LINE 17', 'MERROW ARC 2650, ASF RAID'], radio: ['CONTROL', 'ASF are storming the ration line. On your feet and move.'] },
+  ration_contact: { radio: ['ASF', 'Armed contact in the queue. Put them down.'] },
+  push_through: { radio: ['CONTROL', 'Line broken. Reload and push for the bulkhead.'] },
+  bulkhead_corner: { banner: ['CORNERED', 'ASF AT THE SIDE DOOR'], radio: ['CONTROL', 'Breach at the side door. Hold while the Escapement cycles.'] },
+  first_shift: { banner: ['FIRST SHIFT', 'THE WALL IS A DOOR IN 2411'], radio: ['CONTROL', 'The Escapement is unlocked. Shift now and get out of there.'] },
   cross_arcade: { radio: ['CONTROL', 'Follow the gold chevrons through the arcade.'] },
   arcade_exited: { banner: ['SECTION 2 COMPLETE', 'MARKET STREET'], radio: ['CONTROL', 'Market ahead. Expect ASF.'] },
   market_wave1: { banner: ['WAVE 1', 'ASF PATROL'], radio: ['ASF', 'Contact. Hold the chokepoint.'] },
@@ -113,9 +125,12 @@ const STEP_CALLOUTS = Object.freeze({
 });
 
 // Where the radar ping and compass marker point for each step (x, z). Steps without one show none.
+const bulkheadWaypoint = () => [S2_SPAWNS.bulkheadStart.x, S2_SPAWNS.bulkheadStart.z];
 const STEP_WAYPOINTS = Object.freeze({
-  move_to_spot: () => [S1_TRIGGERS.markedSpot.x, S1_TRIGGERS.markedSpot.z],
-  reach_bulkhead: () => [S1_TRIGGERS.bulkheadReachX, 0],
+  wake: bulkheadWaypoint,
+  ration_contact: bulkheadWaypoint,
+  push_through: bulkheadWaypoint,
+  bulkhead_corner: bulkheadWaypoint,
   cross_arcade: () => [S2_TRIGGERS.arcadeExitX, 0],
   arcade_exited: () => [S3_TRIGGERS.marketEngageX, 0],
   market_clear: () => [S3_TRIGGERS.scrubberEnterX, 0],
@@ -125,14 +140,17 @@ const STEP_WAYPOINTS = Object.freeze({
 export const SEALING_S1_STEPS = SEALING_STEPS;
 
 const S1_TARGET_GROUP = 'sealing-s1';
-const S1_ENEMY_GROUP = 'sealing-s1-ambush';
-const S1_TARGET_IDS = new Set(S1_TARGET_SPECS.map((t) => t.id));
-const S1_ENEMY_IDS = new Set(S1_ENEMY_SPECS.map((e) => e.id));
+const S1_CONTACT_GROUP = 'sealing-s1-contact';
+const S1_PUSH_GROUP = 'sealing-s1-push';
 const S3_WAVE1_GROUP = 'sealing-s3-wave1';
 const S3_WAVE2_GROUP = 'sealing-s3-wave2';
+const S1_ARMOR_GROUP = 'sealing-s1-armor';
+const S3_ARMOR_GROUP = 'sealing-s3-armor';
 const stepIndexOf = (id) => SEALING_STEPS.findIndex((st) => st.id === id);
 const WAVE1_STEP_INDEX = stepIndexOf('market_wave1');
-const FIRST_SHIFT_STEP_INDEX = SEALING_STEPS.findIndex((s) => s.id === 'first_shift');
+const FIRST_SHIFT_STEP_INDEX = stepIndexOf('first_shift');
+const CORNER_STEP_INDEX = stepIndexOf('bulkhead_corner');
+const ARCADE_EXITED_STEP_INDEX = stepIndexOf('arcade_exited');
 
 function cloneSpawn(sp) {
   return {
@@ -144,21 +162,16 @@ function cloneSpawn(sp) {
   };
 }
 
-function getReloadPromptByDevice(device) {
-  if (device === 'gamepad') return 'Magazine low. Press X to reload.';
-  if (device === 'touch') return 'Magazine low. Tap RLD to reload.';
-  return 'Magazine low. Press R to reload.';
-}
-
 /**
  * Mission controller for Map 1: "The Sealing".
  * Implements the section/step state machine across:
- * - Section 1: NOW 2650 Ration Corridor tutorial ending at the sealed bulkhead (checkpoint 1)
+ * - Section 1: NOW 2650 Ration Corridor cold open: wake mid raid, fight two ASF groups, get cornered
+ *   at the sealed bulkhead (checkpoint 1). Controls are taught by one line prompts as they matter.
  * - Section 2: First Shift through the THEN 2411 sunlit stone arcade onto Merrow market street (checkpoint 2)
  * - Section 3: THEN market fight in two ASF patrol waves, then the NOW-only east gate (checkpoint 3)
  *
  * Exposes checkpoints in sessionStorage under "sh-sealing-checkpoint",
- * HUD objective line updates, shift locking until the bulkhead beat,
+ * HUD objective line updates, shift locking until the player is cornered at the bulkhead,
  * checkpoint respawn on death, and the window.__sh.mission debug surface.
  */
 export function createSealingMission({
@@ -168,6 +181,7 @@ export function createSealingMission({
   weapon,
   targets,
   enemies,
+  pickups = null,
   shift,
   hud,
   lighting,
@@ -184,16 +198,21 @@ export function createSealingMission({
   const s2Section = level?.extensions?.['sealing-s2'] || null;
   const s3Section = level?.extensions?.['sealing-s3'] || null;
 
-  // Register S1 range targets and S1 ambush enemy group up front (dormant until mission active
-  // so sandbox tests see the original 6 Merrow enemies and 0 new shaders compile at runtime).
+  // Register every S1 group up front (dormant until the mission is active so sandbox tests see the
+  // original 6 Merrow enemies and 0 new shaders compile at runtime). The S1 range plates stay
+  // registered for sandbox and test use; the mission itself never switches them on.
   if (targets) {
     targets.addGroup(S1_TARGET_GROUP, S1_TARGET_SPECS, { active: false, stayDown: true });
   }
   if (enemies) {
-    enemies.spawnGroup(S1_ENEMY_GROUP, S1_ENEMY_SPECS, { active: false });
+    enemies.spawnGroup(S1_CONTACT_GROUP, S1_CONTACT_ENEMY_SPECS, { active: false });
+    enemies.spawnGroup(S1_PUSH_GROUP, S1_PUSH_ENEMY_SPECS, { active: false });
     enemies.spawnGroup(S3_WAVE1_GROUP, S3_WAVE1_ENEMY_SPECS, { active: false });
     enemies.spawnGroup(S3_WAVE2_GROUP, S3_WAVE2_ENEMY_SPECS, { active: false });
   }
+
+  pickups?.addGroup(S1_ARMOR_GROUP, S1_ARMOR_SPECS, { active: false });
+  pickups?.addGroup(S3_ARMOR_GROUP, S3_ARMOR_SPECS, { active: false });
 
   let active = false;
   let stepIndex = 0;
@@ -202,7 +221,17 @@ export function createSealingMission({
   let sectionComplete = false;
   let lastCheckpoint = null;
   let lastDevice = input ? input.activeDevice : 'kbm';
-  const targetsHit = new Set();
+
+  // Cold open state. Time runs on the world clock, so it holds behind the title and pause overlay.
+  let stepTime = 0;
+  let wakeStarted = false;
+  let wakeFade = 0;
+  let openSeconds = 0; // from the first live wake frame to the first shift
+  let shotsAtWake = 0;
+  let shownHint = '';
+  let coverHintTime = 0;
+  const hintsDone = new Set();
+  const wakePose = { x: 0, z: 0 };
 
   function getStepDef(idx = stepIndex) {
     return SEALING_STEPS[Math.max(0, Math.min(SEALING_STEPS.length - 1, idx))];
@@ -241,9 +270,8 @@ export function createSealingMission({
   }
 
   function getSpawnForStep(stepId) {
-    if (stepId === 'move_to_spot') return S1_SPAWNS.entrance;
-    if (stepId === 'shoot_targets' || stepId === 'reload_weapon') return S1_SPAWNS.station;
-    if (stepId === 'clear_ambush' || stepId === 'reach_bulkhead') return S1_SPAWNS.ambush;
+    if (stepId === 'push_through') return S1_SPAWNS.push;
+    if (stepId === 'bulkhead_corner') return S1_SPAWNS.bulkhead;
     if (stepId === 'first_shift') return S2_SPAWNS.bulkheadStart;
     if (stepId === 'cross_arcade') return S2_SPAWNS.bulkheadStart;
     if (stepId === 'arcade_exited') return S2_SPAWNS.marketExit;
@@ -254,45 +282,37 @@ export function createSealingMission({
   }
 
   function getDefaultTimelineForStep(stepId) {
-    return stepId === 'move_to_spot' ||
-      stepId === 'shoot_targets' ||
-      stepId === 'reload_weapon' ||
-      stepId === 'clear_ambush' ||
-      stepId === 'reach_bulkhead' ||
-      stepId === 'first_shift' ||
-      stepId === 'scrubber_entrance'
-      ? 1
-      : 0;
+    return stepIndexOf(stepId) <= FIRST_SHIFT_STEP_INDEX || stepId === 'scrubber_entrance' ? 1 : 0;
   }
 
   // Checkpoint number each step belongs to (0 = none): 1 bulkhead, 2 market, 3 scrubber entrance.
   function getCheckpointNumberForStep(stepId) {
-    if (stepId === 'first_shift') return 1;
+    if (stepId === 'bulkhead_corner' || stepId === 'first_shift') return 1;
     if (stepId === 'scrubber_entrance') return 3;
-    const idx = stepIndexOf(stepId);
-    return idx >= stepIndexOf('arcade_exited') ? 2 : 0;
+    return stepIndexOf(stepId) >= ARCADE_EXITED_STEP_INDEX ? 2 : 0;
   }
 
   function countAlive(groupId) {
     if (!enemies) return 0;
-    return enemies.getGroup(groupId).filter((e) => e.active && e.state !== 'DEAD').length;
+    let alive = 0;
+    for (const e of enemies.enemies) {
+      if (e.groupId === groupId && e.active && e.state !== 'DEAD') alive += 1;
+    }
+    return alive;
   }
 
   function getObjectiveLine() {
     if (!active) return '';
     const step = getStepDef(stepIndex);
-    const device = input ? input.activeDevice : 'kbm';
     switch (step.id) {
-      case 'move_to_spot':
-        return 'Move to the marked queue station.';
-      case 'shoot_targets':
-        return `Shoot the three target plates (${targetsHit.size}/${S1_TARGET_SPECS.length}).`;
-      case 'reload_weapon':
-        return getReloadPromptByDevice(device);
-      case 'clear_ambush':
-        return 'Clear the salvage crew ambush.';
-      case 'reach_bulkhead':
-        return 'Reach the sealed bulkhead.';
+      case 'wake':
+        return 'Get up and move down the ration line.';
+      case 'ration_contact':
+        return `Break the ASF line (${countAlive(S1_CONTACT_GROUP)} left).`;
+      case 'push_through':
+        return 'Push through to the sealed bulkhead.';
+      case 'bulkhead_corner':
+        return 'Cornered. Hold at the bulkhead.';
       case 'first_shift':
         return FIRST_SHIFT_OBJECTIVE;
       case 'cross_arcade':
@@ -325,7 +345,9 @@ export function createSealingMission({
         ? 'SECTION 2 COMPLETE'
         : step.id === 'scrubber_entrance'
           ? 'SECTION 3 COMPLETE'
-          : 'THE SEALING';
+          : stepIndex < FIRST_SHIFT_STEP_INDEX
+            ? 'RATION LINE 17'
+            : 'THE SEALING';
     hud.setObjective(getObjectiveLine(), { kicker, visible: true });
     const wp = STEP_WAYPOINTS[step.id]?.();
     if (wp) hud.setWaypoint?.(wp[0], wp[1]);
@@ -385,14 +407,7 @@ export function createSealingMission({
   function checkpoint(customSpawn = null) {
     const step = getStepDef(stepIndex);
     const spawn = customSpawn ? cloneSpawn(customSpawn) : cloneSpawn(getSpawnForStep(step.id));
-    const cpTimeline =
-      step.id === 'first_shift' || step.id === 'scrubber_entrance'
-        ? 1
-        : stepIndex >= stepIndexOf('cross_arcade')
-          ? 0
-          : getTimeline
-            ? getTimeline()
-            : 1;
+    const cpTimeline = getDefaultTimelineForStep(step.id);
     const cpNumber = getCheckpointNumberForStep(step.id);
     const cp = {
       version: 1,
@@ -409,6 +424,105 @@ export function createSealingMission({
     lastCheckpoint = cp;
     writeCheckpointToStorage(cp);
     return { ...cp, spawn: { ...cp.spawn } };
+  }
+
+  /** Puts every mission armor pickup back (section start, skip, or checkpoint restore). */
+  function resetMissionPickups() {
+    pickups?.setGroupActive('merrow', false);
+    pickups?.resetGroup(S1_ARMOR_GROUP, { active: true });
+    pickups?.resetGroup(S3_ARMOR_GROUP, { active: true });
+  }
+
+  /** Banner and radio line of a step. */
+  function showCallout(stepId) {
+    const callout = STEP_CALLOUTS[stepId];
+    if (!callout || !hud) return;
+    if (callout.banner) hud.banner?.(callout.banner[0], callout.banner[1]);
+    if (callout.radio) hud.radio?.(callout.radio[0], callout.radio[1]);
+  }
+
+  /**
+   * Puts the corridor (side door, ASF groups, opening magazine) in the state a step expects.
+   * `rebuild` is true whenever the player did not simply walk into the step. A debug skip to the first
+   * shift lands quietly; only a checkpoint restore brings the final push back.
+   */
+  function applyCorridorState(stepId, { rebuild, fromCheckpoint, immediateDoor }) {
+    const idx = stepIndexOf(stepId);
+    s1Section?.setSideDoorOpen(idx >= CORNER_STEP_INDEX, {
+      immediate: immediateDoor || idx >= FIRST_SHIFT_STEP_INDEX,
+    });
+
+    if (stepId === 'wake') {
+      wakeStarted = false;
+      wakeFade = 0;
+      openSeconds = 0;
+      coverHintTime = 0;
+      hintsDone.clear();
+      weapon?.reset({ nextAmmo: OPEN_MAG, nextReserve: OPEN_RESERVE });
+      enemies?.activateGroup(S1_CONTACT_GROUP, { alertPlayer: false, resetBeforeActivate: true });
+    } else if (stepId === 'ration_contact') {
+      enemies?.activateGroup(S1_CONTACT_GROUP, { alertPlayer: true, resetBeforeActivate: rebuild });
+    } else if (rebuild || idx >= ARCADE_EXITED_STEP_INDEX) {
+      enemies?.deactivateGroup(S1_CONTACT_GROUP);
+    }
+
+    if (stepId === 'bulkhead_corner' || (stepId === 'first_shift' && fromCheckpoint)) {
+      enemies?.activateGroup(S1_PUSH_GROUP, { alertPlayer: true, resetBeforeActivate: true });
+    } else if (idx < CORNER_STEP_INDEX || rebuild || idx >= ARCADE_EXITED_STEP_INDEX) {
+      enemies?.deactivateGroup(S1_PUSH_GROUP);
+    }
+  }
+
+  /** Runs the wake-up beat from its first live frame (not while the title overlay is up). */
+  function beginWake() {
+    wakeStarted = true;
+    wakeFade = 1;
+    shotsAtWake = weapon ? weapon.getState().shotsFired : 0;
+    wakePose.x = player.pos.x;
+    wakePose.z = player.pos.z;
+    showCallout('wake');
+  }
+
+  function movedSinceWake() {
+    return Math.hypot(player.pos.x - wakePose.x, player.pos.z - wakePose.z);
+  }
+
+  /** The one control prompt that matters right now, or '' for none. */
+  function pickHint() {
+    if (!active || player.dead || stepIndex > FIRST_SHIFT_STEP_INDEX) return '';
+    const step = getStepDef(stepIndex);
+    if (step.id === 'first_shift') return 'shift';
+    if (step.id === 'wake') return wakeStarted ? 'move' : '';
+
+    const w = weapon ? weapon.getState() : null;
+    if (w?.reloading) hintsDone.add('reload');
+    if (w && w.shotsFired !== shotsAtWake) hintsDone.add('shoot');
+    if (player.crouching || coverHintTime >= COVER_HINT_SECONDS) hintsDone.add('cover');
+    if (movedSinceWake() >= HINT_MOVED_METERS) hintsDone.add('move');
+
+    const hostiles = countAlive(S1_CONTACT_GROUP) + countAlive(S1_PUSH_GROUP);
+    const canReload = w && !w.reloading && w.reserve > 0;
+    if (canReload && w.ammo <= LOW_MAG) return 'reload';
+    if (step.id === 'ration_contact' && !hintsDone.has('shoot')) return 'shoot';
+    if (hostiles > 0 && !hintsDone.has('cover')) {
+      const z = S1_TRIGGERS.coverZone;
+      const { x: px, z: pz } = player.pos;
+      if (px >= z.minX && px <= z.maxX && pz >= z.minZ && pz <= z.maxZ) return 'cover';
+    }
+    // The lull after the first contact is the moment to top up.
+    if (step.id === 'push_through' && canReload && w.ammo <= OPEN_MAG && !hintsDone.has('reload')) return 'reload';
+    return hintsDone.has('move') ? '' : 'move';
+  }
+
+  function updateHint(dt = 0) {
+    if (!hud?.hint) return;
+    const id = pickHint();
+    if (id === 'cover') coverHintTime += dt;
+    const text = id ? getControlPrompts(input ? input.activeDevice : 'kbm').hints[id] : '';
+    if (text === shownHint) return;
+    shownHint = text;
+    if (text) hud.hint(text, Infinity);
+    else hud.clearHint();
   }
 
   function syncLightingZoneForPlayer() {
@@ -443,7 +557,7 @@ export function createSealingMission({
   }
 
   /**
-   * Configures world, targets, side door, enemies, weapon ammo, guidance marker,
+   * Configures the side door, enemies, weapon ammo, guidance marker,
    * and shift lock for a mission step.
    */
   function enterStep(
@@ -455,65 +569,13 @@ export function createSealingMission({
     escapementUnlocked = stepIndex >= FIRST_SHIFT_STEP_INDEX;
     firstShiftDone = stepIndex > FIRST_SHIFT_STEP_INDEX;
     sectionComplete = step.id === 'arcade_exited' || step.id === 'scrubber_entrance';
+    stepTime = 0;
 
-    // Keep S1 corridor targets visible while in S1/S2 so the corridor stays populated if revisited.
-    targets?.setGroupActive(S1_TARGET_GROUP, true);
-
-    if (step.id === 'move_to_spot') {
-      targetsHit.clear();
-      targets?.resetGroup(S1_TARGET_GROUP);
-      s1Section?.setSideDoorOpen(false, { immediate: true });
-      s2Section?.clearGuidance?.();
-      enemies?.deactivateGroup(S1_ENEMY_GROUP);
-      if (teleport) {
-        weapon?.reset({ nextAmmo: 30, nextReserve: 120 });
-      }
-    } else if (step.id === 'shoot_targets') {
-      targetsHit.clear();
-      targets?.resetGroup(S1_TARGET_GROUP);
-      s1Section?.setSideDoorOpen(false, { immediate: immediateDoor });
-      s2Section?.clearGuidance?.();
-      enemies?.deactivateGroup(S1_ENEMY_GROUP);
-    } else if (step.id === 'reload_weapon') {
-      s1Section?.setSideDoorOpen(false, { immediate: immediateDoor });
-      s2Section?.clearGuidance?.();
-      enemies?.deactivateGroup(S1_ENEMY_GROUP);
-      // Force a real low magazine so the reload prompt is genuine.
-      const w = weapon ? weapon.getState() : null;
-      const nextReserve = Math.max(w ? w.reserve : 120, 90);
-      weapon?.setAmmo(3, nextReserve);
-    } else if (step.id === 'clear_ambush') {
-      s1Section?.setSideDoorOpen(true, { immediate: immediateDoor });
-      s2Section?.clearGuidance?.();
-      enemies?.activateGroup(S1_ENEMY_GROUP, {
-        alertPlayer: true,
-        resetBeforeActivate: true,
-      });
-    } else if (step.id === 'reach_bulkhead') {
-      s1Section?.setSideDoorOpen(true, { immediate: true });
-      s2Section?.clearGuidance?.();
-      if (teleport) {
-        enemies?.deactivateGroup(S1_ENEMY_GROUP);
-      }
-    } else if (step.id === 'first_shift') {
-      s1Section?.setSideDoorOpen(true, { immediate: true });
-      s2Section?.clearGuidance?.();
-      if (teleport) {
-        enemies?.deactivateGroup(S1_ENEMY_GROUP);
-      }
-    } else if (step.id === 'cross_arcade') {
-      s1Section?.setSideDoorOpen(true, { immediate: true });
-      if (teleport) {
-        enemies?.deactivateGroup(S1_ENEMY_GROUP);
-      }
+    if (step.id === 'cross_arcade') {
       // Show the short guidance marker pointing through the sunlit THEN arcade.
       s2Section?.triggerGuidanceBeat?.(8.0);
-    } else if (step.id === 'arcade_exited') {
-      s1Section?.setSideDoorOpen(true, { immediate: true });
+    } else if (stepIndex <= ARCADE_EXITED_STEP_INDEX) {
       s2Section?.clearGuidance?.();
-      if (teleport) {
-        enemies?.deactivateGroup(S1_ENEMY_GROUP);
-      }
     }
 
     applyMarketState(step.id, { reset: teleport || fromCheckpoint });
@@ -531,12 +593,18 @@ export function createSealingMission({
       cameraRig?.snap(player);
       syncLightingZoneForPlayer();
     }
+    // After the teleport, so alerted troopers head for where the player is now.
+    applyCorridorState(step.id, {
+      rebuild: teleport || fromCheckpoint,
+      fromCheckpoint,
+      immediateDoor,
+    });
 
-    // Auto-save checkpoints at key section boundaries (S1 start, ambush, bulkhead/checkpoint 1, market/checkpoint 2).
+    // Auto-save checkpoints at key section boundaries (S1 start, bulkhead/checkpoint 1, market/checkpoint 2).
     if (
       !fromCheckpoint &&
-      (step.id === 'move_to_spot' ||
-        step.id === 'clear_ambush' ||
+      (step.id === 'wake' ||
+        step.id === 'bulkhead_corner' ||
         step.id === 'first_shift' ||
         step.id === 'arcade_exited' ||
         step.id === 'market_clear' ||
@@ -545,11 +613,8 @@ export function createSealingMission({
       checkpoint(getSpawnForStep(step.id));
     }
 
-    const callout = STEP_CALLOUTS[step.id];
-    if (callout && hud) {
-      if (callout.banner) hud.banner?.(callout.banner[0], callout.banner[1]);
-      if (callout.radio) hud.radio?.(callout.radio[0], callout.radio[1]);
-    }
+    // The wake-up callout waits for the first live frame, see beginWake.
+    if (step.id !== 'wake') showCallout(step.id);
 
     syncHudObjective();
     hud?.sync();
@@ -570,13 +635,15 @@ export function createSealingMission({
 
     // Keep Merrow sandbox enemies dormant during S1 and S2 so combat & HUD stay clean.
     enemies?.deactivateGroup('merrow');
-    targets?.setGroupActive(S1_TARGET_GROUP, true);
+    resetMissionPickups();
 
     const saved = useSavedCheckpoint && !fresh ? readCheckpointFromStorage() : null;
     if (saved) {
+      player?.refillArmor();
       lastCheckpoint = saved;
       enterStep(saved.stepIndex, { teleport: true, fromCheckpoint: true, immediateDoor: true });
     } else {
+      player?.resetArmor();
       enterStep(0, { teleport: true, fromCheckpoint: false, immediateDoor: true });
     }
 
@@ -591,16 +658,20 @@ export function createSealingMission({
     escapementUnlocked = false;
     firstShiftDone = false;
     sectionComplete = false;
-    targetsHit.clear();
-    targets?.setGroupActive(S1_TARGET_GROUP, false);
-    enemies?.deactivateGroup(S1_ENEMY_GROUP);
+    wakeFade = 0;
+    updateHint();
+    enemies?.deactivateGroup(S1_CONTACT_GROUP);
+    enemies?.deactivateGroup(S1_PUSH_GROUP);
     enemies?.deactivateGroup(S3_WAVE1_GROUP);
     enemies?.deactivateGroup(S3_WAVE2_GROUP);
+    pickups?.setGroupActive(S1_ARMOR_GROUP, false);
+    pickups?.setGroupActive(S3_ARMOR_GROUP, false);
     s3Section?.setExitGuideVisible?.(false);
     s1Section?.setSideDoorOpen(false, { immediate: true });
     s2Section?.clearGuidance?.();
     if (restoreSandbox) {
       enemies?.activateGroup('merrow', { alertPlayer: false, resetBeforeActivate: true });
+      pickups?.resetGroup('merrow', { active: true });
     }
     syncHudObjective();
     hud?.sync();
@@ -615,8 +686,9 @@ export function createSealingMission({
     if (!active) {
       active = true;
       enemies?.deactivateGroup('merrow');
-      targets?.setGroupActive(S1_TARGET_GROUP, true);
     }
+    player?.refillArmor();
+    resetMissionPickups();
     const nextState = enterStep(idx, { teleport, immediateDoor: true });
     // Always store a checkpoint at the skipped-to step so respawn tests match this section state.
     checkpoint(getSpawnForStep(SEALING_STEPS[idx].id));
@@ -631,12 +703,11 @@ export function createSealingMission({
       return { ok: false, reason: 'Mission is not active', state: getState() };
     }
     const step = getStepDef(stepIndex);
-    if (step.id === 'shoot_targets') {
-      for (const id of S1_TARGET_IDS) targetsHit.add(id);
-    } else if (step.id === 'clear_ambush') {
-      enemies?.deactivateGroup(S1_ENEMY_GROUP);
+    if (step.id === 'ration_contact') {
+      enemies?.deactivateGroup(S1_CONTACT_GROUP);
     } else if (step.id === 'first_shift') {
       firstShiftDone = true;
+      enemies?.deactivateGroup(S1_PUSH_GROUP);
     } else if (step.id === 'market_wave1') {
       enemies?.deactivateGroup(S3_WAVE1_GROUP);
     } else if (step.id === 'market_wave2') {
@@ -653,7 +724,7 @@ export function createSealingMission({
 
   /**
    * Resets the current section to the last saved checkpoint (used on death respawn
-   * and debug resetSection). Restores player health, weapon, enemies, targets, and door.
+   * and debug resetSection). Restores player health, armor, pickups, weapon, enemies, and door.
    */
   function handleRespawn() {
     if (!active) return false;
@@ -662,7 +733,9 @@ export function createSealingMission({
 
     time?.reset();
     audio?.setTimeScale?.(1.0);
+    player.refillArmor();
     player.resetHealth();
+    resetMissionPickups();
     post?.setDeathFade?.(0);
 
     // Restore timeline and player position from checkpoint.
@@ -672,7 +745,7 @@ export function createSealingMission({
     cameraRig?.snap(player);
     syncLightingZoneForPlayer();
 
-    // Reset weapon cleanly before entering the checkpoint step (which applies low-mag if needed).
+    // Reset weapon cleanly before entering the checkpoint step (the opening sets its own partial magazine).
     weapon?.reset({ nextAmmo: 30, nextReserve: 120 });
 
     const idx = resolveStepIndex(cp.stepId);
@@ -689,24 +762,31 @@ export function createSealingMission({
       timeline: getTimeline ? getTimeline() : cp.timeline,
       checkpoint: { ...cp, spawn: { ...cp.spawn } },
     });
+    // The HUD wipes its transient lines on respawn, so the prompt has to be sent again.
+    shownHint = '';
+    updateHint();
     return true;
   }
 
+  function getDenyMessage() {
+    return getStepDef(stepIndex).id === 'bulkhead_corner' ? SHIFT_CYCLING_MESSAGE : SHIFT_LOCKED_MESSAGE;
+  }
+
   // Install the mission shift gate on shift.js:
-  // Blocks shifting inside the S1 ration corridor until the bulkhead beat unlocks the Escapement.
+  // Blocks shifting inside the S1 ration corridor until the player is cornered at the bulkhead.
   if (shift?.setGate) {
     shift.setGate(() => {
       if (!active || escapementUnlocked) return null;
       if (player && player.pos.x >= S1_BOUNDS.zoneCutoffX) return null;
       return {
         locked: true,
-        message: SHIFT_LOCKED_MESSAGE,
+        message: getDenyMessage(),
         messageDuration: 2.5,
       };
     });
   }
 
-  // Event listeners for step completion triggers (targets hit, reload, ambush kill, first shift beat).
+  // Event listeners for step completion triggers (first shift beat, kills).
   const unsubs = [];
   if (shift?.on) {
     unsubs.push(
@@ -724,49 +804,27 @@ export function createSealingMission({
 
   if (events) {
     unsubs.push(
-      events.on('hit', (ev) => {
-        if (!active) return;
-        const step = getStepDef(stepIndex);
-        if (step.id !== 'shoot_targets') return;
-        if (ev?.kind === 'steel-plate' && S1_TARGET_IDS.has(ev.targetId)) {
-          targetsHit.add(ev.targetId);
-          syncHudObjective();
-          if (targetsHit.size >= S1_TARGET_SPECS.length) {
-            advanceStep();
-          }
-        }
-      })
-    );
-
-    unsubs.push(
-      events.on('weaponReloaded', () => {
-        if (!active) return;
-        const step = getStepDef(stepIndex);
-        if (step.id === 'reload_weapon') {
-          advanceStep();
-        }
-      })
-    );
-
-    unsubs.push(
-      events.on('kill', (ev) => {
+      events.on('kill', () => {
         if (!active) return;
         const step = getStepDef(stepIndex);
         if (step.id === 'market_wave1' || step.id === 'market_wave2') {
           checkWaveClear();
           return;
         }
-        if (step.id !== 'clear_ambush') return;
-        if (S1_ENEMY_IDS.has(ev?.targetId)) {
-          const remaining = enemies
-            ? enemies.getGroup(S1_ENEMY_GROUP).filter((e) => e.active && e.state !== 'DEAD').length
-            : 0;
-          if (remaining === 0) {
-            advanceStep();
-          }
-        }
+        if (step.id === 'ration_contact') checkContactBroken();
       })
     );
+  }
+
+  // First contact is over once both troopers are down or the player has run past them.
+  function checkContactBroken() {
+    const { x, z } = player.pos;
+    const passed = x >= S1_TRIGGERS.contactPassX && x <= S1_BOUNDS.maxX && Math.abs(z) <= S1_BOUNDS.maxZ;
+    if (passed || countAlive(S1_CONTACT_GROUP) === 0) {
+      advanceStep();
+    } else {
+      syncHudObjective();
+    }
   }
 
   // Advances the wave steps once their group is down; otherwise refreshes the remaining count.
@@ -800,28 +858,31 @@ export function createSealingMission({
     }
 
     const step = getStepDef(stepIndex);
-    if (step.id === 'move_to_spot') {
-      const sp = S1_TRIGGERS.markedSpot;
-      const dist = Math.hypot(player.pos.x - sp.x, player.pos.z - sp.z);
-      const passedStation =
-        player.pos.x >= sp.passX &&
-        player.pos.x <= S1_BOUNDS.maxX &&
-        Math.abs(player.pos.z) <= S1_BOUNDS.maxZ;
-      if (dist <= sp.radius || passedStation) {
+    const inCorridor = player.pos.x <= S1_BOUNDS.zoneCutoffX && Math.abs(player.pos.z) <= S1_BOUNDS.maxZ + 0.4;
+    if (dt > 0) {
+      stepTime += dt;
+      if (step.id === 'wake' && !wakeStarted) beginWake();
+      if (stepIndex <= FIRST_SHIFT_STEP_INDEX) openSeconds += dt;
+      if (wakeFade > 0) wakeFade = Math.max(0, wakeFade - dt / WAKE_FADE_SECONDS);
+    }
+    updateHint(dt);
+
+    if (step.id === 'wake') {
+      const acted = movedSinceWake() >= WAKE_MOVE_METERS || weapon.getState().shotsFired !== shotsAtWake;
+      if (wakeStarted && stepTime >= WAKE_MIN_SECONDS && (acted || stepTime >= WAKE_MAX_SECONDS)) {
         advanceStep();
       }
-    } else if (step.id === 'clear_ambush') {
-      // Defensive check in case enemy was killed via debug killAllEnemies().
-      const group = enemies ? enemies.getGroup(S1_ENEMY_GROUP) : [];
-      if (group.length > 0 && group.every((e) => !e.active || e.state === 'DEAD')) {
+    } else if (step.id === 'ration_contact') {
+      // Polled as well, for running past the troopers and for debug killAllEnemies().
+      checkContactBroken();
+    } else if (step.id === 'push_through') {
+      // Breach behind a player who pushes on, or flush out one who hangs back.
+      if ((inCorridor && player.pos.x >= S1_TRIGGERS.breachX) || stepTime >= S1_TRIGGERS.breachDelaySeconds) {
         advanceStep();
       }
-    } else if (step.id === 'reach_bulkhead') {
-      if (
-        player.pos.x >= S1_TRIGGERS.bulkheadReachX &&
-        player.pos.x <= S1_BOUNDS.zoneCutoffX &&
-        Math.abs(player.pos.z) <= S1_BOUNDS.maxZ + 0.4
-      ) {
+    } else if (step.id === 'bulkhead_corner') {
+      const hold = countAlive(S1_PUSH_GROUP) > 0 ? CORNER_HOLD_SECONDS : CORNER_CLEAR_SECONDS;
+      if (stepTime >= hold && inCorridor && player.pos.x >= S1_TRIGGERS.bulkheadReachX) {
         advanceStep();
       }
     } else if (step.id === 'cross_arcade') {
@@ -856,8 +917,9 @@ export function createSealingMission({
       stepIndex,
       stepLabel: step.label,
       objective: getObjectiveLine(),
-      targetsHit: targetsHit.size,
-      targetsTotal: S1_TARGET_SPECS.length,
+      contactRemaining: countAlive(S1_CONTACT_GROUP),
+      pushRemaining: countAlive(S1_PUSH_GROUP),
+      openSeconds: Number(openSeconds.toFixed(2)),
       escapementUnlocked,
       firstShiftDone,
       guidanceActive: Boolean(s2Section?.guidanceActive),
@@ -866,7 +928,7 @@ export function createSealingMission({
       wave2Remaining: countAlive(S3_WAVE2_GROUP),
       sectionComplete,
       sideDoorOpen: Boolean(s1Section?.sideDoorOpen),
-      denyMessage: SHIFT_LOCKED_MESSAGE,
+      denyMessage: getDenyMessage(),
       checkpointKey: CHECKPOINT_STORAGE_KEY,
       checkpoint: lastCheckpoint
         ? { ...lastCheckpoint, spawn: { ...lastCheckpoint.spawn } }
@@ -893,6 +955,10 @@ export function createSealingMission({
     },
     get state() {
       return getState();
+    },
+    /** 1 = black, 0 = clear: main.js feeds it to the existing death fade uniform. */
+    get wakeFade() {
+      return active ? wakeFade : 0;
     },
     getState,
     start,

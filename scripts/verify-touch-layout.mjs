@@ -169,9 +169,9 @@ async function measure(page) {
     document
       .querySelectorAll('#touch-controls .touch-btn, #touch-controls .touch-stick-base, #touch-controls .touch-hint')
       .forEach((el) => add('touch', el));
-    // Every HUD element: panels, the radar, the compass strip, the progress bar and radio lines.
+    // Every HUD element: panels, the radar, the compass strip, the progress bar, radio lines and the control prompt.
     document
-      .querySelectorAll('#hud .hud-panel, #hud .hud-radar, #hud .hud-compass, #hud .hud-progress, #hud .hud-radio-line')
+      .querySelectorAll('#hud .hud-panel, #hud .hud-radar, #hud .hud-compass, #hud .hud-progress, #hud .hud-radio-line, #hud .hud-hint')
       .forEach((el) => add('hud', el));
     const pixels = (id) => {
       const c = document.getElementById(id);
@@ -213,15 +213,26 @@ async function main() {
       attachErrorCollectors(page, errors, `${size.width}x${size.height}`);
       await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
       await waitReady(page);
+      // The raid must hold still behind the title overlay and start once the player taps in.
+      const behindTitle = await page.evaluate(() => window.__sh.mission.state);
       await page.tap('#play-overlay');
       await waitFrames(page, 6);
+      const started = await page.evaluate(() => ({ mission: window.__sh.mission.state, hint: window.__sh.hud.hint }));
+      const tag = `${size.width}x${size.height}`;
+      assertCheck(
+        failures,
+        behindTitle.stepId === 'wake' && behindTitle.openSeconds === 0 && started.mission.openSeconds > 0,
+        `${tag} cold open waits for the tap`,
+        `${behindTitle.stepId} ${behindTitle.openSeconds} -> ${started.mission.openSeconds}`
+      );
+      assertCheck(failures, /thumb/.test(started.hint), `${tag} touch worded move prompt`, `"${started.hint}"`);
       // Worst case for the new HUD: progress bar, a waypoint, and three long radio lines at once.
       await page.evaluate(() => {
         window.__sh.hudShow({
           progress: [0.42, 'THE SEALING'],
           waypoint: [-30, 0],
           radio: [
-            ['CONTROL', 'Salvage crew at the side door. Hold the corridor.'],
+            ['CONTROL', 'Breach at the side door. Hold while the Escapement cycles.'],
             ['ASF', 'Flank them. Walkway and alley.'],
             ['CONTROL', 'The east gate is open in NOW. Shift and go.'],
           ],
@@ -233,15 +244,17 @@ async function main() {
         window.__sh.setPaused(true);
         const panel = document.getElementById('hud-objective');
         const text = document.getElementById('hud-objective-text');
+        // The longest touch prompt, first because it syncs the HUD.
+        window.__sh.hudShow({ hint: 'Left thumb moves, drag right to look' });
         panel.hidden = false;
-        text.textContent = 'Walk to the marked queue station on the floor and wait for the next instruction here.';
+        text.textContent = 'ASF reinforcements on the walkway and alley. A NOW passage runs south of the stalls.';
       });
       await page.waitForTimeout(600); // let the radio slide-in animation settle
       const { boxes, radarPixels, compassPixels } = await measure(page);
       assertCheck(failures, radarPixels > 2000, `${size.width}x${size.height} radar is drawn`, `opaque pixels ${radarPixels}`);
       assertCheck(failures, compassPixels > 200, `${size.width}x${size.height} compass is drawn`, `opaque pixels ${compassPixels}`);
       const hudIds = new Set(boxes.filter((b) => b.kind === 'hud').map((b) => b.id));
-      for (const id of ['hud-radar', 'hud-compass', 'hud-progress', 'hud-objective', 'hud-shift', 'hud-combat-strip', 'hud-health', 'hud-ammo']) {
+      for (const id of ['hud-radar', 'hud-compass', 'hud-progress', 'hud-objective', 'hud-shift', 'hud-combat-strip', 'hud-health', 'hud-armor', 'hud-ammo', 'hud-hint']) {
         assertCheck(failures, hudIds.has(id), `${size.width}x${size.height} HUD element visible: ${id}`, 'missing from layout');
       }
       assertCheck(
@@ -261,6 +274,12 @@ async function main() {
       for (const t of touch) {
         for (const h of hud) {
           if (overlaps(t, h)) failures.push(`${size.width}x${size.height}: touch ${t.id} [${Math.round(t.x)},${Math.round(t.y)} ${Math.round(t.w)}x${Math.round(t.h)}] overlaps HUD ${h.id} [${Math.round(h.x)},${Math.round(h.y)} ${Math.round(h.w)}x${Math.round(h.h)}]`);
+        }
+      }
+      for (const id of ['hud-armor', 'hud-hint']) {
+        const box = hud.find((b) => b.id === id);
+        for (const h of hud) {
+          if (box && h !== box && overlaps(box, h)) failures.push(`${size.width}x${size.height}: ${id} overlaps HUD ${h.id}`);
         }
       }
       for (let i = 0; i < touch.length; i++) {

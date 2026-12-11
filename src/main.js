@@ -19,7 +19,9 @@ import { createShiftSystem } from './world/shift.js';
 import { createAudioEngine } from './fx/audio.js';
 import { createCombatFx } from './fx/fx.js';
 import { createTargets } from './combat/targets.js';
-import { createEnemies } from './combat/enemies.js';
+import { createEnemies, ENEMY_TUNING } from './combat/enemies.js';
+import { loadSoldierModel } from './combat/soldierModel.js';
+import { createPickups } from './combat/pickups.js';
 import { createWeapon, WEAPON_TUNING } from './combat/weapon.js';
 import { createPlayer } from './player/player.js';
 import { createCameraRig, horizontalToVerticalFov } from './player/camera.js';
@@ -106,6 +108,7 @@ let atmosphere = null;
 let viewmodel = null;
 let targets = null;
 let enemies = null;
+let pickups = null;
 let fx = null;
 let hud = null;
 let mission = null;
@@ -331,6 +334,7 @@ hud = createHud({
   post,
   events,
   getEnemies: () => enemies,
+  getPickups: () => pickups,
   getCamera: () => camera,
   getCollision: () => activeCollision,
   getTimeline: () => appState.timeline,
@@ -389,6 +393,7 @@ function respawnPlayer() {
   time.reset();
   audio.setTimeScale(1.0);
   player.resetHealth();
+  player.resetArmor();
   player.teleport(
     level.spawn.x,
     level.spawn.y,
@@ -401,6 +406,7 @@ function respawnPlayer() {
   weapon.reset();
   targets?.resetAll();
   enemies?.resetAll();
+  pickups?.resetAll();
   post.setDeathFade(0);
 
   events.emit('playerRespawned', {
@@ -428,13 +434,15 @@ function tickPlayerStage(dt, cmd) {
 function tickCombatStage(dt, cmd) {
   // Player weapon responsiveness stays on real dt; world actors/targets use global timeScale.
   weapon.tick(dt, player.dead ? null : cmd);
-  const worldDt = time.scaleDt(dt);
+  // The world holds still behind the title and pause overlay, so nobody is shot before pressing play.
+  const worldDt = appState.playing || appState.testMode ? time.scaleDt(dt) : 0;
   if (targets) {
     targets.tick(worldDt);
   }
   if (enemies) {
     enemies.tick(worldDt, appState.timeline);
   }
+  pickups?.tick(worldDt, appState.timeline);
   if (mission) {
     mission.tick(worldDt);
   }
@@ -443,7 +451,8 @@ function tickCombatStage(dt, cmd) {
 function tickPresentationStage(dt, cmd) {
   const worldDt = time.scaleDt(dt);
   cameraRig.tick(dt, player);
-  post.setDeathFade(player.dead ? player.deathProgress : 0);
+  // Same fade uniform for dying and for waking up at the start of the mission.
+  post.setDeathFade(player.dead ? player.deathProgress : mission?.wakeFade ?? 0);
 
   // Sync Web Audio spatial listener with world camera for positional enemy gunfire.
   camera.updateMatrixWorld();
@@ -631,6 +640,7 @@ createDebugHook({
   getViewmodel: () => viewmodel,
   getTargets: () => targets,
   getEnemies: () => enemies,
+  getPickups: () => pickups,
   getFx: () => fx,
   getMission: () => mission,
   simulate,
@@ -793,7 +803,7 @@ window.addEventListener('resize', () => {
 async function boot() {
   loadingStatus.textContent = 'Loading environments, Merrow block, and arms...';
 
-  const [loadedLighting, loadedLevel, loadedViewmodel] = await Promise.all([
+  const [loadedLighting, loadedLevel, loadedViewmodel, , soldierAsset] = await Promise.all([
     createLightingRig({ renderer, scene, vmScene, settings }),
     buildLevelMerrow({
       renderer,
@@ -803,6 +813,8 @@ async function boot() {
     }),
     createViewmodel({ vmScene, vmCamera, renderer, initialTimeline: appState.timeline }),
     audio.preload(),
+    // Animated enemy soldier GLB; resolves null on failure so enemies fall back to primitives.
+    loadSoldierModel({ height: ENEMY_TUNING.height }),
   ]);
 
   lighting = loadedLighting;
@@ -827,7 +839,9 @@ async function boot() {
     fx,
     audio,
     events,
+    soldierAsset,
   });
+  pickups = createPickups({ scene, player, audio, events });
   weapon.attachViewmodel(viewmodel);
 
   mission = createSealingMission({
@@ -837,6 +851,7 @@ async function boot() {
     weapon,
     targets,
     enemies,
+    pickups,
     shift,
     hud,
     lighting,
@@ -877,6 +892,7 @@ async function boot() {
       shift.setWarmupVisible(true, camera);
       fx?.setWarmupVisible(true, camera);
       enemies?.setWarmupVisible(true, camera);
+      pickups?.setWarmupVisible(true, camera);
       level?.extensions?.['sealing-s2']?.setWarmupVisible?.(true);
       level?.extensions?.['sealing-s3']?.setWarmupVisible?.(true);
       post.uniforms.uFlash.value = 0.12;
@@ -893,6 +909,7 @@ async function boot() {
       shift.setWarmupVisible(false, camera);
       fx?.setWarmupVisible(false, camera);
       enemies?.setWarmupVisible(false, camera);
+      pickups?.setWarmupVisible(false);
       level?.extensions?.['sealing-s2']?.setWarmupVisible?.(false);
       level?.extensions?.['sealing-s3']?.setWarmupVisible?.(false);
       post.uniforms.uFlash.value = 0.0;

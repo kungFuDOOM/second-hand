@@ -1,6 +1,6 @@
 // Scripted playtest bot for Map 1: "The Sealing" (grows section by section).
 // Currently plays:
-// - Section 1: NOW ration corridor tutorial -> sealed bulkhead (seal-ration.png)
+// - Section 1: NOW ration corridor cold open, two ASF groups, cornered at the bulkhead (seal-ration.png)
 // - Section 2: First shift into THEN sunlit stone arcade -> market street exit (seal-arcade.png)
 // - Section 3: THEN market fight, NOW flank passage, east gate to scrubber halls (seal-market.png)
 // Verifies real input, checkpoints, death respawn, shift gate/unlock, surge, THEN market bed,
@@ -143,28 +143,54 @@ async function main() {
 
     const programsStart = await page.evaluate(() => window.__sh.programCount);
 
-    // Check S1 initial boot state: NOW timeline, locked Escapement, objective line active.
+    // Cold open boot state: awake in the NOW queue, gun in hand with a part magazine, ASF down the corridor.
     const initState = await page.evaluate(() => ({
       timeline: window.__sh.timeline,
       player: window.__sh.player,
+      weapon: window.__sh.weapon,
       mission: window.__sh.mission.state,
       hud: window.__sh.hud,
-      storedCp: window.sessionStorage.getItem('sh-sealing-checkpoint'),
+      asf: window.__sh.enemies.filter((e) => e.id.startsWith('sealing-s1-asf')).map((e) => e.faction),
+      plates: window.__sh.targets.list.filter((t) => t.id.startsWith('sealing-s1-target')).map((t) => t.active),
+      storedCp: JSON.parse(window.sessionStorage.getItem('sh-sealing-checkpoint') || 'null'),
     }));
 
     assertCheck(
       failures,
       initState.timeline === 1 &&
         initState.mission?.active === true &&
-        initState.mission?.stepId === 'move_to_spot' &&
+        initState.mission?.stepId === 'wake' &&
         initState.mission?.escapementUnlocked === false &&
         initState.hud?.objectiveVisible === true &&
-        Boolean(initState.storedCp),
-      'S1 boots in NOW ration corridor with locked Escapement, objective line, and sessionStorage checkpoint',
-      `tl=${initState.timeline}, step=${initState.mission?.stepId}, obj="${initState.hud?.objective}"`
+        initState.player?.armor === 50 &&
+        initState.hud?.armor === 50 &&
+        initState.weapon.ammo === 15 &&
+        initState.weapon.reserve === 120 &&
+        initState.storedCp?.stepId === 'wake',
+      'S1 wakes in the NOW ration line with a part magazine, locked Escapement, objective and start checkpoint',
+      `tl=${initState.timeline}, step=${initState.mission?.stepId}, ammo=${initState.weapon.ammo}/${initState.weapon.reserve}, obj="${initState.hud?.objective}"`
+    );
+    assertCheck(
+      failures,
+      initState.hud.bannerVisible &&
+        initState.hud.bannerTitle === 'RATION LINE 17' &&
+        initState.hud.radioLines >= 1 &&
+        initState.hud.waypoint?.x > -23 &&
+        /WASD/.test(initState.hud.hint),
+      'S1 wake-up beat shows the banner, a radio line, the bulkhead waypoint and the move prompt',
+      JSON.stringify({ banner: initState.hud.bannerTitle, radio: initState.hud.radioLines, wp: initState.hud.waypoint, hint: initState.hud.hint })
+    );
+    assertCheck(
+      failures,
+      initState.asf.length === 2 &&
+        initState.asf.every((f) => f === 'asf') &&
+        initState.plates.length === 3 &&
+        initState.plates.every((active) => active === false),
+      'S1 first contact is two ASF troopers; the range plates stay registered but dormant',
+      JSON.stringify({ asf: initState.asf, plates: initState.plates })
     );
 
-    // Real keyboard Q press while locked must be denied with exact on-screen message.
+    // Real keyboard Q press while locked must be denied with the on-screen message.
     await page.keyboard.down('KeyQ');
     await waitFrames(page, 2);
     await page.keyboard.up('KeyQ');
@@ -179,205 +205,116 @@ async function main() {
       failures,
       afterLockedShift.timeline === 1 &&
         afterLockedShift.shift.locked === true &&
-        afterLockedShift.hud.denyMessage === 'The Escapement is locked. Reach the bulkhead.',
-      'S1 gates shift before bulkhead with exact deny message',
+        afterLockedShift.hud.denyMessage === 'The Escapement is locked. Fight through to the bulkhead.',
+      'S1 gates shift during the raid with the deny message',
       `tl=${afterLockedShift.timeline}, msg="${afterLockedShift.hud.denyMessage}"`
     );
 
-    // S1 Step 1: Walk forward with real KeyW input, then finish the walk to the marked queue station.
+    // Real KeyW gets the player moving down the corridor.
     const xBeforeWalk = await page.evaluate(() => window.__sh.player.x);
     await page.keyboard.down('KeyW');
     await waitFrames(page, 4);
     await page.keyboard.up('KeyW');
-    const xAfterRealKeyW = await page.evaluate(() => window.__sh.player.x);
-
-    const afterMove = await page.evaluate(() => {
-      const sh = window.__sh;
-      sh.setPaused(true);
-      if (sh.mission.state.stepId === 'move_to_spot') {
-        sh.simulate({ moveZ: 1 }, 1.2, 1 / 60, { renderNow: false });
-      }
-      // Settle remaining equip draw animation so weapon is ready to fire.
-      sh.simulate({}, 0.6, 1 / 60, { renderNow: false });
-      return {
-        x: sh.player.x,
-        mission: sh.mission.state,
-      };
+    const xAfterRealKeyW = await page.evaluate(() => {
+      window.__sh.setPaused(true);
+      return window.__sh.player.x;
     });
     assertCheck(
       failures,
-      xAfterRealKeyW > xBeforeWalk + 0.15 &&
-        afterMove.mission.stepId === 'shoot_targets' &&
-        afterMove.x > -42.0,
-      'S1 step 1 (move to marked spot) advances via real KeyW walk',
-      `x ${xBeforeWalk.toFixed(2)}->${xAfterRealKeyW.toFixed(2)}->${afterMove.x.toFixed(2)}, step=${afterMove.mission.stepId}`
+      xAfterRealKeyW > xBeforeWalk + 0.15,
+      'S1 real KeyW walks away from the wake spot',
+      `x ${xBeforeWalk.toFixed(2)}->${xAfterRealKeyW.toFixed(2)}`
     );
 
-    // S1 Step 2: Aim and shoot all three S1 steel target plates.
-    const targetResults = await page.evaluate(() => {
+    // Scripted competent run through the real command path: turn at a human rate, fire bursts with
+    // real spread and hitscan, reload when told to, walk on. Stops once cornered.
+    const run = await page.evaluate(() => {
       const sh = window.__sh;
-      const ids = ['sealing-s1-target-1', 'sealing-s1-target-2', 'sealing-s1-target-3'];
-      const shots = [];
-      for (const id of ids) {
-        const t = sh.targets.list.find((item) => item.id === id);
-        if (!t) continue;
+      const steps = [];
+      const hints = {};
+      const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+      const turn = (a) => Math.max(-0.05, Math.min(0.05, a * 0.25));
+      let t = 0;
+      const command = () => {
         const p = sh.player;
-        const dx = t.aimPoint.x - p.x;
-        const dy = t.aimPoint.y - (p.y + 1.64);
-        const dz = t.aimPoint.z - p.z;
-        const yaw = Math.atan2(-dx, -dz);
-        const pitch = Math.atan2(dy, Math.hypot(dx, dz));
-        sh.teleport(p.x, p.y, p.z, yaw, pitch);
-        const res = sh.fire(1, { spreadScale: 0 });
-        shots.push({ id, ok: res.ok, hitId: res.lastShot?.targetId });
-        sh.simulate({}, 0.12, 1 / 60);
-      }
-      return {
-        shots,
-        mission: sh.mission.state,
-        weapon: sh.weapon,
+        const w = sh.weapon;
+        const step = sh.mission.state.stepId;
+        const foe =
+          step === 'wake'
+            ? null
+            : sh.enemies.find((e) => e.id.startsWith('sealing-s1-asf') && e.state !== 'DEAD' && e.hasLineOfSight);
+        if (w.reloading) return foe ? { moveX: Math.sin(t * 3) } : {};
+        if (w.ammo <= 5 || (!foe && step === 'push_through' && w.ammo < 15)) return { reload: true, reloadPressed: true };
+        if (!foe) return { lookX: -turn(wrap(-Math.PI / 2 - p.yaw)), lookY: turn(p.pitch), moveZ: 1 };
+        const dx = foe.aimPoint.x - p.x;
+        const dz = foe.aimPoint.z - p.z;
+        const yawErr = wrap(Math.atan2(-dx, -dz) - p.yaw);
+        const pitchErr = Math.atan2(foe.aimPoint.y - (p.y + 1.64), Math.hypot(dx, dz)) - p.pitch;
+        const fire = Math.abs(yawErr) < 0.03 && t % 0.9 < 0.4;
+        return { lookX: -turn(yawErr), lookY: -turn(pitchErr), fire, firePressed: fire };
       };
+      while (t < 60) {
+        const m = sh.mission.state;
+        if (steps[steps.length - 1] !== m.stepId) steps.push(m.stepId);
+        const hint = sh.hud.hint;
+        if (hint) (hints[m.stepId] ||= []).includes(hint) || hints[m.stepId].push(hint);
+        if (m.stepId === 'bulkhead_corner' || sh.player.dead) break;
+        sh.simulate(command, 1 / 60, 1 / 60, { renderNow: false });
+        t += 1 / 60;
+      }
+      return { steps, hints, t, dead: sh.player.dead, hp: sh.player.health, x: sh.player.x, kills: sh.weapon.kills, reloads: sh.weapon.reloadCount, mission: sh.mission.state, stored: sh.mission.state.checkpoint };
     });
-
+    const hintText = (step) => (run.hints[step] || []).join(' | ');
     assertCheck(
       failures,
-      targetResults.shots.length === 3 &&
-        targetResults.shots.every((s) => s.ok && s.hitId === s.id) &&
-        targetResults.mission.stepId === 'reload_weapon' &&
-        targetResults.weapon.ammo <= 4,
-      'S1 step 2 (three target plates) advances to reload step and forces low mag',
-      `step=${targetResults.mission.stepId}, ammo=${targetResults.weapon.ammo}/${targetResults.weapon.reserve}`
+      !run.dead &&
+        run.steps.join() === 'wake,ration_contact,push_through,bulkhead_corner' &&
+        run.kills >= 2 &&
+        run.reloads >= 1 &&
+        run.mission.sideDoorOpen === true &&
+        run.mission.pushRemaining === 2 &&
+        run.stored?.checkpointNumber === 1,
+      'S1 scripted run breaks the first contact with real hitscan, reloads, and is cornered by the side door breach (checkpoint 1)',
+      JSON.stringify({ steps: run.steps, t: Number(run.t.toFixed(1)), hp: run.hp, x: run.x, kills: run.kills, reloads: run.reloads, push: run.mission.pushRemaining, cp: run.stored?.checkpointNumber })
+    );
+    assertCheck(
+      failures,
+      /fire/.test(hintText('ration_contact')) && /reload/.test(hintText('ration_contact') + hintText('push_through')),
+      'S1 fire and reload prompts appear when they matter',
+      JSON.stringify(run.hints)
     );
 
-    // S1 Step 3: Reload using real KeyR input and wait for clip-synced reload commit.
-    await page.evaluate(() => {
-      window.__sh.setPaused(false);
-    });
-    await page.keyboard.press('KeyR');
+    // Cornered, but the Escapement is still cycling: a real KeyQ is denied.
+    await page.evaluate(() => window.__sh.setPaused(false));
+    await page.keyboard.down('KeyQ');
     await waitFrames(page, 2);
-
-    // Advance deterministically through the 1.6 s tactical reload beat so SwiftShader stays fast.
-    const afterReload = await page.evaluate(() => {
+    await page.keyboard.up('KeyQ');
+    const cornerLocked = await page.evaluate(() => {
       const sh = window.__sh;
       sh.setPaused(true);
-      const midReload = sh.weapon.reloading;
-      sh.simulate({}, 1.85, 1 / 60);
-      return {
-        midReload,
-        weapon: sh.weapon,
-        mission: sh.mission.state,
-        enemies: sh.enemies,
-      };
+      return { timeline: sh.timeline, step: sh.mission.state.stepId, msg: sh.hud.denyMessage, locked: sh.getState().shift.locked };
     });
-
     assertCheck(
       failures,
-      afterReload.midReload === true &&
-        afterReload.weapon.ammo === 30 &&
-        afterReload.mission.stepId === 'clear_ambush' &&
-        afterReload.mission.sideDoorOpen === true &&
-        afterReload.enemies.some((e) => e.id === 'sealing-s1-salvage-1' && e.active),
-      'S1 step 3 (real KeyR reload) commits ammo, opens side door, and activates salvage crew enemy',
-      `step=${afterReload.mission.stepId}, door=${afterReload.mission.sideDoorOpen}, ammo=${afterReload.weapon.ammo}`
+      cornerLocked.timeline === 1 &&
+        cornerLocked.step === 'bulkhead_corner' &&
+        cornerLocked.locked === true &&
+        /cycling/.test(cornerLocked.msg),
+      'S1 shift is still locked when the final push arrives',
+      JSON.stringify(cornerLocked)
     );
 
-    // Verify death respawn returns to the saved checkpoint with section combat reset.
-    const respawnCheck = await page.evaluate(() => {
-      const sh = window.__sh;
-      sh.fire(5);
-      const ammoBeforeDeath = sh.weapon.ammo;
-      sh.damagePlayer(200);
-      const died = sh.player.dead;
-      sh.simulate({}, 1.35, 1 / 60); // past 1.2 s death drop -> respawn at checkpoint
-      return {
-        died,
-        ammoBeforeDeath,
-        playerAfter: sh.player,
-        weaponAfter: sh.weapon,
-        missionAfter: sh.mission.state,
-        enemyAfter: sh.enemies.find((e) => e.id === 'sealing-s1-salvage-1'),
-      };
-    });
-
-    assertCheck(
-      failures,
-      respawnCheck.died === true &&
-        respawnCheck.playerAfter.dead === false &&
-        respawnCheck.playerAfter.health === 100 &&
-        respawnCheck.weaponAfter.ammo === 30 &&
-        respawnCheck.missionAfter.stepId === 'clear_ambush' &&
-        respawnCheck.enemyAfter?.state !== 'DEAD' &&
-        respawnCheck.enemyAfter?.health === 100,
-      'S1 death respawns at last checkpoint with section reset (100 HP, full mag, enemy reset)',
-      `step=${respawnCheck.missionAfter.stepId}, hp=${respawnCheck.playerAfter.health}, enemyHp=${respawnCheck.enemyAfter?.health}`
-    );
-
-    // S1 Step 4: Let enemy step out of side door into corridor, aim and defeat salvage crew enemy.
-    const afterAmbush = await page.evaluate(() => {
-      const sh = window.__sh;
-      sh.simulate({}, 1.4, 1 / 60, { renderNow: false });
-      const enemyBeforeShots = sh.enemies.find((e) => e.id === 'sealing-s1-salvage-1') || null;
-      sh.teleport(-34.8, 0.0, 0.2, -Math.PI * 0.5, 0.0);
-      for (let burst = 0; burst < 10; burst++) {
-        const enemy = sh.enemies.find((e) => e.id === 'sealing-s1-salvage-1');
-        if (!enemy || enemy.state === 'DEAD') break;
-        const p = sh.player;
-        const dx = enemy.aimPoint.x - p.x;
-        const dy = enemy.aimPoint.y - (p.y + 1.64);
-        const dz = enemy.aimPoint.z - p.z;
-        const yaw = Math.atan2(-dx, -dz);
-        const pitch = Math.atan2(dy, Math.hypot(dx, dz));
-        sh.teleport(p.x, p.y, p.z, yaw, pitch);
-        sh.fire(2, { spreadScale: 0, renderNow: false });
-        sh.simulate({}, 0.15, 1 / 60, { renderNow: false });
-      }
-      return {
-        mission: sh.mission.state,
-        enemyBeforeShots,
-        enemy: sh.enemies.find((e) => e.id === 'sealing-s1-salvage-1') || null,
-      };
-    });
-
-    assertCheck(
-      failures,
-      afterAmbush.mission.stepId === 'reach_bulkhead',
-      'S1 step 4 (defeat salvage crew ambush) advances to reach_bulkhead',
-      `step=${afterAmbush.mission.stepId}, posBefore=${JSON.stringify(afterAmbush.enemyBeforeShots?.position)}, stateBefore=${afterAmbush.enemyBeforeShots?.state}`
-    );
-
-    // Capture seal-ration.png (1280x720, NOW ration corridor view with sealed bulkhead).
-    await page.evaluate(() => {
-      const sh = window.__sh;
-      sh.simulate({}, 0.95, 1 / 60, { renderNow: false });
-      const v = sh.mission.state.spawns.screenshotVantage;
-      sh.teleport(v.x, v.y, v.z, v.yaw, v.pitch);
-      sh.vm.seek('idle', 0.0, { renderNow: false });
-      sh.vm.setPose('idle', { renderNow: true });
-    });
-    await page.screenshot({ path: SHOT_S1, type: 'png', timeout: 90000 });
-
-    // S1 Step 5 -> S2 Start: Walk forward to the sealed bulkhead in NOW (must be blocked by solid bulkhead).
-    await page.evaluate(() => {
-      const sh = window.__sh;
-      sh.vm.resume();
-      sh.vm.play('idle', { fade: 0, renderNow: false });
-      sh.teleport(-24.2, 0.0, 0.0, -Math.PI * 0.5, 0.0);
-      sh.setPaused(false);
-    });
-
-    const xBeforeBulkheadWalk = await page.evaluate(() => window.__sh.player.x);
-    await page.keyboard.down('KeyW');
-    await waitFrames(page, 4);
-    await page.keyboard.up('KeyW');
-    const xAfterBulkheadKeyW = await page.evaluate(() => window.__sh.player.x);
-
+    // Back up against the solid bulkhead until it unlocks, with the push still alive.
     const afterBulkhead = await page.evaluate(() => {
       const sh = window.__sh;
-      sh.setPaused(true);
-      // Push directly against the NOW sealed bulkhead to confirm solid blocking collision.
-      sh.simulate({ moveZ: 1 }, 1.2, 1 / 60, { renderNow: false });
+      const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+      for (let i = 0; i < 60 * 5 && sh.mission.state.stepId === 'bulkhead_corner'; i++) {
+        sh.simulate({ lookX: wrap(sh.player.yaw + Math.PI / 2) * 0.2, moveZ: 1 }, 1 / 60, 1 / 60, { renderNow: false });
+      }
+      sh.simulate({ moveZ: 1 }, 0.1, 1 / 60, { renderNow: false });
       return {
         x: sh.player.x,
+        dead: sh.player.dead,
         timeline: sh.timeline,
         mission: sh.mission.state,
         hud: sh.hud,
@@ -387,15 +324,19 @@ async function main() {
 
     assertCheck(
       failures,
-      xAfterBulkheadKeyW > xBeforeBulkheadWalk + 0.15 &&
+      !afterBulkhead.dead &&
+        afterBulkhead.x > -21.6 &&
         afterBulkhead.x < -20.2 &&
         afterBulkhead.mission.stepId === 'first_shift' &&
         afterBulkhead.mission.escapementUnlocked === true &&
+        afterBulkhead.mission.pushRemaining === 2 &&
         afterBulkhead.hud.objective === 'Shift. The wall is a door in 2411.' &&
+        afterBulkhead.hud.hint === 'Press Q to SHIFT' &&
         afterBulkhead.storedCp?.stepId === 'first_shift' &&
+        afterBulkhead.storedCp?.checkpointNumber === 1 &&
         afterBulkhead.storedCp?.escapementUnlocked === true,
-      'S1->S2: NOW bulkhead blocks walking through, unlocks Escapement with exact one-time objective, and saves checkpoint 1',
-      `x=${xBeforeBulkheadWalk.toFixed(2)}->${xAfterBulkheadKeyW.toFixed(2)}->${afterBulkhead.x.toFixed(2)}, step=${afterBulkhead.mission.stepId}, obj="${afterBulkhead.hud.objective}"`
+      'S1->S2: NOW bulkhead blocks the way, the Escapement unlocks with the SHIFT prompt, and checkpoint 1 is saved',
+      `x=${afterBulkhead.x.toFixed(2)}, step=${afterBulkhead.mission.stepId}, hint="${afterBulkhead.hud.hint}", obj="${afterBulkhead.hud.objective}"`
     );
 
     // -----------------------------------------------------------------------
@@ -424,6 +365,12 @@ async function main() {
         landing,
       };
     });
+    assertCheck(
+      failures,
+      rightAfterFirstShift.mission.openSeconds > 3 && rightAfterFirstShift.mission.openSeconds < 45,
+      'Cold open from waking to the first shift stays under 45 s of mission time for a competent run',
+      `${rightAfterFirstShift.mission.openSeconds} s`
+    );
 
     // Wait a couple frames so the 25 ms equal-power THEN ambience crossfade completes cleanly.
     await waitFrames(page, 3);
@@ -512,8 +459,10 @@ async function main() {
     const afterArcadeExit = await page.evaluate(() => {
       const sh = window.__sh;
       sh.setPaused(true);
-      if (sh.mission.state.stepId === 'cross_arcade') {
-        sh.simulate({ moveZ: 1 }, 1.2, 1 / 60, { renderNow: false });
+      // Stop as soon as the step completes: slow frames make the real walk above longer, and a fixed
+      // 1.2 s here could overshoot into the next trigger (wave 1).
+      for (let i = 0; i < 12 && sh.mission.state.stepId === 'cross_arcade'; i++) {
+        sh.simulate({ moveZ: 1 }, 0.1, 1 / 60, { renderNow: false });
       }
       return {
         x: sh.player.x,
@@ -749,18 +698,155 @@ async function main() {
       `step=${s3Respawn.mission.stepId}, w1=${s3Respawn.mission.wave1Remaining}, hp=${s3Respawn.player.health}`
     );
 
+    // Cold open fairness and checkpoints: nobody dies in the first seconds by standing still, death at
+    // the start restarts the open, death at the bulkhead brings the final push back.
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.mission.start({ fresh: true });
+      sh.simulate({}, 1.3, 1 / 60, { renderNow: false });
+      const v = sh.mission.state.spawns.screenshotVantage;
+      sh.teleport(v.x, v.y, v.z, v.yaw, v.pitch);
+      sh.vm.seek('idle', 0.0, { renderNow: false });
+      sh.vm.setPose('idle', { renderNow: true });
+    });
+    await page.screenshot({ path: SHOT_S1, type: 'png', timeout: 90000 });
+
+    const openCheck = await page.evaluate(() => {
+      const sh = window.__sh;
+      const quiet = { renderNow: false };
+      const die = () => {
+        sh.damagePlayer(400, quiet);
+        const died = sh.player.dead;
+        sh.simulate({}, 1.35, 1 / 60, quiet);
+        const m = sh.mission.state;
+        const p = sh.player;
+        return { died, dead: p.dead, hp: p.health, armor: p.armor, ammo: sh.weapon.ammo, x: p.x, step: m.stepId, contact: m.contactRemaining, push: m.pushRemaining, door: m.sideDoorOpen };
+      };
+      sh.vm.resume();
+      sh.vm.play('idle', { fade: 0, renderNow: false });
+      sh.mission.start({ fresh: true });
+      sh.healPlayer();
+      sh.simulate({}, 5.0, 1 / 60, quiet);
+      const still = { dead: sh.player.dead, hp: sh.player.health, step: sh.mission.state.stepId, hint: sh.hud.hint };
+      const start = die();
+      // Crouch prompt beside the ration pallet while troopers are up.
+      sh.mission.skipTo('ration_contact', quiet);
+      sh.fire(1, quiet);
+      sh.teleport(-36.8, 0, 0.2, -Math.PI / 2, 0);
+      sh.simulate({}, 0.1, 1 / 60, quiet);
+      const coverHint = sh.hud.hint;
+      sh.simulate({ crouch: true }, 0.1, 1 / 60, quiet);
+      const coverHintAfter = sh.hud.hint;
+      sh.mission.skipTo('bulkhead_corner', quiet);
+      const corner = die();
+      return { still, start, corner, coverHint, coverHintAfter, programs: sh.programCount };
+    });
+    assertCheck(
+      failures,
+      openCheck.still.dead === false &&
+        openCheck.still.step === 'ration_contact' &&
+        /fire/.test(openCheck.still.hint),
+      'S1 a player who stands still for 5 s after waking survives and is told how to shoot',
+      JSON.stringify(openCheck.still)
+    );
+    assertCheck(
+      failures,
+      /crouch/.test(openCheck.coverHint) && openCheck.coverHintAfter !== openCheck.coverHint,
+      'S1 crouch prompt shows beside the pallet and goes away once the player crouches',
+      JSON.stringify({ before: openCheck.coverHint, after: openCheck.coverHintAfter })
+    );
+    const respawned = (r) => r.died && !r.dead && r.hp > 60 && r.door === (r.step !== 'wake');
+    assertCheck(
+      failures,
+      respawned(openCheck.start) &&
+        openCheck.start.step === 'wake' &&
+        openCheck.start.ammo === 15 &&
+        openCheck.start.contact === 2 &&
+        openCheck.start.push === 0 &&
+        openCheck.start.x < -44 &&
+        respawned(openCheck.corner) &&
+        openCheck.corner.step === 'bulkhead_corner' &&
+        openCheck.corner.ammo === 30 &&
+        openCheck.corner.contact === 0 &&
+        openCheck.corner.push === 2 &&
+        openCheck.programs === programsStart,
+      'S1 death restarts the open from its checkpoint, or the final push from the bulkhead checkpoint',
+      JSON.stringify({ start: openCheck.start, corner: openCheck.corner, programs: openCheck.programs })
+    );
+
+    // Armor pickups: two per fight section in their own timeline, +25 each, back after any restore,
+    // and a checkpoint restore tops armor up to at least 50 without lowering it.
+    const armorCheck = await page.evaluate(() => {
+      const sh = window.__sh;
+      const quiet = { renderNow: false };
+      const section = (groupId) => sh.pickups.filter((p) => p.groupId === groupId);
+      const collect = (stepId, groupId) => {
+        sh.mission.skipTo(stepId, { teleport: true, renderNow: false });
+        sh.killAllEnemies(quiet);
+        sh.setArmor(0);
+        for (const p of section(groupId)) {
+          sh.teleport(p.x + 0.4, p.y, p.z, 0, 0);
+          sh.simulate({}, 0.05, 1 / 60, { renderNow: true });
+        }
+        return {
+          timeline: sh.timeline,
+          armor: sh.player.armor,
+          plates: section(groupId).map((p) => [p.timeline, p.active, p.taken, p.visible]),
+        };
+      };
+      const restore = (armor) => {
+        sh.setArmor(armor);
+        sh.mission.resetSection();
+        return sh.player.armor;
+      };
+      const s1 = collect('push_through', 'sealing-s1-armor');
+      const restored = { from10: restore(10), from80: restore(80) };
+      const backAfterRestore = section('sealing-s1-armor').every((p) => p.active && !p.taken && p.visible);
+      const s3 = collect('arcade_exited', 'sealing-s3-armor');
+      sh.setArmor(0);
+      sh.damagePlayer(200, quiet);
+      sh.simulate({}, 1.35, 1 / 60, quiet);
+      return {
+        s1,
+        restored,
+        backAfterRestore,
+        s3,
+        afterDeath: sh.player.armor,
+        s3Back: section('sealing-s3-armor').every((p) => p.active && !p.taken),
+        sandboxOff: section('merrow').every((p) => !p.active && !p.visible),
+        programs: sh.programCount,
+      };
+    });
+    const collected = (c, tl) =>
+      c.timeline === tl && c.armor === 50 && c.plates.length === 2 &&
+      c.plates.every(([t, active, taken, visible]) => t === tl && active && taken && !visible);
+    assertCheck(
+      failures,
+      collected(armorCheck.s1, 1) &&
+        collected(armorCheck.s3, 0) &&
+        armorCheck.restored.from10 === 50 &&
+        armorCheck.restored.from80 === 80 &&
+        armorCheck.backAfterRestore &&
+        armorCheck.afterDeath === 50 &&
+        armorCheck.s3Back &&
+        armorCheck.sandboxOff &&
+        armorCheck.programs === programsStart,
+      'Armor pickups in S1 (NOW) and S3 (THEN) add 25 each, come back on restore, and restores leave at least 50 armor',
+      JSON.stringify(armorCheck)
+    );
+
     // Verify debug mission API (skipTo, completeStep, checkpoint) across S1 + S2.
     const apiCheck = await page.evaluate(() => {
       const sh = window.__sh;
       sh.setPaused(true);
-      const sk1 = sh.mission.skipTo('move_to_spot');
+      const sk1 = sh.mission.skipTo('wake');
       const c1 = sh.mission.completeStep();
       const sk2 = sh.mission.skipTo('s2');
       const c2 = sh.mission.completeStep();
       const cp = sh.mission.checkpoint();
       return {
-        skip1Ok: sk1.ok && sk1.state.stepId === 'move_to_spot',
-        complete1Ok: c1.ok && c1.state.stepId === 'shoot_targets',
+        skip1Ok: sk1.ok && sk1.state.stepId === 'wake',
+        complete1Ok: c1.ok && c1.state.stepId === 'ration_contact',
         skip2Ok: sk2.ok && sk2.state.stepId === 'first_shift',
         complete2Ok: c2.ok && c2.state.stepId === 'cross_arcade',
         cpOk: Boolean(cp && cp.stepId === 'cross_arcade'),

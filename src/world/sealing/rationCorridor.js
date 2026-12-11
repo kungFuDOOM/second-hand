@@ -12,20 +12,31 @@ export const S1_BOUNDS = Object.freeze({
 });
 
 export const S1_SPAWNS = Object.freeze({
+  // Cold open: the player wakes in the queue at the West dead end (start checkpoint).
   entrance: Object.freeze({ x: -44.2, y: 0.0, z: 0.0, yaw: -Math.PI * 0.5, pitch: 0.0 }),
-  station: Object.freeze({ x: -39.5, y: 0.0, z: 0.0, yaw: -Math.PI * 0.5, pitch: 0.0 }),
-  ambush: Object.freeze({ x: -36.6, y: 0.0, z: 0.0, yaw: -Math.PI * 0.5, pitch: 0.0 }),
+  // Debug skip spot between the two contacts, one step short of the pallet cover and armor plate.
+  push: Object.freeze({ x: -38.4, y: 0.0, z: 0.0, yaw: -Math.PI * 0.5, pitch: 0.0 }),
+  // Cornered between the side door and the sealed bulkhead (checkpoint 1).
   bulkhead: Object.freeze({ x: -23.6, y: 0.0, z: 0.0, yaw: -Math.PI * 0.5, pitch: 0.02 }),
   // 1280x720 screenshot vantage showing corridor depth, LEDs, sodium pool, hatches, curfew sign, and bulkhead.
   screenshotVantage: Object.freeze({ x: -31.8, y: 0.0, z: -0.35, yaw: -1.53, pitch: 0.03 }),
 });
 
 export const S1_TRIGGERS = Object.freeze({
-  markedSpot: Object.freeze({ x: -39.5, z: 0.0, radius: 1.55, passX: -40.0 }),
-  bulkheadReachX: -23.0,
+  // Running past the first contact this far East counts as breaking through it.
+  contactPassX: -33.0,
+  // Past the side door: the second group breaches behind the player.
+  breachX: -25.6,
+  // A player who hangs back in the corridor is flushed out by the same breach after this long.
+  breachDelaySeconds: 12.0,
+  // At the sealed bulkhead, with nowhere left to go.
+  bulkheadReachX: -24.4,
+  // West side of the ration pallet, where the crouch hint makes sense.
+  coverZone: Object.freeze({ minX: -39.4, maxX: -35.9, minZ: -0.6, maxZ: 2.2 }),
 });
 
-// Three steel range targets in NOW 2650 using the existing targets.js plate style.
+// Three steel range plates in the corridor. No longer part of the mission: registered dormant for
+// sandbox and test use (targets.setGroupActive('sealing-s1', true)).
 export const S1_TARGET_SPECS = Object.freeze([
   Object.freeze({
     id: 'sealing-s1-target-1',
@@ -56,21 +67,69 @@ export const S1_TARGET_SPECS = Object.freeze([
   }),
 ]);
 
-// Single salvage crew ambusher who steps out from the North side service door in step 4.
-export const S1_ENEMY_SPECS = Object.freeze([
+const S1_ENEMY_BOUNDS = Object.freeze({ minX: -45.4, maxX: -20.8, minZ: -3.9, maxZ: 1.85 });
+
+// First contact: two ASF troopers sweeping the hatches at the far end. They face the South wall
+// until the mission alerts them, then storm West at the player.
+export const S1_CONTACT_ENEMY_SPECS = Object.freeze([
   Object.freeze({
-    id: 'sealing-s1-salvage-1',
+    id: 'sealing-s1-asf-1',
+    variant: 'asf',
     timeline: 1,
-    x: -29.0,
+    x: -24.6,
     y: 0.0,
-    z: -2.95,
+    z: -0.9,
     yaw: 0.0,
-    bounds: Object.freeze({ minX: -45.4, maxX: -20.8, minZ: -3.9, maxZ: 1.85 }),
-    patrol: [
-      { x: -29.0, z: -0.4 },
-      { x: -26.4, z: 0.45 },
-    ],
+    bounds: S1_ENEMY_BOUNDS,
+    coverInBounds: true,
   }),
+  Object.freeze({
+    id: 'sealing-s1-asf-2',
+    variant: 'asf',
+    timeline: 1,
+    x: -23.0,
+    y: 0.0,
+    z: 0.7,
+    yaw: 0.0,
+    bounds: S1_ENEMY_BOUNDS,
+    coverInBounds: true,
+  }),
+]);
+
+// Final push: two ASF troopers stacked in the North side door alcove, one behind the other, who
+// breach behind the player and corner them against the bulkhead.
+export const S1_PUSH_ENEMY_SPECS = Object.freeze([
+  Object.freeze({
+    id: 'sealing-s1-asf-3',
+    variant: 'asf',
+    timeline: 1,
+    x: -29.1,
+    y: 0.0,
+    z: -2.85,
+    yaw: 0.0,
+    bounds: S1_ENEMY_BOUNDS,
+    coverInBounds: true,
+  }),
+  Object.freeze({
+    id: 'sealing-s1-asf-4',
+    variant: 'asf',
+    timeline: 1,
+    x: -28.8,
+    y: 0.0,
+    z: -3.85,
+    yaw: 0.0,
+    bounds: S1_ENEMY_BOUNDS,
+    coverInBounds: true,
+  }),
+]);
+
+export const S1_ENEMY_SPECS = Object.freeze([...S1_CONTACT_ENEMY_SPECS, ...S1_PUSH_ENEMY_SPECS]);
+
+// Armor pickups: one behind the ration pallet cover, on the way from the first contact to the
+// second, and one by the last pilaster where the player ends up cornered. Both sit off the centre line.
+export const S1_ARMOR_SPECS = Object.freeze([
+  Object.freeze({ id: 'sealing-s1-armor-crate', timeline: 1, x: -36.7, y: 0.0, z: 1.35 }),
+  Object.freeze({ id: 'sealing-s1-armor-bulkhead', timeline: 1, x: -24.2, y: 0.0, z: 1.4 }),
 ]);
 
 // Side door geometry constants (opens smoothly along +X into the North wall pocket).
@@ -269,8 +328,8 @@ export function buildRationCorridorSection(ctx) {
     boxUvScale: 0.36,
   });
 
-  // Recessed side-door ambush bay flush with doorway jambs (x = -29.9..-28.1, z = -4.3..-2.2)
-  // so the salvage crew enemy slides cleanly out into the corridor without snagging a corner.
+  // Recessed side-door breach bay flush with doorway jambs (x = -29.9..-28.1, z = -4.3..-2.2)
+  // so the ASF breach team slides cleanly out into the corridor without snagging a corner.
   addNowSolid('nowConcreteDark', -29.0, 1.6, -4.45, 2.6, 3.2, 0.42, { id: 'sealing-s1-alcove-back', tag: 'wall' }, {
     boxUvScale: 0.34,
   });
@@ -348,8 +407,8 @@ export function buildRationCorridorSection(ctx) {
     });
   }
 
-  // Marked queue station box at x = -39.5, z = 0.0 (Step 1 move destination).
-  const sx = S1_TRIGGERS.markedSpot.x;
+  // Painted queue station box at x = -39.5, z = 0.0.
+  const sx = -39.5;
   batcher.addBox(LAYER_NOW, 'safetyYellow', sx - 0.88, 0.012, 0.0, 0.12, 0.024, 1.78, {
     castShadow: false,
     boxUvScale: 0.9,
@@ -371,7 +430,7 @@ export function buildRationCorridorSection(ctx) {
     receiveShadow: false,
   });
 
-  // Low ration pallet cover on South side (gives optional cover for ambush without blocking lanes).
+  // Low ration pallet cover on South side (crouch cover for the first contact without blocking lanes).
   addNowSolid('authoritySteel', -35.4, 0.45, 1.54, 1.15, 0.90, 0.76, { id: 'sealing-s1-cover-crate', tag: 'cover' }, {
     bevel: 0.025,
     boxUvScale: 0.55,
@@ -456,7 +515,7 @@ export function buildRationCorridorSection(ctx) {
     receiveShadow: false,
   });
 
-  // --- DYNAMIC SLIDING SIDE DOOR (1 draw call in NOW, slides open for step 4 ambush) ---
+  // --- DYNAMIC SLIDING SIDE DOOR (1 draw call in NOW, slides open for the ASF breach) ---
   const doorGeom = new THREE.BoxGeometry(SIDE_DOOR_W, SIDE_DOOR_H, SIDE_DOOR_D);
   const sideDoorMesh = new THREE.Mesh(doorGeom, materials.authoritySteel);
   sideDoorMesh.name = 'sealing-s1-side-door-mesh';

@@ -4,6 +4,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
+import { ENEMY_FIRE_TUNING } from '../src/combat/enemyAccuracy.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -870,7 +871,7 @@ async function main() {
       sh.simulate({}, 0.15, 1 / 60, { renderNow: false });
       const alertSnap = sh.enemies.find((e) => e.id === 'now-salvage-1');
 
-      // Step 0.45 s more -> ALERT (0.35 s) completes and enemy is mid-telegraph (~0.25 s into 0.45 s windup).
+      // Step 0.45 s more -> ALERT (0.35 s) completes and enemy is mid-telegraph (~0.25 s into the 0.55 s windup).
       sh.simulate({}, 0.45, 1 / 60, { renderNow: false });
       const telegraphSnap = sh.enemies.find((e) => e.id === 'now-salvage-1');
 
@@ -884,6 +885,11 @@ async function main() {
       return {
         programsBefore,
         enemyCount: initialEnemies.length,
+        sandbox: {
+          missionActive: sh.mission.state.active,
+          hintVisible: sh.hud.hintVisible,
+          corridorPlates: sh.targets.list.filter((t) => t.id.startsWith('sealing-s1-target')).map((t) => t.active),
+        },
         nowCount,
         thenCount,
         initialState,
@@ -934,7 +940,7 @@ async function main() {
       sh.teleport(7.8, 0, 2.8, Math.atan2(-dx1, -dz1), Math.atan2(dy1, Math.hypot(dx1, dz1)));
 
       const healthStart = sh.player.health;
-      for (let i = 0; i < 16; i++) {
+      for (let i = 0; i < 40; i++) {
         sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
         if (sh.player.health < healthStart) break;
       }
@@ -1008,6 +1014,7 @@ async function main() {
         })
       );
 
+      const enemyMaxHealths = sh.enemies.map((e) => e.health);
       for (let shot = 0; shot < 6; shot++) {
         const target = sh.enemies.find((e) => e.id === 'now-salvage-1');
         if (!target || target.state === 'DEAD') break;
@@ -1099,6 +1106,7 @@ async function main() {
           postRespawnEnemies.length === 6 &&
           postRespawnEnemies.every((e) => e.state === 'IDLE' && e.health === 100),
         hitmarkers,
+        enemyMaxHealths,
         kills,
         killedEnemy,
         killAllCount: killAllRes.killedCount,
@@ -1113,6 +1121,167 @@ async function main() {
         audioState,
         programsAfter,
       };
+    });
+
+    // 3e2. Animated soldier models: every enemy is a skinned instance driven by its own mixer, and the
+    // AI state maps to authored clips (telegraph aim, per-shot restarted shoot clip, hit flinch that
+    // hands back, Death played once and clamped), with shots leaving from the weapon in the right hand.
+    const soldierChecks = await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.setPaused(true);
+      sh.setTimeline(1);
+      sh.vm.resume();
+      sh.vm.play('idle', { fade: 0, renderNow: false });
+      sh.resetCombat();
+      const programsBefore = sh.programCount;
+
+      const all = sh.enemies;
+      const models = all.map((e) => ({
+        id: e.id,
+        model: e.model,
+        bones: e.bones,
+        clip: e.anim?.clip,
+        faction: e.faction,
+      }));
+
+      const find = () => sh.enemies.find((e) => e.id === 'now-salvage-1');
+      const aimFromVantage = (pt) => {
+        const dx = pt.x - 7.8;
+        const dy = pt.y - 1.64;
+        const dz = pt.z - 2.8;
+        sh.teleport(7.8, 0, 2.8, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)));
+      };
+
+      // 1. Hit flinch: one body shot on an unaware enemy plays a HitRecieve one-shot, then hands back.
+      aimFromVantage(find().aimPoint);
+      const flinchShot = sh.fire(1, { spreadScale: 0, renderNow: false });
+      sh.simulate({}, 1 / 60, 1 / 60, { renderNow: false });
+      const flinchClip = find().anim.clip;
+      sh.simulate({}, 0.6, 1 / 60, { renderNow: false });
+      const afterFlinchClip = find().anim.clip;
+
+      // 2. Attack: telegraph pose, then a shoot clip restarted on every shot of the burst.
+      sh.resetCombat();
+      aimFromVantage(find().aimPoint);
+      let telegraphClip = null;
+      const shots = [];
+      for (let i = 0; i < 300 && shots.length < 3; i++) {
+        sh.simulate({}, 1 / 60, 1 / 60, { renderNow: false });
+        const e = find();
+        if (!telegraphClip && e.state === 'ATTACK' && e.attackPhase === 'telegraph') {
+          telegraphClip = e.anim.clip;
+        }
+        if (e.shotsFired > shots.length) {
+          const dx = e.lastShotOrigin.x - e.position.x;
+          const dz = e.lastShotOrigin.z - e.position.z;
+          shots.push({
+            clip: e.anim.clip,
+            time: e.anim.time,
+            originHeight: Number((e.lastShotOrigin.y - e.position.y).toFixed(3)),
+            originForward: Number((dx * Math.sin(e.yaw) + dz * Math.cos(e.yaw)).toFixed(3)),
+            originRight: Number((-dx * Math.cos(e.yaw) + dz * Math.sin(e.yaw)).toFixed(3)),
+          });
+        }
+      }
+
+      // 3. Death: Death clip plays once and clamps on its last frame; corpse holds then fades out.
+      sh.killAllEnemies({ renderNow: false });
+      sh.simulate({}, 0.1, 1 / 60, { renderNow: true });
+      const dying = find().anim;
+      sh.simulate({}, 1.4, 1 / 60, { renderNow: false });
+      const dead = find().anim;
+      const deadVisibleAtHold = find().visible;
+      sh.simulate({}, 8.5, 1 / 30, { renderNow: true });
+      const fadedVisible = find().visible;
+      const programsAfter = sh.programCount;
+
+      sh.resetCombat();
+      sh.setTimeline(0);
+      const s = sh.level.spawn;
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      sh.setPaused(false);
+
+      return {
+        programsBefore,
+        programsAfter,
+        models,
+        flinchHit: flinchShot?.lastShot?.isEnemyHit === true,
+        flinchClip,
+        afterFlinchClip,
+        telegraphClip,
+        shots,
+        dying,
+        dead,
+        deadVisibleAtHold,
+        fadedVisible,
+      };
+    });
+
+    // 3e3. Player armor, the sandbox armor pickup and the HUD armor bar.
+    const armorChecks = await page.evaluate(() => {
+      const sh = window.__sh;
+      const s = sh.level.spawn;
+      const row = document.getElementById('hud-armor');
+      const text = () => document.getElementById('hud-armor-value').textContent.trim();
+      const fill = () => Number(/scaleX\(([\d.]+)\)/.exec(document.getElementById('hud-armor-fill').style.transform)?.[1]);
+      const plate = () => sh.pickups.find((p) => p.id === 'merrow-armor-barrier');
+      const quiet = { renderNow: false };
+      sh.setPaused(true);
+      sh.setTimeline(0);
+      sh.resetCombat();
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      const programsBefore = sh.programCount;
+
+      const start = { armor: sh.player.armor, maxArmor: sh.player.maxArmor, text: text() };
+      const hits = [40, 40, 10].map((amount) => {
+        const r = sh.damagePlayer(amount, quiet);
+        return {
+          absorbed: r.absorbed,
+          armor: r.armor,
+          health: r.health,
+          hudArmor: sh.hud.armor,
+          text: text(),
+          fill: fill(),
+          flash: row.classList.contains('is-absorb'),
+          empty: row.classList.contains('is-empty'),
+          visible: row.getBoundingClientRect().width > 20,
+        };
+      });
+      sh.simulate({}, 8, 1 / 60, quiet);
+      const afterRegen = { armor: sh.player.armor, health: sh.player.health };
+
+      const standOnPlate = (armor, timeline) => {
+        sh.setTimeline(timeline);
+        sh.resetCombat();
+        sh.setArmor(armor);
+        const p = plate();
+        sh.teleport(p.x + 0.5, p.y, p.z, 0, 0);
+        sh.simulate({}, 0.05, 1 / 60, { renderNow: true });
+        return { armor: sh.player.armor, taken: plate().taken, visible: plate().visible };
+      };
+      const wrongTimeline = standOnPlate(40, 0);
+      sh.setTimeline(1);
+      sh.resetCombat();
+      sh.teleport(-7.8, 0, -0.25, -1.2, 0);
+      sh.simulate({}, 0.05, 1 / 60, { renderNow: true });
+      const radarPickups = sh.hud.radarPickups;
+      const soundsBefore = sh.getState().audio.armorPickupSoundCount;
+      const pickup = {
+        ...standOnPlate(40, 1),
+        text: text(),
+        pickupFlash: row.classList.contains('is-pickup'),
+        popup: document.querySelector('#hud-popups .is-armor')?.textContent || '',
+        sound: sh.getState().audio.armorPickupSoundCount - soundsBefore,
+      };
+      const capped = standOnPlate(90, 1);
+      const full = standOnPlate(100, 1);
+      const programsAfter = sh.programCount;
+
+      sh.resetCombat();
+      sh.setTimeline(0);
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      sh.setPaused(false);
+      return { start, hits, afterRegen, wrongTimeline, radarPickups, pickup, capped, full, programsBefore, programsAfter };
     });
 
     // 3f. Verify U8 HUD elements exist and update dynamically: ammo, timeline shift + denial vignette,
@@ -1145,6 +1314,9 @@ async function main() {
         'hud-health',
         'hud-health-value',
         'hud-health-fill',
+        'hud-armor',
+        'hud-armor-fill',
+        'hud-armor-value',
         'hud-ammo',
         'hud-ammo-mag',
         'hud-ammo-reserve',
@@ -1193,6 +1365,7 @@ async function main() {
       sh.resetCombat();
       const healthBefore = document.getElementById('hud-health-value')?.textContent?.trim();
       sh.damagePlayer(30, { sourcePos: { x: s.x + 6, y: 1.5, z: s.z }, renderNow: false });
+      // 50 armor takes 75 percent of the 30, so 7.5 reaches health (92.5, shown as 93).
       const healthAfter30 = document.getElementById('hud-health-value')?.textContent?.trim();
       const visibleDamageArcs = Array.from(document.querySelectorAll('.hud-damage-arc')).filter(
         (el) => !el.hidden
@@ -2389,6 +2562,75 @@ async function main() {
       `programs ${u7aChecks.programsBefore}->${u7aChecks.programsAfter}, audio=${JSON.stringify(u7aChecks.audioAfterCombat)}, fx=${JSON.stringify(u7aChecks.fxAfterCombat)}`
     );
 
+    // Player armor, armor pickup, HUD armor bar, enemy round damage and unchanged enemy toughness.
+    const near = (a, b) => Math.abs(a - b) < 0.02;
+    const [hitA, hitB, hitC] = armorChecks.hits;
+    assertCheck(
+      checkFailures,
+      armorChecks.start.armor === 50 &&
+        armorChecks.start.maxArmor === 100 &&
+        armorChecks.start.text === '50' &&
+        near(hitA.absorbed, 30) && near(hitA.armor, 20) && near(hitA.health, 90) &&
+        near(hitB.absorbed, 20) && near(hitB.armor, 0) && near(hitB.health, 70) &&
+        near(hitC.absorbed, 0) && near(hitC.armor, 0) && near(hitC.health, 60) &&
+        armorChecks.afterRegen.armor === 0 &&
+        armorChecks.afterRegen.health === 100,
+      'Armor absorbs 75 percent of a hit, spills over to health when depleted, never goes negative or regenerates',
+      JSON.stringify({ start: armorChecks.start, hits: armorChecks.hits, regen: armorChecks.afterRegen })
+    );
+    assertCheck(
+      checkFailures,
+      hitA.text === '20' && near(hitA.fill, 0.2) && hitA.flash && !hitA.empty &&
+        hitC.text === '0' && hitC.fill === 0 && hitC.empty && hitC.hudArmor === 0 && hitC.visible &&
+        armorChecks.pickup.text === '65' && armorChecks.pickup.pickupFlash,
+      'HUD armor bar follows the value, flashes on absorb and pickup, and stays visible but greyed at 0',
+      JSON.stringify({ hitA, hitC, pickup: armorChecks.pickup })
+    );
+    assertCheck(
+      checkFailures,
+      armorChecks.wrongTimeline.armor === 40 &&
+        armorChecks.radarPickups === 1 &&
+        near(armorChecks.pickup.armor, 65) &&
+        armorChecks.pickup.taken &&
+        !armorChecks.pickup.visible &&
+        armorChecks.pickup.popup === '+25 ARMOR' &&
+        armorChecks.pickup.sound === 1 &&
+        armorChecks.capped.armor === 100 &&
+        armorChecks.capped.taken &&
+        armorChecks.full.armor === 100 &&
+        !armorChecks.full.taken &&
+        armorChecks.programsAfter === armorChecks.programsBefore,
+      'Armor pickup is timeline bound, adds 25, caps at 100, is left alone at full armor, respawns on reset, 0 shader growth',
+      JSON.stringify(armorChecks)
+    );
+    assertCheck(
+      checkFailures,
+      ENEMY_FIRE_TUNING.shotDamage === 8 &&
+        u7bChecks.firstDamageEvent?.amount === ENEMY_FIRE_TUNING.shotDamage &&
+        near(u7bChecks.firstDamageEvent?.absorbed, ENEMY_FIRE_TUNING.shotDamage * 0.75),
+      'Enemy burst rounds deal the tuned shotDamage (8), armor taking 75 percent',
+      JSON.stringify(u7bChecks.firstDamageEvent)
+    );
+    assertCheck(
+      checkFailures,
+      u7bSetup.sandbox.missionActive === false &&
+        u7bSetup.sandbox.hintVisible === false &&
+        u7bSetup.sandbox.corridorPlates.length === 3 &&
+        u7bSetup.sandbox.corridorPlates.every((active) => active === false),
+      'sandbox runs without the mission cold open or its prompts, corridor plates registered but dormant',
+      JSON.stringify(u7bSetup.sandbox)
+    );
+    assertCheck(
+      checkFailures,
+      u7bChecks.enemyMaxHealths.every((h) => h === 100) &&
+        u7bChecks.hitmarkers.length === 2 &&
+        u7bChecks.hitmarkers.every((h) => h.isHead === true && h.damage >= 51 && h.damage <= 61) &&
+        u7bChecks.hitmarkers[0].killed === false &&
+        u7bChecks.hitmarkers[1].killed === true,
+      'Enemy health is still 100 and a soldier still takes exactly two headshots (56 each)',
+      JSON.stringify({ healths: u7bChecks.enemyMaxHealths, hits: u7bChecks.hitmarkers })
+    );
+
     // U7b Enemies, player health/death/respawn, weapon state machine, recoil pattern, and sample gun audio assertions
     assertCheck(
       checkFailures,
@@ -2414,6 +2656,63 @@ async function main() {
         u7bCombatShot.fx?.muzzleFlashActive === true,
       'U7b combat shot hits enemy with active muzzle flash',
       `combatShot=${JSON.stringify(u7bCombatShot)}`
+    );
+
+    // Animated soldier model assertions.
+    assertCheck(
+      checkFailures,
+      soldierChecks.models.length === 6 &&
+        soldierChecks.models.every((m) => m.model === 'skinned' && m.bones >= 20) &&
+        soldierChecks.models.every((m) => m.faction === 'salvage') &&
+        soldierChecks.models.every((m) => ['Idle_Gun', 'Walk'].includes(m.clip)),
+      'Soldiers: every Merrow enemy is a skinned salvage-crew model starting on an idle/patrol clip',
+      `models=${JSON.stringify(soldierChecks.models)}`
+    );
+    assertCheck(
+      checkFailures,
+      soldierChecks.flinchHit &&
+        /^HitRecieve/.test(soldierChecks.flinchClip) &&
+        !/^HitRecieve/.test(soldierChecks.afterFlinchClip),
+      'Soldiers: a non-lethal hit plays a HitRecieve flinch that hands back to the state clip',
+      `hit=${soldierChecks.flinchHit}, clip=${soldierChecks.flinchClip} -> ${soldierChecks.afterFlinchClip}`
+    );
+    const soldierShots = soldierChecks.shots;
+    assertCheck(
+      checkFailures,
+      ['Idle_Gun_Pointing', 'Run_Shoot'].includes(soldierChecks.telegraphClip) &&
+        soldierShots.length >= 2 &&
+        soldierShots.every((sh) => ['Idle_Gun_Shoot', 'Run_Shoot'].includes(sh.clip)) &&
+        soldierShots
+          .filter((sh) => sh.clip === 'Idle_Gun_Shoot')
+          .every((sh) => sh.time <= 0.3),
+      'Soldiers: telegraph aims, every burst shot plays a shoot clip (restarted per shot when standing)',
+      `telegraph=${soldierChecks.telegraphClip}, shots=${JSON.stringify(soldierShots)}`
+    );
+    assertCheck(
+      checkFailures,
+      soldierShots.length >= 1 &&
+        soldierShots.every(
+          (sh) =>
+            sh.originHeight > 1.0 &&
+            sh.originHeight < 1.75 &&
+            sh.originForward > 0.25 &&
+            sh.originForward < 1.2 &&
+            sh.originRight > -0.1 &&
+            sh.originRight < 0.6
+        ),
+      'Soldiers: enemy shots leave from the weapon in the right hand',
+      `shots=${JSON.stringify(soldierShots)}`
+    );
+    assertCheck(
+      checkFailures,
+      soldierChecks.dying?.clip === 'Death' &&
+        soldierChecks.dead?.clip === 'Death' &&
+        soldierChecks.dead?.finished === true &&
+        soldierChecks.deadVisibleAtHold === true &&
+        soldierChecks.fadedVisible === false &&
+        soldierChecks.programsAfter === soldierChecks.programsBefore,
+      'Soldiers: Death plays once and clamps, corpse holds then fades, 0 shader program growth',
+      `dying=${JSON.stringify(soldierChecks.dying)}, dead=${JSON.stringify(soldierChecks.dead)}, hold=${soldierChecks.deadVisibleAtHold}, faded=${!soldierChecks.fadedVisible}, programs ${soldierChecks.programsBefore}->${soldierChecks.programsAfter}`
     );
     assertCheck(
       checkFailures,
@@ -2444,6 +2743,7 @@ async function main() {
         u7bChecks.respawnCount === 1 &&
         u7bChecks.postRespawnPlayer.dead === false &&
         u7bChecks.postRespawnPlayer.health === 100 &&
+        u7bChecks.postRespawnPlayer.armor === 50 &&
         u7bChecks.postRespawnWeapon.ammo === 30 &&
         u7bChecks.postRespawnWeapon.reserve === 120 &&
         u7bChecks.allEnemiesResetOnRespawn === true,
@@ -2548,7 +2848,7 @@ async function main() {
     assertCheck(
       checkFailures,
       u8Checks.healthBefore === '100' &&
-        u8Checks.healthAfter30 === '70' &&
+        u8Checks.healthAfter30 === '93' &&
         u8Checks.visibleDamageArcs >= 1 &&
         u8Checks.deathScreenVisible === true &&
         u8Checks.deathScreenAfterRespawn === false &&
@@ -2844,6 +3144,9 @@ async function main() {
     );
     console.log(
       `  U7b Health:     hp=${u7bChecks.healthStart}->${u7bChecks.healthAfterEnemyFire} (shiftAway=${u7bChecks.healthAfterShiftAway})->regen=${u7bChecks.healthAfterRegen}->${u7bChecks.healthAfterFullRegen}, death->respawn=${u7bChecks.postRespawnPlayer.health} HP / ${u7bChecks.postRespawnWeapon.ammo}/${u7bChecks.postRespawnWeapon.reserve}`
+    );
+    console.log(
+      `  Soldiers:       ${soldierChecks.models.filter((m) => m.model === 'skinned').length}/${soldierChecks.models.length} skinned, telegraph=${soldierChecks.telegraphClip}, shots=${soldierShots.map((sh) => sh.clip).join('/')}, flinch=${soldierChecks.flinchClip}, death=${soldierChecks.dead?.clip}${soldierChecks.dead?.finished ? ' (clamped)' : ''}, programs ${soldierChecks.programsBefore}->${soldierChecks.programsAfter}`
     );
     console.log(
       `  U7b Weapon/SFX: states=${u7bChecks.idleWeaponState}/${u7bChecks.reloadingWeaponState}/${u7bChecks.afterSprintCancelWeapon.state}/${u7bChecks.afterFireCancelWeapon.state}, tacCancelAmmo=${u7bChecks.afterSprintCancelWeapon.ammo}, recoil10Det=${recoilDeterministic}, gunSample=${u7bChecks.audioState.gunSampleDuration}s (voices=${u7bChecks.audioState.gunSampleVoiceCount}, max=${u7bChecks.audioState.maxActiveGunVoices}), shots=${SHOT_U7_TELEGRAPH}, ${SHOT_U7_COMBAT}`
