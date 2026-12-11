@@ -11,21 +11,42 @@ const SPRINT_OFF_THRESHOLD = 0.78;
 
 const HOLD_ACTIONS = ['fire', 'shift', 'jump', 'reload', 'pause'];
 const TOGGLE_ACTIONS = ['ads', 'crouch'];
+// Tap buttons that act on release and never reach the input command (music on/off).
+const TAP_ACTIONS = ['mute'];
+
+const svg = (body) => `<svg viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
+const line = (d, width) =>
+  `<path d="${d}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`;
+const ICONS = {
+  fire: svg('<path d="M12 2c2.4 2.2 3.2 5 3.2 8v7H8.8v-7c0-3 .8-5.8 3.2-8zM8.8 19h6.4v3H8.8z"/>'),
+  scope: svg(
+    `<circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="1.3"/>${line('M12 1.5v6M12 16.5v6M1.5 12h6M16.5 12h6', 1.8)}`
+  ),
+  jump: svg(line('M5 12l7-7 7 7M5 19l7-7 7 7', 2.4)),
+  crouch: svg(line('M5 5l7 7 7-7M5 12l7 7 7-7', 2.4)),
+  reload: svg(
+    line('M19 10a7.3 7.3 0 0 0-13.2-2M5 14a7.3 7.3 0 0 0 13.2 2M5.4 3.5v4.8h4.8M18.6 20.5v-4.8h-4.8', 2.2)
+  ),
+  shift: svg(line('M5 8h13M14 4l4 4-4 4M19 16H6M10 12l-4 4 4 4', 2.2)),
+};
 
 const BUTTON_SPECS = [
-  { action: 'fire', label: 'FIRE', className: 'touch-btn touch-btn-fire', toggle: false },
-  { action: 'shift', label: 'SHIFT', className: 'touch-btn touch-btn-shift', toggle: false },
-  { action: 'ads', label: 'AIM', className: 'touch-btn touch-btn-aim', toggle: true, alias: 'aim' },
-  { action: 'jump', label: 'JUMP', className: 'touch-btn touch-btn-jump', toggle: false },
-  { action: 'reload', label: 'RLD', className: 'touch-btn touch-btn-reload', toggle: false },
-  { action: 'crouch', label: 'CROUCH', className: 'touch-btn touch-btn-crouch', toggle: true },
-  { action: 'pause', label: 'II', className: 'touch-btn touch-btn-pause', toggle: false, ariaLabel: 'Pause' },
+  { action: 'fire', label: 'FIRE', className: 'touch-btn touch-btn-fire touch-btn-lfire', icon: ICONS.fire, ariaLabel: 'Fire', lookDrag: false },
+  { action: 'fire', label: 'FIRE', className: 'touch-btn touch-btn-fire touch-btn-rfire', icon: ICONS.fire, ariaLabel: 'Fire and look', lookDrag: true },
+  { action: 'ads', label: 'AIM', className: 'touch-btn touch-btn-aim', icon: ICONS.scope, ariaLabel: 'Aim', alias: 'aim' },
+  { action: 'shift', label: 'SHIFT', className: 'touch-btn touch-btn-shift', icon: ICONS.shift, ariaLabel: 'Shift timeline' },
+  { action: 'jump', label: 'JUMP', className: 'touch-btn touch-btn-jump', icon: ICONS.jump, ariaLabel: 'Jump' },
+  { action: 'crouch', label: 'CROUCH', className: 'touch-btn touch-btn-crouch', icon: ICONS.crouch, ariaLabel: 'Crouch' },
+  { action: 'reload', label: 'RLD', className: 'touch-btn touch-btn-reload', icon: ICONS.reload, ariaLabel: 'Reload' },
+  { action: 'mute', label: '\u266a', className: 'touch-btn touch-btn-small touch-btn-mute', ariaLabel: 'Music on or off' },
+  { action: 'pause', label: 'II', className: 'touch-btn touch-btn-small touch-btn-pause', ariaLabel: 'Pause' },
 ];
 
 /**
  * Multi-touch mobile HUD controls:
- * - Left-half floating virtual thumbstick (resting bottom-left); pushed fully forward it sprints
- * - Right-half direct drag look (zero jump on finger land)
+ * - Left-half floating virtual thumbstick (appears under the thumb) with a second fire button above it;
+ *   pushed fully forward it sprints
+ * - Right-half direct drag look (zero jump on finger land); the big fire button also looks while dragged
  * - Safe-area aware semi-transparent action buttons with independent pointerId tracking
  */
 export function createTouchControls({
@@ -80,6 +101,9 @@ export function createTouchControls({
   }
 
   const buttonEls = Object.create(null);
+  const pointerToButton = new Map();
+  const lookViaFire = new Map(); // pointerId -> { x, y } for fire buttons dragged to look
+  let hintEl = null;
 
   // Build DOM elements inside #touch-controls.
   let stickBaseEl = null;
@@ -98,21 +122,38 @@ export function createTouchControls({
     stickBaseEl.appendChild(stickKnobEl);
     root.appendChild(stickBaseEl);
 
+    hintEl = document.createElement('div');
+    hintEl.className = 'touch-hint';
+    hintEl.innerHTML = 'DRAG TO MOVE<small>push fully forward to sprint</small>';
+    root.appendChild(hintEl);
+
     for (const spec of BUTTON_SPECS) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = spec.className;
-      btn.textContent = spec.label;
+      if (spec.icon) {
+        btn.innerHTML = spec.icon;
+      } else {
+        btn.textContent = spec.label;
+      }
       btn.dataset.touchAction = spec.action;
       if (spec.alias) {
         btn.dataset.touchAlias = spec.alias;
       }
+      if (spec.lookDrag) {
+        btn.dataset.touchLook = '1';
+      }
       btn.setAttribute('aria-label', spec.ariaLabel || spec.label);
       btn.setAttribute('tabindex', '-1');
       root.appendChild(btn);
-      buttonEls[spec.action] = btn;
+      (buttonEls[spec.action] ||= []).push(btn);
     }
   }
+
+  const onMuteChanged = (event) => {
+    for (const el of buttonEls.mute || []) el.classList.toggle('off', Boolean(event?.detail?.muted));
+  };
+  if (typeof window !== 'undefined') window.addEventListener('sh-mute-changed', onMuteChanged);
 
   function updateStickVisual(active, originX = 0, originY = 0, knobDx = 0, knobDy = 0) {
     if (!stickBaseEl || !stickKnobEl) return;
@@ -125,7 +166,7 @@ export function createTouchControls({
       return;
     }
 
-    const halfSize = 58;
+    const halfSize = 62;
     const vw = window.innerWidth || 844;
     const vh = window.innerHeight || 390;
     const maxY = Math.max(halfSize + 8, vh - halfSize - 8);
@@ -134,6 +175,7 @@ export function createTouchControls({
     const clampedY = clamp(originY, minY, maxY);
 
     stickBaseEl.classList.add('active');
+    root.classList.add('used');
     stickBaseEl.style.left = `${Math.round(clampedX - halfSize)}px`;
     stickBaseEl.style.top = `${Math.round(clampedY - halfSize)}px`;
     stickBaseEl.style.bottom = 'auto';
@@ -144,8 +186,7 @@ export function createTouchControls({
     const prev = Boolean(toggles[action]);
     if (prev === next) return;
     toggles[action] = next;
-    const el = buttonEls[action];
-    if (el) {
+    for (const el of buttonEls[action] || []) {
       el.classList.toggle('toggled', next);
       el.setAttribute('aria-pressed', next ? 'true' : 'false');
     }
@@ -192,12 +233,22 @@ export function createTouchControls({
         return true;
       }
 
+      if (TAP_ACTIONS.includes(action)) {
+        pointerToButton.set(event.pointerId, btn);
+        btn.classList.add('pressed');
+        return true;
+      }
+
       if (HOLD_ACTIONS.includes(action)) {
         const set = holdSets[action];
         const wasEmpty = set.size === 0;
         set.add(event.pointerId);
         pointerToHoldAction.set(event.pointerId, action);
+        pointerToButton.set(event.pointerId, btn);
         btn.classList.add('pressed');
+        if (btn.dataset.touchLook === '1') {
+          lookViaFire.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        }
         if (wasEmpty && onActionPress) {
           onActionPress(action);
         }
@@ -289,6 +340,19 @@ export function createTouchControls({
       return true;
     }
 
+    const fireLook = lookViaFire.get(event.pointerId);
+    if (fireLook) {
+      const dx = event.clientX - fireLook.x;
+      const dy = event.clientY - fireLook.y;
+      fireLook.x = event.clientX;
+      fireLook.y = event.clientY;
+      if (Math.abs(dx) <= MAX_TOUCH_LOOK_STEP && Math.abs(dy) <= MAX_TOUCH_LOOK_STEP) {
+        accumLookDx += dx;
+        accumLookDy += dy;
+      }
+      return true;
+    }
+
     if (event.pointerId === lookPointerId) {
       const dx = event.clientX - lookLastX;
       const dy = event.clientY - lookLastY;
@@ -328,14 +392,25 @@ export function createTouchControls({
       handled = true;
     }
 
+    lookViaFire.delete(event.pointerId);
+
+    const pressedBtn = pointerToButton.get(event.pointerId);
+    if (pressedBtn) {
+      pointerToButton.delete(event.pointerId);
+      pressedBtn.classList.remove('pressed');
+      if (TAP_ACTIONS.includes(pressedBtn.dataset.touchAction) && event.type === 'pointerup') {
+        window.dispatchEvent(new CustomEvent('sh-touch-tap', { detail: { action: pressedBtn.dataset.touchAction } }));
+      }
+      handled = true;
+    }
+
     const holdAction = pointerToHoldAction.get(event.pointerId);
     if (holdAction) {
       pointerToHoldAction.delete(event.pointerId);
       const set = holdSets[holdAction];
       set.delete(event.pointerId);
       if (set.size === 0) {
-        const el = buttonEls[holdAction];
-        if (el) el.classList.remove('pressed');
+        for (const el of buttonEls[holdAction] || []) el.classList.remove('pressed');
         if (onActionRelease) onActionRelease(holdAction);
       }
       handled = true;
@@ -358,15 +433,16 @@ export function createTouchControls({
     accumLookDy = 0;
 
     pointerToHoldAction.clear();
+    pointerToButton.clear();
+    lookViaFire.clear();
     for (const action of HOLD_ACTIONS) {
       holdSets[action].clear();
-      const el = buttonEls[action];
-      if (el) el.classList.remove('pressed');
+      for (const el of buttonEls[action] || []) el.classList.remove('pressed');
     }
+    for (const el of buttonEls.mute || []) el.classList.remove('pressed');
     for (const action of TOGGLE_ACTIONS) {
       toggles[action] = false;
-      const el = buttonEls[action];
-      if (el) {
+      for (const el of buttonEls[action] || []) {
         el.classList.remove('toggled');
         el.setAttribute('aria-pressed', 'false');
       }
@@ -421,6 +497,7 @@ export function createTouchControls({
     },
 
     dispose() {
+      if (typeof window !== 'undefined') window.removeEventListener('sh-mute-changed', onMuteChanged);
       clear();
       if (ownsRoot && root && root.parentNode) {
         root.parentNode.removeChild(root);

@@ -64,9 +64,17 @@
         --hud-border: rgba(218, 228, 238, 0.18);
         --hud-text: #eef2f5;
         --hud-muted: #9aa7b4;
+        --hud-orange: #f7931a;
+        --hud-ink: rgba(10, 12, 16, 0.62);
+        font-family: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+        text-shadow: 0 1px 3px #000, 0 0 2px #000;
       }
 
       #hud.hud-paused > .hud-panel,
+      #hud.hud-paused > .hud-topleft,
+      #hud.hud-paused > .hud-topcenter,
+      #hud.hud-paused > .hud-topright,
+      #hud.hud-paused > .hud-banner,
       #hud.hud-paused > .hud-reticle-layer,
       #hud.hud-paused > .hud-area-clear,
       #hud.hud-paused > .hud-deny-banner {
@@ -126,25 +134,55 @@
         color: var(--hud-muted);
       }
 
-      /* Top-left: Shift / Timeline meter (instant hard-cut border color on shift/deny) */
-      .hud-shift {
+      /* Top-left: radar, with the mission column (timeline chip, objective, radio) under it
+         on desktop and beside it on phones. Layout follows the BVS HUD. */
+      .hud-topleft {
+        position: fixed;
+        left: calc(18px + env(safe-area-inset-left, 0px));
         top: calc(16px + env(safe-area-inset-top, 0px));
-        left: calc(20px + env(safe-area-inset-left, 0px));
         display: flex;
-        align-items: center;
-        gap: 10px;
-        padding: 8px 12px 8px 10px;
-        min-width: 196px;
-        border-left: 2px solid var(--accent-then);
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
+        pointer-events: none;
         transition: opacity 140ms ease;
       }
 
-      .hud-shift.is-now {
-        border-left-color: var(--accent-now);
+      .hud-radar {
+        display: block;
+        width: 170px;
+        height: 170px;
+        filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.4));
+      }
+
+      .hud-mission {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 6px;
+        max-width: 270px;
+      }
+
+      .hud-mission .hud-panel {
+        position: static;
+        background: linear-gradient(90deg, var(--hud-ink) 70%, transparent);
+        border: 0;
+        box-shadow: none;
+      }
+
+      /* Timeline chip (the BVS wave line): THEN gold / NOW teal, with the shift dial and lockout fill */
+      .hud-shift {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 3px 14px 3px 8px;
+        min-width: 176px;
+        border-bottom: 2px solid rgba(247, 147, 26, 0.75) !important;
+        transition: opacity 140ms ease;
       }
 
       .hud-shift.is-locked {
-        border-left-color: #d08c3a;
+        border-bottom-color: #d08c3a !important;
       }
 
       .hud-shift.is-locked .hud-shift-status {
@@ -152,9 +190,8 @@
       }
 
       .hud-shift.is-denied {
-        border-color: rgba(255, 59, 59, 0.85);
-        border-left-color: var(--accent-danger);
-        box-shadow: 0 0 16px rgba(255, 59, 59, 0.28);
+        border-bottom-color: var(--accent-danger) !important;
+        box-shadow: 0 0 16px rgba(255, 59, 59, 0.28) !important;
       }
 
       .hud-shift.is-denied .hud-shift-status {
@@ -162,15 +199,15 @@
       }
 
       .hud-shift-dial {
-        width: 24px;
-        height: 24px;
-        flex: 0 0 24px;
+        width: 22px;
+        height: 22px;
+        flex: 0 0 22px;
       }
 
       .hud-shift-dial svg {
         display: block;
-        width: 24px;
-        height: 24px;
+        width: 22px;
+        height: 22px;
         transform: rotate(-90deg);
       }
 
@@ -213,8 +250,8 @@
       .hud-shift-copy {
         display: flex;
         flex-direction: column;
-        gap: 2px;
-        min-width: 140px;
+        gap: 1px;
+        min-width: 130px;
       }
 
       .hud-shift-row {
@@ -224,9 +261,9 @@
       }
 
       .hud-timeline-tag {
-        font-size: 13px;
-        font-weight: 700;
-        letter-spacing: 0.18em;
+        font-size: 17px;
+        font-weight: 900;
+        letter-spacing: 0.26em;
         color: var(--accent-then);
         line-height: 1.1;
       }
@@ -240,34 +277,34 @@
       }
 
       .hud-keycap {
-        padding: 1px 5px;
-        border: 1px solid rgba(255, 255, 255, 0.24);
-        background: rgba(255, 255, 255, 0.06);
-        font-size: 9px;
-        font-weight: 600;
+        padding: 0 5px;
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        background: rgba(255, 255, 255, 0.07);
+        font-size: 11px;
+        font-weight: 700;
         letter-spacing: 0.1em;
-        color: #cfd8e0;
-        line-height: 1.3;
+        color: #dfe6ec;
+        line-height: 1.4;
       }
 
       .hud-shift-status {
         margin-left: auto;
-        font-size: 9px;
-        font-weight: 700;
+        font-size: 10px;
+        font-weight: 800;
         letter-spacing: 0.14em;
         color: #ff6b6b;
       }
 
       .hud-timeline-sub {
-        font-size: 10px;
-        font-weight: 600;
-        letter-spacing: 0.14em;
-        color: #c8d2dc;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        color: #d3dbe3;
         white-space: nowrap;
       }
 
       .hud-shift-lockout-track {
-        margin-top: 3px;
+        margin-top: 2px;
         width: 100%;
         height: 2px;
         background: rgba(255, 255, 255, 0.12);
@@ -290,15 +327,122 @@
         background: var(--accent-danger);
       }
 
-      /* Top-center: Kills & Score */
-      .hud-combat-strip {
-        top: calc(16px + env(safe-area-inset-top, 0px));
+      /* Radio lines: speaker in orange, then the message */
+      .hud-radio {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        max-width: 270px;
+        pointer-events: none;
+      }
+
+      .hud-radio-line {
+        padding: 3px 14px 3px 8px;
+        font-size: 15px;
+        font-weight: 600;
+        line-height: 1.2;
+        background: linear-gradient(90deg, var(--hud-ink), transparent);
+        animation: hud-radio-in 0.25s ease-out;
+      }
+
+      .hud-radio-line b {
+        margin-right: 6px;
+        font-weight: 900;
+        letter-spacing: 0.08em;
+        color: var(--hud-orange);
+      }
+
+      @keyframes hud-radio-in {
+        from { transform: translateX(-24px); opacity: 0; }
+      }
+
+      /* Top-center: compass strip and mission progress bar */
+      .hud-topcenter {
+        position: fixed;
+        top: calc(10px + env(safe-area-inset-top, 0px));
         left: 50%;
         transform: translateX(-50%);
         display: flex;
+        flex-direction: column;
         align-items: center;
+        pointer-events: none;
+        transition: opacity 140ms ease;
+      }
+
+      .hud-compass {
+        display: block;
+        width: min(360px, 36vw);
+        height: auto;
+        aspect-ratio: 720 / 52;
+      }
+
+      .hud-progress {
+        margin-top: 5px;
+        width: min(340px, 34vw);
+        text-align: center;
+      }
+
+      .hud-progress label {
+        display: block;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.28em;
+        color: #bdf4ff;
+        white-space: nowrap;
+      }
+
+      .hud-progress label b {
+        margin-left: 4px;
+        font-size: 14px;
+        letter-spacing: 0.06em;
+        color: #fff;
+      }
+
+      .hud-progress-track {
+        position: relative;
+        height: 7px;
+        margin-top: 3px;
+        background: var(--hud-ink);
+        border: 1px solid rgba(110, 190, 255, 0.65);
+        overflow: hidden;
+      }
+
+      .hud-progress-fill {
+        display: block;
+        height: 100%;
+        transform-origin: left center;
+        transform: scaleX(0);
+        background: linear-gradient(90deg, #17b8e6, #8a4dff);
+        box-shadow: 0 0 10px #6a6cff;
+      }
+
+      .hud-progress-track::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), rgba(0, 0, 0, 0.55) calc(10% - 1px) 10%);
+      }
+
+      /* Top-right: score and kills, then the kill feed */
+      .hud-topright {
+        position: fixed;
+        right: calc(20px + env(safe-area-inset-right, 0px));
+        top: calc(16px + env(safe-area-inset-top, 0px));
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        pointer-events: none;
+        transition: opacity 140ms ease;
+      }
+
+      .hud-combat-strip {
+        position: static;
+        display: flex;
+        align-items: baseline;
         gap: 12px;
-        padding: 6px 14px;
+        background: none;
+        border: 0;
+        box-shadow: none;
       }
 
       .hud-stat {
@@ -308,26 +452,58 @@
       }
 
       .hud-stat-label {
-        font-size: 10px;
-        font-weight: 600;
-        letter-spacing: 0.16em;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.28em;
         color: var(--hud-muted);
       }
 
       .hud-stat-value {
-        font-size: 14px;
-        font-weight: 700;
-        letter-spacing: 0.08em;
+        font-size: 22px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
         font-variant-numeric: tabular-nums;
         color: var(--hud-text);
         min-width: 4ch;
         text-align: right;
       }
 
-      .hud-stat-divider {
-        width: 1px;
-        height: 14px;
-        background: rgba(255, 255, 255, 0.18);
+      .hud-stat-score {
+        font-size: 26px;
+        color: var(--hud-orange);
+      }
+
+      /* Big centre banner, like WAVE 1 */
+      .hud-banner {
+        position: fixed;
+        top: 19%;
+        left: 0;
+        width: 100%;
+        text-align: center;
+        opacity: 0;
+        transform: translateY(-10px);
+        transition: opacity 0.35s, transform 0.35s;
+        pointer-events: none;
+      }
+
+      .hud-banner.show {
+        opacity: 1;
+        transform: none;
+      }
+
+      .hud-banner-title {
+        font-size: clamp(30px, 4.4vw, 56px);
+        letter-spacing: 0.2em;
+        font-weight: 900;
+        color: #fff;
+      }
+
+      .hud-banner-sub {
+        font-size: 15px;
+        letter-spacing: 0.34em;
+        color: var(--hud-orange);
+        font-weight: 700;
+        text-transform: uppercase;
       }
 
       /* Upper-center: AREA CLEAR banner */
@@ -359,31 +535,30 @@
         color: var(--accent-now);
       }
 
-      /* Top-left below shift badge: compact single-line mission objective */
+      /* Mission objective: orange accent bar */
       .hud-objective {
-        top: calc(82px + env(safe-area-inset-top, 0px));
-        left: calc(20px + env(safe-area-inset-left, 0px));
         display: flex;
         flex-direction: column;
         gap: 2px;
-        padding: 7px 12px 7px 10px;
-        max-width: min(380px, 46vw);
-        border-left: 2px solid var(--accent-now);
+        padding: 6px 12px 6px 10px;
+        max-width: 270px;
+        border-left: 3px solid var(--hud-orange) !important;
       }
 
       .hud-objective-kicker {
-        font-size: 9px;
+        font-size: 11px;
         font-weight: 700;
-        letter-spacing: 0.18em;
-        color: var(--accent-now);
+        letter-spacing: 0.28em;
+        color: var(--hud-orange);
+        opacity: 0.9;
       }
 
       .hud-objective-text {
-        font-size: 13px;
+        font-size: 15px;
         font-weight: 600;
         letter-spacing: 0.02em;
         color: var(--hud-text);
-        line-height: 1.25;
+        line-height: 1.2;
       }
 
       /* Upper-center alert banner for shift-lock deny messages */
@@ -626,14 +801,12 @@
       }
 
       .hud-feed {
-        position: fixed;
-        right: calc(20px + env(safe-area-inset-right, 0px));
-        top: calc(78px + env(safe-area-inset-top, 0px));
+        margin-top: 8px;
         display: flex;
         flex-direction: column;
         align-items: flex-end;
         gap: 3px;
-        font-size: 13px;
+        font-size: 15px;
         font-weight: 800;
         letter-spacing: 0.05em;
         pointer-events: none;
@@ -721,41 +894,67 @@
         filter: drop-shadow(0 0 6px rgba(255, 42, 42, 0.65));
       }
 
-      /* Bottom-left: Health bar (sits above thumbstick on touch) */
+      /* Bottom-left: health, icon then a thin bar */
       .hud-health {
         left: calc(20px + env(safe-area-inset-left, 0px));
-        bottom: calc(22px + env(safe-area-inset-bottom, 0px));
-        width: 214px;
-        padding: 9px 12px 10px;
+        bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 6px 14px 6px 6px;
+        background: linear-gradient(90deg, var(--hud-ink) 60%, transparent);
+        border: 0;
+        box-shadow: none;
       }
 
       .hud-health.is-damaged {
-        border-color: rgba(255, 59, 59, 0.78);
-        box-shadow: 0 0 18px rgba(255, 59, 59, 0.28);
+        box-shadow: inset 0 0 18px rgba(255, 59, 59, 0.34);
       }
 
-      .hud-health.is-regen {
-        border-color: rgba(70, 216, 210, 0.5);
+      .hud-health-icon {
+        width: 28px;
+        height: 28px;
+        flex: 0 0 28px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(circle at 35% 30%, #ffc04d, #d9750a);
+        border: 2px solid #ffd36a;
+      }
+
+      .hud-health-icon svg {
+        width: 14px;
+        height: 14px;
+        fill: #fff;
+        filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.5));
+      }
+
+      .hud-health.is-regen .hud-health-icon {
+        background: radial-gradient(circle at 35% 30%, #7ff0ea, #1f9d98);
+        border-color: #b8f1ed;
+      }
+
+      .hud-health-main {
+        width: 160px;
       }
 
       .hud-health-header {
         display: flex;
         align-items: baseline;
         gap: 8px;
-        margin-bottom: 6px;
+        margin-bottom: 2px;
       }
 
       .hud-regen-tag {
-        font-size: 9px;
-        font-weight: 700;
+        font-size: 10px;
+        font-weight: 800;
         letter-spacing: 0.14em;
         color: var(--accent-now);
       }
 
       .hud-health-value {
-        margin-left: auto;
-        font-size: 20px;
-        font-weight: 700;
+        font-size: 22px;
+        font-weight: 800;
         line-height: 1;
         font-variant-numeric: tabular-nums;
         min-width: 3ch;
@@ -764,14 +963,15 @@
       }
 
       .hud-health.is-low .hud-health-value {
-        color: #ff6262;
+        color: #ff4747;
       }
 
       .hud-health-track {
         position: relative;
         width: 100%;
-        height: 7px;
-        background: rgba(255, 255, 255, 0.12);
+        height: 8px;
+        background: rgba(255, 255, 255, 0.16);
+        transform: skewX(-18deg);
         overflow: hidden;
       }
 
@@ -788,7 +988,7 @@
       }
 
       .hud-health-fill {
-        background: #e6edf3;
+        background: #f2ece2;
         transition: background-color 140ms ease;
       }
 
@@ -804,54 +1004,16 @@
         background: linear-gradient(90deg, #b8f1ed 0%, #46d8d2 100%);
       }
 
-      /* Bottom-right (desktop) / Top-right left of pause (touch): Ammo readout */
+      /* Bottom-right (desktop) / bottom-centre (touch): weapon name and a big ammo count */
       .hud-ammo {
-        right: calc(20px + env(safe-area-inset-right, 0px));
-        bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+        right: calc(22px + env(safe-area-inset-right, 0px));
+        bottom: calc(18px + env(safe-area-inset-bottom, 0px));
         min-width: 158px;
-        padding: 9px 14px 10px;
+        padding: 6px 14px 8px 48px;
         text-align: right;
-      }
-
-      .hud-ammo.is-low {
-        border-color: rgba(244, 185, 66, 0.55);
-      }
-
-      .hud-ammo.is-empty {
-        border-color: rgba(255, 59, 59, 0.72);
-      }
-
-      .hud-ammo-top {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        margin-bottom: 3px;
-      }
-
-      .hud-weapon-state {
-        font-size: 9px;
-        font-weight: 700;
-        letter-spacing: 0.14em;
-        color: var(--accent-now);
-      }
-
-      .hud-ammo-counts {
-        display: flex;
-        align-items: baseline;
-        justify-content: flex-end;
-        gap: 5px;
-        line-height: 1;
-        font-variant-numeric: tabular-nums;
-      }
-
-      .hud-ammo-mag {
-        font-size: 32px;
-        font-weight: 700;
-        letter-spacing: 0.02em;
-        min-width: 2ch;
-        text-align: right;
-        color: var(--hud-text);
+        background: linear-gradient(270deg, var(--hud-ink) 60%, transparent);
+        border: 0;
+        box-shadow: none;
       }
 
       .hud-ammo.is-low .hud-ammo-mag {
@@ -862,17 +1024,57 @@
         color: #ff5656;
       }
 
+      .hud-ammo-top {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 10px;
+      }
+
+      .hud-ammo .hud-label {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.28em;
+        opacity: 0.8;
+      }
+
+      .hud-weapon-state {
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        color: var(--accent-now);
+      }
+
+      .hud-ammo-counts {
+        display: flex;
+        align-items: baseline;
+        justify-content: flex-end;
+        gap: 6px;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .hud-ammo-mag {
+        font-size: 62px;
+        font-weight: 900;
+        line-height: 1;
+        min-width: 2ch;
+        text-align: right;
+        color: var(--hud-text);
+      }
+
       .hud-ammo-sep {
-        font-size: 16px;
-        color: rgba(255, 255, 255, 0.34);
+        font-size: 22px;
+        opacity: 0.4;
       }
 
       .hud-ammo-reserve {
-        font-size: 15px;
-        font-weight: 600;
+        font-size: 22px;
+        font-weight: 700;
+        opacity: 0.75;
         min-width: 3ch;
         text-align: left;
-        color: var(--hud-muted);
+        color: var(--hud-text);
       }
 
       .hud-reload-prompt {
@@ -883,37 +1085,111 @@
         background: rgba(26, 12, 14, 0.88);
         border: 1px solid rgba(255, 76, 76, 0.8);
         color: #ff9c9c;
-        font-size: 11px;
-        font-weight: 700;
+        font-size: 13px;
+        font-weight: 800;
         letter-spacing: 0.16em;
         white-space: nowrap;
       }
 
-      /* Touch layout: keep every HUD element clear of stick, stance stack, and action buttons */
-      #hud.device-touch .hud-shift {
-        top: calc(10px + env(safe-area-inset-top, 0px));
-        left: calc(14px + env(safe-area-inset-left, 0px));
-        padding: 5px 10px 5px 8px;
-        min-width: 160px;
+      /* Touch layout (BVS phone landscape): radar with the mission beside it, compact top rows,
+         health bottom left, weapon name and ammo bottom centre. */
+      #hud.device-touch .hud-topleft {
+        left: max(10px, env(safe-area-inset-left, 0px));
+        top: max(8px, env(safe-area-inset-top, 0px));
+        flex-direction: row;
         gap: 8px;
       }
 
+      #hud.device-touch .hud-radar {
+        width: 104px;
+        height: 104px;
+      }
+
+      #hud.device-touch .hud-mission {
+        max-width: 150px;
+        gap: 4px;
+      }
+
+      #hud.device-touch .hud-shift {
+        min-width: 0;
+        gap: 6px;
+        padding: 2px 8px 2px 6px;
+      }
+
+      #hud.device-touch .hud-shift-dial,
+      #hud.device-touch .hud-shift-dial svg {
+        width: 16px;
+        height: 16px;
+        flex-basis: 16px;
+      }
+
       #hud.device-touch .hud-shift-copy {
-        min-width: 118px;
+        min-width: 0;
       }
 
       #hud.device-touch .hud-timeline-tag {
-        font-size: 11px;
+        font-size: 13px;
+        letter-spacing: 0.2em;
       }
 
       #hud.device-touch .hud-timeline-sub {
         font-size: 9px;
+        letter-spacing: 0.1em;
       }
 
-      #hud.device-touch .hud-combat-strip {
-        top: calc(10px + env(safe-area-inset-top, 0px));
-        padding: 5px 10px;
-        gap: 9px;
+      #hud.device-touch .hud-objective {
+        padding: 4px 8px;
+      }
+
+      #hud.device-touch .hud-objective-kicker {
+        display: none;
+      }
+
+      #hud.device-touch .hud-objective-text {
+        font-size: 12px;
+      }
+
+      #hud.device-touch .hud-radio {
+        position: fixed;
+        top: max(calc(40% - 40px), 128px);
+        left: calc(max(13%, env(safe-area-inset-left, 0px) + 40px) + 88px);
+        max-width: min(190px, 20vw);
+      }
+
+      #hud.device-touch .hud-radio-line {
+        font-size: 12px;
+        padding: 3px 12px 3px 8px;
+      }
+
+      #hud.device-touch .hud-radio-line:nth-last-child(n + 3) {
+        display: none;
+      }
+
+      #hud.device-touch .hud-topcenter {
+        top: max(6px, env(safe-area-inset-top, 0px));
+      }
+
+      #hud.device-touch .hud-compass {
+        width: min(260px, 24vw);
+      }
+
+      #hud.device-touch .hud-progress {
+        width: min(240px, 24vw);
+        margin-top: 2px;
+      }
+
+      #hud.device-touch .hud-progress label {
+        font-size: 9px;
+        letter-spacing: 0.14em;
+      }
+
+      #hud.device-touch .hud-progress label b {
+        font-size: 11px;
+      }
+
+      #hud.device-touch .hud-topright {
+        top: 58px;
+        right: max(12px, env(safe-area-inset-right, 0px));
       }
 
       #hud.device-touch .hud-stat-label {
@@ -921,53 +1197,95 @@
       }
 
       #hud.device-touch .hud-stat-value {
+        font-size: 15px;
+        min-width: 0;
+      }
+
+      #hud.device-touch .hud-stat-score {
+        font-size: 18px;
+      }
+
+      #hud.device-touch .hud-feed {
+        margin-top: 4px;
         font-size: 12px;
       }
 
+      #hud.device-touch .feed-entry:nth-last-child(n + 4) {
+        display: none;
+      }
+
+      #hud.device-touch .hud-banner {
+        top: 25%;
+      }
+
+      #hud.device-touch .hud-banner-title {
+        font-size: 30px;
+      }
+
+      #hud.device-touch .hud-banner-sub {
+        font-size: 11px;
+      }
+
       #hud.device-touch .hud-health {
-        left: calc(18px + env(safe-area-inset-left, 0px));
-        bottom: calc(152px + env(safe-area-inset-bottom, 0px));
-        width: 148px;
-        padding: 6px 9px 7px;
+        left: max(10px, env(safe-area-inset-left, 0px));
+        bottom: max(8px, env(safe-area-inset-bottom, 0px));
+      }
+
+      #hud.device-touch .hud-health-main {
+        width: 110px;
+      }
+
+      #hud.device-touch .hud-health-header .hud-label {
+        display: none;
+      }
+
+      #hud.device-touch .hud-health-header {
+        margin-bottom: 0;
+        min-height: 0;
       }
 
       #hud.device-touch .hud-health-value {
-        font-size: 15px;
+        font-size: 20px;
       }
 
       #hud.device-touch .hud-ammo {
         top: auto;
         right: auto;
-        left: 50%;
-        transform: translateX(-50%);
-        bottom: calc(8px + env(safe-area-inset-bottom, 0px));
-        min-width: 110px;
-        padding: 5px 10px 6px;
+        left: 52%;
+        bottom: max(6px, env(safe-area-inset-bottom, 0px));
+        min-width: 0;
+        padding: 2px 14px;
+        text-align: center;
+        background: radial-gradient(ellipse, var(--hud-ink), transparent 75%);
         pointer-events: auto;
         touch-action: none;
       }
 
+      #hud.device-touch .hud-ammo-top {
+        justify-content: center;
+      }
+
+      #hud.device-touch .hud-ammo .hud-label {
+        font-size: 9px;
+      }
+
+      #hud.device-touch .hud-ammo-counts {
+        justify-content: center;
+      }
+
       #hud.device-touch .hud-ammo.is-inspect-hold {
-        border-color: rgba(70, 216, 210, 0.85);
         box-shadow: 0 0 14px rgba(70, 216, 210, 0.35);
       }
 
       #hud.device-touch .hud-ammo-mag {
-        font-size: 22px;
+        font-size: 34px;
+        min-width: 0;
       }
 
-      #hud.device-touch .hud-ammo-reserve {
-        font-size: 12px;
-      }
-
-      #hud.device-touch .hud-feed {
-        top: calc(58px + env(safe-area-inset-top, 0px));
-        right: calc(14px + env(safe-area-inset-right, 0px));
-        font-size: 11px;
-      }
-
-      #hud.device-touch .feed-entry:nth-last-child(n + 4) {
-        display: none;
+      #hud.device-touch .hud-ammo-reserve,
+      #hud.device-touch .hud-ammo-sep {
+        font-size: 16px;
+        min-width: 0;
       }
 
       #hud.device-touch .hud-popups {
@@ -975,9 +1293,12 @@
       }
 
       #hud.device-touch .hud-reload-prompt {
+        right: auto;
+        left: 50%;
+        transform: translateX(-50%);
         bottom: calc(100% + 6px);
         top: auto;
-        font-size: 10px;
+        font-size: 11px;
         padding: 3px 8px;
       }
 
@@ -990,21 +1311,6 @@
         font-size: 13px;
       }
 
-      #hud.device-touch .hud-objective {
-        top: calc(58px + env(safe-area-inset-top, 0px));
-        left: calc(14px + env(safe-area-inset-left, 0px));
-        padding: 5px 9px 5px 8px;
-        max-width: min(280px, 48vw);
-      }
-
-      #hud.device-touch .hud-objective-kicker {
-        font-size: 8px;
-      }
-
-      #hud.device-touch .hud-objective-text {
-        font-size: 11px;
-      }
-
       #hud.device-touch .hud-deny-banner {
         top: calc(50px + env(safe-area-inset-top, 0px));
         padding: 5px 12px;
@@ -1012,6 +1318,14 @@
 
       #hud.device-touch .hud-deny-banner-text {
         font-size: 11px;
+      }
+
+      /* Short desktop windows: a smaller radar, like BVS */
+      @media (max-height: 520px) {
+        #hud:not(.device-touch) .hud-radar {
+          width: 118px;
+          height: 118px;
+        }
       }
 
       /* Death and Respawn overlay */
@@ -1386,7 +1700,10 @@
         color: #8f9aa5;
       }
 
-      /* Touch UI layer (visible only when activeDevice === 'touch' during play) */
+      /* Touch UI layer (visible only when activeDevice === 'touch' during play).
+         Laid out like the BVS phone HUD: floating stick with a fire button above it on the
+         left; a big fire button, scope above it, jump and crouch chevrons on the right edge,
+         reload along the bottom, shift left of the fire button, music and pause top right. */
       .touch-controls {
         position: fixed;
         inset: 0;
@@ -1401,45 +1718,60 @@
 
       .touch-stick-base {
         position: fixed;
-        left: calc(22px + env(safe-area-inset-left, 0px));
-        bottom: calc(22px + env(safe-area-inset-bottom, 0px));
-        width: 116px;
-        height: 116px;
+        display: none;
+        width: 124px;
+        height: 124px;
         border-radius: 50%;
-        border: 1.5px solid rgba(230, 232, 234, 0.28);
-        background: radial-gradient(
-          circle at center,
-          rgba(16, 20, 26, 0.18) 0%,
-          rgba(16, 20, 26, 0.42) 100%
-        );
-        box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.35);
+        border: 2px solid rgba(255, 230, 180, 0.38);
+        background: rgba(0, 0, 0, 0.24);
         pointer-events: none;
         touch-action: none;
-        transition: border-color 120ms ease;
       }
 
       .touch-stick-base.active {
-        border-color: rgba(70, 216, 210, 0.65);
+        display: block;
+      }
+
+      .touch-stick-base.sprint {
+        border-color: var(--hud-orange, #f7931a);
+        box-shadow: 0 0 18px rgba(247, 147, 26, 0.75);
       }
 
       .touch-stick-knob {
         position: absolute;
         left: 50%;
         top: 50%;
-        width: 48px;
-        height: 48px;
-        margin-left: -24px;
-        margin-top: -24px;
+        width: 56px;
+        height: 56px;
+        margin: -28px 0 0 -28px;
         border-radius: 50%;
-        border: 1.5px solid rgba(242, 244, 246, 0.55);
-        background: rgba(24, 30, 38, 0.62);
-        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+        background: radial-gradient(circle at 35% 30%, rgba(255, 214, 140, 0.85), rgba(200, 110, 20, 0.6));
+        border: 2px solid rgba(255, 240, 210, 0.75);
         pointer-events: none;
       }
 
-      .touch-stick-base.active .touch-stick-knob {
-        border-color: rgba(70, 216, 210, 0.9);
-        background: rgba(70, 216, 210, 0.28);
+      .touch-hint {
+        position: fixed;
+        left: max(9%, env(safe-area-inset-left, 0px));
+        top: max(56%, calc(max(40% - 40px, 128px) + 86px));
+        text-align: center;
+        font-weight: 700;
+        font-size: 11px;
+        letter-spacing: 0.18em;
+        color: rgba(255, 255, 255, 0.4);
+        text-shadow: 0 1px 3px #000;
+        pointer-events: none;
+      }
+
+      .touch-hint small {
+        display: block;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        opacity: 0.8;
+      }
+
+      .touch-controls.used .touch-hint {
+        display: none;
       }
 
       .touch-btn {
@@ -1447,132 +1779,119 @@
         display: flex;
         align-items: center;
         justify-content: center;
+        padding: 0;
         border-radius: 50%;
-        border: 1.5px solid rgba(230, 232, 234, 0.36);
-        background: rgba(14, 18, 24, 0.48);
-        color: rgba(242, 244, 246, 0.9);
-        font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-        font-size: 11px;
-        font-weight: 600;
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
+        border: 1.5px solid rgba(255, 255, 255, 0.5);
+        background: rgba(8, 10, 12, 0.24);
+        color: rgba(255, 255, 255, 0.74);
+        text-shadow: 0 1px 2px #000;
+        box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
         pointer-events: auto;
         touch-action: none;
         user-select: none;
         -webkit-user-select: none;
-        backdrop-filter: blur(2px);
-        transition: transform 60ms ease, background 90ms ease, border-color 90ms ease,
-          color 90ms ease;
+        cursor: pointer;
+        transition: transform 50ms, background 80ms;
+      }
+
+      .touch-btn svg {
+        width: 54%;
+        height: 54%;
+        fill: currentColor;
+        pointer-events: none;
+        filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
       }
 
       .touch-btn.pressed {
-        transform: scale(0.93);
-        background: rgba(242, 244, 246, 0.24);
-        border-color: rgba(242, 244, 246, 0.85);
+        transform: scale(0.92);
+        background: rgba(255, 255, 255, 0.42);
+        border-color: #fff;
+        color: #fff;
       }
 
       .touch-btn.toggled {
-        background: rgba(70, 216, 210, 0.28);
-        border-color: rgba(70, 216, 210, 0.9);
-        color: #9ff5f0;
+        background: rgba(255, 255, 255, 0.26);
+        border-color: #fff;
+        color: #fff;
+        box-shadow: 0 0 12px rgba(255, 255, 255, 0.6);
       }
 
-      .touch-btn-fire {
-        right: calc(22px + env(safe-area-inset-right, 0px));
-        bottom: calc(24px + env(safe-area-inset-bottom, 0px));
-        width: 78px;
-        height: 78px;
-        font-size: 12px;
-        border-color: rgba(244, 185, 66, 0.72);
-        background: rgba(244, 185, 66, 0.16);
-        color: #f8d27c;
+      .touch-btn-lfire {
+        width: 80px;
+        height: 80px;
+        left: max(13%, calc(env(safe-area-inset-left, 0px) + 40px));
+        top: max(calc(40% - 40px), 128px);
       }
 
-      .touch-btn-fire.pressed {
-        background: rgba(244, 185, 66, 0.42);
-        border-color: #f4b942;
-        color: #ffffff;
+      .touch-btn-fire:not(.touch-btn-lfire) {
+        width: 120px;
+        height: 120px;
+        right: calc(env(safe-area-inset-right, 0px) + 84px);
+        bottom: calc(env(safe-area-inset-bottom, 0px) + 64px);
+      }
+
+      .touch-btn-aim {
+        width: 52px;
+        height: 52px;
+        right: calc(env(safe-area-inset-right, 0px) + 192px);
+        bottom: calc(env(safe-area-inset-bottom, 0px) + 186px);
       }
 
       .touch-btn-shift {
-        right: calc(114px + env(safe-area-inset-right, 0px));
-        bottom: calc(30px + env(safe-area-inset-bottom, 0px));
-        width: 64px;
-        height: 64px;
-        border-color: rgba(70, 216, 210, 0.72);
-        background: rgba(70, 216, 210, 0.14);
+        width: 46px;
+        height: 46px;
+        right: calc(env(safe-area-inset-right, 0px) + 254px);
+        bottom: calc(env(safe-area-inset-bottom, 0px) + 112px);
+        border-color: rgba(70, 216, 210, 0.8);
         color: #82ece6;
       }
 
       .touch-btn-shift.pressed {
         background: rgba(70, 216, 210, 0.42);
         border-color: #46d8d2;
-        color: #ffffff;
-      }
-
-      .touch-btn-aim {
-        right: calc(28px + env(safe-area-inset-right, 0px));
-        bottom: calc(116px + env(safe-area-inset-bottom, 0px));
-        width: 54px;
-        height: 54px;
+        color: #fff;
       }
 
       .touch-btn-jump {
-        right: calc(96px + env(safe-area-inset-right, 0px));
-        bottom: calc(108px + env(safe-area-inset-bottom, 0px));
-        width: 54px;
-        height: 54px;
+        width: 50px;
+        height: 50px;
+        right: calc(env(safe-area-inset-right, 0px) + 20px);
+        bottom: calc(env(safe-area-inset-bottom, 0px) + 154px);
+      }
+
+      .touch-btn-crouch {
+        width: 48px;
+        height: 48px;
+        right: calc(env(safe-area-inset-right, 0px) + 21px);
+        bottom: calc(env(safe-area-inset-bottom, 0px) + 88px);
       }
 
       .touch-btn-reload {
-        right: calc(164px + env(safe-area-inset-right, 0px));
-        bottom: calc(96px + env(safe-area-inset-bottom, 0px));
         width: 48px;
         height: 48px;
-        font-size: 10px;
+        right: calc(env(safe-area-inset-right, 0px) + 188px);
+        bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
       }
 
-      .touch-btn-pill {
-        border-radius: 18px;
-        height: 36px;
-        padding: 0 12px;
-        font-size: 10px;
-      }
-
-      /* Crouch sits in the right edge cluster above AIM. Sprint is the stick pushed fully forward. */
-      .touch-btn-crouch {
-        right: calc(28px + env(safe-area-inset-right, 0px));
-        bottom: calc(182px + env(safe-area-inset-bottom, 0px));
-        width: 54px;
-        height: 54px;
-        font-size: 9px;
-        letter-spacing: 0.06em;
-      }
-
-      .touch-stick-base.sprint {
-        border-color: rgba(244, 185, 66, 0.9);
-        box-shadow: 0 0 16px rgba(244, 185, 66, 0.55);
-      }
-
-      /* Short landscape phones: shrink the right cluster and push it toward the edge. */
-      @media (max-height: 420px) {
-        .touch-btn-fire { width: 68px; height: 68px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
-        .touch-btn-shift { width: 56px; height: 56px; right: calc(100px + env(safe-area-inset-right, 0px)); bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
-        .touch-btn-aim { width: 48px; height: 48px; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
-        .touch-btn-jump { width: 48px; height: 48px; right: calc(88px + env(safe-area-inset-right, 0px)); bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
-        .touch-btn-reload { width: 44px; height: 44px; right: calc(150px + env(safe-area-inset-right, 0px)); bottom: calc(82px + env(safe-area-inset-bottom, 0px)); }
-        .touch-btn-crouch { width: 48px; height: 48px; bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
-        #hud.device-touch .hud-health { bottom: calc(144px + env(safe-area-inset-bottom, 0px)); }
+      .touch-btn-small {
+        width: 40px;
+        height: 40px;
+        top: max(10px, env(safe-area-inset-top, 0px));
+        font: 900 15px Arial, sans-serif;
+        letter-spacing: 0;
       }
 
       .touch-btn-pause {
-        top: calc(12px + env(safe-area-inset-top, 0px));
-        right: calc(16px + env(safe-area-inset-right, 0px));
-        width: 44px;
-        height: 34px;
-        border-radius: 6px;
-        font-size: 11px;
-        letter-spacing: 0.08em;
+        right: max(12px, env(safe-area-inset-right, 0px));
+      }
+
+      .touch-btn-mute {
+        right: calc(max(12px, env(safe-area-inset-right, 0px)) + 50px);
+      }
+
+      .touch-btn-mute.off {
+        text-decoration: line-through;
+        opacity: 0.6;
       }
 
       .loading-bar {
