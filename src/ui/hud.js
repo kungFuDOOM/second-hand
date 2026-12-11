@@ -61,7 +61,7 @@ const TIMELINE_COPY = Object.freeze({
 const RELOAD_PROMPTS = Object.freeze({
   kbm: 'RELOAD [R]',
   gamepad: 'RELOAD [X / SQUARE]',
-  touch: 'RELOAD [RLD]',
+  touch: 'TAP RELOAD',
 });
 
 const SHIFT_HINTS = Object.freeze({
