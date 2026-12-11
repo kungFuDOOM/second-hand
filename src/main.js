@@ -19,7 +19,8 @@ import { createShiftSystem } from './world/shift.js';
 import { createAudioEngine } from './fx/audio.js';
 import { createCombatFx } from './fx/fx.js';
 import { createTargets } from './combat/targets.js';
-import { createEnemies } from './combat/enemies.js';
+import { createEnemies, ENEMY_TUNING } from './combat/enemies.js';
+import { loadSoldierModel } from './combat/soldierModel.js';
 import { createWeapon, WEAPON_TUNING } from './combat/weapon.js';
 import { createPlayer } from './player/player.js';
 import { createCameraRig, horizontalToVerticalFov } from './player/camera.js';
@@ -793,7 +794,7 @@ window.addEventListener('resize', () => {
 async function boot() {
   loadingStatus.textContent = 'Loading environments, Merrow block, and arms...';
 
-  const [loadedLighting, loadedLevel, loadedViewmodel] = await Promise.all([
+  const [loadedLighting, loadedLevel, loadedViewmodel, , soldierAsset] = await Promise.all([
     createLightingRig({ renderer, scene, vmScene, settings }),
     buildLevelMerrow({
       renderer,
@@ -803,6 +804,8 @@ async function boot() {
     }),
     createViewmodel({ vmScene, vmCamera, renderer, initialTimeline: appState.timeline }),
     audio.preload(),
+    // Animated enemy soldier GLB; resolves null on failure so enemies fall back to primitives.
+    loadSoldierModel({ height: ENEMY_TUNING.height }),
   ]);
 
   lighting = loadedLighting;
@@ -827,6 +830,7 @@ async function boot() {
     fx,
     audio,
     events,
+    soldierAsset,
   });
   weapon.attachViewmodel(viewmodel);
 

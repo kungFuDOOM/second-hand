@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { clone as cloneSkinnedHierarchy } from 'three/addons/utils/SkeletonUtils.js';
 import { clamp, damp, lerp } from '../core/math.js';
+import { createSoldierCrouch, findSoldierMesh } from './soldierModel.js';
 import { PLAYER_TUNING } from '../player/player.js';
 import { LAYER_NOW, LAYER_SHARED, LAYER_THEN } from '../world/levelMerrow.js';
-import { createTacticalWeaveNormalMap } from '../render/pbrDetail.js';
 
 /**
  * Enemy AI state machine states (perception-driven, ActionRoguelike-inspired).
@@ -64,6 +65,63 @@ export const ENEMY_TUNING = Object.freeze({
   corpseHoldDuration: 8.0,
   corpseFadeDuration: 1.5,
 });
+
+/**
+ * Local-space hit volumes (enemy local +Z forward, feet at y = 0), fitted to the soldier model:
+ * helmet + visor span y 1.44..1.81, z -0.02..0.25; torso and legs y 0.0..1.56, z -0.08..0.21.
+ */
+const HIT_VOLUMES = Object.freeze({
+  head: Object.freeze({ hx: 0.19, hy: 0.2, hz: 0.2, cy: 1.6, cz: 0.06 }),
+  body: Object.freeze({ hx: 0.28, hy: 0.66, hz: 0.22, cy: 0.72, cz: 0.04 }),
+});
+
+/**
+ * Faction tints for the soldier model's four material slots (shared per variant).
+ * ASF troopers: cold dark grey blue with a pale visor. Salvage crew: worn olive and rust browns.
+ */
+const FACTION_PALETTES = Object.freeze({
+  asf: Object.freeze({
+    body: { color: '#465062', roughness: 0.74, metalness: 0.12 },
+    gear: { color: '#232a33', roughness: 0.6, metalness: 0.28 },
+    skin: { color: '#b48a6c', roughness: 0.68, metalness: 0.0 },
+    visor: { color: '#d4e8f2', roughness: 0.18, metalness: 0.1, emissive: '#a9d4ea', emissiveIntensity: 0.45 },
+    fade: '#465062',
+  }),
+  salvage: Object.freeze({
+    body: { color: '#5b5a38', roughness: 0.86, metalness: 0.06 },
+    gear: { color: '#46301f', roughness: 0.8, metalness: 0.16 },
+    skin: { color: '#a97f60', roughness: 0.7, metalness: 0.0 },
+    visor: { color: '#4a3220', roughness: 0.3, metalness: 0.2, emissive: '#ff9f43', emissiveIntensity: 0.35 },
+    fade: '#5b5a38',
+  }),
+});
+
+// Animation clip timing.
+const ANIM_FADE = 0.2;
+const ANIM_FADE_FAST = 0.1;
+const SHOOT_TIME_SCALE = 2.4; // 0.67 s clip -> kick peak lands inside the 0.12 s shot interval
+const HIT_TIME_SCALE = 1.35;
+const WALK_CLIP_SPEED = 1.6; // m/s the Walk cycle reads natural at
+const RUN_CLIP_SPEED = 4.0;
+const ANIM_FAR_DISTANCE = 30.0; // beyond this the mixer ticks at ~15 Hz
+const ANIM_FAR_STEP = 1 / 15;
+const COVER_CROUCH_DROP = 0.34;
+
+// State -> clip mapping uses these authored clips (shared AnimationClips, one action set per enemy).
+const SOLDIER_LOOP_CLIPS = Object.freeze([
+  'Idle_Gun',
+  'Idle_Gun_Pointing',
+  'Walk',
+  'Run',
+  'Run_Shoot',
+  'Run_Back',
+  'Run_Left',
+  'Run_Right',
+]);
+const SOLDIER_ONE_SHOT_CLIPS = Object.freeze(['Idle_Gun_Shoot', 'HitRecieve', 'HitRecieve_2', 'Death']);
+
+// Sidearm muzzle in weapon-mount space (+Z down the barrel).
+const SIDEARM_MUZZLE = Object.freeze({ x: 0, y: 0.06, z: 0.32 });
 
 /**
  * 6 salvage crew enemies across Merrow block: 4 in NOW (2650) and 2 in THEN (2411).
@@ -171,15 +229,15 @@ function dampAngle(current, target, rate, dt) {
 }
 
 /**
- * Exact ray vs axis-aligned box test in enemy local space (centered at (0, cy, 0)).
+ * Exact ray vs axis-aligned box test in enemy local space (centered at (0, cy, cz)).
  */
-function intersectLocalBox(ox, oy, oz, dx, dy, dz, hx, hy, hz, cy, maxDist) {
+function intersectLocalBox(ox, oy, oz, dx, dy, dz, hx, hy, hz, cy, maxDist, cz = 0) {
   const minX = -hx;
   const maxX = hx;
   const minY = cy - hy;
   const maxY = cy + hy;
-  const minZ = -hz;
-  const maxZ = hz;
+  const minZ = cz - hz;
+  const maxZ = cz + hz;
 
   let tMin = 0;
   let tMax = maxDist;
@@ -308,106 +366,102 @@ function createMuzzleGlintTexture() {
   return tex;
 }
 
+function prepColoredGeometry(geom, hexColor) {
+  const g = geom.index ? geom.toNonIndexed() : geom;
+  for (const key of Object.keys(g.attributes)) {
+    if (key !== 'position' && key !== 'normal') {
+      g.deleteAttribute(key);
+    }
+  }
+  if (hexColor !== null) {
+    const col = new THREE.Color(hexColor);
+    const count = g.attributes.position.count;
+    const arr = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      arr[i * 3] = col.r;
+      arr[i * 3 + 1] = col.g;
+      arr[i * 3 + 2] = col.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  }
+  return g;
+}
+
+function mergePrimitiveParts(parts) {
+  const prepped = parts.map(([g, hex]) => prepColoredGeometry(g, hex));
+  const merged = mergeGeometries(prepped, false);
+  for (const [g] of parts) g.dispose();
+  for (let i = 0; i < prepped.length; i++) {
+    if (prepped[i] !== parts[i][0]) prepped[i].dispose();
+  }
+  return merged;
+}
+
 /**
- * Builds shared merged soldier primitive geometries so each enemy costs only
- * 5 opaque meshes (1 shadow-casting vertex-colored torso/rig/helmet + visor + 2 legs + rifle)
- * plus 1 muzzle glint sprite, keeping total scene draw calls well under 300.
+ * Compact sidearm carried in the soldier model's right hand (one shared geometry for all enemies).
+ * Origin at the grip, barrel down +Z, muzzle at SIDEARM_MUZZLE.
+ */
+function createSidearmGeometry() {
+  return mergePrimitiveParts([
+    [new THREE.BoxGeometry(0.05, 0.075, 0.28).translate(0, 0.05, 0.07), null],
+    [
+      new THREE.CylinderGeometry(0.013, 0.013, 0.1, 8)
+        .rotateX(Math.PI * 0.5)
+        .translate(0, SIDEARM_MUZZLE.y, SIDEARM_MUZZLE.z - 0.05),
+      null,
+    ],
+    [new THREE.BoxGeometry(0.035, 0.1, 0.045).rotateX(-0.25).translate(0, -0.025, 0.0), null],
+    [new THREE.BoxGeometry(0.03, 0.13, 0.04).translate(0, -0.04, 0.12), null],
+    [new THREE.BoxGeometry(0.035, 0.05, 0.12).translate(0, 0.045, -0.13), null],
+    [new THREE.BoxGeometry(0.02, 0.02, 0.05).translate(0, 0.098, 0.02), null],
+  ]);
+}
+
+/**
+ * Fallback primitive soldier geometries, used only when enemy_soldier.glb fails to load.
  * Local forward is +Z, feet sit at y = 0.
  */
-function createSoldierGeometries() {
-  const prepColored = (geom, hexColor) => {
-    const g = geom.index ? geom.toNonIndexed() : geom;
-    for (const key of Object.keys(g.attributes)) {
-      if (key !== 'position' && key !== 'normal' && key !== 'uv') {
-        g.deleteAttribute(key);
-      }
-    }
-    if (hexColor !== null) {
-      const col = new THREE.Color(hexColor);
-      const count = g.attributes.position.count;
-      const arr = new Float32Array(count * 3);
-      for (let i = 0; i < count; i++) {
-        arr[i * 3] = col.r;
-        arr[i * 3 + 1] = col.g;
-        arr[i * 3 + 2] = col.b;
-      }
-      g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-    }
-    return g;
-  };
-
-  const mergeParts = (parts) => {
-    const prepped = parts.map(([g, hex]) => prepColored(g, hex));
-    const merged = mergeGeometries(prepped, false);
-    for (const [g] of parts) g.dispose();
-    for (let i = 0; i < prepped.length; i++) {
-      if (prepped[i] !== parts[i][0]) prepped[i].dispose();
-    }
-    return merged;
-  };
-
+function createFallbackSoldierGeometries() {
   // Single merged vertex-colored upper body: fatigues torso + tactical chest rig + helmet/head.
   const buildBodyGeom = (fatiguesHex) =>
-    mergeParts([
-      // Fatigues torso & pelvis (relative to pelvis pivot at y = 0.92)
+    mergePrimitiveParts([
       [new THREE.BoxGeometry(0.42, 0.54, 0.24).translate(0, 0.27, 0), fatiguesHex],
       [new THREE.BoxGeometry(0.38, 0.14, 0.22).translate(0, 0.01, 0), fatiguesHex],
       [new THREE.CylinderGeometry(0.075, 0.085, 0.12, 8).translate(0, 0.56, 0), '#35312e'],
-      // Tactical chest rig + plate carrier + shoulder pads + mag pouches + pack
       [new THREE.BoxGeometry(0.46, 0.36, 0.29).translate(0, 0.31, 0.01), '#2d343c'],
       [new THREE.BoxGeometry(0.14, 0.16, 0.24).translate(-0.26, 0.44, 0.0), '#2d343c'],
       [new THREE.BoxGeometry(0.14, 0.16, 0.24).translate(0.26, 0.44, 0.0), '#2d343c'],
-      [new THREE.BoxGeometry(0.11, 0.12, 0.08).translate(-0.12, 0.19, 0.17), '#242a30'],
-      [new THREE.BoxGeometry(0.11, 0.12, 0.08).translate(0.0, 0.19, 0.17), '#242a30'],
-      [new THREE.BoxGeometry(0.11, 0.12, 0.08).translate(0.12, 0.19, 0.17), '#242a30'],
       [new THREE.BoxGeometry(0.32, 0.30, 0.12).translate(0, 0.32, -0.17), '#282f36'],
-      // Head + tactical helmet shell + front brow + comms ear guards (y = 0.56..0.88)
       [new THREE.BoxGeometry(0.22, 0.22, 0.23).translate(0, 0.67, 0.0), '#3a342f'],
       [new THREE.BoxGeometry(0.28, 0.16, 0.30).translate(0, 0.77, -0.01), '#3e464f'],
       [new THREE.BoxGeometry(0.26, 0.05, 0.09).translate(0, 0.74, 0.15), '#343c44'],
-      [new THREE.BoxGeometry(0.30, 0.09, 0.12).translate(0, 0.70, -0.03), '#2d343c'],
     ]);
 
-  const bodyNowGeom = buildBodyGeom('#5f4d3d');
-  const bodyThenGeom = buildBodyGeom('#6b5641');
-  // ASF patrol troopers: cold slate-blue fatigues so they read apart from salvage crew.
+  const bodySalvageGeom = buildBodyGeom('#5f4d3d');
   const bodyAsfGeom = buildBodyGeom('#4a5a70');
-
-  // Narrow visor optic strip across helmet face (faint emissive strip, relative to pelvis y = 0.92).
   const visorGeom = new THREE.BoxGeometry(0.21, 0.048, 0.04).translate(0, 0.695, 0.125);
 
-  // Single leg (thigh + knee pad + shin + boot, pivoted at hip y = 0.90).
-  const legGeom = mergeParts([
+  // Single leg (thigh + shin + boot, pivoted at hip y = 0.90).
+  const legGeom = mergePrimitiveParts([
     [new THREE.BoxGeometry(0.155, 0.44, 0.17).translate(0, -0.22, 0), null],
-    [new THREE.BoxGeometry(0.165, 0.11, 0.19).translate(0, -0.45, 0.02), null],
     [new THREE.BoxGeometry(0.135, 0.36, 0.15).translate(0, -0.66, -0.01), null],
     [new THREE.BoxGeometry(0.16, 0.12, 0.26).translate(0, -0.84, 0.05), null],
   ]);
 
-  // Arms + salvage carbine rifle (pivoted at shoulder, barrel aiming down +Z).
-  const rifleArmsGeom = mergeParts([
+  // Arms + carbine (pivoted at shoulder, barrel aiming down +Z).
+  const rifleArmsGeom = mergePrimitiveParts([
     [new THREE.BoxGeometry(0.11, 0.11, 0.34).translate(-0.04, -0.03, 0.12), null],
     [new THREE.BoxGeometry(0.10, 0.10, 0.36).translate(0.22, -0.06, 0.24), null],
     [new THREE.BoxGeometry(0.07, 0.11, 0.44).translate(0, 0.02, 0.26), null],
-    [new THREE.BoxGeometry(0.06, 0.10, 0.22).translate(0, 0.0, -0.05), null],
-    [new THREE.BoxGeometry(0.045, 0.16, 0.07).translate(0, -0.10, 0.31), null],
     [
       new THREE.CylinderGeometry(0.02, 0.02, 0.32, 8)
         .rotateX(Math.PI * 0.5)
         .translate(0, 0.035, 0.60),
       null,
     ],
-    [new THREE.BoxGeometry(0.05, 0.05, 0.14).translate(0, 0.10, 0.26), null],
   ]);
 
-  return {
-    bodyNowGeom,
-    bodyThenGeom,
-    bodyAsfGeom,
-    visorGeom,
-    legGeom,
-    rifleArmsGeom,
-  };
+  return { bodySalvageGeom, bodyAsfGeom, visorGeom, legGeom, rifleArmsGeom };
 }
 
 /**
@@ -424,55 +478,23 @@ export function createEnemies({
   audio = null,
   events = null,
   specs = MERROW_ENEMY_SPECS,
+  soldierAsset = null,
 }) {
   const root = new THREE.Group();
   root.name = 'merrow-enemies';
   scene.add(root);
 
-  const geoms = createSoldierGeometries();
   const glintTex = createMuzzleGlintTexture();
+  const ownedMaterials = [];
+  const ownedGeometries = [];
 
-  const tacticalNormalMap = createTacticalWeaveNormalMap();
-
-  // Shared PBR materials (salvage brown-olive fatigues per campaign section 14 + dark slate rig).
-  const sharedMats = {
-    bodyColored: new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      vertexColors: true,
-      normalMap: tacticalNormalMap,
-      normalScale: new THREE.Vector2(0.42, 0.42),
-      roughness: 0.68,
-      metalness: 0.28,
-      envMapIntensity: 1.1,
-    }),
-    fatiguesNow: new THREE.MeshStandardMaterial({
-      color: '#5f4d3d',
-      normalMap: tacticalNormalMap,
-      normalScale: new THREE.Vector2(0.48, 0.48),
-      roughness: 0.84,
-      metalness: 0.06,
-    }),
-    fatiguesThen: new THREE.MeshStandardMaterial({
-      color: '#6b5641',
-      normalMap: tacticalNormalMap,
-      normalScale: new THREE.Vector2(0.48, 0.48),
-      roughness: 0.83,
-      metalness: 0.05,
-    }),
-    fatiguesAsf: new THREE.MeshStandardMaterial({
-      color: '#3f4c5f',
-      normalMap: tacticalNormalMap,
-      normalScale: new THREE.Vector2(0.46, 0.46),
-      roughness: 0.8,
-      metalness: 0.08,
-    }),
-    rifle: new THREE.MeshStandardMaterial({
-      color: '#222930',
-      roughness: 0.34,
-      metalness: 0.84,
-      envMapIntensity: 1.35,
-    }),
-  };
+  // Shared gunmetal for the sidearm (skinned soldiers) and the fallback carbine.
+  const weaponMat = new THREE.MeshStandardMaterial({
+    color: '#20262c',
+    roughness: 0.45,
+    metalness: 0.72,
+  });
+  ownedMaterials.push(weaponMat);
 
   // Pre-warmable transparent fade material prototype (cloned per enemy so death fade never recompiles shaders).
   const fadePrototypeMat = new THREE.MeshStandardMaterial({
@@ -483,6 +505,7 @@ export function createEnemies({
     opacity: 1.0,
     depthWrite: false,
   });
+  ownedMaterials.push(fadePrototypeMat);
 
   // Tiny hidden warmup mesh + glint sprite to guarantee death-fade and telegraph-glint shaders
   // compile during boot warmup regardless of enemy positions.
@@ -491,6 +514,7 @@ export function createEnemies({
   warmupFadeMesh.layers.set(LAYER_SHARED);
   warmupFadeMesh.visible = false;
   root.add(warmupFadeMesh);
+  ownedGeometries.push(warmupFadeMesh.geometry);
 
   const warmupGlintMat = new THREE.SpriteMaterial({
     map: glintTex,
@@ -501,6 +525,7 @@ export function createEnemies({
     depthWrite: false,
     toneMapped: false,
   });
+  ownedMaterials.push(warmupGlintMat);
   const warmupGlintSprite = new THREE.Sprite(warmupGlintMat);
   warmupGlintSprite.name = 'enemy-glint-warmup';
   warmupGlintSprite.layers.set(LAYER_SHARED);
@@ -508,31 +533,409 @@ export function createEnemies({
   warmupGlintSprite.visible = false;
   root.add(warmupGlintSprite);
 
-  const ownedMaterials = [
-    sharedMats.bodyColored,
-    sharedMats.fatiguesNow,
-    sharedMats.fatiguesThen,
-    sharedMats.fatiguesAsf,
-    sharedMats.rifle,
-    fadePrototypeMat,
-    warmupGlintMat,
-  ];
-  const ownedGeometries = [
-    geoms.bodyNowGeom,
-    geoms.bodyThenGeom,
-    geoms.bodyAsfGeom,
-    geoms.visorGeom,
-    geoms.legGeom,
-    geoms.rifleArmsGeom,
-    warmupFadeMesh.geometry,
-  ];
-
   const enemies = [];
 
   function setObjectLayer(obj, layer) {
     obj.traverse((child) => {
       child.layers.set(layer);
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Skinned soldier resources (enemy_soldier.glb), shared by every enemy.
+  // ---------------------------------------------------------------------------
+  const sidearmGeom = soldierAsset ? createSidearmGeometry() : null;
+  if (sidearmGeom) ownedGeometries.push(sidearmGeom);
+
+  const factionMaterials = new Map();
+  function getFactionMaterials(variant) {
+    const key = variant === 'asf' ? 'asf' : 'salvage';
+    let entry = factionMaterials.get(key);
+    if (entry) return entry;
+    const palette = FACTION_PALETTES[key];
+    const bySlot = {};
+    for (const slot of ['body', 'gear', 'skin', 'visor']) {
+      const p = palette[slot];
+      const mat = new THREE.MeshStandardMaterial({
+        color: p.color,
+        roughness: p.roughness,
+        metalness: p.metalness,
+      });
+      if (p.emissive) {
+        mat.emissive.set(p.emissive);
+        mat.emissiveIntensity = p.emissiveIntensity;
+      }
+      mat.name = `enemy-${key}-${slot}`;
+      bySlot[slot] = mat;
+      ownedMaterials.push(mat);
+    }
+    entry = {
+      key,
+      list: soldierAsset ? soldierAsset.slots.map((slot) => bySlot[slot]) : [],
+      fadeColor: palette.fade,
+    };
+    factionMaterials.set(key, entry);
+    return entry;
+  }
+
+  // Hidden skinned instances revealed only during boot warmup: one opaque (shadow + AO + forward
+  // skinned programs) and one with the death-fade material (transparent skinned program).
+  const warmupSoldiers = [];
+  if (soldierAsset) {
+    const opaque = cloneSkinnedHierarchy(soldierAsset.template);
+    opaque.name = 'enemy-soldier-warmup';
+    findSoldierMesh(opaque).material = getFactionMaterials('asf').list;
+    const faded = cloneSkinnedHierarchy(soldierAsset.template);
+    faded.name = 'enemy-soldier-fade-warmup';
+    const fadedMesh = findSoldierMesh(faded);
+    fadedMesh.material = fadePrototypeMat;
+    fadedMesh.castShadow = false;
+    for (const w of [opaque, faded]) {
+      setObjectLayer(w, LAYER_SHARED);
+      w.visible = false;
+      root.add(w);
+      warmupSoldiers.push(w);
+    }
+  }
+
+  /**
+   * Skinned soldier visual: SkeletonUtils clone of the shared template, faction materials,
+   * sidearm in the right hand, and one AnimationMixer mapping AI state to authored clips.
+   */
+  function createSkinnedVisual(spec) {
+    const faction = getFactionMaterials(spec.variant);
+    const model = cloneSkinnedHierarchy(soldierAsset.template);
+    model.name = `${spec.id}-soldier`;
+    const mesh = findSoldierMesh(model);
+    mesh.name = `${spec.id}-soldier-mesh`;
+    mesh.material = faction.list;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+
+    const mount = model.getObjectByName('enemy-weapon-mount');
+    const gunMesh = new THREE.Mesh(sidearmGeom, weaponMat);
+    gunMesh.name = `${spec.id}-sidearm`;
+    gunMesh.castShadow = false;
+    gunMesh.receiveShadow = true;
+    mount.add(gunMesh);
+
+    const muzzleAnchor = new THREE.Object3D();
+    muzzleAnchor.position.set(SIDEARM_MUZZLE.x, SIDEARM_MUZZLE.y, SIDEARM_MUZZLE.z);
+    mount.add(muzzleAnchor);
+
+    const fadeMat = fadePrototypeMat.clone();
+    fadeMat.color.set(faction.fadeColor);
+    ownedMaterials.push(fadeMat);
+
+    // Procedural cover crouch (no crouch clip ships with the model).
+    const crouch = createSoldierCrouch(model, soldierAsset.rig);
+
+    const mixer = new THREE.AnimationMixer(model);
+    const actions = {};
+    for (const name of SOLDIER_LOOP_CLIPS) {
+      actions[name] = mixer.clipAction(soldierAsset.clips.get(name));
+    }
+    for (const name of SOLDIER_ONE_SHOT_CLIPS) {
+      const action = mixer.clipAction(soldierAsset.clips.get(name));
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
+      actions[name] = action;
+    }
+
+    let current = null;
+    let currentName = '';
+    let hitTimer = 0;
+    let shotPending = false;
+    let hitPending = false;
+    let deathStarted = false;
+    let deathSettled = false;
+    let animAccum = 0;
+    let crouchVisual = 0;
+
+    function play(name, fade, { restart = false, timeScale = 1 } = {}) {
+      const next = actions[name];
+      if (!next) return;
+      if (current === next) {
+        if (restart) next.reset().play();
+        next.setEffectiveTimeScale(timeScale);
+        return;
+      }
+      next.reset();
+      next.setEffectiveTimeScale(timeScale);
+      next.setEffectiveWeight(1);
+      next.play();
+      if (current) {
+        if (fade > 0) {
+          next.fadeIn(fade);
+          current.fadeOut(fade);
+        } else {
+          current.stop();
+        }
+      }
+      current = next;
+      currentName = name;
+    }
+
+    function chooseBase(ctx) {
+      const moving = ctx.speed > 0.45;
+      const runScale = clamp(ctx.speed / RUN_CLIP_SPEED, 0.7, 1.3);
+      switch (ctx.state) {
+        case ENEMY_STATES.IDLE:
+          return moving
+            ? ['Walk', clamp(ctx.speed / WALK_CLIP_SPEED, 0.6, 1.4)]
+            : ['Idle_Gun', 1];
+        case ENEMY_STATES.ALERT:
+          return ['Idle_Gun', 1];
+        case ENEMY_STATES.CHASE:
+        case ENEMY_STATES.COVER:
+          return moving ? ['Run', runScale] : ['Idle_Gun', 1];
+        case ENEMY_STATES.ATTACK: {
+          if (moving) {
+            // Strafing / backing off between bursts uses the directional runs.
+            if (ctx.attackPhase === 'cooldown') {
+              const lateral = Math.abs(ctx.rightSpeed) > Math.abs(ctx.fwdSpeed);
+              if (lateral) return [ctx.rightSpeed > 0 ? 'Run_Right' : 'Run_Left', runScale];
+              if (ctx.fwdSpeed < 0) return ['Run_Back', runScale];
+            }
+            return ['Run_Shoot', runScale];
+          }
+          if (ctx.attackPhase === 'burst') return ['Idle_Gun_Shoot', SHOOT_TIME_SCALE];
+          return ['Idle_Gun_Pointing', 1];
+        }
+        default:
+          return ['Idle_Gun', 1];
+      }
+    }
+
+    function update(dt, ctx) {
+      if (!ctx.animate) return;
+      animAccum += dt;
+      if (ctx.far && animAccum < ANIM_FAR_STEP) return;
+      const step = animAccum;
+      animAccum = 0;
+
+      if (ctx.state === ENEMY_STATES.DEAD) {
+        if (!deathStarted) {
+          deathStarted = true;
+          const dying = ctx.deathAge < 0.2;
+          play('Death', dying ? ANIM_FADE_FAST : 0);
+          // A body killed while unseen (other timeline) is already down when first shown.
+          if (!dying) actions.Death.time = Math.min(ctx.deathAge, actions.Death.getClip().duration);
+        }
+        crouchVisual = damp(crouchVisual, 0, 10, step);
+        if (deathSettled && crouch.applied <= 0) return;
+        crouch.undo();
+        mixer.update(step);
+        crouch.apply(crouchVisual * COVER_CROUCH_DROP);
+        if (actions.Death.time >= actions.Death.getClip().duration - 1e-3 && crouchVisual < 1e-3) {
+          deathSettled = true;
+        }
+        return;
+      }
+
+      crouchVisual = ctx.crouch;
+      if (shotPending) {
+        shotPending = false;
+        hitPending = false;
+        hitTimer = 0;
+        if (ctx.speed <= 0.45) {
+          play('Idle_Gun_Shoot', ANIM_FADE_FAST, { restart: true, timeScale: SHOOT_TIME_SCALE });
+        }
+      } else if (hitPending) {
+        hitPending = false;
+        const name = Math.random() < 0.5 ? 'HitRecieve' : 'HitRecieve_2';
+        play(name, ANIM_FADE_FAST, { restart: true, timeScale: HIT_TIME_SCALE });
+        hitTimer = (actions[name].getClip().duration / HIT_TIME_SCALE) * 0.85;
+      }
+
+      if (hitTimer > 0) {
+        hitTimer = Math.max(0, hitTimer - step);
+      } else {
+        const [name, timeScale] = chooseBase(ctx);
+        if (name === 'Idle_Gun_Shoot' && currentName !== 'Idle_Gun_Shoot') {
+          // Burst started this frame; the shot itself restarts the clip.
+          play(name, ANIM_FADE_FAST, { timeScale });
+        } else if (name !== 'Idle_Gun_Shoot') {
+          play(name, ANIM_FADE, { timeScale });
+        }
+      }
+
+      crouch.undo();
+      mixer.update(step);
+      crouch.apply(crouchVisual * COVER_CROUCH_DROP);
+    }
+
+    function reset() {
+      crouch.undo();
+      mixer.stopAllAction();
+      current = null;
+      currentName = '';
+      hitTimer = 0;
+      shotPending = false;
+      hitPending = false;
+      deathStarted = false;
+      deathSettled = false;
+      animAccum = 0;
+      crouchVisual = 0;
+      play('Idle_Gun', 0);
+      actions.Idle_Gun.time = Math.random() * actions.Idle_Gun.getClip().duration;
+      mixer.update(0);
+    }
+
+    function getAnimState() {
+      const clip = current ? current.getClip() : null;
+      return {
+        clip: currentName,
+        time: current ? Number(current.time.toFixed(3)) : 0,
+        duration: clip ? Number(clip.duration.toFixed(3)) : 0,
+        finished: Boolean(
+          current && current.loop === THREE.LoopOnce && current.time >= clip.duration - 1e-3
+        ),
+        crouch: Number(crouch.applied.toFixed(3)),
+      };
+    }
+
+    return {
+      kind: 'skinned',
+      root: model,
+      weaponParent: mount,
+      muzzleAnchor,
+      fadeMat,
+      fadeTargets: [
+        { mesh, origMat: faction.list, castsShadow: true },
+        { mesh: gunMesh, origMat: weaponMat, castsShadow: false },
+      ],
+      bones: mesh.skeleton.bones.length,
+      update,
+      onShot() {
+        shotPending = true;
+      },
+      onHit() {
+        hitPending = true;
+      },
+      reset,
+      getAnimState,
+      dispose() {
+        mixer.stopAllAction();
+        mixer.uncacheRoot(model);
+      },
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Fallback primitive soldier (only when the GLB failed to load).
+  // ---------------------------------------------------------------------------
+  let fallback = null;
+  function getFallbackResources() {
+    if (fallback) return fallback;
+    const geoms = createFallbackSoldierGeometries();
+    ownedGeometries.push(geoms.bodySalvageGeom, geoms.bodyAsfGeom, geoms.visorGeom, geoms.legGeom, geoms.rifleArmsGeom);
+    const bodyColored = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      vertexColors: true,
+      roughness: 0.72,
+      metalness: 0.24,
+    });
+    const fatigues = {
+      asf: new THREE.MeshStandardMaterial({ color: '#3f4c5f', roughness: 0.84, metalness: 0.06 }),
+      salvage: new THREE.MeshStandardMaterial({ color: '#5f4d3d', roughness: 0.86, metalness: 0.06 }),
+    };
+    const visors = {
+      asf: new THREE.MeshStandardMaterial({ color: '#8fd4ff', emissive: '#8fd4ff', emissiveIntensity: 1.2, roughness: 0.25, metalness: 0.35 }),
+      salvage: new THREE.MeshStandardMaterial({ color: '#ff9f43', emissive: '#ff9f43', emissiveIntensity: 1.2, roughness: 0.25, metalness: 0.35 }),
+    };
+    ownedMaterials.push(bodyColored, fatigues.asf, fatigues.salvage, visors.asf, visors.salvage);
+    fallback = { geoms, bodyColored, fatigues, visors };
+    return fallback;
+  }
+
+  function createPrimitiveVisual(spec) {
+    const res = getFallbackResources();
+    const key = spec.variant === 'asf' ? 'asf' : 'salvage';
+
+    const topplePivot = new THREE.Group();
+    topplePivot.name = `${spec.id}-topple`;
+    const bodyPivot = new THREE.Group();
+    bodyPivot.position.y = 0.92;
+    topplePivot.add(bodyPivot);
+
+    const bodyMesh = new THREE.Mesh(key === 'asf' ? res.geoms.bodyAsfGeom : res.geoms.bodySalvageGeom, res.bodyColored);
+    bodyMesh.castShadow = true;
+    bodyMesh.receiveShadow = true;
+    bodyPivot.add(bodyMesh);
+    const visorMesh = new THREE.Mesh(res.geoms.visorGeom, res.visors[key]);
+    bodyPivot.add(visorMesh);
+    const legs = [0.12, -0.12].map((x) => {
+      const leg = new THREE.Mesh(res.geoms.legGeom, res.fatigues[key]);
+      leg.position.set(x, -0.02, 0);
+      leg.receiveShadow = true;
+      bodyPivot.add(leg);
+      return leg;
+    });
+    const weaponPivot = new THREE.Group();
+    weaponPivot.position.set(-0.2, 0.34, 0.1);
+    bodyPivot.add(weaponPivot);
+    const rifleMesh = new THREE.Mesh(res.geoms.rifleArmsGeom, weaponMat);
+    rifleMesh.receiveShadow = true;
+    weaponPivot.add(rifleMesh);
+    const muzzleAnchor = new THREE.Object3D();
+    muzzleAnchor.position.set(0, 0.035, 0.78);
+    weaponPivot.add(muzzleAnchor);
+
+    const fadeMat = fadePrototypeMat.clone();
+    ownedMaterials.push(fadeMat);
+
+    let aimBlend = 0;
+    let toppleAngle = 0;
+    let toppleVel = 0;
+
+    function update(dt, ctx) {
+      if (ctx.state === ENEMY_STATES.DEAD) {
+        if (toppleAngle < Math.PI * 0.49) {
+          toppleVel += 12.5 * dt;
+          toppleAngle = Math.min(Math.PI * 0.49, toppleAngle + toppleVel * dt);
+        }
+        topplePivot.rotation.x = -toppleAngle;
+        topplePivot.position.y = Math.sin(toppleAngle) * 0.14;
+        return;
+      }
+      const targetAim = ctx.state === ENEMY_STATES.ATTACK ? 1 : ctx.state === ENEMY_STATES.IDLE ? 0 : 0.5;
+      aimBlend = damp(aimBlend, targetAim, 12, dt);
+      bodyPivot.position.y = 0.92 - ctx.crouch * COVER_CROUCH_DROP;
+      weaponPivot.rotation.x = lerp(0.42, 0.0, aimBlend);
+    }
+
+    function reset() {
+      aimBlend = 0;
+      toppleAngle = 0;
+      toppleVel = 2.6;
+      topplePivot.rotation.set(0, 0, 0);
+      topplePivot.position.set(0, 0, 0);
+      bodyPivot.position.y = 0.92;
+      weaponPivot.rotation.set(0.42, 0, 0);
+    }
+
+    return {
+      kind: 'primitive',
+      root: topplePivot,
+      weaponParent: weaponPivot,
+      muzzleAnchor,
+      fadeMat,
+      fadeTargets: [bodyMesh, visorMesh, legs[0], legs[1], rifleMesh].map((m) => ({
+        mesh: m,
+        origMat: m.material,
+        castsShadow: m.castShadow,
+      })),
+      bones: 0,
+      update,
+      onShot() {},
+      onHit() {},
+      reset,
+      getAnimState() {
+        return { clip: '', time: 0, duration: 0, finished: false, crouch: 0 };
+      },
+      dispose() {},
+    };
   }
 
   function getCollisionForTimeline(tl) {
@@ -561,27 +964,6 @@ export function createEnemies({
     const groupId = options.groupId ?? spec.groupId ?? 'merrow';
     let active = options.active !== undefined ? Boolean(options.active) : spec.active !== false;
     const layer = spec.timeline === 1 ? LAYER_NOW : LAYER_THEN;
-    const isAsf = spec.variant === 'asf';
-    const fatiguesMat = isAsf
-      ? sharedMats.fatiguesAsf
-      : spec.timeline === 1
-        ? sharedMats.fatiguesNow
-        : sharedMats.fatiguesThen;
-
-    // Per-enemy visor material (shares shader program) so visor dims on death / brightens in combat.
-    const visorColor = isAsf ? '#8fd4ff' : spec.timeline === 1 ? '#ff9f43' : '#f4c04e';
-    const visorMat = new THREE.MeshStandardMaterial({
-      color: visorColor,
-      emissive: new THREE.Color(visorColor),
-      emissiveIntensity: 1.35,
-      roughness: 0.25,
-      metalness: 0.35,
-    });
-    ownedMaterials.push(visorMat);
-
-    // Per-enemy pre-allocated fade material (same shader program as warmupFadeMesh).
-    const fadeMat = fadePrototypeMat.clone();
-    ownedMaterials.push(fadeMat);
 
     // Warm muzzle glint sprite (brightens during 0.45 s attack telegraph windup).
     const glintMat = new THREE.SpriteMaterial({
@@ -600,67 +982,18 @@ export function createEnemies({
     group.position.set(spec.x, spec.y, spec.z);
     group.rotation.y = spec.yaw ?? 0;
 
-    const topplePivot = new THREE.Group();
-    topplePivot.name = `${spec.id}-topple`;
-    group.add(topplePivot);
-
-    const bodyPivot = new THREE.Group();
-    bodyPivot.name = `${spec.id}-body`;
-    bodyPivot.position.y = 0.92;
-    topplePivot.add(bodyPivot);
-
-    const bodyMesh = new THREE.Mesh(
-      isAsf ? geoms.bodyAsfGeom : spec.timeline === 1 ? geoms.bodyNowGeom : geoms.bodyThenGeom,
-      sharedMats.bodyColored
-    );
-    bodyMesh.castShadow = true;
-    bodyMesh.receiveShadow = true;
-    bodyPivot.add(bodyMesh);
-
-    const visorMesh = new THREE.Mesh(geoms.visorGeom, visorMat);
-    visorMesh.castShadow = false;
-    visorMesh.receiveShadow = false;
-    bodyPivot.add(visorMesh);
-
-    const leftLegMesh = new THREE.Mesh(geoms.legGeom, fatiguesMat);
-    leftLegMesh.position.set(0.12, -0.02, 0);
-    leftLegMesh.castShadow = false;
-    leftLegMesh.receiveShadow = true;
-    bodyPivot.add(leftLegMesh);
-
-    const rightLegMesh = new THREE.Mesh(geoms.legGeom, fatiguesMat);
-    rightLegMesh.position.set(-0.12, -0.02, 0);
-    rightLegMesh.castShadow = false;
-    rightLegMesh.receiveShadow = true;
-    bodyPivot.add(rightLegMesh);
-
-    const weaponPivot = new THREE.Group();
-    weaponPivot.position.set(-0.2, 0.34, 0.1);
-    bodyPivot.add(weaponPivot);
-
-    const rifleMesh = new THREE.Mesh(geoms.rifleArmsGeom, sharedMats.rifle);
-    rifleMesh.castShadow = false;
-    rifleMesh.receiveShadow = true;
-    weaponPivot.add(rifleMesh);
-
-    const muzzleAnchor = new THREE.Object3D();
-    muzzleAnchor.position.set(0, 0.035, 0.78);
-    weaponPivot.add(muzzleAnchor);
+    const visual = soldierAsset ? createSkinnedVisual(spec) : createPrimitiveVisual(spec);
+    group.add(visual.root);
+    const { muzzleAnchor, fadeMat } = visual;
+    const bodyMeshes = visual.fadeTargets;
 
     const glintSprite = new THREE.Sprite(glintMat);
     glintSprite.name = `${spec.id}-muzzle-glint`;
-    glintSprite.position.set(0, 0.035, 0.8);
+    glintSprite.position.copy(muzzleAnchor.position);
+    glintSprite.position.z += 0.02;
     glintSprite.scale.set(0.18, 0.18, 1);
     glintSprite.visible = false;
-    weaponPivot.add(glintSprite);
-
-    const bodyMeshes = [
-      { mesh: bodyMesh, origMat: sharedMats.bodyColored, castsShadow: true },
-      { mesh: visorMesh, origMat: visorMat, castsShadow: false },
-      { mesh: leftLegMesh, origMat: fatiguesMat, castsShadow: false },
-      { mesh: rightLegMesh, origMat: fatiguesMat, castsShadow: false },
-      { mesh: rifleMesh, origMat: sharedMats.rifle, castsShadow: false },
-    ];
+    visual.weaponParent.add(glintSprite);
 
     setObjectLayer(group, layer);
     root.add(group);
@@ -712,18 +1045,23 @@ export function createEnemies({
     let elapsedTotal = 0;
     const recentHitTimes = [];
 
-    // Procedural animation state
-    let walkPhase = Math.random() * Math.PI * 2;
-    let idlePhase = Math.random() * Math.PI * 2;
-    let aimBlend = 0;
+    // Presentation state (clips drive the body; these feed hit volumes, death fade and the mixer).
     let crouchBlend = 0;
-    let flinchPitch = 0;
-    let flinchRoll = 0;
     let deathAge = 0;
-    let toppleAngle = 0;
-    let toppleVel = 0;
-    let toppleAxisSign = 1;
     let usingFadeMat = false;
+    const lastShotOrigin = new THREE.Vector3(spec.x, spec.y, spec.z);
+    let lastActiveTimeline = spec.timeline;
+    const animCtx = {
+      state,
+      attackPhase,
+      speed: 0,
+      fwdSpeed: 0,
+      rightSpeed: 0,
+      crouch: 0,
+      deathAge: 0,
+      animate: true,
+      far: false,
+    };
 
     function enterState(nextState) {
       if (state === nextState) return;
@@ -751,10 +1089,6 @@ export function createEnemies({
         memoryTimer = 0;
         vel.set(0, 0, 0);
         deathAge = 0;
-        toppleAngle = 0;
-        toppleVel = 2.6;
-        toppleAxisSign = Math.random() < 0.5 ? 1 : -1;
-        visorMat.emissiveIntensity = 0;
         glintSprite.visible = false;
         glintMat.opacity = 0;
       }
@@ -856,6 +1190,7 @@ export function createEnemies({
       }
 
       const muzzlePos = getMuzzleWorldPosition(_muzzleWorld);
+      lastShotOrigin.copy(muzzlePos);
       const targetEyeY = player.pos.y + (player.targetEyeHeight || PLAYER_TUNING.standEyeHeight) * 0.82;
       _vecA.set(player.pos.x, targetEyeY, player.pos.z);
 
@@ -937,6 +1272,7 @@ export function createEnemies({
 
       shotsFired += 1;
       shotFlashTimer = 0.055;
+      visual.onShot();
 
       fx?.spawnEnemyShot?.({
         start: muzzlePos,
@@ -1093,25 +1429,30 @@ export function createEnemies({
       }
     }
 
+    function fillAnimContext(dt) {
+      animCtx.state = state;
+      animCtx.attackPhase = attackPhase;
+      const fwdX = Math.sin(yaw);
+      const fwdZ = Math.cos(yaw);
+      animCtx.speed = Math.hypot(vel.x, vel.z);
+      animCtx.fwdSpeed = vel.x * fwdX + vel.z * fwdZ;
+      // Model right is local -X: (-cos yaw, 0, sin yaw) in world.
+      animCtx.rightSpeed = -vel.x * fwdZ + vel.z * fwdX;
+      animCtx.crouch = crouchBlend;
+      animCtx.deathAge = deathAge;
+      // Only animate what can be seen: active, on the timeline being rendered, not faded out.
+      animCtx.animate = active && group.visible && spec.timeline === lastActiveTimeline;
+      animCtx.far = player
+        ? Math.hypot(player.pos.x - pos.x, player.pos.z - pos.z) > ANIM_FAR_DISTANCE
+        : false;
+      return dt;
+    }
+
     function updateVisuals(dt) {
-      const horizSpeed = Math.hypot(vel.x, vel.z);
-
       if (state === ENEMY_STATES.DEAD) {
-        // Gravity-accelerated topple onto the ground, then fade after 8 s.
+        // Death clip plays once and clamps on its last frame; corpse holds for 8 s, then fades.
         deathAge += dt;
-        if (toppleAngle < Math.PI * 0.49) {
-          toppleVel += 12.5 * dt;
-          toppleAngle = Math.min(Math.PI * 0.49, toppleAngle + toppleVel * dt);
-        }
-        topplePivot.rotation.x = -toppleAngle;
-        topplePivot.rotation.z = toppleAngle * 0.22 * toppleAxisSign;
-        topplePivot.position.y = Math.sin(toppleAngle) * 0.14;
-
-        bodyPivot.rotation.set(0, 0, 0);
-        bodyPivot.position.y = 0.92;
-        leftLegMesh.rotation.x = 0;
-        rightLegMesh.rotation.x = 0;
-        weaponPivot.rotation.x = 0.35;
+        visual.update(fillAnimContext(dt), animCtx);
 
         if (deathAge >= ENEMY_TUNING.corpseHoldDuration) {
           const fadeT = clamp(
@@ -1136,57 +1477,12 @@ export function createEnemies({
         return;
       }
 
-      // Alive procedural animation: idle sway, walk bob, crouch dip, aim raise, hit flinch.
-      idlePhase = (idlePhase + dt * 2.1) % (Math.PI * 2);
-      if (horizSpeed > 0.2) {
-        walkPhase = (walkPhase + dt * (5.2 + horizSpeed * 1.35)) % (Math.PI * 2);
-      }
-
-      const targetAim =
-        state === ENEMY_STATES.ATTACK
-          ? attackPhase === 'telegraph' || attackPhase === 'burst'
-            ? 1.0
-            : 0.72
-          : state === ENEMY_STATES.ALERT
-            ? 0.6
-            : state === ENEMY_STATES.CHASE
-              ? 0.45
-              : 0.0;
-      aimBlend = damp(aimBlend, targetAim, 12, dt);
-
       const targetCrouch = state === ENEMY_STATES.COVER && coverReached ? 1.0 : 0.0;
       crouchBlend = damp(crouchBlend, targetCrouch, 9, dt);
 
-      flinchPitch = damp(flinchPitch, 0, 14, dt);
-      flinchRoll = damp(flinchRoll, 0, 14, dt);
-
-      const moveWeight = clamp(horizSpeed / 3.5, 0, 1);
-      const walkBobY = Math.abs(Math.sin(walkPhase)) * 0.055 * moveWeight;
-      const idleSwayZ = Math.sin(idlePhase) * 0.018 * (1 - moveWeight);
-      const idleBreathY = Math.sin(idlePhase * 1.4) * 0.012;
-
-      topplePivot.rotation.set(0, 0, 0);
-      topplePivot.position.set(0, 0, 0);
-
-      bodyPivot.position.y = 0.92 - crouchBlend * 0.34 + walkBobY + idleBreathY;
-      bodyPivot.rotation.set(
-        crouchBlend * 0.2 + flinchPitch,
-        0,
-        idleSwayZ + flinchRoll
-      );
-
-      // Leg stride swing.
-      const legSwing = Math.sin(walkPhase) * 0.55 * moveWeight;
-      leftLegMesh.rotation.x = legSwing;
-      rightLegMesh.rotation.x = -legSwing;
-
-      // Weapon raise from low-ready (-0.42 rad pitch downward) to aimed level (0 rad).
-      weaponPivot.rotation.x = lerp(0.42, 0.0, aimBlend) + flinchPitch * 0.4;
-      weaponPivot.position.y = lerp(0.28, 0.37, aimBlend);
-
-      // Visor emissive strip brightens subtly during active combat.
-      visorMat.emissiveIntensity =
-        state === ENEMY_STATES.ATTACK || state === ENEMY_STATES.ALERT ? 1.85 : 1.15;
+      group.position.copy(pos);
+      group.rotation.y = yaw;
+      visual.update(fillAnimContext(dt), animCtx);
 
       // Warm muzzle glint sprite during telegraph windup or burst shot flash.
       if (shotFlashTimer > 0) {
@@ -1208,13 +1504,11 @@ export function createEnemies({
         glintSprite.visible = false;
         glintMat.opacity = 0;
       }
-
-      group.position.copy(pos);
-      group.rotation.y = yaw;
     }
 
     function tick(dt, activeTimeline) {
       if (dt <= 0) return;
+      lastActiveTimeline = activeTimeline;
       elapsedTotal += dt;
       stateTime += dt;
       if (coverCooldownTimer > 0) {
@@ -1440,11 +1734,12 @@ export function createEnemies({
         _localDir.x,
         _localDir.y,
         _localDir.z,
-        0.19,
-        0.2,
-        0.2,
-        1.6 - crouchDrop,
-        maxDist
+        HIT_VOLUMES.head.hx,
+        HIT_VOLUMES.head.hy,
+        HIT_VOLUMES.head.hz,
+        HIT_VOLUMES.head.cy - crouchDrop,
+        maxDist,
+        HIT_VOLUMES.head.cz
       );
       const bodyHit = intersectLocalBox(
         _localOrigin.x,
@@ -1453,11 +1748,12 @@ export function createEnemies({
         _localDir.x,
         _localDir.y,
         _localDir.z,
-        0.28,
-        0.66,
-        0.22,
-        0.72 - crouchDrop * 0.5,
-        maxDist
+        HIT_VOLUMES.body.hx,
+        HIT_VOLUMES.body.hy,
+        HIT_VOLUMES.body.hz,
+        HIT_VOLUMES.body.cy - crouchDrop * 0.5,
+        maxDist,
+        HIT_VOLUMES.body.cz
       );
 
       let best = null;
@@ -1527,14 +1823,13 @@ export function createEnemies({
       health = Math.max(0, health - dmg);
       recentHitTimes.push(elapsedTotal);
 
-      // Additive hit flinch tilt.
-      flinchPitch = clamp(flinchPitch - (isHead ? 0.34 : 0.22), -0.42, 0.42);
-      flinchRoll = clamp(flinchRoll + (Math.random() < 0.5 ? -1 : 1) * 0.16, -0.25, 0.25);
-
       const killed = health <= 0;
       if (killed) {
         enterState(ENEMY_STATES.DEAD);
       } else {
+        // Short authored flinch one-shot that hands back to the current state's clip.
+        visual.onHit(isHead);
+
         // Damage counts as perception and alerts the enemy toward the shot origin.
         const stimulus = shotOrigin || (player ? player.pos : null);
         if (stimulus) {
@@ -1611,6 +1906,7 @@ export function createEnemies({
       shotFlashTimer = 0;
       shotsFired = 0;
       telegraphsEmitted = 0;
+      lastShotOrigin.set(spec.x, spec.y, spec.z);
 
       activeCoverPoint = null;
       coverWaitTimer = 0;
@@ -1618,13 +1914,8 @@ export function createEnemies({
       coverCooldownTimer = 0;
       recentHitTimes.length = 0;
 
-      aimBlend = 0;
       crouchBlend = 0;
-      flinchPitch = 0;
-      flinchRoll = 0;
       deathAge = 0;
-      toppleAngle = 0;
-      toppleVel = 0;
 
       if (usingFadeMat) {
         usingFadeMat = false;
@@ -1634,19 +1925,11 @@ export function createEnemies({
         }
       }
       fadeMat.opacity = 1.0;
-      visorMat.emissiveIntensity = 1.15;
       glintSprite.visible = false;
       glintMat.opacity = 0;
       group.visible = active;
 
-      topplePivot.rotation.set(0, 0, 0);
-      topplePivot.position.set(0, 0, 0);
-      bodyPivot.position.set(0, 0.92, 0);
-      bodyPivot.rotation.set(0, 0, 0);
-      leftLegMesh.rotation.set(0, 0, 0);
-      rightLegMesh.rotation.set(0, 0, 0);
-      weaponPivot.rotation.set(0.42, 0, 0);
-      weaponPivot.position.set(-0.2, 0.28, 0.1);
+      visual.reset();
       group.position.copy(pos);
       group.rotation.y = yaw;
       group.updateMatrixWorld(true);
@@ -1711,6 +1994,15 @@ export function createEnemies({
         telegraphsEmitted,
         shotsFired,
         visible: group.visible,
+        lastShotOrigin: {
+          x: Number(lastShotOrigin.x.toFixed(3)),
+          y: Number(lastShotOrigin.y.toFixed(3)),
+          z: Number(lastShotOrigin.z.toFixed(3)),
+        },
+        faction: spec.variant === 'asf' ? 'asf' : 'salvage',
+        model: visual.kind,
+        bones: visual.bones,
+        anim: visual.getAnimState(),
       };
     }
 
@@ -1752,6 +2044,7 @@ export function createEnemies({
       reset,
       tick,
       getState,
+      disposeVisual: visual.dispose,
     };
 
     reset();
@@ -1892,9 +2185,31 @@ export function createEnemies({
       }
       warmupFadeMesh.visible = true;
       warmupGlintSprite.visible = true;
+
+      // Skinned soldiers (opaque + fade) stood in view so forward, shadow depth and AO normal
+      // skinned programs all compile now rather than on the first encounter.
+      for (let i = 0; i < warmupSoldiers.length; i++) {
+        const w = warmupSoldiers[i];
+        if (warmCam) {
+          _vecC.crossVectors(_vecB, _worldUp);
+          if (_vecC.lengthSq() < 1e-6) _vecC.set(1, 0, 0);
+          _vecC.normalize();
+          w.position
+            .copy(_vecA)
+            .addScaledVector(_vecB, 3.4)
+            .addScaledVector(_vecC, i === 0 ? -0.6 : 0.6);
+          w.position.y = _vecA.y - 1.5;
+          w.rotation.y = Math.atan2(-_vecB.x, -_vecB.z);
+        } else {
+          w.position.set(i === 0 ? -0.6 : 0.6, 0, -3.4);
+        }
+        w.visible = true;
+        w.updateMatrixWorld(true);
+      }
     } else {
       warmupFadeMesh.visible = false;
       warmupGlintSprite.visible = false;
+      for (let i = 0; i < warmupSoldiers.length; i++) warmupSoldiers[i].visible = false;
       for (let i = 0; i < enemies.length; i++) {
         enemies[i].glintSprite.visible = false;
         enemies[i].glintMat.opacity = 0;
@@ -1913,7 +2228,7 @@ export function createEnemies({
     for (const g of ownedGeometries) g.dispose();
     for (const m of ownedMaterials) m.dispose();
     glintTex.dispose();
-    tacticalNormalMap.dispose();
+    for (let i = 0; i < enemies.length; i++) enemies[i].disposeVisual?.();
     enemies.length = 0;
   }
 

@@ -1115,6 +1115,100 @@ async function main() {
       };
     });
 
+    // 3e2. Animated soldier models: every enemy is a skinned instance driven by its own mixer, and the
+    // AI state maps to authored clips (telegraph aim, per-shot restarted shoot clip, hit flinch that
+    // hands back, Death played once and clamped), with shots leaving from the weapon in the right hand.
+    const soldierChecks = await page.evaluate(() => {
+      const sh = window.__sh;
+      sh.setPaused(true);
+      sh.setTimeline(1);
+      sh.vm.resume();
+      sh.vm.play('idle', { fade: 0, renderNow: false });
+      sh.resetCombat();
+      const programsBefore = sh.programCount;
+
+      const all = sh.enemies;
+      const models = all.map((e) => ({
+        id: e.id,
+        model: e.model,
+        bones: e.bones,
+        clip: e.anim?.clip,
+        faction: e.faction,
+      }));
+
+      const find = () => sh.enemies.find((e) => e.id === 'now-salvage-1');
+      const aimFromVantage = (pt) => {
+        const dx = pt.x - 7.8;
+        const dy = pt.y - 1.64;
+        const dz = pt.z - 2.8;
+        sh.teleport(7.8, 0, 2.8, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)));
+      };
+
+      // 1. Hit flinch: one body shot on an unaware enemy plays a HitRecieve one-shot, then hands back.
+      aimFromVantage(find().aimPoint);
+      const flinchShot = sh.fire(1, { spreadScale: 0, renderNow: false });
+      sh.simulate({}, 1 / 60, 1 / 60, { renderNow: false });
+      const flinchClip = find().anim.clip;
+      sh.simulate({}, 0.6, 1 / 60, { renderNow: false });
+      const afterFlinchClip = find().anim.clip;
+
+      // 2. Attack: telegraph pose, then a shoot clip restarted on every shot of the burst.
+      sh.resetCombat();
+      aimFromVantage(find().aimPoint);
+      let telegraphClip = null;
+      const shots = [];
+      for (let i = 0; i < 300 && shots.length < 3; i++) {
+        sh.simulate({}, 1 / 60, 1 / 60, { renderNow: false });
+        const e = find();
+        if (!telegraphClip && e.state === 'ATTACK' && e.attackPhase === 'telegraph') {
+          telegraphClip = e.anim.clip;
+        }
+        if (e.shotsFired > shots.length) {
+          const dx = e.lastShotOrigin.x - e.position.x;
+          const dz = e.lastShotOrigin.z - e.position.z;
+          shots.push({
+            clip: e.anim.clip,
+            time: e.anim.time,
+            originHeight: Number((e.lastShotOrigin.y - e.position.y).toFixed(3)),
+            originForward: Number((dx * Math.sin(e.yaw) + dz * Math.cos(e.yaw)).toFixed(3)),
+            originRight: Number((-dx * Math.cos(e.yaw) + dz * Math.sin(e.yaw)).toFixed(3)),
+          });
+        }
+      }
+
+      // 3. Death: Death clip plays once and clamps on its last frame; corpse holds then fades out.
+      sh.killAllEnemies({ renderNow: false });
+      sh.simulate({}, 0.1, 1 / 60, { renderNow: true });
+      const dying = find().anim;
+      sh.simulate({}, 1.4, 1 / 60, { renderNow: false });
+      const dead = find().anim;
+      const deadVisibleAtHold = find().visible;
+      sh.simulate({}, 8.5, 1 / 30, { renderNow: true });
+      const fadedVisible = find().visible;
+      const programsAfter = sh.programCount;
+
+      sh.resetCombat();
+      sh.setTimeline(0);
+      const s = sh.level.spawn;
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      sh.setPaused(false);
+
+      return {
+        programsBefore,
+        programsAfter,
+        models,
+        flinchHit: flinchShot?.lastShot?.isEnemyHit === true,
+        flinchClip,
+        afterFlinchClip,
+        telegraphClip,
+        shots,
+        dying,
+        dead,
+        deadVisibleAtHold,
+        fadedVisible,
+      };
+    });
+
     // 3f. Verify U8 HUD elements exist and update dynamically: ammo, timeline shift + denial vignette,
     // health damage/regen, hitmarker & killmarker, AREA CLEAR banner, death/respawn screen, settings,
     // and capture u8-hud.png (1280x720, mid-fight with an enemy in view and hitmarker visible).
@@ -2415,6 +2509,63 @@ async function main() {
       'U7b combat shot hits enemy with active muzzle flash',
       `combatShot=${JSON.stringify(u7bCombatShot)}`
     );
+
+    // Animated soldier model assertions.
+    assertCheck(
+      checkFailures,
+      soldierChecks.models.length === 6 &&
+        soldierChecks.models.every((m) => m.model === 'skinned' && m.bones >= 20) &&
+        soldierChecks.models.every((m) => m.faction === 'salvage') &&
+        soldierChecks.models.every((m) => ['Idle_Gun', 'Walk'].includes(m.clip)),
+      'Soldiers: every Merrow enemy is a skinned salvage-crew model starting on an idle/patrol clip',
+      `models=${JSON.stringify(soldierChecks.models)}`
+    );
+    assertCheck(
+      checkFailures,
+      soldierChecks.flinchHit &&
+        /^HitRecieve/.test(soldierChecks.flinchClip) &&
+        !/^HitRecieve/.test(soldierChecks.afterFlinchClip),
+      'Soldiers: a non-lethal hit plays a HitRecieve flinch that hands back to the state clip',
+      `hit=${soldierChecks.flinchHit}, clip=${soldierChecks.flinchClip} -> ${soldierChecks.afterFlinchClip}`
+    );
+    const soldierShots = soldierChecks.shots;
+    assertCheck(
+      checkFailures,
+      ['Idle_Gun_Pointing', 'Run_Shoot'].includes(soldierChecks.telegraphClip) &&
+        soldierShots.length >= 2 &&
+        soldierShots.every((sh) => ['Idle_Gun_Shoot', 'Run_Shoot'].includes(sh.clip)) &&
+        soldierShots
+          .filter((sh) => sh.clip === 'Idle_Gun_Shoot')
+          .every((sh) => sh.time <= 0.3),
+      'Soldiers: telegraph aims, every burst shot plays a shoot clip (restarted per shot when standing)',
+      `telegraph=${soldierChecks.telegraphClip}, shots=${JSON.stringify(soldierShots)}`
+    );
+    assertCheck(
+      checkFailures,
+      soldierShots.length >= 1 &&
+        soldierShots.every(
+          (sh) =>
+            sh.originHeight > 1.0 &&
+            sh.originHeight < 1.75 &&
+            sh.originForward > 0.25 &&
+            sh.originForward < 1.2 &&
+            sh.originRight > -0.1 &&
+            sh.originRight < 0.6
+        ),
+      'Soldiers: enemy shots leave from the weapon in the right hand',
+      `shots=${JSON.stringify(soldierShots)}`
+    );
+    assertCheck(
+      checkFailures,
+      soldierChecks.dying?.clip === 'Death' &&
+        soldierChecks.dead?.clip === 'Death' &&
+        soldierChecks.dead?.finished === true &&
+        soldierChecks.deadVisibleAtHold === true &&
+        soldierChecks.fadedVisible === false &&
+        soldierChecks.programsAfter === soldierChecks.programsBefore,
+      'Soldiers: Death plays once and clamps, corpse holds then fades, 0 shader program growth',
+      `dying=${JSON.stringify(soldierChecks.dying)}, dead=${JSON.stringify(soldierChecks.dead)}, hold=${soldierChecks.deadVisibleAtHold}, faded=${!soldierChecks.fadedVisible}, programs ${soldierChecks.programsBefore}->${soldierChecks.programsAfter}`
+    );
     assertCheck(
       checkFailures,
       u7bChecks.healthAfterEnemyFire < u7bChecks.healthStart &&
@@ -2844,6 +2995,9 @@ async function main() {
     );
     console.log(
       `  U7b Health:     hp=${u7bChecks.healthStart}->${u7bChecks.healthAfterEnemyFire} (shiftAway=${u7bChecks.healthAfterShiftAway})->regen=${u7bChecks.healthAfterRegen}->${u7bChecks.healthAfterFullRegen}, death->respawn=${u7bChecks.postRespawnPlayer.health} HP / ${u7bChecks.postRespawnWeapon.ammo}/${u7bChecks.postRespawnWeapon.reserve}`
+    );
+    console.log(
+      `  Soldiers:       ${soldierChecks.models.filter((m) => m.model === 'skinned').length}/${soldierChecks.models.length} skinned, telegraph=${soldierChecks.telegraphClip}, shots=${soldierShots.map((sh) => sh.clip).join('/')}, flinch=${soldierChecks.flinchClip}, death=${soldierChecks.dead?.clip}${soldierChecks.dead?.finished ? ' (clamped)' : ''}, programs ${soldierChecks.programsBefore}->${soldierChecks.programsAfter}`
     );
     console.log(
       `  U7b Weapon/SFX: states=${u7bChecks.idleWeaponState}/${u7bChecks.reloadingWeaponState}/${u7bChecks.afterSprintCancelWeapon.state}/${u7bChecks.afterFireCancelWeapon.state}, tacCancelAmmo=${u7bChecks.afterSprintCancelWeapon.ammo}, recoil10Det=${recoilDeterministic}, gunSample=${u7bChecks.audioState.gunSampleDuration}s (voices=${u7bChecks.audioState.gunSampleVoiceCount}, max=${u7bChecks.audioState.maxActiveGunVoices}), shots=${SHOT_U7_TELEGRAPH}, ${SHOT_U7_COMBAT}`
