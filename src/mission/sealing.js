@@ -96,6 +96,31 @@ export const SEALING_STEPS = Object.freeze([
   }),
 ]);
 
+// HUD callouts per step: the big centre banner (title, subtitle) and a radio line (speaker, text).
+const STEP_CALLOUTS = Object.freeze({
+  move_to_spot: { banner: ['THE SEALING', 'RATION CORRIDOR'], radio: ['CONTROL', 'ESC-2 online. Walk to the marked spot.'] },
+  shoot_targets: { radio: ['CONTROL', 'Three plates ahead. Put rounds on them.'] },
+  reload_weapon: { radio: ['CONTROL', 'Magazine is nearly dry. Reload.'] },
+  clear_ambush: { banner: ['AMBUSH', 'SALVAGE CREW'], radio: ['CONTROL', 'Salvage crew at the side door. Hold the corridor.'] },
+  reach_bulkhead: { radio: ['CONTROL', 'Corridor clear. Go to the sealed bulkhead.'] },
+  first_shift: { banner: ['FIRST SHIFT', 'THE WALL IS A DOOR IN 2411'], radio: ['CONTROL', 'The Escapement is unlocked. Shift when ready.'] },
+  cross_arcade: { radio: ['CONTROL', 'Follow the gold chevrons through the arcade.'] },
+  arcade_exited: { banner: ['SECTION 2 COMPLETE', 'MARKET STREET'], radio: ['CONTROL', 'Market ahead. Expect ASF.'] },
+  market_wave1: { banner: ['WAVE 1', 'ASF PATROL'], radio: ['ASF', 'Contact. Hold the chokepoint.'] },
+  market_wave2: { banner: ['WAVE 2', 'REINFORCEMENTS'], radio: ['ASF', 'Flank them. Walkway and alley.'] },
+  market_clear: { banner: ['MARKET CLEAR', 'SHIFT TO NOW'], radio: ['CONTROL', 'The east gate is open in NOW.'] },
+  scrubber_entrance: { banner: ['SECTION 3 COMPLETE', 'SCRUBBER HALLS'] },
+});
+
+// Where the radar ping and compass marker point for each step (x, z). Steps without one show none.
+const STEP_WAYPOINTS = Object.freeze({
+  move_to_spot: () => [S1_TRIGGERS.markedSpot.x, S1_TRIGGERS.markedSpot.z],
+  reach_bulkhead: () => [S1_TRIGGERS.bulkheadReachX, 0],
+  cross_arcade: () => [S2_TRIGGERS.arcadeExitX, 0],
+  arcade_exited: () => [S3_TRIGGERS.marketEngageX, 0],
+  market_clear: () => [S3_TRIGGERS.scrubberEnterX, 0],
+});
+
 // Retained alias for S1 consumers.
 export const SEALING_S1_STEPS = SEALING_STEPS;
 
@@ -302,6 +327,10 @@ export function createSealingMission({
           ? 'SECTION 3 COMPLETE'
           : 'THE SEALING';
     hud.setObjective(getObjectiveLine(), { kicker, visible: true });
+    const wp = STEP_WAYPOINTS[step.id]?.();
+    if (wp) hud.setWaypoint?.(wp[0], wp[1]);
+    else hud.setWaypoint?.(NaN, NaN);
+    hud.setProgress?.(stepIndex / (SEALING_STEPS.length - 1), 'THE SEALING');
   }
 
   function writeCheckpointToStorage(cp) {
@@ -514,6 +543,12 @@ export function createSealingMission({
         step.id === 'scrubber_entrance')
     ) {
       checkpoint(getSpawnForStep(step.id));
+    }
+
+    const callout = STEP_CALLOUTS[step.id];
+    if (callout && hud) {
+      if (callout.banner) hud.banner?.(callout.banner[0], callout.banner[1]);
+      if (callout.radio) hud.radio?.(callout.radio[0], callout.radio[1]);
     }
 
     syncHudObjective();

@@ -166,9 +166,22 @@ async function measure(page) {
       if (r.width < 2 || r.height < 2 || cs.display === 'none' || cs.visibility === 'hidden' || el.hidden) return;
       boxes.push({ kind, id: el.id || el.className.toString().split(' ').slice(0, 2).join('.'), x: r.left, y: r.top, w: r.width, h: r.height });
     };
-    document.querySelectorAll('#touch-controls .touch-btn, #touch-controls .touch-stick-base').forEach((el) => add('touch', el));
-    document.querySelectorAll('#hud .hud-panel').forEach((el) => add('hud', el));
-    return { boxes, vw: innerWidth, vh: innerHeight };
+    document
+      .querySelectorAll('#touch-controls .touch-btn, #touch-controls .touch-stick-base, #touch-controls .touch-hint')
+      .forEach((el) => add('touch', el));
+    // Every HUD element: panels, the radar, the compass strip, the progress bar and radio lines.
+    document
+      .querySelectorAll('#hud .hud-panel, #hud .hud-radar, #hud .hud-compass, #hud .hud-progress, #hud .hud-radio-line')
+      .forEach((el) => add('hud', el));
+    const pixels = (id) => {
+      const c = document.getElementById(id);
+      if (!c) return -1;
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let n = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 8) n += 1;
+      return n;
+    };
+    return { boxes, vw: innerWidth, vh: innerHeight, radarPixels: pixels('hud-radar'), compassPixels: pixels('hud-compass') };
   });
 }
 
@@ -202,6 +215,19 @@ async function main() {
       await waitReady(page);
       await page.tap('#play-overlay');
       await waitFrames(page, 6);
+      // Worst case for the new HUD: progress bar, a waypoint, and three long radio lines at once.
+      await page.evaluate(() => {
+        window.__sh.hudShow({
+          progress: [0.42, 'THE SEALING'],
+          waypoint: [-30, 0],
+          radio: [
+            ['CONTROL', 'Salvage crew at the side door. Hold the corridor.'],
+            ['ASF', 'Flank them. Walkway and alley.'],
+            ['CONTROL', 'The east gate is open in NOW. Shift and go.'],
+          ],
+        });
+      });
+      await waitFrames(page, 3);
       // Long objective text is the worst case for HUD growth.
       await page.evaluate(() => {
         window.__sh.setPaused(true);
@@ -210,13 +236,31 @@ async function main() {
         panel.hidden = false;
         text.textContent = 'Walk to the marked queue station on the floor and wait for the next instruction here.';
       });
-      const { boxes } = await measure(page);
+      await page.waitForTimeout(600); // let the radio slide-in animation settle
+      const { boxes, radarPixels, compassPixels } = await measure(page);
+      assertCheck(failures, radarPixels > 2000, `${size.width}x${size.height} radar is drawn`, `opaque pixels ${radarPixels}`);
+      assertCheck(failures, compassPixels > 200, `${size.width}x${size.height} compass is drawn`, `opaque pixels ${compassPixels}`);
+      const hudIds = new Set(boxes.filter((b) => b.kind === 'hud').map((b) => b.id));
+      for (const id of ['hud-radar', 'hud-compass', 'hud-progress', 'hud-objective', 'hud-shift', 'hud-combat-strip', 'hud-health', 'hud-ammo']) {
+        assertCheck(failures, hudIds.has(id), `${size.width}x${size.height} HUD element visible: ${id}`, 'missing from layout');
+      }
+      assertCheck(
+        failures,
+        boxes.filter((b) => b.id.includes('hud-radio-line')).length >= 2,
+        `${size.width}x${size.height} radio lines visible`,
+        'fewer than 2 radio lines'
+      );
+      // Everything must stay on screen.
+      for (const b of boxes) {
+        const off = b.x < -1 || b.y < -1 || b.x + b.w > size.width + 1 || b.y + b.h > size.height + 1;
+        if (off) failures.push(`${size.width}x${size.height}: ${b.kind} ${b.id} leaves the screen (${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.w)}x${Math.round(b.h)})`);
+      }
       const touch = boxes.filter((b) => b.kind === 'touch');
       const hud = boxes.filter((b) => b.kind === 'hud');
-      assertCheck(failures, touch.length >= 6, `${size.width}x${size.height} touch controls present`, `found ${touch.length}`);
+      assertCheck(failures, touch.length >= 9, `${size.width}x${size.height} touch controls present`, `found ${touch.length}`);
       for (const t of touch) {
         for (const h of hud) {
-          if (overlaps(t, h)) failures.push(`${size.width}x${size.height}: touch ${t.id} overlaps HUD ${h.id}`);
+          if (overlaps(t, h)) failures.push(`${size.width}x${size.height}: touch ${t.id} [${Math.round(t.x)},${Math.round(t.y)} ${Math.round(t.w)}x${Math.round(t.h)}] overlaps HUD ${h.id} [${Math.round(h.x)},${Math.round(h.y)} ${Math.round(h.w)}x${Math.round(h.h)}]`);
         }
       }
       for (let i = 0; i < touch.length; i++) {

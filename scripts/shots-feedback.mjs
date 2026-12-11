@@ -62,6 +62,15 @@ async function scenario(browser, baseUrl, opts, shotName, failures) {
     const sh = window.__sh;
     sh.setTimeline(1);
     sh.resetCombat();
+    sh.hudShow({
+      banner: ['WAVE 1', 'ASF PATROL', 30],
+      radio: [
+        ['CONTROL', 'ASF patrol at the market chokepoint.'],
+        ['ASF', 'Contact. Hold the chokepoint.'],
+      ],
+      progress: [0.42, 'THE SEALING'],
+      waypoint: [14, -6],
+    });
     const aim = (pt) => {
       const dx = pt.x - 7.8;
       const dy = pt.y - 1.64;
@@ -73,6 +82,7 @@ async function scenario(browser, baseUrl, opts, shotName, failures) {
     sh.fire(1, { spreadScale: 0, renderNow: false });
     const mid = {
       markerHead: document.getElementById('hud-hitmarker').classList.contains('is-head'),
+      radarEnemies: sh.hud.radarEnemies,
       numbers: document.querySelectorAll('#hud-numbers span').length,
     };
     aim(e().headAimPoint);
@@ -113,18 +123,18 @@ async function main() {
     const baseUrl = `http://127.0.0.1:${port}/second-hand/`;
     await waitHttp(baseUrl);
     browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, args: CHROME_ARGS });
-    await scenario(browser, baseUrl, { viewport: { width: 1280, height: 720 } }, 'bvs-hud-desktop.png', failures);
+    await scenario(browser, baseUrl, { viewport: { width: 1280, height: 720 } }, 'bvs-hud-layout-desktop.png', failures);
     await scenario(
       browser,
       baseUrl,
       {
-        viewport: { width: 844, height: 390 },
+        viewport: { width: 1024, height: 471 },
         hasTouch: true,
         isMobile: true,
         userAgent:
           'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
       },
-      'bvs-hud-phone.png',
+      'bvs-hud-layout-phone.png',
       failures
     );
   } finally {

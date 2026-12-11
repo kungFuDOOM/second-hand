@@ -433,12 +433,10 @@ async function runMobileCheck(browser, baseUrl, errors, failures) {
       z: window.__sh.player.z,
     }));
 
-    const stickCenterX = postTap.stickRect
-      ? postTap.stickRect.x + postTap.stickRect.width * 0.5
-      : 80;
-    const stickCenterY = postTap.stickRect
-      ? postTap.stickRect.y + postTap.stickRect.height * 0.5
-      : 310;
+    // The stick is a floating one now (hidden until a thumb lands), so start the drag in open left-side space.
+    const stickShown = Boolean(postTap.stickRect && postTap.stickRect.width > 2);
+    const stickCenterX = stickShown ? postTap.stickRect.x + postTap.stickRect.width * 0.5 : 110;
+    const stickCenterY = stickShown ? postTap.stickRect.y + postTap.stickRect.height * 0.5 : 300;
 
     await cdpTouchDrag(cdp, page, {
       startX: stickCenterX,

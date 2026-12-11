@@ -332,6 +332,7 @@ hud = createHud({
   events,
   getEnemies: () => enemies,
   getCamera: () => camera,
+  getCollision: () => activeCollision,
   getTimeline: () => appState.timeline,
   isPlaying: () => appState.playing || appState.testMode,
   onInspect() {
@@ -713,6 +714,18 @@ createDebugHook({
 function unlockAudioOnce() {
   audio.unlock();
 }
+// Music and sound on or off: the round touch button (sh-touch-tap) and the M key.
+function toggleMute() {
+  const muted = audio.setMuted(!audio.isMuted());
+  window.dispatchEvent(new CustomEvent('sh-mute-changed', { detail: { muted } }));
+}
+window.addEventListener('sh-touch-tap', (event) => {
+  if (event?.detail?.action === 'mute') toggleMute();
+});
+window.addEventListener('keydown', (event) => {
+  if (event.code === 'KeyM' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) toggleMute();
+});
+
 window.addEventListener('pointerdown', unlockAudioOnce, { once: true });
 window.addEventListener('keydown', unlockAudioOnce, { once: true });
 

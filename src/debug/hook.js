@@ -547,6 +547,17 @@ export function createDebugHook({
       return { ...result, player: getPlayerSnapshot() };
     },
 
+    /** Drives the HUD extras (banner, radio, progress bar, radar ping) for layout checks and shots. */
+    hudShow({ banner = null, radio = null, progress = null, waypoint = null } = {}) {
+      if (!hud) return null;
+      if (banner) hud.banner(banner[0], banner[1] || '', banner[2]);
+      if (Array.isArray(radio)) for (const [who, text] of radio) hud.radio(who, text, 60);
+      if (progress) hud.setProgress(progress[0], progress[1]);
+      if (waypoint) hud.setWaypoint(waypoint[0], waypoint[1]);
+      hud.sync();
+      return hud.getState();
+    },
+
     killAllEnemies(options = {}) {
       const manager = getEnemies ? getEnemies() : null;
       if (!manager) return { killedCount: 0, enemies: [] };

@@ -29,6 +29,19 @@ const RIFLE_ICON =
 const HEAD_ICON =
   '<svg class="feed-head" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1a6 6 0 0 0-6 6c0 2 1 3.3 2.5 4.2V15h7v-3.8C13 10.3 14 9 14 7a6 6 0 0 0-6-6zM5.5 9a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2zm5 0a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2z" fill-rule="evenodd"/></svg>';
 
+const RADIO_LIFE_MS = 7000;
+const MAX_RADIO_LINES = 3;
+const BANNER_SECONDS = 3.2;
+
+// Radar and compass (ported from the BVS minimap and compass strip).
+const RADAR_SIZE = 180;
+const RADAR_SCALE = 2.3; // pixels per metre, so the rim is about 39 m out
+const RADAR_ORANGE = '#f7931a';
+const COMPASS_W = 720;
+const COMPASS_H = 52;
+const COMPASS_SPAN = 120; // degrees across the strip
+const COMPASS_POINTS = Object.freeze({ 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' });
+
 const _projectVec = new THREE.Vector3();
 
 // SVG dial circumference for r = 10 circle: 2 * PI * 10.
@@ -48,7 +61,7 @@ const TIMELINE_COPY = Object.freeze({
 const RELOAD_PROMPTS = Object.freeze({
   kbm: 'RELOAD [R]',
   gamepad: 'RELOAD [X / SQUARE]',
-  touch: 'RELOAD [RLD]',
+  touch: 'TAP RELOAD',
 });
 
 const SHIFT_HINTS = Object.freeze({
@@ -81,6 +94,7 @@ export function createHud({
   events,
   getEnemies = null,
   getCamera = null,
+  getCollision = null,
   getTimeline = () => 0,
   isPlaying = () => true,
   onSettingsOpenChange = null,
@@ -96,55 +110,77 @@ export function createHud({
     <div id="hud-vignette-low-health" class="hud-vignette hud-vignette-low-health" aria-hidden="true"></div>
     <div id="hud-vignette-deny" class="hud-vignette hud-vignette-deny" aria-hidden="true"></div>
 
-    <div id="hud-shift" class="hud-panel hud-shift is-then" data-timeline="THEN">
-      <div class="hud-shift-dial" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="24" height="24">
-          <circle class="hud-dial-track" cx="12" cy="12" r="10"></circle>
-          <circle
-            id="hud-shift-dial-arc"
-            class="hud-dial-arc"
-            cx="12"
-            cy="12"
-            r="10"
-            stroke-dasharray="${DIAL_CIRCUMFERENCE.toFixed(2)}"
-            stroke-dashoffset="0"
-          ></circle>
-          <circle class="hud-dial-core" cx="12" cy="12" r="2.2"></circle>
-        </svg>
-      </div>
-      <div class="hud-shift-copy">
-        <div class="hud-shift-row">
-          <span id="hud-timeline-tag" class="hud-timeline-tag">THEN</span>
-          <span id="hud-shift-hint" class="hud-keycap">Q</span>
-          <span id="hud-shift-status" class="hud-shift-status" hidden>DENIED</span>
+    <div id="hud-topleft" class="hud-topleft">
+      <canvas id="hud-radar" class="hud-radar" width="180" height="180" aria-label="Radar"></canvas>
+      <div id="hud-mission" class="hud-mission">
+        <div id="hud-shift" class="hud-panel hud-shift is-then" data-timeline="THEN">
+          <div class="hud-shift-dial" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="24" height="24">
+              <circle class="hud-dial-track" cx="12" cy="12" r="10"></circle>
+              <circle
+                id="hud-shift-dial-arc"
+                class="hud-dial-arc"
+                cx="12"
+                cy="12"
+                r="10"
+                stroke-dasharray="${DIAL_CIRCUMFERENCE.toFixed(2)}"
+                stroke-dashoffset="0"
+              ></circle>
+              <circle class="hud-dial-core" cx="12" cy="12" r="2.2"></circle>
+            </svg>
+          </div>
+          <div class="hud-shift-copy">
+            <div class="hud-shift-row">
+              <span id="hud-timeline-tag" class="hud-timeline-tag">THEN</span>
+              <span id="hud-shift-hint" class="hud-keycap">Q</span>
+              <span id="hud-shift-status" class="hud-shift-status" hidden>DENIED</span>
+            </div>
+            <div id="hud-timeline-sub" class="hud-timeline-sub">26 SEP 2411</div>
+            <div class="hud-shift-lockout-track">
+              <div id="hud-shift-lockout-fill" class="hud-shift-lockout-fill"></div>
+            </div>
+          </div>
         </div>
-        <div id="hud-timeline-sub" class="hud-timeline-sub">26 SEP 2411</div>
-        <div class="hud-shift-lockout-track">
-          <div id="hud-shift-lockout-fill" class="hud-shift-lockout-fill"></div>
+
+        <div id="hud-objective" class="hud-panel hud-objective" hidden>
+          <span id="hud-objective-kicker" class="hud-objective-kicker">OBJECTIVE</span>
+          <span id="hud-objective-text" class="hud-objective-text"></span>
         </div>
+
+        <div id="hud-radio" class="hud-radio" aria-live="off"></div>
       </div>
     </div>
 
-    <div id="hud-combat-strip" class="hud-panel hud-combat-strip">
-      <div class="hud-stat">
-        <span class="hud-stat-label">KILLS</span>
-        <span id="hud-kills" class="hud-stat-value">0 / 6</span>
+    <div id="hud-topcenter" class="hud-topcenter">
+      <canvas id="hud-compass" class="hud-compass" width="720" height="52" aria-hidden="true"></canvas>
+      <div id="hud-progress" class="hud-progress" hidden>
+        <label><span id="hud-progress-label">PROGRESS</span> <b id="hud-progress-num">0%</b></label>
+        <div class="hud-progress-track"><i id="hud-progress-fill" class="hud-progress-fill"></i></div>
       </div>
-      <span class="hud-stat-divider" aria-hidden="true"></span>
-      <div class="hud-stat">
-        <span class="hud-stat-label">SCORE</span>
-        <span id="hud-score" class="hud-stat-value">0000</span>
+    </div>
+
+    <div id="hud-topright" class="hud-topright">
+      <div id="hud-combat-strip" class="hud-panel hud-combat-strip">
+        <div class="hud-stat">
+          <span class="hud-stat-label">SCORE</span>
+          <span id="hud-score" class="hud-stat-value hud-stat-score">0000</span>
+        </div>
+        <div class="hud-stat">
+          <span class="hud-stat-label">KILLS</span>
+          <span id="hud-kills" class="hud-stat-value">0 / 6</span>
+        </div>
       </div>
+      <div id="hud-feed" class="hud-feed"></div>
+    </div>
+
+    <div id="hud-banner" class="hud-banner" aria-hidden="true">
+      <h2 id="hud-banner-title" class="hud-banner-title"></h2>
+      <p id="hud-banner-sub" class="hud-banner-sub"></p>
     </div>
 
     <div id="hud-area-clear" class="hud-area-clear" hidden>
       <div class="hud-area-clear-title">AREA CLEAR</div>
       <div class="hud-area-clear-sub">ALL HOSTILES NEUTRALIZED</div>
-    </div>
-
-    <div id="hud-objective" class="hud-panel hud-objective" hidden>
-      <span id="hud-objective-kicker" class="hud-objective-kicker">OBJECTIVE</span>
-      <span id="hud-objective-text" class="hud-objective-text"></span>
     </div>
 
     <div id="hud-deny-banner" class="hud-deny-banner" hidden>
@@ -184,18 +220,21 @@ export function createHud({
       <div id="hud-popups" class="hud-popups"></div>
     </div>
 
-    <div id="hud-feed" class="hud-feed"></div>
-
     <div id="hud-health" class="hud-panel hud-health">
-      <div class="hud-health-header">
-        <span class="hud-label">INTEGRITY</span>
-        <span id="hud-health-regen-tag" class="hud-regen-tag" hidden>REGEN</span>
-        <span id="hud-health-value" class="hud-health-value">100</span>
+      <div class="hud-health-icon" aria-hidden="true">
+        <svg viewBox="0 0 16 16"><path d="M6 1.5h4v4.5h4.5v4H10v4.5H6V10H1.500V6H6z"/></svg>
       </div>
-      <div class="hud-health-track">
-        <div id="hud-health-trail" class="hud-health-trail"></div>
-        <div id="hud-health-fill" class="hud-health-fill"></div>
+      <div class="hud-health-main">
+        <div class="hud-health-header">
+          <span class="hud-label">INTEGRITY</span>
+          <span id="hud-health-regen-tag" class="hud-regen-tag" hidden>REGEN</span>
+        </div>
+        <div class="hud-health-track">
+          <div id="hud-health-trail" class="hud-health-trail"></div>
+          <div id="hud-health-fill" class="hud-health-fill"></div>
+        </div>
       </div>
+      <span id="hud-health-value" class="hud-health-value">100</span>
     </div>
 
     <div id="hud-ammo" class="hud-panel hud-ammo">
@@ -251,6 +290,18 @@ export function createHud({
   const elCrosshairPip = root.querySelector('#hud-crosshair-pip');
   const elHitmarker = root.querySelector('#hud-hitmarker');
 
+  const elRadar = root.querySelector('#hud-radar');
+  const radarCtx = elRadar ? elRadar.getContext('2d') : null;
+  const elCompass = root.querySelector('#hud-compass');
+  const compassCtx = elCompass ? elCompass.getContext('2d') : null;
+  const elRadio = root.querySelector('#hud-radio');
+  const elProgress = root.querySelector('#hud-progress');
+  const elProgressLabel = root.querySelector('#hud-progress-label');
+  const elProgressNum = root.querySelector('#hud-progress-num');
+  const elProgressFill = root.querySelector('#hud-progress-fill');
+  const elBanner = root.querySelector('#hud-banner');
+  const elBannerTitle = root.querySelector('#hud-banner-title');
+  const elBannerSub = root.querySelector('#hud-banner-sub');
   const elHealth = root.querySelector('#hud-health');
   const elHealthValue = root.querySelector('#hud-health-value');
   const elHealthRegenTag = root.querySelector('#hud-health-regen-tag');
@@ -676,11 +727,233 @@ export function createHud({
     elDenyBanner.style.opacity = '1';
   }
 
+  // ---------------------------------------------------------------------------
+  // BVS-style radar, compass, mission progress, banner and radio lines
+  // ---------------------------------------------------------------------------
+  let waypoint = null; // { x, z, timeline } world position of the current objective
+  let bannerTimer = 0;
+  let progressValue = null;
+  let radarBoxSource = null;
+  let radarBoxCount = -1;
+  let radarBoxes = [];
+  let radarEnemyCount = 0;
+  let radarClock = 0;
+
+  function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  }
+
+  function setWaypoint(x, z, timeline = null) {
+    waypoint = Number.isFinite(x) && Number.isFinite(z) ? { x, z, timeline } : null;
+  }
+
+  function setProgress(value, label = null) {
+    if (value === null || value === undefined || !Number.isFinite(value)) {
+      progressValue = null;
+      elProgress.hidden = true;
+      return;
+    }
+    progressValue = clamp(value, 0, 1);
+    if (label) elProgressLabel.textContent = label;
+    elProgressNum.textContent = `${Math.round(progressValue * 100)}%`;
+    elProgressFill.style.transform = `scaleX(${progressValue.toFixed(4)})`;
+    elProgress.hidden = false;
+  }
+
+  function banner(title, sub = '', seconds = BANNER_SECONDS) {
+    elBannerTitle.textContent = String(title || '');
+    elBannerSub.textContent = String(sub || '');
+    bannerTimer = Math.max(0.5, Number(seconds) || BANNER_SECONDS);
+    elBanner.classList.add('show');
+  }
+
+  function radio(speaker, text, seconds = RADIO_LIFE_MS / 1000) {
+    if (!text) return;
+    pushTimed(
+      elRadio,
+      `<b>${escapeHtml(speaker || 'ESC-2')}</b><span>${escapeHtml(text)}</span>`,
+      'hud-radio-line',
+      Math.max(1000, seconds * 1000),
+      MAX_RADIO_LINES
+    );
+  }
+
+  function refreshRadarBoxes() {
+    const world = getCollision ? getCollision() : null;
+    if (!world || !Array.isArray(world.boxes)) {
+      radarBoxes = [];
+      radarBoxSource = null;
+      radarBoxCount = -1;
+      return;
+    }
+    if (world === radarBoxSource && world.boxes.length === radarBoxCount) return;
+    radarBoxSource = world;
+    radarBoxCount = world.boxes.length;
+    radarBoxes = [];
+    for (let i = 0; i < world.boxes.length; i++) {
+      const b = world.boxes[i];
+      if (b.tag === 'floor' || b.tag === 'ceiling') continue;
+      if (b.maxY - b.minY < 0.8 || b.minY > 1.4) continue;
+      const w = b.maxX - b.minX;
+      const d = b.maxZ - b.minZ;
+      if (w > 90 || d > 90) continue;
+      const wall = b.tag === 'solid' || b.tag === 'bulkhead' || b.tag === 'bound' || b.tag === 'door';
+      radarBoxes.push({ x: b.minX, z: b.minZ, w, d, wall });
+    }
+  }
+
+  function drawRadar(dt) {
+    if (!radarCtx || !player) return;
+    radarClock += dt;
+    refreshRadarBoxes();
+    const g = radarCtx;
+    const S = RADAR_SIZE;
+    const yaw = player.yaw;
+    const px = player.pos.x;
+    const pz = player.pos.z;
+    const tl = getTimeline() === 1 ? 1 : 0;
+    const accent = tl === 1 ? '#46d8d2' : '#f4b942';
+    g.clearRect(0, 0, S, S);
+    g.save();
+    g.beginPath();
+    g.arc(S / 2, S / 2, S / 2 - 2, 0, Math.PI * 2);
+    g.clip();
+    g.fillStyle = 'rgba(12,14,18,.74)';
+    g.fillRect(0, 0, S, S);
+    g.translate(S / 2, S / 2);
+    g.rotate(yaw);
+    g.scale(RADAR_SCALE, RADAR_SCALE);
+    g.translate(-px, -pz);
+    const reach = S / 2 / RADAR_SCALE + 4;
+    for (let i = 0; i < radarBoxes.length; i++) {
+      const b = radarBoxes[i];
+      if (b.x > px + reach + b.w || b.x + b.w < px - reach || b.z > pz + reach + b.d || b.z + b.d < pz - reach) continue;
+      g.fillStyle = b.wall ? 'rgba(170,182,196,.5)' : 'rgba(150,160,172,.26)';
+      g.fillRect(b.x, b.z, b.w, b.d);
+    }
+    const dot = (x, z, r, c) => {
+      g.fillStyle = c;
+      g.beginPath();
+      g.arc(x, z, r, 0, Math.PI * 2);
+      g.fill();
+    };
+    // Hostiles of the active timeline, as red dots (attackers glow).
+    radarEnemyCount = 0;
+    const enemyMgr = getEnemies ? getEnemies() : null;
+    const list = enemyMgr ? enemyMgr.getList() : null;
+    if (Array.isArray(list)) {
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i];
+        if (e.state === 'DEAD' || e.timeline !== tl || !e.position) continue;
+        const dx = e.position.x - px;
+        const dz = e.position.z - pz;
+        if (dx * dx + dz * dz > (reach * reach)) continue;
+        radarEnemyCount += 1;
+        if (e.state === 'ATTACK') dot(e.position.x, e.position.z, 4.6, 'rgba(255,53,38,.35)');
+        dot(e.position.x, e.position.z, 2.6, '#ff3526');
+      }
+    }
+    g.restore();
+
+    // Objective ping: gold ring, pinned to the rim while it is out of range.
+    if (waypoint) {
+      const dx = (waypoint.x - px) * RADAR_SCALE;
+      const dz = (waypoint.z - pz) * RADAR_SCALE;
+      const c = Math.cos(yaw);
+      const sn = Math.sin(yaw);
+      const k = Math.min(1, (S / 2 - 15) / (Math.hypot(dx, dz) || 1));
+      const x = S / 2 + (dx * c - dz * sn) * k;
+      const y = S / 2 + (dx * sn + dz * c) * k;
+      const t = (radarClock * 1.3) % 1;
+      g.strokeStyle = '#ffd34a';
+      g.fillStyle = '#ffd34a';
+      g.globalAlpha = 1;
+      g.lineWidth = 3.5;
+      g.beginPath();
+      g.arc(x, y, 9, 0, Math.PI * 2);
+      g.stroke();
+      g.globalAlpha = 1 - t;
+      g.lineWidth = 2.5;
+      g.beginPath();
+      g.arc(x, y, 9 + t * 13, 0, Math.PI * 2);
+      g.stroke();
+      g.globalAlpha = 1;
+      g.beginPath();
+      g.arc(x, y, 3.5, 0, Math.PI * 2);
+      g.fill();
+    }
+
+    // Player arrow, rim and north mark.
+    g.fillStyle = '#ffffff';
+    g.beginPath();
+    g.moveTo(S / 2, S / 2 - 8);
+    g.lineTo(S / 2 + 5.5, S / 2 + 6);
+    g.lineTo(S / 2, S / 2 + 3);
+    g.lineTo(S / 2 - 5.5, S / 2 + 6);
+    g.fill();
+    g.strokeStyle = RADAR_ORANGE;
+    g.globalAlpha = 0.85;
+    g.lineWidth = 2;
+    g.beginPath();
+    g.arc(S / 2, S / 2, S / 2 - 2, 0, Math.PI * 2);
+    g.stroke();
+    g.globalAlpha = 1;
+    // Timeline tick on the rim: THEN gold, NOW teal.
+    g.fillStyle = accent;
+    g.beginPath();
+    g.arc(S / 2, 3, 3, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = RADAR_ORANGE;
+    g.font = 'bold 13px sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('N', S / 2 + Math.sin(yaw) * 78, S / 2 - Math.cos(yaw) * 78);
+  }
+
+  function drawCompass() {
+    if (!compassCtx || !player) return;
+    const g = compassCtx;
+    const W = COMPASS_W;
+    const H = COMPASS_H;
+    const here = ((((-player.yaw * 180) / Math.PI) % 360) + 360) % 360;
+    const xOf = (deg) => W / 2 + (((((deg - here) % 360) + 540) % 360) - 180) * (W / COMPASS_SPAN);
+    g.clearRect(0, 0, W, H);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    for (let d = 0; d < 360; d += 15) {
+      const x = xOf(d);
+      if (x < 0 || x > W) continue;
+      g.globalAlpha = 1 - Math.pow(Math.abs(x - W / 2) / (W / 2), 3);
+      g.fillStyle = '#eef2f5';
+      if (COMPASS_POINTS[d]) {
+        g.font = d % 90 ? 'bold 20px sans-serif' : 'bold 28px sans-serif';
+        g.fillText(COMPASS_POINTS[d], x, 20);
+      } else {
+        g.fillRect(x - 1, 14, 2, 12);
+      }
+    }
+    g.globalAlpha = 1;
+    if (waypoint) {
+      const bearing = (Math.atan2(waypoint.x - player.pos.x, player.pos.z - waypoint.z) * 180) / Math.PI;
+      const x = clamp(xOf(bearing), 12, W - 12);
+      g.fillStyle = '#ffd34a';
+      g.beginPath();
+      g.moveTo(x - 9, 33);
+      g.lineTo(x + 9, 33);
+      g.lineTo(x, 49);
+      g.fill();
+    }
+    g.fillStyle = RADAR_ORANGE;
+    g.fillRect(W / 2 - 1.5, 0, 3, 9);
+  }
+
   function setMissionActive(active) {
     missionActive = Boolean(active);
     if (!missionActive) {
       objectiveVisible = false;
       objectiveText = '';
+      waypoint = null;
+      setProgress(null);
     }
     syncDom();
   }
@@ -1129,6 +1402,10 @@ export function createHud({
   function tick(dt) {
     if (dt > 0) {
       if (wasReloading) reloadElapsed += dt;
+      if (bannerTimer > 0) {
+        bannerTimer = Math.max(0, bannerTimer - dt);
+        if (bannerTimer <= 0) elBanner.classList.remove('show');
+      }
       updateDamageNumbers(dt);
       if (hitmarkerTimer > 0) {
         hitmarkerTimer = Math.max(0, hitmarkerTimer - dt);
@@ -1183,10 +1460,17 @@ export function createHud({
     }
 
     syncDom();
+    if (!root.classList.contains('hud-paused')) {
+      drawRadar(dt > 0 ? dt : 0);
+      drawCompass();
+    }
   }
 
   function reset() {
     clearTransientFeedback();
+    bannerTimer = 0;
+    elBanner.classList.remove('show');
+    elRadio.innerHTML = '';
     killsCount = 0;
     score = 0;
     areaClear = false;
@@ -1237,6 +1521,13 @@ export function createHud({
       reloadPromptVisible: !elReloadPrompt.hidden,
       reloadPromptText: elReloadPrompt.textContent || '',
       lowHealthIntensity: Number(lowHealthIntensity.toFixed(3)),
+      radarEnemies: radarEnemyCount,
+      radarBoxes: radarBoxes.length,
+      waypoint: waypoint ? { x: waypoint.x, z: waypoint.z } : null,
+      progress: progressValue,
+      bannerVisible: elBanner.classList.contains('show'),
+      bannerTitle: elBannerTitle.textContent || '',
+      radioLines: elRadio.children.length,
     };
   }
 
@@ -1267,6 +1558,10 @@ export function createHud({
     reset,
     setMissionActive,
     setObjective,
+    setWaypoint,
+    setProgress,
+    banner,
+    radio,
     showDenyMessage,
     setSettingsOpen,
     get settingsOpen() {

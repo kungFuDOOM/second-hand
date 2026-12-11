@@ -93,6 +93,7 @@ function scheduleEqualPowerRamp(param, now, toTarget, duration = XFADE_SECONDS) 
 export function createAudioEngine({ initialTimeline = 0, settings = null } = {}) {
   let ctx = null;
   let masterGain = null;
+  let muted = false;
   let limiter = null;
   let shiftBus = null;
   let sfxBus = null;
@@ -300,7 +301,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
     // Master bus -> gentle dynamics limiter -> destination so shift hits hard without clipping.
     masterGain = ctx.createGain();
-    masterGain.gain.value = MASTER_GAIN;
+    masterGain.gain.value = muted ? 0 : MASTER_GAIN;
 
     limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -6;
@@ -1582,9 +1583,19 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     initialized = false;
   }
 
+  function setMuted(next) {
+    muted = Boolean(next);
+    if (ctx && masterGain) {
+      masterGain.gain.setTargetAtTime(muted ? 0 : MASTER_GAIN, ctx.currentTime, 0.02);
+    }
+    return muted;
+  }
+
   return {
     preload,
     unlock,
+    setMuted,
+    isMuted: () => muted,
     updateListener,
     setTimeScale,
     playShift,
