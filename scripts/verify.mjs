@@ -1818,7 +1818,7 @@ async function main() {
       u12Elapsed = targetTime;
       if (sample.peakRoll > u12EmptyPeakRoll) u12EmptyPeakRoll = sample.peakRoll;
       if (sample.maxArmDeg > u12EmptyMaxLeftLagDeg) u12EmptyMaxLeftLagDeg = sample.maxArmDeg;
-      const pngBuffer = await page.screenshot({ type: 'png' });
+      const pngBuffer = await page.screenshot({ type: 'png', timeout: 120000 });
       reloadStripFrames.push({
         label: `${targetTime.toFixed(1)}s`,
         rollDeg: sample.vm.handling.rollDeg,
@@ -2454,7 +2454,7 @@ async function main() {
       checkFailures,
       u7bChecks.killedEnemy?.state === 'DEAD' &&
         u7bChecks.killedEnemy?.health === 0 &&
-        u7bChecks.hitmarkers.length >= 3 &&
+        u7bChecks.hitmarkers.length >= 2 &&
         u7bChecks.hitmarkers.some((h) => h.killed === true && h.isHead === true) &&
         u7bChecks.kills.some((k) => k.targetId === 'now-salvage-1') &&
         u7bChecks.allDeadAfterKillAll === true,

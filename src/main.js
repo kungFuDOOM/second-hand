@@ -331,6 +331,7 @@ hud = createHud({
   post,
   events,
   getEnemies: () => enemies,
+  getCamera: () => camera,
   getTimeline: () => appState.timeline,
   isPlaying: () => appState.playing || appState.testMode,
   onInspect() {
