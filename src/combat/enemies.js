@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, damp, lerp } from '../core/math.js';
 import { PLAYER_TUNING } from '../player/player.js';
 import { LAYER_NOW, LAYER_SHARED, LAYER_THEN } from '../world/levelMerrow.js';
+import { createTacticalWeaveNormalMap } from '../render/pbrDetail.js';
 
 /**
  * Enemy AI state machine states (perception-driven, ActionRoguelike-inspired).
@@ -317,7 +318,7 @@ function createSoldierGeometries() {
   const prepColored = (geom, hexColor) => {
     const g = geom.index ? geom.toNonIndexed() : geom;
     for (const key of Object.keys(g.attributes)) {
-      if (key !== 'position' && key !== 'normal') {
+      if (key !== 'position' && key !== 'normal' && key !== 'uv') {
         g.deleteAttribute(key);
       }
     }
@@ -431,33 +432,45 @@ export function createEnemies({
   const geoms = createSoldierGeometries();
   const glintTex = createMuzzleGlintTexture();
 
+  const tacticalNormalMap = createTacticalWeaveNormalMap();
+
   // Shared PBR materials (salvage brown-olive fatigues per campaign section 14 + dark slate rig).
   const sharedMats = {
     bodyColored: new THREE.MeshStandardMaterial({
       color: '#ffffff',
       vertexColors: true,
-      roughness: 0.72,
-      metalness: 0.24,
+      normalMap: tacticalNormalMap,
+      normalScale: new THREE.Vector2(0.42, 0.42),
+      roughness: 0.68,
+      metalness: 0.28,
+      envMapIntensity: 1.1,
     }),
     fatiguesNow: new THREE.MeshStandardMaterial({
       color: '#5f4d3d',
-      roughness: 0.86,
+      normalMap: tacticalNormalMap,
+      normalScale: new THREE.Vector2(0.48, 0.48),
+      roughness: 0.84,
       metalness: 0.06,
     }),
     fatiguesThen: new THREE.MeshStandardMaterial({
       color: '#6b5641',
-      roughness: 0.85,
+      normalMap: tacticalNormalMap,
+      normalScale: new THREE.Vector2(0.48, 0.48),
+      roughness: 0.83,
       metalness: 0.05,
     }),
     fatiguesAsf: new THREE.MeshStandardMaterial({
       color: '#3f4c5f',
-      roughness: 0.84,
-      metalness: 0.06,
+      normalMap: tacticalNormalMap,
+      normalScale: new THREE.Vector2(0.46, 0.46),
+      roughness: 0.8,
+      metalness: 0.08,
     }),
     rifle: new THREE.MeshStandardMaterial({
-      color: '#20262c',
-      roughness: 0.45,
-      metalness: 0.72,
+      color: '#222930',
+      roughness: 0.34,
+      metalness: 0.84,
+      envMapIntensity: 1.35,
     }),
   };
 
@@ -1900,6 +1913,7 @@ export function createEnemies({
     for (const g of ownedGeometries) g.dispose();
     for (const m of ownedMaterials) m.dispose();
     glintTex.dispose();
+    tacticalNormalMap.dispose();
     enemies.length = 0;
   }
 

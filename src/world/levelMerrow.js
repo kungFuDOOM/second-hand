@@ -3,6 +3,13 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { QUALITY_TIERS } from '../core/settings.js';
 import { CollisionWorld } from './collision.js';
+import {
+  createHarbourWaterVista,
+  createWindowGlassMaps,
+  createWovenCanvasMaps,
+  enhanceFoliageMaterial,
+  enhanceWorldPbr,
+} from '../render/pbrDetail.js';
 
 export const LAYER_SHARED = 0;
 export const LAYER_THEN = 1;
@@ -787,137 +794,156 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
   let disposed = false;
   let qualityRequestId = 0;
 
+  const levelTimeUniform = { value: 0 };
+  const thenSunDir = new THREE.Vector3(-22, 36, -19).normalize();
+  const windowMaps = createWindowGlassMaps();
+  const wovenMaps = createWovenCanvasMaps();
+
   // Shared PBR material palette (kept compact so merged draw calls stay low on mobile and desktop).
   const materials = {
     // Street, sidewalk, and rail materials
     harbourCobbles: new THREE.MeshStandardMaterial({
-      color: '#e8e4dc',
+      color: '#ece6dc',
       map: activeSets.cobbles.map,
       normalMap: activeSets.cobbles.normalMap,
-      normalScale: new THREE.Vector2(1.05, 1.05),
+      normalScale: new THREE.Vector2(1.22, 1.22),
       roughnessMap: activeSets.cobbles.roughnessMap,
-      roughness: 0.86,
-      metalness: 0.04,
+      roughness: 0.84,
+      metalness: 0.05,
+      envMapIntensity: 0.92,
     }),
     asphalt: new THREE.MeshStandardMaterial({
-      color: '#b4bac0',
+      color: '#acb4bc',
       map: activeSets.asphalt.map,
       normalMap: activeSets.asphalt.normalMap,
-      normalScale: new THREE.Vector2(0.85, 0.85),
+      normalScale: new THREE.Vector2(0.95, 0.95),
       roughnessMap: activeSets.asphalt.roughnessMap,
-      roughness: 0.92,
-      metalness: 0.04,
+      roughness: 0.86,
+      metalness: 0.06,
+      envMapIntensity: 1.15,
     }),
     thenSidewalk: new THREE.MeshStandardMaterial({
-      color: '#d8ceb9',
+      color: '#ddd2bc',
       map: activeSets.stone.map,
       normalMap: activeSets.stone.normalMap,
-      normalScale: new THREE.Vector2(0.78, 0.78),
+      normalScale: new THREE.Vector2(0.88, 0.88),
       roughnessMap: activeSets.stone.roughnessMap,
-      roughness: 0.88,
-      metalness: 0.02,
+      roughness: 0.85,
+      metalness: 0.03,
+      envMapIntensity: 0.88,
     }),
     railSteel: new THREE.MeshStandardMaterial({
-      color: '#737d86',
+      color: '#88949e',
       normalMap: activeSets.metal.normalMap,
-      normalScale: new THREE.Vector2(0.45, 0.45),
+      normalScale: new THREE.Vector2(0.42, 0.42),
       roughnessMap: activeSets.metal.roughnessMap,
-      roughness: 0.36,
-      metalness: 0.84,
+      roughness: 0.26,
+      metalness: 0.92,
+      envMapIntensity: 1.4,
     }),
 
     // THEN (2411) bright stylized coastal harbour materials
     sandstone: new THREE.MeshStandardMaterial({
-      color: '#dfd5c0',
+      color: '#e2d7c2',
       map: activeSets.stone.map,
       normalMap: activeSets.stone.normalMap,
-      normalScale: new THREE.Vector2(0.95, 0.95),
+      normalScale: new THREE.Vector2(1.08, 1.08),
       roughnessMap: activeSets.stone.roughnessMap,
       roughness: 0.88,
       metalness: 0.02,
     }),
     paintedPlaster: new THREE.MeshStandardMaterial({
-      color: '#d4b282',
+      color: '#d8b482',
       map: activeSets.plaster.map,
       normalMap: activeSets.plaster.normalMap,
-      normalScale: new THREE.Vector2(0.85, 0.85),
-      roughnessMap: activeSets.plaster.roughnessMap,
-      roughness: 0.88,
-      metalness: 0.02,
-    }),
-    sandstoneTrim: new THREE.MeshStandardMaterial({
-      color: '#d6cab2',
-      map: activeSets.plaster.map,
-      normalMap: activeSets.plaster.normalMap,
-      normalScale: new THREE.Vector2(0.65, 0.65),
+      normalScale: new THREE.Vector2(0.92, 0.92),
       roughnessMap: activeSets.plaster.roughnessMap,
       roughness: 0.86,
       metalness: 0.02,
     }),
+    sandstoneTrim: new THREE.MeshStandardMaterial({
+      color: '#dad0b8',
+      map: activeSets.plaster.map,
+      normalMap: activeSets.plaster.normalMap,
+      normalScale: new THREE.Vector2(0.72, 0.72),
+      roughnessMap: activeSets.plaster.roughnessMap,
+      roughness: 0.84,
+      metalness: 0.02,
+    }),
     brick: new THREE.MeshStandardMaterial({
-      color: '#eadbd0',
+      color: '#eeddd1',
       map: activeSets.brick.map,
       normalMap: activeSets.brick.normalMap,
-      normalScale: new THREE.Vector2(1.05, 1.05),
+      normalScale: new THREE.Vector2(1.18, 1.18),
       roughnessMap: activeSets.brick.roughnessMap,
-      roughness: 0.9,
-      metalness: 0.02,
-    }),
-    tramRed: new THREE.MeshStandardMaterial({
-      color: '#bd3a2c',
-      normalMap: activeSets.metal.normalMap,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughnessMap: activeSets.metal.roughnessMap,
-      roughness: 0.46,
-      metalness: 0.38,
-    }),
-    ironWork: new THREE.MeshStandardMaterial({
-      color: '#2a343d',
-      normalMap: activeSets.metal.normalMap,
-      normalScale: new THREE.Vector2(0.5, 0.5),
-      roughnessMap: activeSets.metal.roughnessMap,
-      roughness: 0.42,
-      metalness: 0.72,
-    }),
-    warmWood: new THREE.MeshStandardMaterial({
-      color: '#c99462',
-      map: activeSets.wood.map,
-      normalMap: activeSets.wood.normalMap,
-      normalScale: new THREE.Vector2(0.95, 0.95),
-      roughnessMap: activeSets.wood.roughnessMap,
-      roughness: 0.82,
+      roughness: 0.88,
       metalness: 0.03,
     }),
+    tramRed: new THREE.MeshStandardMaterial({
+      color: '#c43a2b',
+      normalMap: activeSets.metal.normalMap,
+      normalScale: new THREE.Vector2(0.32, 0.32),
+      roughnessMap: activeSets.metal.roughnessMap,
+      roughness: 0.32,
+      metalness: 0.44,
+      envMapIntensity: 1.35,
+    }),
+    ironWork: new THREE.MeshStandardMaterial({
+      color: '#252f38',
+      normalMap: activeSets.metal.normalMap,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: activeSets.metal.roughnessMap,
+      roughness: 0.34,
+      metalness: 0.84,
+      envMapIntensity: 1.3,
+    }),
+    warmWood: new THREE.MeshStandardMaterial({
+      color: '#cc9662',
+      map: activeSets.wood.map,
+      normalMap: activeSets.wood.normalMap,
+      normalScale: new THREE.Vector2(1.05, 1.05),
+      roughnessMap: activeSets.wood.roughnessMap,
+      roughness: 0.78,
+      metalness: 0.04,
+    }),
     windowGlass: new THREE.MeshStandardMaterial({
-      color: '#2d5068',
-      roughness: 0.12,
-      metalness: 0.45,
+      color: '#ffffff',
+      map: windowMaps.map,
+      roughnessMap: windowMaps.roughnessMap,
+      normalMap: windowMaps.normalMap,
+      normalScale: new THREE.Vector2(0.65, 0.65),
+      roughness: 0.92,
+      metalness: 0.35,
+      envMapIntensity: 1.65,
     }),
     awningWarm: new THREE.MeshStandardMaterial({
-      color: '#c94935',
-      normalMap: activeSets.plaster.normalMap,
-      normalScale: new THREE.Vector2(0.28, 0.28),
-      roughness: 0.84,
-      metalness: 0.02,
+      color: '#ce4b35',
+      normalMap: wovenMaps.normalMap,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: wovenMaps.roughnessMap,
+      roughness: 0.92,
+      metalness: 0.01,
     }),
     awningGreen: new THREE.MeshStandardMaterial({
-      color: '#2e6c54',
-      normalMap: activeSets.plaster.normalMap,
-      normalScale: new THREE.Vector2(0.28, 0.28),
-      roughness: 0.84,
-      metalness: 0.02,
+      color: '#2c7056',
+      normalMap: wovenMaps.normalMap,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: wovenMaps.roughnessMap,
+      roughness: 0.92,
+      metalness: 0.01,
     }),
     awningCream: new THREE.MeshStandardMaterial({
-      color: '#e8d4a6',
-      normalMap: activeSets.plaster.normalMap,
-      normalScale: new THREE.Vector2(0.28, 0.28),
-      roughness: 0.82,
-      metalness: 0.02,
+      color: '#ecdaae',
+      normalMap: wovenMaps.normalMap,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: wovenMaps.roughnessMap,
+      roughness: 0.9,
+      metalness: 0.01,
     }),
     planterSoil: new THREE.MeshStandardMaterial({
-      color: '#463526',
+      color: '#423122',
       normalMap: activeSets.bark.normalMap,
-      normalScale: new THREE.Vector2(0.55, 0.55),
+      normalScale: new THREE.Vector2(0.65, 0.65),
       roughness: 0.96,
       metalness: 0.0,
     }),
@@ -925,7 +951,7 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
       color: '#9c7d5f',
       map: activeSets.bark.map,
       normalMap: activeSets.bark.normalMap,
-      normalScale: new THREE.Vector2(1.0, 1.0),
+      normalScale: new THREE.Vector2(1.12, 1.12),
       roughnessMap: activeSets.bark.roughnessMap,
       roughness: 0.92,
       metalness: 0.0,
@@ -934,114 +960,213 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
       color: '#ffffff',
       map: activeSets.foliage.map,
       normalMap: activeSets.foliage.normalMap,
-      normalScale: new THREE.Vector2(0.32, 0.32),
+      normalScale: new THREE.Vector2(0.38, 0.38),
       roughnessMap: activeSets.foliage.roughnessMap,
-      roughness: 0.86,
+      roughness: 0.82,
       metalness: 0.0,
-      emissive: new THREE.Color('#2d3d16'),
+      emissive: new THREE.Color('#304418'),
       emissiveIntensity: 0.14,
       alphaTest: 0.48,
       side: THREE.FrontSide,
     }),
     thenLampGlow: new THREE.MeshStandardMaterial({
-      color: '#fff2cf',
-      emissive: new THREE.Color('#ffda92'),
-      emissiveIntensity: 1.25,
-      roughness: 0.2,
+      color: '#fff5d8',
+      emissive: new THREE.Color('#ffd88a'),
+      emissiveIntensity: 1.55,
+      roughness: 0.16,
       metalness: 0.1,
     }),
 
     // NOW (2650) board-formed concrete & corroded Authority megastructure materials
     nowConcrete: new THREE.MeshStandardMaterial({
-      color: '#b4bcc4',
+      color: '#b6bec6',
       map: activeSets.concrete.map,
       normalMap: activeSets.concrete.normalMap,
-      normalScale: new THREE.Vector2(1.05, 1.05),
+      normalScale: new THREE.Vector2(1.15, 1.15),
       roughnessMap: activeSets.concrete.roughnessMap,
       roughness: 0.9,
       metalness: 0.04,
+      envMapIntensity: 0.85,
     }),
     nowConcreteDark: new THREE.MeshStandardMaterial({
-      color: '#757f89',
+      color: '#737d87',
       map: activeSets.concrete.map,
       normalMap: activeSets.concrete.normalMap,
-      normalScale: new THREE.Vector2(0.95, 0.95),
+      normalScale: new THREE.Vector2(1.08, 1.08),
       roughnessMap: activeSets.concrete.roughnessMap,
       roughness: 0.92,
       metalness: 0.06,
+      envMapIntensity: 0.82,
     }),
     authoritySteel: new THREE.MeshStandardMaterial({
-      color: '#a3b5c4',
+      color: '#9db0c0',
       map: activeSets.metal.map,
       normalMap: activeSets.metal.normalMap,
-      normalScale: new THREE.Vector2(0.72, 0.72),
-      roughnessMap: activeSets.metal.roughnessMap,
-      roughness: 0.56,
-      metalness: 0.54,
-    }),
-    ductMetal: new THREE.MeshStandardMaterial({
-      color: '#becad4',
-      map: activeSets.metal.map,
-      normalMap: activeSets.metal.normalMap,
-      normalScale: new THREE.Vector2(0.58, 0.58),
+      normalScale: new THREE.Vector2(0.84, 0.84),
       roughnessMap: activeSets.metal.roughnessMap,
       roughness: 0.48,
-      metalness: 0.62,
+      metalness: 0.68,
+      envMapIntensity: 1.25,
     }),
-    darkSteel: new THREE.MeshStandardMaterial({
-      color: '#5b6875',
+    ductMetal: new THREE.MeshStandardMaterial({
+      color: '#bccad6',
       map: activeSets.metal.map,
       normalMap: activeSets.metal.normalMap,
-      normalScale: new THREE.Vector2(0.55, 0.55),
+      normalScale: new THREE.Vector2(0.68, 0.68),
       roughnessMap: activeSets.metal.roughnessMap,
-      roughness: 0.58,
-      metalness: 0.55,
+      roughness: 0.4,
+      metalness: 0.78,
+      envMapIntensity: 1.35,
+    }),
+    darkSteel: new THREE.MeshStandardMaterial({
+      color: '#525f6c',
+      map: activeSets.metal.map,
+      normalMap: activeSets.metal.normalMap,
+      normalScale: new THREE.Vector2(0.66, 0.66),
+      roughnessMap: activeSets.metal.roughnessMap,
+      roughness: 0.46,
+      metalness: 0.74,
+      envMapIntensity: 1.25,
     }),
     safetyYellow: new THREE.MeshStandardMaterial({
-      color: '#f2f0ea',
+      color: '#f4f0e8',
       map: activeSets.hazard.map,
       normalMap: activeSets.hazard.normalMap,
-      normalScale: new THREE.Vector2(0.75, 0.75),
+      normalScale: new THREE.Vector2(0.82, 0.82),
       roughnessMap: activeSets.hazard.roughnessMap,
-      roughness: 0.52,
-      metalness: 0.22,
+      roughness: 0.48,
+      metalness: 0.24,
     }),
     lidPanelLit: new THREE.MeshStandardMaterial({
-      color: '#cddbe3',
-      emissive: new THREE.Color('#9ec0d4'),
-      emissiveIntensity: 1.45,
-      roughness: 0.35,
+      color: '#d4e4ed',
+      emissive: new THREE.Color('#a4c8de'),
+      emissiveIntensity: 1.65,
+      roughness: 0.3,
       metalness: 0.1,
     }),
     lidPanelDim: new THREE.MeshStandardMaterial({
-      color: '#5e6f7a',
-      emissive: new THREE.Color('#5a7587'),
-      emissiveIntensity: 0.45,
+      color: '#5a6b77',
+      emissive: new THREE.Color('#547082'),
+      emissiveIntensity: 0.42,
       roughness: 0.55,
-      metalness: 0.15,
+      metalness: 0.16,
     }),
     sodiumEmissive: new THREE.MeshStandardMaterial({
-      color: '#ffce8a',
-      emissive: new THREE.Color('#ff9d3b'),
-      emissiveIntensity: 2.8,
-      roughness: 0.2,
+      color: '#ffd28e',
+      emissive: new THREE.Color('#ff9632'),
+      emissiveIntensity: 3.1,
+      roughness: 0.18,
       metalness: 0.05,
     }),
     coldLedEmissive: new THREE.MeshStandardMaterial({
-      color: '#e5f7ff',
-      emissive: new THREE.Color('#a6e3ff'),
-      emissiveIntensity: 2.4,
-      roughness: 0.2,
+      color: '#e8f8ff',
+      emissive: new THREE.Color('#9ee0ff'),
+      emissiveIntensity: 2.65,
+      roughness: 0.18,
       metalness: 0.05,
     }),
     tealStatus: new THREE.MeshStandardMaterial({
-      color: '#9ef5f0',
+      color: '#a4f8f2',
       emissive: new THREE.Color('#46d8d2'),
-      emissiveIntensity: 2.2,
-      roughness: 0.25,
+      emissiveIntensity: 2.45,
+      roughness: 0.22,
       metalness: 0.1,
     }),
   };
+
+  // World-space macro breakup, ground-contact grime/AO, wet asphalt puddles, and foliage breeze/SSS.
+  enhanceWorldPbr(materials.harbourCobbles, {
+    key: 'cobbles',
+    macroScale: 0.18,
+    macroColorAmp: 0.085,
+    macroRoughAmp: 0.14,
+    upwardTint: [1.03, 1.01, 0.97],
+    upwardStrength: 0.22,
+  });
+  enhanceWorldPbr(materials.asphalt, {
+    key: 'asphalt-wet',
+    macroScale: 0.16,
+    macroColorAmp: 0.09,
+    macroRoughAmp: 0.14,
+    puddleStrength: 0.85,
+    puddleScale: 0.15,
+    puddleThreshold: 0.57,
+    puddleRoughness: 0.12,
+    puddleDarken: 0.64,
+  });
+  enhanceWorldPbr(materials.thenSidewalk, {
+    key: 'sidewalk',
+    macroScale: 0.2,
+    macroColorAmp: 0.075,
+    macroRoughAmp: 0.11,
+  });
+  enhanceWorldPbr(materials.sandstone, {
+    key: 'sandstone',
+    macroScale: 0.17,
+    macroColorAmp: 0.08,
+    macroRoughAmp: 0.1,
+    grimeHeight: 1.55,
+    grimeStrength: 0.32,
+    grimeTint: [0.64, 0.59, 0.52],
+  });
+  enhanceWorldPbr(materials.paintedPlaster, {
+    key: 'plaster',
+    macroScale: 0.19,
+    macroColorAmp: 0.085,
+    macroRoughAmp: 0.11,
+    grimeHeight: 1.4,
+    grimeStrength: 0.28,
+    grimeTint: [0.66, 0.6, 0.52],
+  });
+  enhanceWorldPbr(materials.sandstoneTrim, {
+    key: 'stone-trim',
+    macroScale: 0.24,
+    macroColorAmp: 0.06,
+    macroRoughAmp: 0.09,
+    grimeHeight: 0.9,
+    grimeStrength: 0.22,
+    grimeTint: [0.68, 0.63, 0.56],
+  });
+  enhanceWorldPbr(materials.brick, {
+    key: 'brick',
+    macroScale: 0.21,
+    macroColorAmp: 0.09,
+    macroRoughAmp: 0.12,
+    grimeHeight: 1.5,
+    grimeStrength: 0.34,
+    grimeTint: [0.58, 0.52, 0.48],
+  });
+  enhanceWorldPbr(materials.nowConcrete, {
+    key: 'now-concrete',
+    macroScale: 0.15,
+    macroColorAmp: 0.1,
+    macroRoughAmp: 0.13,
+    grimeHeight: 2.1,
+    grimeStrength: 0.46,
+    grimeTint: [0.46, 0.5, 0.54],
+  });
+  enhanceWorldPbr(materials.nowConcreteDark, {
+    key: 'now-concrete-dark',
+    macroScale: 0.17,
+    macroColorAmp: 0.09,
+    macroRoughAmp: 0.12,
+    grimeHeight: 1.85,
+    grimeStrength: 0.4,
+    grimeTint: [0.44, 0.48, 0.52],
+  });
+  enhanceWorldPbr(materials.authoritySteel, {
+    key: 'authority-steel',
+    macroScale: 0.25,
+    macroColorAmp: 0.08,
+    macroRoughAmp: 0.15,
+    grimeHeight: 1.3,
+    grimeStrength: 0.3,
+    grimeTint: [0.52, 0.54, 0.56],
+  });
+  enhanceFoliageMaterial(materials.foliageCard, {
+    timeUniform: levelTimeUniform,
+    sunDir: thenSunDir,
+  });
 
   // Binding table so switching 1K <-> 512 WebP variants updates all materials cleanly with 0 shader churn.
   const materialBindings = [
@@ -1056,9 +1181,6 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
     { mat: materials.tramRed, setKey: 'metal', map: false, normal: true, rough: true },
     { mat: materials.ironWork, setKey: 'metal', map: false, normal: true, rough: true },
     { mat: materials.warmWood, setKey: 'wood', map: true, normal: true, rough: true },
-    { mat: materials.awningWarm, setKey: 'plaster', map: false, normal: true, rough: false },
-    { mat: materials.awningGreen, setKey: 'plaster', map: false, normal: true, rough: false },
-    { mat: materials.awningCream, setKey: 'plaster', map: false, normal: true, rough: false },
     { mat: materials.planterSoil, setKey: 'bark', map: false, normal: true, rough: false },
     { mat: materials.treeBark, setKey: 'bark', map: true, normal: true, rough: true },
     { mat: materials.foliageCard, setKey: 'foliage', map: true, normal: true, rough: true },
@@ -1143,21 +1265,22 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
   ];
 
   const signMaterials = {
-    tramDate: new THREE.MeshStandardMaterial({ map: tramDateTex, roughness: 0.34, metalness: 0.12 }),
-    tramTotem: new THREE.MeshStandardMaterial({ map: tramTotemTex, roughness: 0.34, metalness: 0.12 }),
-    shopRoasters: new THREE.MeshStandardMaterial({ map: shopRoastersTex, roughness: 0.45, metalness: 0.08 }),
-    shopBooks: new THREE.MeshStandardMaterial({ map: shopBooksTex, roughness: 0.45, metalness: 0.08 }),
-    shopApothecary: new THREE.MeshStandardMaterial({ map: shopApothecaryTex, roughness: 0.45, metalness: 0.08 }),
+    tramDate: new THREE.MeshStandardMaterial({ map: tramDateTex, roughness: 0.24, metalness: 0.16, envMapIntensity: 1.25 }),
+    tramTotem: new THREE.MeshStandardMaterial({ map: tramTotemTex, roughness: 0.24, metalness: 0.16, envMapIntensity: 1.25 }),
+    shopRoasters: new THREE.MeshStandardMaterial({ map: shopRoastersTex, roughness: 0.36, metalness: 0.12 }),
+    shopBooks: new THREE.MeshStandardMaterial({ map: shopBooksTex, roughness: 0.36, metalness: 0.12 }),
+    shopApothecary: new THREE.MeshStandardMaterial({ map: shopApothecaryTex, roughness: 0.36, metalness: 0.12 }),
     bronzePlaque: new THREE.MeshStandardMaterial({
       map: plaqueTex.map,
       bumpMap: plaqueTex.bumpMap,
-      bumpScale: 0.025,
-      roughness: 0.34,
-      metalness: 0.78,
+      bumpScale: 0.032,
+      roughness: 0.26,
+      metalness: 0.86,
+      envMapIntensity: 1.5,
     }),
-    noticeCurfew: new THREE.MeshStandardMaterial({ map: noticeCurfewTex, roughness: 0.62, metalness: 0.1 }),
-    noticeContainment: new THREE.MeshStandardMaterial({ map: noticeContainmentTex, roughness: 0.62, metalness: 0.1 }),
-    noticeRation: new THREE.MeshStandardMaterial({ map: noticeRationTex, roughness: 0.68, metalness: 0.08 }),
+    noticeCurfew: new THREE.MeshStandardMaterial({ map: noticeCurfewTex, roughness: 0.56, metalness: 0.14 }),
+    noticeContainment: new THREE.MeshStandardMaterial({ map: noticeContainmentTex, roughness: 0.56, metalness: 0.14 }),
+    noticeRation: new THREE.MeshStandardMaterial({ map: noticeRationTex, roughness: 0.62, metalness: 0.1 }),
   };
 
   const batcher = new GeometryBatcher(materials);
@@ -2205,12 +2328,61 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
   foliageInstanced.computeBoundingSphere();
   root.add(foliageInstanced);
 
+  // Visual architectural grounding merged into existing material buckets (0 extra draw calls):
+  // 1) Shared street gutter storm drain grates along both curb lines.
+  for (const gx of [-14.0, -4.2, 5.6, 14.2]) {
+    for (const gz of [-5.55, 5.55]) {
+      batcher.addBox(LAYER_SHARED, 'ironWork', gx, 0.012, gz, 0.78, 0.024, 0.42, {
+        castShadow: false,
+        receiveShadow: true,
+      });
+    }
+  }
+  // 2) THEN coastal rooftop brick chimneys & stone caps breaking up building skylines.
+  const chimneys = [
+    [-11.5, 11.4, -12.0],
+    [1.8, 11.4, -12.4],
+    [12.4, 11.6, -12.0],
+    [-9.2, 11.2, 12.2],
+    [6.8, 11.4, 12.2],
+  ];
+  for (const [cx, cy, cz] of chimneys) {
+    batcher.addBox(LAYER_THEN, 'brick', cx, cy, cz, 0.92, 1.85, 0.92, { bevel: 0.03, castShadow: false });
+    batcher.addBox(LAYER_THEN, 'sandstoneTrim', cx, cy + 0.98, cz, 1.08, 0.16, 1.08, { bevel: 0.02, castShadow: false });
+  }
+  // 3) Distant THEN coastal breakwater pier, jetty, and harbour lighthouse silhouette beyond the east seawall.
+  batcher.addBox(LAYER_THEN, 'sandstone', 52.0, -0.8, -24.0, 38.0, 2.8, 5.2, { castShadow: false, receiveShadow: false });
+  batcher.addBox(LAYER_THEN, 'sandstoneTrim', 52.0, 0.72, -24.0, 38.6, 0.32, 5.6, { castShadow: false, receiveShadow: false });
+  batcher.addCylinder(LAYER_THEN, 'sandstoneTrim', 67.2, 4.6, -24.0, 1.35, 1.95, 8.6, 10, { castShadow: false, receiveShadow: false });
+  batcher.addCylinder(LAYER_THEN, 'tramRed', 67.2, 6.2, -24.0, 1.56, 1.68, 1.8, 10, { castShadow: false, receiveShadow: false });
+  batcher.addCylinder(LAYER_THEN, 'ironWork', 67.2, 9.25, -24.0, 1.25, 1.35, 0.55, 10, { castShadow: false, receiveShadow: false });
+  batcher.addCylinder(LAYER_THEN, 'thenLampGlow', 67.2, 9.85, -24.0, 0.92, 0.92, 0.85, 10, { castShadow: false, receiveShadow: false });
+  batcher.addCylinder(LAYER_THEN, 'ironWork', 67.2, 10.65, -24.0, 0.12, 1.38, 0.95, 10, { castShadow: false, receiveShadow: false });
+  // South harbour mole pier framing the distant coastal horizon.
+  batcher.addBox(LAYER_THEN, 'sandstone', 58.0, -1.0, 29.0, 44.0, 2.4, 4.4, { castShadow: false, receiveShadow: false });
+
+  // Single-draw-call animated coastal harbour sea vista beyond THEN's east seawall.
+  const harbourWater = createHarbourWaterVista({
+    layer: LAYER_THEN,
+    timeUniform: levelTimeUniform,
+    sunDir: thenSunDir,
+    fogColor: '#88caf6',
+    fogDensity: 0.0054,
+  });
+  root.add(harbourWater.mesh);
+
   // Merge all static architectural buckets and shared-material signs into low-draw-call meshes.
   flushSignPlanes();
   const mergedMeshes = batcher.flush(root);
   scene.add(root);
 
   const allMaterials = [...Object.values(materials), ...Object.values(signMaterials), ...extraMaterials];
+
+  function tick(dt) {
+    if (dt > 0) {
+      levelTimeUniform.value += dt;
+    }
+  }
 
   function dispose() {
     disposed = true;
@@ -2222,12 +2394,19 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
       mesh.geometry.dispose();
     }
     foliageInstanced.geometry.dispose();
+    harbourWater.geometry.dispose();
+    harbourWater.material.dispose();
     signGroup.traverse((obj) => {
       if (obj.isMesh) obj.geometry.dispose();
     });
     const uniqueMats = new Set(allMaterials);
     for (const mat of uniqueMats) mat.dispose();
     disposePbrSets(activeSets);
+    windowMaps.map.dispose();
+    windowMaps.roughnessMap.dispose();
+    windowMaps.normalMap.dispose();
+    wovenMaps.normalMap.dispose();
+    wovenMaps.roughnessMap.dispose();
     for (const tex of canvasTextures) tex.dispose();
     for (const tex of extraTextures) tex.dispose();
     scene.remove(root);
@@ -2290,6 +2469,7 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
     // Modular map section handles registered via extensions.
     extensions: extensionHandles,
     setQuality,
+    tick,
     dispose,
   };
 }

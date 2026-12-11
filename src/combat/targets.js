@@ -28,7 +28,10 @@ function createPlateTexture(timeline) {
   const ctx = canvas.getContext('2d');
 
   const isNow = timeline === 1;
-  ctx.fillStyle = isNow ? '#2e3842' : '#4a463d';
+  const frameGrad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  frameGrad.addColorStop(0.0, isNow ? '#36424e' : '#585247');
+  frameGrad.addColorStop(1.0, isNow ? '#212931' : '#3a362e');
+  ctx.fillStyle = frameGrad;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   // Subtle metallic frame border.
@@ -36,9 +39,46 @@ function createPlateTexture(timeline) {
   ctx.lineWidth = 10;
   ctx.strokeRect(10, 10, canvas.width - 20, canvas.height - 20);
 
-  // Inner silhouette plate face.
-  ctx.fillStyle = isNow ? '#c5d1d9' : '#e8dec8';
+  // Inner brushed painted-steel silhouette face.
+  const faceGrad = ctx.createLinearGradient(0, 28, 0, canvas.height - 28);
+  faceGrad.addColorStop(0.0, isNow ? '#d2dee6' : '#f0e7d2');
+  faceGrad.addColorStop(1.0, isNow ? '#a6b6c2' : '#d2c5ab');
+  ctx.fillStyle = faceGrad;
   ctx.fillRect(28, 28, canvas.width - 56, canvas.height - 56);
+
+  // Horizontal brushed-steel micro grain & subtle range wear scuffs.
+  ctx.fillStyle = 'rgba(20, 26, 32, 0.045)';
+  for (let y = 30; y < canvas.height - 30; y += 3) {
+    ctx.fillRect(28, y, canvas.width - 56, 1);
+  }
+  const scuffs = [
+    [94, 152, 7],
+    [168, 206, 6],
+    [118, 232, 5],
+    [152, 134, 5],
+  ];
+  for (const [sx, sy, sr] of scuffs) {
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(34, 38, 44, 0.22)';
+    ctx.fill();
+  }
+
+  // Four corner mounting bolts.
+  for (const [bx, by] of [
+    [40, 40],
+    [canvas.width - 40, 40],
+    [40, canvas.height - 40],
+    [canvas.width - 40, canvas.height - 40],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(bx, by, 6, 0, Math.PI * 2);
+    ctx.fillStyle = '#384048';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
 
   // Concentric range rings centered on the chest zone.
   const cx = canvas.width * 0.5;
@@ -76,6 +116,7 @@ function createPlateTexture(timeline) {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   tex.needsUpdate = true;
   return tex;
 }
@@ -226,9 +267,10 @@ export function createTargets({ scene, specs = MERROW_TARGET_SPECS } = {}) {
   headGeom.dispose();
 
   const postMat = new THREE.MeshStandardMaterial({
-    color: '#343c44',
-    roughness: 0.55,
-    metalness: 0.78,
+    color: '#323b44',
+    roughness: 0.42,
+    metalness: 0.86,
+    envMapIntensity: 1.3,
   });
 
   const thenPlateTex = createPlateTexture(0);
@@ -236,16 +278,18 @@ export function createTargets({ scene, specs = MERROW_TARGET_SPECS } = {}) {
 
   const thenBasePlateMat = new THREE.MeshStandardMaterial({
     map: thenPlateTex,
-    roughness: 0.44,
-    metalness: 0.62,
+    roughness: 0.36,
+    metalness: 0.68,
+    envMapIntensity: 1.25,
     emissive: new THREE.Color('#f4b942'),
     emissiveIntensity: 0.0,
   });
 
   const nowBasePlateMat = new THREE.MeshStandardMaterial({
     map: nowPlateTex,
-    roughness: 0.42,
-    metalness: 0.66,
+    roughness: 0.34,
+    metalness: 0.72,
+    envMapIntensity: 1.3,
     emissive: new THREE.Color('#46d8d2'),
     emissiveIntensity: 0.0,
   });

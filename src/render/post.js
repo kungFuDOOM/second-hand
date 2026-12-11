@@ -37,11 +37,11 @@ class HalfResGTAOPass extends GTAOPass {
     super(scene, camera, halfW, halfH);
 
     this.output = GTAOPass.OUTPUT.Default;
-    this.blendIntensity = 0.52;
+    this.blendIntensity = 0.60;
     this.updateGtaoMaterial({
-      radius: 0.45,
-      distanceExponent: 1.4,
-      thickness: 1.0,
+      radius: 0.50,
+      distanceExponent: 1.5,
+      thickness: 1.15,
       scale: 1.0,
       samples: 12,
       distanceFallOff: 1.0,
@@ -229,25 +229,27 @@ const GradeShader = {
       float hiMask = smoothstep(0.08, 0.85, luma);
 
       // Lifted cool shadow floor so tree trunks & shade crevices stay readable without milking midtones.
-      vec3 shadowLift = mix(vec3(0.005, 0.009, 0.015), vec3(0.003, 0.005, 0.008), isNow);
+      vec3 shadowLift = mix(vec3(0.005, 0.010, 0.017), vec3(0.0025, 0.0055, 0.009), isNow);
       color += shadowLift * shadowMask;
 
-      // Split tone: THEN cool cyan shade vs warm sunlit accents; NOW cold steel shadows vs crisp LEDs.
-      vec3 thenTint = mix(vec3(0.93, 1.00, 1.08), vec3(1.04, 1.01, 0.94), hiMask);
-      vec3 nowTint = mix(vec3(0.88, 0.96, 1.08), vec3(0.96, 1.00, 1.04), hiMask);
+      // Split tone: THEN cool cerulean shade vs warm golden sunlit accents;
+      // NOW deep steel-teal shadows contrasting cleanly with warm amber sodium pools & crisp LEDs.
+      vec3 thenTint = mix(vec3(0.92, 1.00, 1.09), vec3(1.055, 1.015, 0.935), hiMask);
+      vec3 nowTint = mix(vec3(0.86, 0.96, 1.09), vec3(1.01, 0.995, 1.015), hiMask);
       color *= mix(thenTint, nowTint, isNow);
 
       // Moderate crisp contrast keeping midtones bright and clean.
-      float contrastPivot = mix(0.22, 0.20, isNow);
-      float contrastSlope = mix(1.06, 1.08, isNow);
+      float contrastPivot = mix(0.22, 0.19, isNow);
+      float contrastSlope = mix(1.07, 1.10, isNow);
       color = max(contrastPivot + (color - contrastPivot) * contrastSlope, 0.0);
 
       // Per-timeline saturation: THEN vivid saturated midtones (moderated in HDR sky whites),
-      // NOW colder industrial desaturation + low-health desaturation.
+      // NOW colder industrial desaturation that preserves warm sodium/LED highlights + low-health desaturation.
       float gradedLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
       float hdrTap = 1.0 - smoothstep(0.88, 2.0, gradedLuma);
-      float thenSat = 1.0 + 0.28 * hdrTap;
-      float nowSat = 0.84;
+      float thenSat = 1.0 + 0.30 * hdrTap;
+      float nowWarmHighlight = smoothstep(0.32, 1.15, max(color.r - color.b, 0.0));
+      float nowSat = mix(0.80, 1.04, nowWarmHighlight);
       float targetSat = mix(thenSat, nowSat, isNow);
       float lowHealthDesat = clamp(uLowHealth, 0.0, 1.0) * 0.30;
       targetSat = max(0.45, targetSat - lowHealthDesat);
@@ -335,6 +337,10 @@ const GradeShader = {
       // Death camera drop fade to black (0 during alive gameplay).
       color *= (1.0 - clamp(uDeathFade, 0.0, 1.0));
 
+      // Imperceptible high-frequency anti-banding dither for smooth sky & fog gradients.
+      float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+      color += dither;
+
       gl_FragColor = vec4(max(color, 0.0), alpha);
     }
   `,
@@ -356,7 +362,7 @@ export function createPostStack({
   height = window.innerHeight,
 }) {
   renderer.toneMapping = THREE.AgXToneMapping;
-  renderer.toneMappingExposure = 1.0;
+  renderer.toneMappingExposure = 1.04;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const pixelRatio = Math.min(window.devicePixelRatio || 1, settings.getMaxPixelRatio());
@@ -390,12 +396,12 @@ export function createPostStack({
   const viewmodelPass = new ViewmodelPass(vmScene, vmCamera);
   composer.addPass(viewmodelPass);
 
-  // 4. Very mild selective HDR bloom (lamps, sun core, muzzle flash, Escapement ring only; never blooms sunlit foliage/stone)
+  // 4. Mild selective HDR bloom (lamps, sun core, muzzle flash, tracers, Escapement ring only; never blooms sunlit foliage/stone)
   const bloomPass = new UnrealBloomPass(
     new THREE.Vector2(Math.max(1, width), Math.max(1, height)),
-    0.14, // very mild strength
-    0.26, // tight halo radius
-    1.55 // high threshold: true HDR emissives & sun disc only
+    0.19, // clean HDR glow strength
+    0.34, // soft optical halo radius
+    1.38 // selective threshold: true HDR emissives, sparks, tracers & sun disc only
   );
   composer.addPass(bloomPass);
 

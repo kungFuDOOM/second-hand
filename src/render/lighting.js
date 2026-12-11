@@ -16,142 +16,153 @@ function assetUrl(relativePath) {
  * No light is ever added or removed at runtime.
  */
 const TIMELINE_PRESETS = Object.freeze({
-  // THEN (2411): high-key late morning warm-white sun from upper-left, crisp short shadows,
-  // strong sky-blue/foliage hemisphere fill so tree trunks & shadows are never black, vivid blue aerial haze.
+  // THEN (2411): luminous late-morning coastal sun with golden architectural highlights,
+  // warm limestone/foliage bounce fill, cool cerulean shadows, and clean coastal aerial haze.
   0: {
     key: {
-      color: '#fff2d8',
-      intensity: 2.6,
-      position: [-11, 22, -12],
-      target: [2, 0, 1],
-      shadowRadius: 2.2,
+      color: '#ffefd0',
+      intensity: 2.85,
+      position: [-13, 21, -11],
+      target: [1, 0, 0],
+      shadowRadius: 2.6,
+      shadowBounds: [-24, 24, 18, -18],
     },
     hemi: {
-      skyColor: '#78c4ff',
-      groundColor: '#98a66c',
-      intensity: 1.12,
+      skyColor: '#72beff',
+      groundColor: '#b5a176',
+      intensity: 1.04,
     },
     points: [
       // Under North arcade (west) - warm cafe lantern
-      { position: [-9.5, 2.85, -7.8], color: '#ffca6b', intensity: 8.0, distance: 13, decay: 2 },
+      { position: [-9.5, 2.85, -7.8], color: '#ffc259', intensity: 10.5, distance: 14, decay: 2 },
       // Under North arcade (east) - warm shop lantern
-      { position: [8.5, 2.85, -7.8], color: '#ffca6b', intensity: 8.0, distance: 13, decay: 2 },
+      { position: [8.5, 2.85, -7.8], color: '#ffc259', intensity: 10.5, distance: 14, decay: 2 },
       // Tram stop canopy warm overhead lamp
-      { position: [0.0, 2.95, 4.1], color: '#ffd27a', intensity: 5.0, distance: 11, decay: 2 },
-      // East plaza lamp post warm fill
-      { position: [12.0, 4.0, -2.5], color: '#ffcb70', intensity: 7.0, distance: 13, decay: 2 },
+      { position: [0.0, 2.95, 4.1], color: '#ffce6e', intensity: 6.5, distance: 12, decay: 2 },
+      // East plaza lamp post warm fill (also muzzle-flash borrow slot)
+      { position: [12.0, 4.0, -2.5], color: '#ffc462', intensity: 8.5, distance: 14, decay: 2 },
     ],
-    fogColor: '#6ebcf5',
-    fogDensity: 0.0062,
-    envIntensity: 0.66,
+    fogColor: '#86c8f5',
+    fogDensity: 0.0056,
+    envIntensity: 0.72,
     envRotY: Math.PI * 0.22,
-    fallbackBg: '#5eb2f2',
+    fallbackBg: '#62b4f2',
   },
 
-  // NOW (2650): same crisp PBR quality, colder and hazier industrial atmosphere with
-  // lifted steel-blue shadows, warm sodium pools, and cold Authority LED strips.
+  // NOW (2650): moody enclosed industrial lid atmosphere — deeper steel-slate shadows
+  // carved by high-contrast amber sodium pools and icy Authority LED strips.
   1: {
     key: {
-      color: '#a8c9e4',
-      intensity: 1.85,
+      color: '#9ec4e4',
+      intensity: 1.55,
       position: [4, 24, 3],
       target: [0, 0, 0],
-      shadowRadius: 2.8,
+      shadowRadius: 3.2,
+      shadowBounds: [-24, 24, 18, -18],
     },
     hemi: {
-      skyColor: '#7594b0',
-      groundColor: '#364554',
-      intensity: 0.86,
+      skyColor: '#6082a0',
+      groundColor: '#2a3846',
+      intensity: 0.76,
     },
     points: [
       // West avenue sodium overhead fixture (warm orange industrial pool)
-      { position: [-7.8, 4.9, -1.2], color: '#ff9538', intensity: 48.0, distance: 24, decay: 2 },
+      { position: [-7.8, 4.9, -1.2], color: '#ff8d2e', intensity: 54.0, distance: 25, decay: 2, flicker: 0.045 },
       // Central Ration Block 17 bulkhead + bronze plaque cold Authority LED
-      { position: [3.2, 3.2, -3.2], color: '#bce8ff', intensity: 34.0, distance: 20, decay: 2 },
+      { position: [3.2, 3.2, -3.2], color: '#9ee4ff', intensity: 38.0, distance: 21, decay: 2, flicker: 0.012 },
       // South security checkpoint / converted tram stop sodium lamp
-      { position: [0.2, 3.1, 3.6], color: '#ff9538', intensity: 44.0, distance: 20, decay: 2 },
-      // East containment bulkhead cold Authority LED
-      { position: [13.5, 4.8, 0.2], color: '#b0e4ff', intensity: 38.0, distance: 22, decay: 2 },
+      { position: [0.2, 3.1, 3.6], color: '#ff8d2e', intensity: 48.0, distance: 21, decay: 2, flicker: 0.038 },
+      // East containment bulkhead cold Authority LED (also muzzle-flash borrow slot)
+      { position: [13.5, 4.8, 0.2], color: '#9adfff', intensity: 42.0, distance: 23, decay: 2, flicker: 0.015 },
     ],
-    fogColor: '#2a3b4a',
-    fogDensity: 0.022,
-    envIntensity: 0.64,
+    fogColor: '#233443',
+    fogDensity: 0.0205,
+    envIntensity: 0.70,
     envRotY: 0,
-    fallbackBg: '#1e2b36',
+    fallbackBg: '#1a2733',
   },
 });
 
 // Zone lighting overrides reusing the exact same 4 pooled PointLights
-// (zero added lights, zero shader program changes).
+// (zero added lights, zero shader program changes) + tighter shadow frustums.
 const NOW_ZONE_OVERRIDES = Object.freeze({
   merrow: null,
   'then-arcade': null,
   'ration-corridor': Object.freeze({
-    keyIntensity: 0.24,
-    hemiIntensity: 0.34,
-    envIntensity: 0.28,
-    fogDensity: 0.036,
+    keyIntensity: 0.22,
+    hemiIntensity: 0.30,
+    envIntensity: 0.38,
+    fogColor: '#1d2b38',
+    fogDensity: 0.034,
+    shadowTarget: Object.freeze([-32, 0, 0]),
+    shadowBounds: Object.freeze([-18, 18, 14, -14]),
     points: Object.freeze([
       // 0: Single warm sodium pool at mid-corridor junction / side door
-      Object.freeze({ position: [-29.6, 2.72, 0.0], color: '#ff9638', intensity: 30.0, distance: 15, decay: 2 }),
+      Object.freeze({ position: [-29.6, 2.72, 0.0], color: '#ff8e2c', intensity: 34.0, distance: 16, decay: 2, flicker: 0.055 }),
       // 1: Entrance / queue station cold Authority LED strip
-      Object.freeze({ position: [-41.8, 2.75, 0.0], color: '#a8e2ff', intensity: 17.0, distance: 13, decay: 2 }),
+      Object.freeze({ position: [-41.8, 2.75, 0.0], color: '#94dcff', intensity: 19.0, distance: 14, decay: 2, flicker: 0.015 }),
       // 2: Bulkhead approach cold LED + crisp red status contrast
-      Object.freeze({ position: [-22.6, 2.70, 0.0], color: '#9cd9ff', intensity: 18.0, distance: 12, decay: 2 }),
+      Object.freeze({ position: [-22.6, 2.70, 0.0], color: '#8ad4ff', intensity: 21.0, distance: 13, decay: 2, flicker: 0.015 }),
       // 3: Mid-range target lane cold LED (also muzzle-flash borrow slot)
-      Object.freeze({ position: [-35.6, 2.75, 0.0], color: '#9fdcff', intensity: 14.0, distance: 11, decay: 2 }),
+      Object.freeze({ position: [-35.6, 2.75, 0.0], color: '#92daff', intensity: 16.0, distance: 12, decay: 2, flicker: 0.012 }),
     ]),
   }),
 });
 
 const THEN_ARCADE_POINTS = Object.freeze([
   // 0: West stone arcade hanging lantern glow
-  Object.freeze({ position: [-22.4, 3.85, 0.0], color: '#ffd078', intensity: 12.0, distance: 14, decay: 2 }),
+  Object.freeze({ position: [-22.4, 3.85, 0.0], color: '#ffc966', intensity: 14.0, distance: 15, decay: 2 }),
   // 1: East stone arcade archway lantern onto Merrow market street
-  Object.freeze({ position: [-18.0, 3.85, 0.0], color: '#ffd27a', intensity: 11.5, distance: 14, decay: 2 }),
+  Object.freeze({ position: [-18.0, 3.85, 0.0], color: '#ffcb6e', intensity: 13.5, distance: 15, decay: 2 }),
   // 2: Nearby Merrow North arcade warm cafe lantern
-  Object.freeze({ position: [-9.5, 2.85, -7.8], color: '#ffca6b', intensity: 8.0, distance: 13, decay: 2 }),
+  Object.freeze({ position: [-9.5, 2.85, -7.8], color: '#ffc259', intensity: 10.0, distance: 14, decay: 2 }),
   // 3: Tram stop canopy warm overhead lamp (also muzzle-flash borrow slot)
-  Object.freeze({ position: [0.0, 2.95, 4.1], color: '#ffd27a', intensity: 5.5, distance: 11, decay: 2 }),
+  Object.freeze({ position: [0.0, 2.95, 4.1], color: '#ffce6e', intensity: 6.5, distance: 12, decay: 2 }),
 ]);
 
 const THEN_ZONE_OVERRIDES = Object.freeze({
   merrow: null,
   'ration-corridor': Object.freeze({
+    shadowTarget: Object.freeze([-22, 0, 0]),
+    shadowBounds: Object.freeze([-20, 20, 16, -16]),
     points: THEN_ARCADE_POINTS,
   }),
   'then-arcade': Object.freeze({
+    shadowTarget: Object.freeze([-18, 0, 0]),
+    shadowBounds: Object.freeze([-18, 18, 16, -16]),
     points: THEN_ARCADE_POINTS,
   }),
 });
 
 /**
- * Generates a crisp stylized 1024x512 equirectangular sky texture once at boot:
- * deep cobalt zenith -> vivid cyan mid-sky -> bright pale-cyan aerial horizon,
- * with painterly sunlit cumulus cloud banks (matching the bright stylized look).
- * Sampling a prebaked texture is ~10x faster on mobile GPUs & software WebGL than
- * per-pixel fBM noise while delivering cleaner cloud silhouettes.
+ * Generates a high-detail 1536x768 equirectangular coastal sky texture once at boot:
+ * deep sapphire zenith -> rich cerulean -> luminous turquoise mid-sky -> warm coastal
+ * horizon haze, with delicate high-altitude cirrus wisps and 3-tone painterly sunlit
+ * cumulus cloud banks (cool sky-slate bases, pearl mid-bodies, warm cream-gold crowns).
+ * Single texture tap per pixel keeps mobile & SwiftShader rendering blazing fast.
  */
 function createBakedThenSkyTexture() {
-  const w = 1024;
-  const h = 512;
+  const w = 1536;
+  const h = 768;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
 
-  // 1. Vertical sky gradient (y = 0 zenith -> y = h/2 horizon -> y = h nadir).
+  // 1. Multi-stop coastal Mediterranean sky gradient (y = 0 zenith -> y = h/2 horizon -> y = h nadir).
   const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0.0, '#1358c8'); // vivid cobalt zenith
-  grad.addColorStop(0.24, '#2486e8'); // rich cerulean upper sky
-  grad.addColorStop(0.40, '#4bb4fa'); // bright luminous cyan mid-sky
-  grad.addColorStop(0.49, '#9ce0ff'); // crisp pale-cyan aerial-haze horizon
-  grad.addColorStop(0.55, '#8fd5fa'); // seamless below-horizon haze
-  grad.addColorStop(1.0, '#78c2ee');
+  grad.addColorStop(0.0, '#0f47b0');   // deep sapphire zenith
+  grad.addColorStop(0.18, '#1b6ed6');  // crisp cobalt upper sky
+  grad.addColorStop(0.32, '#3498f0');  // rich cerulean mid-sky
+  grad.addColorStop(0.43, '#6ac4fa');  // bright coastal turquoise
+  grad.addColorStop(0.485, '#bfe9ff'); // luminous aerial-haze horizon
+  grad.addColorStop(0.505, '#d8f1ff'); // warm-tinted horizon mist band
+  grad.addColorStop(0.56, '#92cef2');  // below-horizon coastal reflection haze
+  grad.addColorStop(1.0, '#5a9ed1');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // 2. Deterministic painterly cumulus cloud puffs wrapping cleanly around U = [0..w].
+  // 2. Deterministic PRNG for seamless U-wrapping clouds and cirrus wisps.
   let seed = 24110926;
   const rand = () => {
     seed = (seed + 0x6d2b79f5) >>> 0;
@@ -160,14 +171,15 @@ function createBakedThenSkyTexture() {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 
-  function drawPuff(cx, cy, rx, ry, colorStops) {
+  function drawPuff(cx, cy, rx, ry, colorStops, angle = 0) {
     for (const offsetX of [-w, 0, w]) {
       const px = cx + offsetX;
-      if (px + rx < 0 || px - rx > w) continue;
+      if (px + rx * 1.2 < 0 || px - rx * 1.2 > w) continue;
       ctx.save();
       ctx.translate(px, cy);
+      if (angle !== 0) ctx.rotate(angle);
       ctx.scale(1, ry / rx);
-      const rg = ctx.createRadialGradient(0, -rx * 0.14, rx * 0.08, 0, 0, rx);
+      const rg = ctx.createRadialGradient(-rx * 0.08, -rx * 0.16, rx * 0.06, 0, 0, rx);
       for (const [stop, col] of colorStops) rg.addColorStop(stop, col);
       ctx.fillStyle = rg;
       ctx.beginPath();
@@ -177,63 +189,109 @@ function createBakedThenSkyTexture() {
     }
   }
 
-  // Soft distant wispy cloud layer near horizon (elev 6..20 deg -> y = 195..238).
-  for (let i = 0; i < 28; i++) {
+  // High-altitude silky cirrus streaks (y = 85..185).
+  for (let i = 0; i < 34; i++) {
     const cx = rand() * w;
-    const cy = 192 + rand() * 44;
-    const rx = 55 + rand() * 85;
-    const ry = 10 + rand() * 14;
+    const cy = 88 + rand() * 98;
+    const rx = 95 + rand() * 145;
+    const ry = 7 + rand() * 11;
+    const ang = (rand() - 0.5) * 0.16;
+    drawPuff(
+      cx,
+      cy,
+      rx,
+      ry,
+      [
+        [0.0, 'rgba(255, 253, 248, 0.24)'],
+        [0.45, 'rgba(232, 246, 255, 0.12)'],
+        [1.0, 'rgba(200, 232, 255, 0.0)'],
+      ],
+      ang
+    );
+  }
+
+  // Soft distant coastal stratocumulus layer near horizon (y = 285..358).
+  for (let i = 0; i < 42; i++) {
+    const cx = rand() * w;
+    const cy = 286 + rand() * 68;
+    const rx = 75 + rand() * 130;
+    const ry = 13 + rand() * 19;
     drawPuff(cx, cy, rx, ry, [
-      [0.0, 'rgba(248, 253, 255, 0.52)'],
-      [0.55, 'rgba(225, 244, 255, 0.28)'],
-      [1.0, 'rgba(180, 224, 255, 0.0)'],
+      [0.0, 'rgba(255, 252, 246, 0.56)'],
+      [0.52, 'rgba(226, 244, 255, 0.28)'],
+      [1.0, 'rgba(182, 226, 255, 0.0)'],
     ]);
   }
 
-  // Hero fluffy cumulus cloud clusters at mid-elevation (y = 125..215, clearly visible above harbour!).
+  // Hero multi-lit cumulus cloud clusters at mid-elevation (y = 188..320).
   const clusters = [
-    // Frame the eastern harbour vista (u ~ 0.0 / 0.5 / 0.75) and broad skyline naturally.
-    { x: 0.02, y: 178, sc: 1.15 },
-    { x: 0.14, y: 158, sc: 1.0 },
-    { x: 0.26, y: 186, sc: 0.9 },
-    { x: 0.42, y: 162, sc: 1.1 },
-    { x: 0.54, y: 182, sc: 0.95 },
-    { x: 0.67, y: 154, sc: 1.2 },
-    { x: 0.78, y: 184, sc: 0.92 },
-    { x: 0.90, y: 166, sc: 1.05 },
+    { x: 0.02, y: 266, sc: 1.22 },
+    { x: 0.13, y: 236, sc: 1.04 },
+    { x: 0.25, y: 278, sc: 0.94 },
+    { x: 0.36, y: 252, sc: 0.88 },
+    { x: 0.44, y: 242, sc: 1.16 },
+    { x: 0.56, y: 272, sc: 0.98 },
+    { x: 0.67, y: 230, sc: 1.26 },
+    { x: 0.78, y: 274, sc: 0.96 },
+    { x: 0.90, y: 248, sc: 1.10 },
   ];
 
   for (const cl of clusters) {
     const baseX = cl.x * w;
     const baseY = cl.y;
-    const puffs = 6;
-    // Cool sky-blue cloud underside first.
+    const puffs = 7;
+
+    // 1. Cool cerulean-slate cloud shadow base.
     for (let k = 0; k < puffs; k++) {
-      const dx = (k - (puffs - 1) * 0.5) * 24 * cl.sc + (rand() - 0.5) * 14;
-      const dy = 9 * cl.sc + (rand() - 0.5) * 8;
-      const rx = (34 + rand() * 24) * cl.sc;
-      const ry = (15 + rand() * 9) * cl.sc;
+      const dx = (k - (puffs - 1) * 0.5) * 34 * cl.sc + (rand() - 0.5) * 18;
+      const dy = 14 * cl.sc + (rand() - 0.5) * 10;
+      const rx = (50 + rand() * 34) * cl.sc;
+      const ry = (21 + rand() * 12) * cl.sc;
       drawPuff(baseX + dx, baseY + dy, rx, ry, [
-        [0.0, 'rgba(150, 206, 245, 0.55)'],
-        [0.65, 'rgba(145, 202, 244, 0.22)'],
-        [1.0, 'rgba(145, 202, 244, 0.0)'],
+        [0.0, 'rgba(130, 186, 232, 0.60)'],
+        [0.62, 'rgba(138, 194, 240, 0.26)'],
+        [1.0, 'rgba(142, 200, 244, 0.0)'],
       ]);
     }
-    // Bright sunlit white cumulus crown lobes on top.
+
+    // 2. Soft pearl-blue cloud mid-body volume.
     for (let k = 0; k < puffs + 2; k++) {
       const t = k / (puffs + 1) - 0.5;
-      const dx = t * 115 * cl.sc + (rand() - 0.5) * 18;
-      const arch = (1.0 - Math.min(1, Math.abs(t) * 2.1)) * 18 * cl.sc;
-      const dy = -arch + (rand() - 0.5) * 8;
-      const rx = (28 + (1.0 - Math.abs(t)) * 28 + rand() * 14) * cl.sc;
-      const ry = (16 + (1.0 - Math.abs(t)) * 12 + rand() * 8) * cl.sc;
+      const dx = t * 172 * cl.sc + (rand() - 0.5) * 24;
+      const arch = (1.0 - Math.min(1, Math.abs(t) * 2.0)) * 22 * cl.sc;
+      const dy = -arch * 0.55 + (rand() - 0.5) * 11;
+      const rx = (44 + (1.0 - Math.abs(t)) * 38 + rand() * 18) * cl.sc;
+      const ry = (24 + (1.0 - Math.abs(t)) * 16 + rand() * 10) * cl.sc;
       drawPuff(baseX + dx, baseY + dy, rx, ry, [
-        [0.0, 'rgba(255, 255, 255, 0.86)'],
-        [0.52, 'rgba(244, 251, 255, 0.52)'],
-        [1.0, 'rgba(220, 242, 255, 0.0)'],
+        [0.0, 'rgba(235, 247, 255, 0.78)'],
+        [0.58, 'rgba(210, 236, 255, 0.44)'],
+        [1.0, 'rgba(186, 224, 252, 0.0)'],
+      ]);
+    }
+
+    // 3. Sunlit warm cream-white cumulus crowns catching late-morning sun.
+    for (let k = 0; k < puffs + 3; k++) {
+      const t = k / (puffs + 2) - 0.5;
+      const dx = t * 162 * cl.sc + (rand() - 0.5) * 20;
+      const arch = (1.0 - Math.min(1, Math.abs(t) * 2.1)) * 30 * cl.sc;
+      const dy = -arch - 4 * cl.sc + (rand() - 0.5) * 10;
+      const rx = (34 + (1.0 - Math.abs(t)) * 34 + rand() * 16) * cl.sc;
+      const ry = (20 + (1.0 - Math.abs(t)) * 16 + rand() * 9) * cl.sc;
+      drawPuff(baseX + dx, baseY + dy, rx, ry, [
+        [0.0, 'rgba(255, 252, 242, 0.92)'],
+        [0.48, 'rgba(252, 252, 250, 0.58)'],
+        [1.0, 'rgba(224, 244, 255, 0.0)'],
       ]);
     }
   }
+
+  // Subtle soft mist veil right across horizon seam so fog merges seamlessly.
+  const hazeGrad = ctx.createLinearGradient(0, h * 0.42, 0, h * 0.56);
+  hazeGrad.addColorStop(0.0, 'rgba(182, 228, 255, 0.0)');
+  hazeGrad.addColorStop(0.55, 'rgba(212, 238, 255, 0.32)');
+  hazeGrad.addColorStop(1.0, 'rgba(155, 212, 245, 0.0)');
+  ctx.fillStyle = hazeGrad;
+  ctx.fillRect(0, h * 0.42, w, h * 0.14);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
@@ -248,9 +306,9 @@ function createBakedThenSkyTexture() {
 
 /**
  * Builds a single-draw-call stylized HDR sky dome for THEN (2411):
- * samples the prebaked gradient + painterly cloud texture (1 texture tap per pixel)
- * plus a lightweight upper-left warm sun disc & halo. Rendered after opaque geometry
- * so Early-Z skips occluded sky pixels.
+ * samples the prebaked gradient + multi-lit cloud texture (1 texture tap per pixel)
+ * plus physically inspired Mie forward solar scatter, golden horizon warmth, and
+ * a crisp HDR sun disc/corona. Rendered after opaque geometry for Early-Z culling.
  */
 function createThenSkyDome(sunDir) {
   const skyTex = createBakedThenSkyTexture();
@@ -258,7 +316,8 @@ function createThenSkyDome(sunDir) {
     tSky: { value: skyTex },
     uCloudOffset: { value: 0 },
     uSunDir: { value: sunDir.clone().normalize() },
-    uSunColor: { value: new THREE.Color(1.75, 1.58, 1.28) },
+    uSunColor: { value: new THREE.Color(2.15, 1.88, 1.42) },
+    uHorizonWarm: { value: new THREE.Color(0.28, 0.21, 0.12) },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -282,6 +341,7 @@ function createThenSkyDome(sunDir) {
       uniform float uCloudOffset;
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
+      uniform vec3 uHorizonWarm;
 
       varying vec3 vDir;
       varying vec2 vUv;
@@ -289,24 +349,31 @@ function createThenSkyDome(sunDir) {
       void main() {
         vec2 uv = vec2(fract(vUv.x + uCloudOffset), vUv.y);
         vec3 srgb = texture2D(tSky, uv).rgb;
-        // Fast sRGB-to-linear conversion so the sky blends cleanly into the HDR buffer before AgX.
-        vec3 sky = srgb * srgb;
+        // Accurate sRGB-to-linear curve so sky & clouds sit cleanly in HDR before AgX.
+        vec3 sky = pow(max(srgb, vec3(0.0)), vec3(2.2));
 
         vec3 dir = normalize(vDir + vec3(1e-5));
         float sunDot = clamp(dot(dir, uSunDir), 0.0, 1.0);
+        float horizonBand = pow(clamp(1.0 - abs(dir.y), 0.0, 1.0), 4.5);
+
+        // Broad atmospheric Mie scattering around the solar hemisphere + warm coastal horizon bounce.
         float s2 = sunDot * sunDot;
         float s4 = s2 * s2;
         float s8 = s4 * s4;
-        float sunHalo = s8 * 0.24;
-        float sunCore = pow(max(0.0001, sunDot), 320.0) * 1.35;
-        sky += uSunColor * (sunHalo + sunCore);
+        float mieWide = s2 * 0.09 + s4 * 0.14;
+        float sunHalo = s8 * 0.34;
+        float sunCorona = pow(max(0.0001, sunDot), 72.0) * 0.65;
+        float sunCore = smoothstep(0.9986, 0.9996, sunDot) * 2.4;
+
+        sky += uHorizonWarm * horizonBand * (0.28 + 0.72 * s2);
+        sky += uSunColor * (mieWide + sunHalo + sunCorona + sunCore);
 
         gl_FragColor = vec4(max(sky, 0.0), 1.0);
       }
     `,
   });
 
-  const geometry = new THREE.SphereGeometry(138, 24, 14);
+  const geometry = new THREE.SphereGeometry(142, 28, 16);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'merrow-then-sky-dome';
   mesh.layers.set(LAYER_THEN);
@@ -329,25 +396,25 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   lightGroup.name = 'shared-light-pool';
 
   // 1. Shadowed DirectionalLight (sun in THEN, lid overhead key in NOW).
-  const keyLight = new THREE.DirectionalLight('#fff2d8', 2.6);
+  const keyLight = new THREE.DirectionalLight('#ffefd0', 2.85);
   keyLight.name = 'key-directional';
   keyLight.castShadow = true;
   const shadowSize = settings.getShadowMapSize();
   keyLight.shadow.mapSize.set(shadowSize, shadowSize);
-  keyLight.shadow.camera.near = 6;
-  keyLight.shadow.camera.far = 58;
-  keyLight.shadow.camera.left = -23;
-  keyLight.shadow.camera.right = 23;
+  keyLight.shadow.camera.near = 4;
+  keyLight.shadow.camera.far = 62;
+  keyLight.shadow.camera.left = -24;
+  keyLight.shadow.camera.right = 24;
   keyLight.shadow.camera.top = 18;
   keyLight.shadow.camera.bottom = -18;
-  keyLight.shadow.bias = -0.00035;
-  keyLight.shadow.normalBias = 0.028;
+  keyLight.shadow.bias = -0.00028;
+  keyLight.shadow.normalBias = 0.022;
   keyLight.shadow.radius = TIMELINE_PRESETS[0].key.shadowRadius;
   lightGroup.add(keyLight);
   lightGroup.add(keyLight.target);
 
-  // 2. HemisphereLight (strong sky-blue / foliage bounce in THEN, lifted steel/slate bounce in NOW).
-  const hemiLight = new THREE.HemisphereLight('#78c4ff', '#98a66c', 1.12);
+  // 2. HemisphereLight (strong sky-blue / warm sandstone bounce in THEN, steel/slate bounce in NOW).
+  const hemiLight = new THREE.HemisphereLight('#72beff', '#b5a176', 1.04);
   hemiLight.name = 'hemi-fill';
   lightGroup.add(hemiLight);
 
@@ -425,6 +492,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   let currentTimeline = 0;
   let currentZone = 'merrow';
   let muzzleLightActive = false;
+  let flickerClock = 0;
 
   // Dedicated slot in the existing 4-light pool reused momentarily for muzzle flashes
   // so no light is ever added to or removed from the scene.
@@ -451,6 +519,35 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     dst.decay = src.decay;
   }
 
+  function applyShadowFrustum(preset, override) {
+    const target = override?.shadowTarget ?? preset.key.target;
+    const bounds = override?.shadowBounds ?? preset.key.shadowBounds;
+    // Keep directional light direction identical while shifting anchor to active zone center.
+    const dx = preset.key.position[0] - preset.key.target[0];
+    const dy = preset.key.position[1] - preset.key.target[1];
+    const dz = preset.key.position[2] - preset.key.target[2];
+
+    keyLight.target.position.set(target[0], target[1], target[2]);
+    keyLight.position.set(target[0] + dx, target[1] + dy, target[2] + dz);
+    keyLight.target.updateMatrixWorld();
+
+    const sc = keyLight.shadow.camera;
+    if (
+      sc.left !== bounds[0] ||
+      sc.right !== bounds[1] ||
+      sc.top !== bounds[2] ||
+      sc.bottom !== bounds[3]
+    ) {
+      sc.left = bounds[0];
+      sc.right = bounds[1];
+      sc.top = bounds[2];
+      sc.bottom = bounds[3];
+      sc.updateProjectionMatrix();
+    }
+    keyLight.shadow.needsUpdate = true;
+    renderer.shadowMap.needsUpdate = true;
+  }
+
   function applyZoneLighting() {
     const t = currentTimeline;
     const preset = TIMELINE_PRESETS[t];
@@ -459,7 +556,10 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     keyLight.intensity = override?.keyIntensity ?? preset.key.intensity;
     hemiLight.intensity = override?.hemiIntensity ?? preset.hemi.intensity;
     scene.environmentIntensity = override?.envIntensity ?? preset.envIntensity;
+    fog.color.set(override?.fogColor ?? preset.fogColor);
     fog.density = override?.fogDensity ?? preset.fogDensity;
+
+    applyShadowFrustum(preset, override);
 
     for (let i = 0; i < pointLights.length; i++) {
       if (i === MUZZLE_POOL_INDEX && muzzleLightActive) continue;
@@ -485,9 +585,9 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     if (strength > 0.01 && worldPos) {
       muzzleLightActive = true;
       dst.position.set(worldPos.x, worldPos.y, worldPos.z);
-      dst.color.set('#ffd08a');
-      dst.intensity = 22.0 * strength;
-      dst.distance = 11.0;
+      dst.color.set('#ffd48e');
+      dst.intensity = 28.0 * strength;
+      dst.distance = 12.5;
       dst.decay = 2;
     } else if (muzzleLightActive) {
       muzzleLightActive = false;
@@ -503,21 +603,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     // Swap shadowed directional light.
     keyLight.color.set(preset.key.color);
     keyLight.intensity = preset.key.intensity;
-    keyLight.position.set(
-      preset.key.position[0],
-      preset.key.position[1],
-      preset.key.position[2]
-    );
-    keyLight.target.position.set(
-      preset.key.target[0],
-      preset.key.target[1],
-      preset.key.target[2]
-    );
-    keyLight.target.updateMatrixWorld();
-    keyLight.shadow.radius = preset.key.shadowRadius ?? 2.5;
-    keyLight.shadow.needsUpdate = true;
-    // On Low tier, bake static sun shadows once per timeline swap to keep steady-state draw calls < 150.
-    renderer.shadowMap.needsUpdate = true;
+    keyLight.shadow.radius = preset.key.shadowRadius ?? 2.6;
 
     // Swap hemisphere light.
     hemiLight.color.set(preset.hemi.skyColor);
@@ -543,7 +629,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     fog.color.set(preset.fogColor);
     fog.density = preset.fogDensity;
 
-    // Re-apply active NOW zone override if standing inside a dark interior section.
+    // Re-apply active zone override & shadow frustum (bakes Low shadows on swap).
     applyZoneLighting();
 
     return t;
@@ -551,7 +637,25 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
 
   function tick(dt, camera = null) {
     if (dt > 0) {
-      skyDome.uniforms.uCloudOffset.value = (skyDome.uniforms.uCloudOffset.value + dt * 0.0008) % 1.0;
+      skyDome.uniforms.uCloudOffset.value = (skyDome.uniforms.uCloudOffset.value + dt * 0.00075) % 1.0;
+      flickerClock += dt;
+
+      // Subtle living sodium ballast hum & cold LED micro-shimmer in NOW (zero allocations).
+      if (currentTimeline === 1) {
+        const pts = getActivePoints(1);
+        for (let i = 0; i < pointLights.length; i++) {
+          if (i === MUZZLE_POOL_INDEX && muzzleLightActive) continue;
+          const src = pts[i];
+          const amp = src?.flicker || 0;
+          if (amp > 0) {
+            const wave =
+              Math.sin(flickerClock * (7.3 + i * 2.9) + i * 1.7) * 0.55 +
+              Math.sin(flickerClock * (23.7 + i * 5.1) + i * 3.1) * 0.30 +
+              Math.sin(flickerClock * (41.0 + i * 3.7)) * 0.15;
+            pointLights[i].intensity = src.intensity * (1.0 + wave * amp);
+          }
+        }
+      }
     }
     if (camera) {
       skyDome.mesh.position.copy(camera.position);
