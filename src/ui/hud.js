@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { clamp, damp } from '../core/math.js';
 import { PLAYER_HEALTH_TUNING } from '../player/player.js';
 import { QUALITY_MODES } from '../core/settings.js';
@@ -14,6 +15,21 @@ const DAMAGE_ARC_POOL_SIZE = 4;
 const SCORE_ENEMY_KILL = 100;
 const SCORE_HEADSHOT_BONUS = 50;
 const SCORE_TARGET_HIT = 25;
+
+// Floating damage numbers, kill popups and the kill feed (ported from the BVS HUD).
+const NUMBER_LIFE = 0.75;
+const MAX_DAMAGE_NUMBERS = 18;
+const FEED_LIFE_MS = 4200;
+const MAX_FEED_ENTRIES = 4;
+const POPUP_LIFE_MS = 1300;
+const RELOAD_SECONDS = Object.freeze({ tac: 1.6, empty: 2.4 });
+const ENEMY_NAMES = Object.freeze({ 0: 'ASF TROOPER', 1: 'SALVAGE CREW' });
+const RIFLE_ICON =
+  '<svg class="feed-gun" viewBox="0 0 40 14" aria-hidden="true"><path d="M0 5h9l2-2h8V1h5v2h7v2h9v2h-9v1h-6l1 5h-4l-2-5h-3l-2 4h-4l1-4H9L2 11H0z"/></svg>';
+const HEAD_ICON =
+  '<svg class="feed-head" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1a6 6 0 0 0-6 6c0 2 1 3.3 2.5 4.2V15h7v-3.8C13 10.3 14 9 14 7a6 6 0 0 0-6-6zM5.5 9a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2zm5 0a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2z" fill-rule="evenodd"/></svg>';
+
+const _projectVec = new THREE.Vector3();
 
 // SVG dial circumference for r = 10 circle: 2 * PI * 10.
 const DIAL_CIRCUMFERENCE = 2 * Math.PI * 10;
@@ -64,6 +80,7 @@ export function createHud({
   post,
   events,
   getEnemies = null,
+  getCamera = null,
   getTimeline = () => 0,
   isPlaying = () => true,
   onSettingsOpenChange = null,
@@ -159,9 +176,15 @@ export function createHud({
             <line x1="8" y1="40" x2="17" y2="31"></line>
             <line x1="40" y1="40" x2="31" y2="31"></line>
           </g>
+          <circle class="hm-ring" cx="24" cy="24" r="20"></circle>
         </svg>
       </div>
+
+      <div id="hud-numbers" class="hud-numbers"></div>
+      <div id="hud-popups" class="hud-popups"></div>
     </div>
+
+    <div id="hud-feed" class="hud-feed"></div>
 
     <div id="hud-health" class="hud-panel hud-health">
       <div class="hud-health-header">
@@ -181,6 +204,7 @@ export function createHud({
         <span class="hud-label">SEXTON-45</span>
         <span id="hud-weapon-state" class="hud-weapon-state" hidden>RELOADING</span>
       </div>
+      <div id="hud-reload-bar" class="hud-reload-bar" hidden><i id="hud-reload-bar-fill"></i></div>
       <div class="hud-ammo-counts">
         <span id="hud-ammo-mag" class="hud-ammo-mag">30</span>
         <span class="hud-ammo-sep">/</span>
@@ -235,6 +259,11 @@ export function createHud({
 
   const elAmmo = root.querySelector('#hud-ammo');
   const elReloadPrompt = root.querySelector('#hud-reload-prompt');
+  const elReloadBar = root.querySelector('#hud-reload-bar');
+  const elReloadBarFill = root.querySelector('#hud-reload-bar-fill');
+  const elNumbers = root.querySelector('#hud-numbers');
+  const elPopups = root.querySelector('#hud-popups');
+  const elFeed = root.querySelector('#hud-feed');
   const elWeaponState = root.querySelector('#hud-weapon-state');
   const elAmmoMag = root.querySelector('#hud-ammo-mag');
   const elAmmoReserve = root.querySelector('#hud-ammo-reserve');
@@ -597,6 +626,10 @@ export function createHud({
   let lastDevice = '';
   let lastHealthText = '';
   let lastAmmoMag = -1;
+  const damageNumbers = [];
+  let reloadElapsed = 0;
+  let reloadWasEmpty = false;
+  let wasReloading = false;
   let lastAmmoReserve = -1;
   let lastReloadPromptText = '';
   let lastReloadPromptVisible = false;
@@ -746,6 +779,66 @@ export function createHud({
     areaClear = !missionActive && totalEnemies > 0 && deadCount >= totalEnemies;
   }
 
+  function pushTimed(list, html, className, lifeMs, maxChildren) {
+    const el = document.createElement('div');
+    el.className = className;
+    el.innerHTML = html;
+    list.appendChild(el);
+    while (list.children.length > maxChildren) list.firstChild.remove();
+    setTimeout(() => el.remove(), lifeMs);
+  }
+
+  function spawnDamageNumber(point, amount, isHead) {
+    if (!point || !Number.isFinite(amount)) return;
+    const el = document.createElement('span');
+    el.textContent = String(amount);
+    if (isHead) el.className = 'is-head';
+    elNumbers.appendChild(el);
+    damageNumbers.push({
+      el,
+      x: point.x,
+      y: point.y,
+      z: point.z,
+      t: NUMBER_LIFE,
+      dx: (Math.random() - 0.5) * 30,
+    });
+    if (damageNumbers.length > MAX_DAMAGE_NUMBERS) damageNumbers.shift().el.remove();
+  }
+
+  function updateDamageNumbers(dt) {
+    if (damageNumbers.length === 0) return;
+    const camera = getCamera ? getCamera() : null;
+    const w = window.innerWidth || 1;
+    const h = window.innerHeight || 1;
+    for (let i = damageNumbers.length - 1; i >= 0; i--) {
+      const n = damageNumbers[i];
+      n.t -= dt;
+      if (n.t <= 0) {
+        n.el.remove();
+        damageNumbers.splice(i, 1);
+        continue;
+      }
+      let visible = false;
+      if (camera) {
+        _projectVec.set(n.x, n.y, n.z).project(camera);
+        if (_projectVec.z < 1 && Math.abs(_projectVec.x) < 1.1 && Math.abs(_projectVec.y) < 1.1) {
+          const sx = (_projectVec.x * 0.5 + 0.5) * w - w * 0.5 + n.dx;
+          const sy = (-_projectVec.y * 0.5 + 0.5) * h - h * 0.5 - (NUMBER_LIFE - n.t) * 60;
+          n.el.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
+          visible = true;
+        }
+      }
+      n.el.style.opacity = visible ? clamp(n.t * 2.5, 0, 1).toFixed(2) : '0';
+    }
+  }
+
+  function clearTransientFeedback() {
+    for (const n of damageNumbers) n.el.remove();
+    damageNumbers.length = 0;
+    elFeed.innerHTML = '';
+    elPopups.innerHTML = '';
+  }
+
   function syncDom() {
     const device = input ? input.activeDevice : 'kbm';
     if (device !== lastDevice) {
@@ -847,6 +940,16 @@ export function createHud({
     elAmmo.classList.toggle('is-empty', mag === 0);
     elAmmo.classList.toggle('is-reloading', isReloading);
 
+    if (isReloading && !wasReloading) reloadWasEmpty = mag === 0;
+    wasReloading = isReloading;
+    elReloadBar.hidden = !isReloading;
+    if (isReloading) {
+      const total = reloadWasEmpty ? RELOAD_SECONDS.empty : RELOAD_SECONDS.tac;
+      elReloadBarFill.style.transform = `scaleX(${clamp(reloadElapsed / total, 0, 1).toFixed(3)})`;
+    } else {
+      reloadElapsed = 0;
+    }
+
     const stateLabel = isReloading ? 'RELOADING' : weaponFsm === WEAPON_STATES.EQUIP ? 'EQUIP' : '';
     if (stateLabel !== lastWeaponStateText) {
       lastWeaponStateText = stateLabel;
@@ -934,8 +1037,30 @@ export function createHud({
     );
 
     unsubs.push(
+      events.on('hit', (ev) => {
+        spawnDamageNumber(ev?.point, ev?.damage, Boolean(ev?.isHead));
+      })
+    );
+
+    unsubs.push(
       events.on('kill', (ev) => {
-        score += SCORE_ENEMY_KILL + (ev?.isHead ? SCORE_HEADSHOT_BONUS : 0);
+        const points = SCORE_ENEMY_KILL + (ev?.isHead ? SCORE_HEADSHOT_BONUS : 0);
+        const victim = ENEMY_NAMES[ev?.timeline === 1 ? 1 : 0];
+        pushTimed(
+          elFeed,
+          `<b>YOU</b>${RIFLE_ICON}${ev?.isHead ? HEAD_ICON : ''}<em>${victim}</em>`,
+          `feed-entry${ev?.isHead ? ' is-head' : ''}`,
+          FEED_LIFE_MS,
+          MAX_FEED_ENTRIES
+        );
+        pushTimed(
+          elPopups,
+          `<b>+${points}</b>${ev?.isHead ? '<small>HEADSHOT</small>' : ''}`,
+          `hud-popup${ev?.isHead ? ' is-head' : ''}`,
+          POPUP_LIFE_MS,
+          3
+        );
+        score += points;
         syncEnemyClearState();
         syncDom();
       })
@@ -1003,6 +1128,8 @@ export function createHud({
 
   function tick(dt) {
     if (dt > 0) {
+      if (wasReloading) reloadElapsed += dt;
+      updateDamageNumbers(dt);
       if (hitmarkerTimer > 0) {
         hitmarkerTimer = Math.max(0, hitmarkerTimer - dt);
       }
@@ -1059,6 +1186,7 @@ export function createHud({
   }
 
   function reset() {
+    clearTransientFeedback();
     killsCount = 0;
     score = 0;
     areaClear = false;
