@@ -70,7 +70,7 @@ const renderer = new THREE.WebGLRenderer({
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.AgXToneMapping;
-renderer.toneMappingExposure = 1.0;
+renderer.toneMappingExposure = 1.04;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.info.autoReset = false;
 
@@ -462,6 +462,9 @@ function tickPresentationStage(dt, cmd) {
   }
   if (lighting) {
     lighting.tick(worldDt, camera);
+  }
+  if (level?.tick) {
+    level.tick(worldDt);
   }
   if (atmosphere) {
     atmosphere.tick(worldDt);
