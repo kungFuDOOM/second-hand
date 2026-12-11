@@ -21,6 +21,7 @@ import { createCombatFx } from './fx/fx.js';
 import { createTargets } from './combat/targets.js';
 import { createEnemies, ENEMY_TUNING } from './combat/enemies.js';
 import { loadSoldierModel } from './combat/soldierModel.js';
+import { createPickups } from './combat/pickups.js';
 import { createWeapon, WEAPON_TUNING } from './combat/weapon.js';
 import { createPlayer } from './player/player.js';
 import { createCameraRig, horizontalToVerticalFov } from './player/camera.js';
@@ -107,6 +108,7 @@ let atmosphere = null;
 let viewmodel = null;
 let targets = null;
 let enemies = null;
+let pickups = null;
 let fx = null;
 let hud = null;
 let mission = null;
@@ -332,6 +334,7 @@ hud = createHud({
   post,
   events,
   getEnemies: () => enemies,
+  getPickups: () => pickups,
   getCamera: () => camera,
   getCollision: () => activeCollision,
   getTimeline: () => appState.timeline,
@@ -390,6 +393,7 @@ function respawnPlayer() {
   time.reset();
   audio.setTimeScale(1.0);
   player.resetHealth();
+  player.resetArmor();
   player.teleport(
     level.spawn.x,
     level.spawn.y,
@@ -402,6 +406,7 @@ function respawnPlayer() {
   weapon.reset();
   targets?.resetAll();
   enemies?.resetAll();
+  pickups?.resetAll();
   post.setDeathFade(0);
 
   events.emit('playerRespawned', {
@@ -436,6 +441,7 @@ function tickCombatStage(dt, cmd) {
   if (enemies) {
     enemies.tick(worldDt, appState.timeline);
   }
+  pickups?.tick(worldDt, appState.timeline);
   if (mission) {
     mission.tick(worldDt);
   }
@@ -632,6 +638,7 @@ createDebugHook({
   getViewmodel: () => viewmodel,
   getTargets: () => targets,
   getEnemies: () => enemies,
+  getPickups: () => pickups,
   getFx: () => fx,
   getMission: () => mission,
   simulate,
@@ -832,6 +839,7 @@ async function boot() {
     events,
     soldierAsset,
   });
+  pickups = createPickups({ scene, player, audio, events });
   weapon.attachViewmodel(viewmodel);
 
   mission = createSealingMission({
@@ -841,6 +849,7 @@ async function boot() {
     weapon,
     targets,
     enemies,
+    pickups,
     shift,
     hud,
     lighting,
@@ -881,6 +890,7 @@ async function boot() {
       shift.setWarmupVisible(true, camera);
       fx?.setWarmupVisible(true, camera);
       enemies?.setWarmupVisible(true, camera);
+      pickups?.setWarmupVisible(true, camera);
       level?.extensions?.['sealing-s2']?.setWarmupVisible?.(true);
       level?.extensions?.['sealing-s3']?.setWarmupVisible?.(true);
       post.uniforms.uFlash.value = 0.12;
@@ -897,6 +907,7 @@ async function boot() {
       shift.setWarmupVisible(false, camera);
       fx?.setWarmupVisible(false, camera);
       enemies?.setWarmupVisible(false, camera);
+      pickups?.setWarmupVisible(false);
       level?.extensions?.['sealing-s2']?.setWarmupVisible?.(false);
       level?.extensions?.['sealing-s3']?.setWarmupVisible?.(false);
       post.uniforms.uFlash.value = 0.0;

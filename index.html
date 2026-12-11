@@ -74,6 +74,7 @@
       #hud.hud-paused > .hud-topleft,
       #hud.hud-paused > .hud-topcenter,
       #hud.hud-paused > .hud-topright,
+      #hud.hud-paused > .hud-vitals,
       #hud.hud-paused > .hud-banner,
       #hud.hud-paused > .hud-reticle-layer,
       #hud.hud-paused > .hud-area-clear,
@@ -894,10 +895,25 @@
         filter: drop-shadow(0 0 6px rgba(255, 42, 42, 0.65));
       }
 
-      /* Bottom-left: health, icon then a thin bar */
-      .hud-health {
+      .hud-popup.is-armor b {
+        color: #9fd4ff;
+      }
+
+      /* Bottom-left: armor row above the health row, each an icon then a thin bar */
+      .hud-vitals {
+        position: fixed;
         left: calc(20px + env(safe-area-inset-left, 0px));
         bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+        pointer-events: none;
+        transition: opacity 140ms ease;
+      }
+
+      .hud-health {
+        position: static;
         display: flex;
         align-items: center;
         gap: 9px;
@@ -1002,6 +1018,42 @@
 
       .hud-health.is-regen .hud-health-fill {
         background: linear-gradient(90deg, #b8f1ed 0%, #46d8d2 100%);
+      }
+
+      /* Armor row: same sizes as health, cool colours */
+      .hud-armor .hud-health-icon {
+        background: radial-gradient(circle at 35% 30%, #6fb6ff, #14787f);
+        border-color: #a9d8f5;
+      }
+
+      .hud-armor .hud-health-fill {
+        background: #7fa9cf;
+      }
+
+      .hud-armor.is-absorb .hud-health-fill {
+        background: #ffffff;
+      }
+
+      .hud-armor.is-absorb {
+        box-shadow: inset 0 0 16px rgba(127, 178, 226, 0.4);
+      }
+
+      .hud-armor.is-pickup .hud-health-fill {
+        background: #7ff0ea;
+      }
+
+      .hud-armor.is-pickup {
+        box-shadow: inset 0 0 18px rgba(95, 200, 240, 0.55);
+      }
+
+      .hud-armor.is-empty .hud-health-icon {
+        background: #4a525b;
+        border-color: #7a848e;
+      }
+
+      .hud-armor.is-empty .hud-health-value,
+      .hud-armor.is-empty .hud-label {
+        color: #7a848e;
       }
 
       /* Bottom-right (desktop) / bottom-centre (touch): weapon name and a big ammo count */
@@ -1226,9 +1278,27 @@
         font-size: 11px;
       }
 
-      #hud.device-touch .hud-health {
+      #hud.device-touch .hud-vitals {
         left: max(10px, env(safe-area-inset-left, 0px));
         bottom: max(8px, env(safe-area-inset-bottom, 0px));
+        gap: 2px;
+      }
+
+      #hud.device-touch .hud-armor {
+        padding-top: 2px;
+        padding-bottom: 2px;
+      }
+
+      #hud.device-touch .hud-armor .hud-health-icon {
+        width: 22px;
+        height: 22px;
+        flex-basis: 22px;
+        margin: 0 3px;
+      }
+
+      #hud.device-touch .hud-armor .hud-health-value {
+        font-size: 16px;
+        min-width: 3.75ch;
       }
 
       #hud.device-touch .hud-health-main {

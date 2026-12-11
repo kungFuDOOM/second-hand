@@ -29,6 +29,8 @@ const RIFLE_ICON =
 const HEAD_ICON =
   '<svg class="feed-head" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1a6 6 0 0 0-6 6c0 2 1 3.3 2.5 4.2V15h7v-3.8C13 10.3 14 9 14 7a6 6 0 0 0-6-6zM5.5 9a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2zm5 0a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2z" fill-rule="evenodd"/></svg>';
 
+const ARMOR_ABSORB_FLASH = 0.3;
+const ARMOR_PICKUP_FLASH = 0.7;
 const RADIO_LIFE_MS = 7000;
 const MAX_RADIO_LINES = 3;
 const BANNER_SECONDS = 3.2;
@@ -73,6 +75,7 @@ const SHIFT_HINTS = Object.freeze({
 /**
  * Creates the SECOND HAND military sci-fi DOM HUD and settings overlay:
  * - Safe-area aware layout for desktop, gamepad, and touch (never overlaps touch buttons)
+ * - Armor bar above the health bar, flashing on absorbed hits and pickups
  * - Health bar with damage flash, trailing drain, regen indicator, and calm low-health vignette
  * - Large mag / small reserve ammo readout, low-ammo warning, and device-correct RELOAD prompt
  * - Shift timeline badge (THEN 26 SEP 2411 gold / NOW MERROW ARC 2650 teal), 0.18 s lockout fill,
@@ -93,6 +96,7 @@ export function createHud({
   post,
   events,
   getEnemies = null,
+  getPickups = null,
   getCamera = null,
   getCollision = null,
   getTimeline = () => 0,
@@ -220,6 +224,22 @@ export function createHud({
       <div id="hud-popups" class="hud-popups"></div>
     </div>
 
+    <div id="hud-vitals" class="hud-vitals">
+    <div id="hud-armor" class="hud-panel hud-health hud-armor">
+      <div class="hud-health-icon" aria-hidden="true">
+        <svg viewBox="0 0 16 16"><path d="M8 1l5.5 2v4.5c0 3.4-2.2 6-5.5 7.5-3.3-1.5-5.5-4.1-5.5-7.5V3z"/></svg>
+      </div>
+      <div class="hud-health-main">
+        <div class="hud-health-header">
+          <span class="hud-label">ARMOR</span>
+        </div>
+        <div class="hud-health-track">
+          <div id="hud-armor-fill" class="hud-health-fill"></div>
+        </div>
+      </div>
+      <span id="hud-armor-value" class="hud-health-value">50</span>
+    </div>
+
     <div id="hud-health" class="hud-panel hud-health">
       <div class="hud-health-icon" aria-hidden="true">
         <svg viewBox="0 0 16 16"><path d="M6 1.5h4v4.5h4.5v4H10v4.5H6V10H1.500V6H6z"/></svg>
@@ -235,6 +255,7 @@ export function createHud({
         </div>
       </div>
       <span id="hud-health-value" class="hud-health-value">100</span>
+    </div>
     </div>
 
     <div id="hud-ammo" class="hud-panel hud-ammo">
@@ -307,6 +328,10 @@ export function createHud({
   const elHealthRegenTag = root.querySelector('#hud-health-regen-tag');
   const elHealthTrail = root.querySelector('#hud-health-trail');
   const elHealthFill = root.querySelector('#hud-health-fill');
+
+  const elArmor = root.querySelector('#hud-armor');
+  const elArmorValue = root.querySelector('#hud-armor-value');
+  const elArmorFill = root.querySelector('#hud-armor-fill');
 
   const elAmmo = root.querySelector('#hud-ammo');
   const elReloadPrompt = root.querySelector('#hud-reload-prompt');
@@ -645,6 +670,8 @@ export function createHud({
   let displayHealthTrail = player ? player.health : PLAYER_HEALTH_TUNING.maxHealth;
   let damageFlashTimer = 0;
   let lowHealthIntensity = 0;
+  let armorAbsorbTimer = 0;
+  let armorPickupTimer = 0;
 
   let hitmarkerTimer = 0;
   let hitmarkerDuration = HITMARKER_DURATION;
@@ -676,6 +703,7 @@ export function createHud({
   let lastTimeline = -1;
   let lastDevice = '';
   let lastHealthText = '';
+  let lastArmorText = '';
   let lastAmmoMag = -1;
   const damageNumbers = [];
   let reloadElapsed = 0;
@@ -737,6 +765,7 @@ export function createHud({
   let radarBoxCount = -1;
   let radarBoxes = [];
   let radarEnemyCount = 0;
+  let radarPickupCount = 0;
   let radarClock = 0;
 
   function escapeHtml(text) {
@@ -837,6 +866,15 @@ export function createHud({
       g.arc(x, z, r, 0, Math.PI * 2);
       g.fill();
     };
+    // Armor pickups of the active timeline, as small blue dots under the hostiles.
+    radarPickupCount = 0;
+    const pickupItems = getPickups?.()?.items || [];
+    for (let i = 0; i < pickupItems.length; i++) {
+      const p = pickupItems[i];
+      if (!p.available || p.timeline !== tl || Math.hypot(p.x - px, p.z - pz) > reach) continue;
+      radarPickupCount += 1;
+      dot(p.x, p.z, 1.9, '#5db4ff');
+    }
     // Hostiles of the active timeline, as red dots (attackers glow).
     radarEnemyCount = 0;
     const enemyMgr = getEnemies ? getEnemies() : null;
@@ -1184,6 +1222,18 @@ export function createHud({
       elHealthRegenTag.hidden = !lastRegenVisible;
     }
 
+    // 2b. Armor bar: always visible, greyed out when empty, flashes on absorb and pickup.
+    const armor = player ? clamp(player.armor, 0, player.maxArmor) : 0;
+    const armorText = String(Math.ceil(armor));
+    if (armorText !== lastArmorText) {
+      lastArmorText = armorText;
+      elArmorValue.textContent = armorText;
+    }
+    elArmorFill.style.transform = `scaleX(${(armor / Math.max(1, player?.maxArmor ?? 1)).toFixed(4)})`;
+    elArmor.classList.toggle('is-empty', armor <= 0);
+    elArmor.classList.toggle('is-absorb', armorAbsorbTimer > 0);
+    elArmor.classList.toggle('is-pickup', armorPickupTimer > 0);
+
     const dmgVigAlpha =
       damageFlashTimer > 0
         ? clamp((damageFlashTimer / DAMAGE_FLASH_DURATION) * 0.22, 0, 0.22)
@@ -1342,11 +1392,21 @@ export function createHud({
     unsubs.push(
       events.on('playerDamaged', (ev) => {
         damageFlashTimer = DAMAGE_FLASH_DURATION;
+        if (ev?.absorbed > 0) armorAbsorbTimer = ARMOR_ABSORB_FLASH;
         const slot = damageArcSlots[nextArcIndex];
         nextArcIndex = (nextArcIndex + 1) % damageArcSlots.length;
         slot.timer = DAMAGE_ARC_DURATION;
         slot.yaw = Number(ev?.yaw) || 0;
         applyDamageArcsDom();
+        syncDom();
+      })
+    );
+
+    unsubs.push(
+      events.on('pickup', (ev) => {
+        if (ev?.kind !== 'armor') return;
+        armorPickupTimer = ARMOR_PICKUP_FLASH;
+        pushTimed(elPopups, `<b>+${Math.round(ev.amount)} ARMOR</b>`, 'hud-popup is-armor', POPUP_LIFE_MS, 3);
         syncDom();
       })
     );
@@ -1422,6 +1482,8 @@ export function createHud({
       if (damageFlashTimer > 0) {
         damageFlashTimer = Math.max(0, damageFlashTimer - dt);
       }
+      if (armorAbsorbTimer > 0) armorAbsorbTimer = Math.max(0, armorAbsorbTimer - dt);
+      if (armorPickupTimer > 0) armorPickupTimer = Math.max(0, armorPickupTimer - dt);
       for (let i = 0; i < damageArcSlots.length; i++) {
         if (damageArcSlots[i].timer > 0) {
           damageArcSlots[i].timer = Math.max(0, damageArcSlots[i].timer - dt);
@@ -1476,6 +1538,8 @@ export function createHud({
     areaClear = false;
     displayHealthTrail = player ? player.health : PLAYER_HEALTH_TUNING.maxHealth;
     damageFlashTimer = 0;
+    armorAbsorbTimer = 0;
+    armorPickupTimer = 0;
     lowHealthIntensity = 0;
     hitmarkerTimer = 0;
     hitmarkerIsKill = false;
@@ -1500,6 +1564,7 @@ export function createHud({
       timelineLabel: TIMELINE_COPY[tl].tag,
       timelineSub: TIMELINE_COPY[tl].sub,
       health: Number((player ? player.health : 100).toFixed(2)),
+      armor: Number((player ? player.armor : 0).toFixed(2)),
       ammo: lastAmmoMag,
       reserve: lastAmmoReserve,
       weaponState: weapon ? weapon.getState().state : WEAPON_STATES.IDLE,
@@ -1522,6 +1587,7 @@ export function createHud({
       reloadPromptText: elReloadPrompt.textContent || '',
       lowHealthIntensity: Number(lowHealthIntensity.toFixed(3)),
       radarEnemies: radarEnemyCount,
+      radarPickups: radarPickupCount,
       radarBoxes: radarBoxes.length,
       waypoint: waypoint ? { x: waypoint.x, z: waypoint.z } : null,
       progress: progressValue,

@@ -4,10 +4,11 @@
  * - 'hit'             { target, targetId, kind, point, normal, isHead, damage, killed, timeline }
  * - 'hitmarker'       { isHead, killed, damage, targetId, kind }
  * - 'kill'            { target, targetId, isHead, timeline, position }
- * - 'playerDamaged'   { amount, yaw, worldYaw, health, maxHealth, lowHealth, sourcePos, sourceId, timeline }
+ * - 'playerDamaged'   { amount, absorbed, armor, yaw, worldYaw, health, maxHealth, lowHealth, sourcePos, sourceId, timeline }
  * - 'playerDied'      { health, respawnDelay, timeline }
  * - 'playerRespawned' { health, maxHealth, spawn, timeline }
  * - 'enemyTelegraph'  { enemyId, timeline, position, duration }
+ * - 'pickup'          { id, kind, amount, armor, timeline }
  */
 export function createEventBus() {
   const listeners = new Map();

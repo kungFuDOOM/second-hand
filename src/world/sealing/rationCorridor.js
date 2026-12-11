@@ -73,6 +73,13 @@ export const S1_ENEMY_SPECS = Object.freeze([
   }),
 ]);
 
+// Armor pickups: one behind the ration pallet cover, one by the last pilaster before the bulkhead.
+// Both sit off the centre line and at least 5 m from the side door ambush spawn.
+export const S1_ARMOR_SPECS = Object.freeze([
+  Object.freeze({ id: 'sealing-s1-armor-crate', timeline: 1, x: -36.7, y: 0.0, z: 1.35 }),
+  Object.freeze({ id: 'sealing-s1-armor-bulkhead', timeline: 1, x: -24.2, y: 0.0, z: 1.4 }),
+]);
+
 // Side door geometry constants (opens smoothly along +X into the North wall pocket).
 const SIDE_DOOR_CLOSED_X = -29.0;
 const SIDE_DOOR_OPEN_X = -27.1;

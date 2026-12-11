@@ -241,7 +241,7 @@ async function main() {
       assertCheck(failures, radarPixels > 2000, `${size.width}x${size.height} radar is drawn`, `opaque pixels ${radarPixels}`);
       assertCheck(failures, compassPixels > 200, `${size.width}x${size.height} compass is drawn`, `opaque pixels ${compassPixels}`);
       const hudIds = new Set(boxes.filter((b) => b.kind === 'hud').map((b) => b.id));
-      for (const id of ['hud-radar', 'hud-compass', 'hud-progress', 'hud-objective', 'hud-shift', 'hud-combat-strip', 'hud-health', 'hud-ammo']) {
+      for (const id of ['hud-radar', 'hud-compass', 'hud-progress', 'hud-objective', 'hud-shift', 'hud-combat-strip', 'hud-health', 'hud-armor', 'hud-ammo']) {
         assertCheck(failures, hudIds.has(id), `${size.width}x${size.height} HUD element visible: ${id}`, 'missing from layout');
       }
       assertCheck(
@@ -262,6 +262,10 @@ async function main() {
         for (const h of hud) {
           if (overlaps(t, h)) failures.push(`${size.width}x${size.height}: touch ${t.id} [${Math.round(t.x)},${Math.round(t.y)} ${Math.round(t.w)}x${Math.round(t.h)}] overlaps HUD ${h.id} [${Math.round(h.x)},${Math.round(h.y)} ${Math.round(h.w)}x${Math.round(h.h)}]`);
         }
+      }
+      const armor = hud.find((b) => b.id === 'hud-armor');
+      for (const h of hud) {
+        if (armor && h !== armor && overlaps(armor, h)) failures.push(`${size.width}x${size.height}: hud-armor overlaps HUD ${h.id}`);
       }
       for (let i = 0; i < touch.length; i++) {
         for (let j = i + 1; j < touch.length; j++) {

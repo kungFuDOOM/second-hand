@@ -28,6 +28,7 @@ export function createDebugHook({
   getViewmodel,
   getTargets,
   getEnemies,
+  getPickups = null,
   getFx,
   getMission = null,
   simulate,
@@ -195,6 +196,10 @@ export function createDebugHook({
       return getEnemies && getEnemies() ? getEnemies().getList() : [];
     },
 
+    get pickups() {
+      return getPickups && getPickups() ? getPickups().getList() : [];
+    },
+
     get hud() {
       return hud ? hud.getState() : null;
     },
@@ -280,6 +285,7 @@ export function createDebugHook({
         weapon: weapon ? weapon.getState() : null,
         targets: getTargets && getTargets() ? getTargets().getState() : null,
         enemies: getEnemies && getEnemies() ? getEnemies().getList() : [],
+        pickups: api.pickups,
         mission: getMission && getMission() ? getMission().getState() : null,
         hud: hud ? hud.getState() : null,
         fx: getFx && getFx() ? getFx().getState() : null,
@@ -530,6 +536,13 @@ export function createDebugHook({
       return getPlayerSnapshot();
     },
 
+    /** Sets player armor to an exact value (default: the starting 50). */
+    setArmor(value) {
+      if (player) player.resetArmor(value);
+      hud?.sync();
+      return getPlayerSnapshot();
+    },
+
     damagePlayer(amount = 25, options = {}) {
       if (!player) return { applied: false, reason: 'Player unavailable' };
       const result = player.applyDamage(amount, {
@@ -572,11 +585,15 @@ export function createDebugHook({
     resetCombat() {
       if (time) time.reset();
       if (audio) audio.setTimeScale?.(1.0);
-      if (player) player.resetHealth();
+      if (player) {
+        player.resetHealth();
+        player.resetArmor();
+      }
       if (post) post.setDeathFade(0);
       if (weapon) weapon.reset();
       if (getTargets && getTargets()) getTargets().resetAll();
       if (getEnemies && getEnemies()) getEnemies().resetAll();
+      if (getPickups && getPickups()) getPickups().resetAll();
       hud?.reset();
       return {
         player: getPlayerSnapshot(),

@@ -159,6 +159,8 @@ async function main() {
         initState.mission?.stepId === 'move_to_spot' &&
         initState.mission?.escapementUnlocked === false &&
         initState.hud?.objectiveVisible === true &&
+        initState.player?.armor === 50 &&
+        initState.hud?.armor === 50 &&
         Boolean(initState.storedCp),
       'S1 boots in NOW ration corridor with locked Escapement, objective line, and sessionStorage checkpoint',
       `tl=${initState.timeline}, step=${initState.mission?.stepId}, obj="${initState.hud?.objective}"`
@@ -304,6 +306,7 @@ async function main() {
       respawnCheck.died === true &&
         respawnCheck.playerAfter.dead === false &&
         respawnCheck.playerAfter.health === 100 &&
+        respawnCheck.playerAfter.armor === 50 &&
         respawnCheck.weaponAfter.ammo === 30 &&
         respawnCheck.missionAfter.stepId === 'clear_ambush' &&
         respawnCheck.enemyAfter?.state !== 'DEAD' &&
@@ -512,8 +515,10 @@ async function main() {
     const afterArcadeExit = await page.evaluate(() => {
       const sh = window.__sh;
       sh.setPaused(true);
-      if (sh.mission.state.stepId === 'cross_arcade') {
-        sh.simulate({ moveZ: 1 }, 1.2, 1 / 60, { renderNow: false });
+      // Stop as soon as the step completes: slow frames make the real walk above longer, and a fixed
+      // 1.2 s here could overshoot into the next trigger (wave 1).
+      for (let i = 0; i < 12 && sh.mission.state.stepId === 'cross_arcade'; i++) {
+        sh.simulate({ moveZ: 1 }, 0.1, 1 / 60, { renderNow: false });
       }
       return {
         x: sh.player.x,
@@ -747,6 +752,67 @@ async function main() {
         s3Respawn.mission.wave1Remaining >= 2,
       'S3 death respawns at the market checkpoint with wave 1 reset',
       `step=${s3Respawn.mission.stepId}, w1=${s3Respawn.mission.wave1Remaining}, hp=${s3Respawn.player.health}`
+    );
+
+    // Armor pickups: two per fight section in their own timeline, +25 each, back after any restore,
+    // and a checkpoint restore tops armor up to at least 50 without lowering it.
+    const armorCheck = await page.evaluate(() => {
+      const sh = window.__sh;
+      const quiet = { renderNow: false };
+      const section = (groupId) => sh.pickups.filter((p) => p.groupId === groupId);
+      const collect = (stepId, groupId) => {
+        sh.mission.skipTo(stepId, { teleport: true, renderNow: false });
+        sh.killAllEnemies(quiet);
+        sh.setArmor(0);
+        for (const p of section(groupId)) {
+          sh.teleport(p.x + 0.4, p.y, p.z, 0, 0);
+          sh.simulate({}, 0.05, 1 / 60, { renderNow: true });
+        }
+        return {
+          timeline: sh.timeline,
+          armor: sh.player.armor,
+          plates: section(groupId).map((p) => [p.timeline, p.active, p.taken, p.visible]),
+        };
+      };
+      const restore = (armor) => {
+        sh.setArmor(armor);
+        sh.mission.resetSection();
+        return sh.player.armor;
+      };
+      const s1 = collect('move_to_spot', 'sealing-s1-armor');
+      const restored = { from10: restore(10), from80: restore(80) };
+      const backAfterRestore = section('sealing-s1-armor').every((p) => p.active && !p.taken && p.visible);
+      const s3 = collect('arcade_exited', 'sealing-s3-armor');
+      sh.setArmor(0);
+      sh.damagePlayer(200, quiet);
+      sh.simulate({}, 1.35, 1 / 60, quiet);
+      return {
+        s1,
+        restored,
+        backAfterRestore,
+        s3,
+        afterDeath: sh.player.armor,
+        s3Back: section('sealing-s3-armor').every((p) => p.active && !p.taken),
+        sandboxOff: section('merrow').every((p) => !p.active && !p.visible),
+        programs: sh.programCount,
+      };
+    });
+    const collected = (c, tl) =>
+      c.timeline === tl && c.armor === 50 && c.plates.length === 2 &&
+      c.plates.every(([t, active, taken, visible]) => t === tl && active && taken && !visible);
+    assertCheck(
+      failures,
+      collected(armorCheck.s1, 1) &&
+        collected(armorCheck.s3, 0) &&
+        armorCheck.restored.from10 === 50 &&
+        armorCheck.restored.from80 === 80 &&
+        armorCheck.backAfterRestore &&
+        armorCheck.afterDeath === 50 &&
+        armorCheck.s3Back &&
+        armorCheck.sandboxOff &&
+        armorCheck.programs === programsStart,
+      'Armor pickups in S1 (NOW) and S3 (THEN) add 25 each, come back on restore, and restores leave at least 50 armor',
+      JSON.stringify(armorCheck)
     );
 
     // Verify debug mission API (skipTo, completeStep, checkpoint) across S1 + S2.

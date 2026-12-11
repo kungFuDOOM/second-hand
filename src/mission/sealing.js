@@ -1,4 +1,5 @@
 import {
+  S1_ARMOR_SPECS,
   S1_BOUNDS,
   S1_ENEMY_SPECS,
   S1_SPAWNS,
@@ -11,6 +12,7 @@ import {
   S2_TRIGGERS,
 } from '../world/sealing/thenArcade.js';
 import {
+  S3_ARMOR_SPECS,
   S3_SPAWNS,
   S3_TRIGGERS,
   S3_WAVE1_ENEMY_SPECS,
@@ -130,6 +132,8 @@ const S1_TARGET_IDS = new Set(S1_TARGET_SPECS.map((t) => t.id));
 const S1_ENEMY_IDS = new Set(S1_ENEMY_SPECS.map((e) => e.id));
 const S3_WAVE1_GROUP = 'sealing-s3-wave1';
 const S3_WAVE2_GROUP = 'sealing-s3-wave2';
+const S1_ARMOR_GROUP = 'sealing-s1-armor';
+const S3_ARMOR_GROUP = 'sealing-s3-armor';
 const stepIndexOf = (id) => SEALING_STEPS.findIndex((st) => st.id === id);
 const WAVE1_STEP_INDEX = stepIndexOf('market_wave1');
 const FIRST_SHIFT_STEP_INDEX = SEALING_STEPS.findIndex((s) => s.id === 'first_shift');
@@ -168,6 +172,7 @@ export function createSealingMission({
   weapon,
   targets,
   enemies,
+  pickups = null,
   shift,
   hud,
   lighting,
@@ -194,6 +199,9 @@ export function createSealingMission({
     enemies.spawnGroup(S3_WAVE1_GROUP, S3_WAVE1_ENEMY_SPECS, { active: false });
     enemies.spawnGroup(S3_WAVE2_GROUP, S3_WAVE2_ENEMY_SPECS, { active: false });
   }
+
+  pickups?.addGroup(S1_ARMOR_GROUP, S1_ARMOR_SPECS, { active: false });
+  pickups?.addGroup(S3_ARMOR_GROUP, S3_ARMOR_SPECS, { active: false });
 
   let active = false;
   let stepIndex = 0;
@@ -411,6 +419,13 @@ export function createSealingMission({
     return { ...cp, spawn: { ...cp.spawn } };
   }
 
+  /** Puts every mission armor pickup back (section start, skip, or checkpoint restore). */
+  function resetMissionPickups() {
+    pickups?.setGroupActive('merrow', false);
+    pickups?.resetGroup(S1_ARMOR_GROUP, { active: true });
+    pickups?.resetGroup(S3_ARMOR_GROUP, { active: true });
+  }
+
   function syncLightingZoneForPlayer() {
     if (!lighting || !player) return;
     if (player.pos.x < S1_BOUNDS.zoneCutoffX) {
@@ -571,12 +586,15 @@ export function createSealingMission({
     // Keep Merrow sandbox enemies dormant during S1 and S2 so combat & HUD stay clean.
     enemies?.deactivateGroup('merrow');
     targets?.setGroupActive(S1_TARGET_GROUP, true);
+    resetMissionPickups();
 
     const saved = useSavedCheckpoint && !fresh ? readCheckpointFromStorage() : null;
     if (saved) {
+      player?.refillArmor();
       lastCheckpoint = saved;
       enterStep(saved.stepIndex, { teleport: true, fromCheckpoint: true, immediateDoor: true });
     } else {
+      player?.resetArmor();
       enterStep(0, { teleport: true, fromCheckpoint: false, immediateDoor: true });
     }
 
@@ -596,11 +614,14 @@ export function createSealingMission({
     enemies?.deactivateGroup(S1_ENEMY_GROUP);
     enemies?.deactivateGroup(S3_WAVE1_GROUP);
     enemies?.deactivateGroup(S3_WAVE2_GROUP);
+    pickups?.setGroupActive(S1_ARMOR_GROUP, false);
+    pickups?.setGroupActive(S3_ARMOR_GROUP, false);
     s3Section?.setExitGuideVisible?.(false);
     s1Section?.setSideDoorOpen(false, { immediate: true });
     s2Section?.clearGuidance?.();
     if (restoreSandbox) {
       enemies?.activateGroup('merrow', { alertPlayer: false, resetBeforeActivate: true });
+      pickups?.resetGroup('merrow', { active: true });
     }
     syncHudObjective();
     hud?.sync();
@@ -617,6 +638,8 @@ export function createSealingMission({
       enemies?.deactivateGroup('merrow');
       targets?.setGroupActive(S1_TARGET_GROUP, true);
     }
+    player?.refillArmor();
+    resetMissionPickups();
     const nextState = enterStep(idx, { teleport, immediateDoor: true });
     // Always store a checkpoint at the skipped-to step so respawn tests match this section state.
     checkpoint(getSpawnForStep(SEALING_STEPS[idx].id));
@@ -653,7 +676,7 @@ export function createSealingMission({
 
   /**
    * Resets the current section to the last saved checkpoint (used on death respawn
-   * and debug resetSection). Restores player health, weapon, enemies, targets, and door.
+   * and debug resetSection). Restores player health, armor, pickups, weapon, enemies, targets, and door.
    */
   function handleRespawn() {
     if (!active) return false;
@@ -662,7 +685,9 @@ export function createSealingMission({
 
     time?.reset();
     audio?.setTimeScale?.(1.0);
+    player.refillArmor();
     player.resetHealth();
+    resetMissionPickups();
     post?.setDeathFade?.(0);
 
     // Restore timeline and player position from checkpoint.

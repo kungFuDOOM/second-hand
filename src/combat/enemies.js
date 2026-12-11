@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinnedHierarchy } from 'three/addons/utils/SkeletonUtils.js';
 import { clamp, damp, lerp } from '../core/math.js';
+import { ENEMY_FIRE_TUNING, enemyHitChance } from './enemyAccuracy.js';
 import { createSoldierCrouch, findSoldierMesh } from './soldierModel.js';
 import { PLAYER_TUNING } from '../player/player.js';
 import { LAYER_NOW, LAYER_SHARED, LAYER_THEN } from '../world/levelMerrow.js';
@@ -29,7 +30,6 @@ export const ENEMY_TUNING = Object.freeze({
   sightRange: 38.0,
   sightHalfConeCos: Math.cos((55 * Math.PI) / 180), // ~110 deg total sight cone
   memoryDuration: 4.0,
-  alertReactionDelay: 0.35,
 
   // Movement & range
   patrolSpeed: 1.75,
@@ -39,19 +39,12 @@ export const ENEMY_TUNING = Object.freeze({
   preferredRangeMax: 16.0,
   turnRate: 9.0,
 
-  // Attack telegraph & burst fire
-  telegraphDuration: 0.45,
-  burstMinShots: 3,
-  burstMaxShots: 5,
-  burstShotInterval: 0.12,
-  burstCooldownMin: 0.72,
-  burstCooldownMax: 1.1,
-  shotDamage: 10,
+  // Reaction, telegraph, burst cadence, round damage and hit chance (see enemyAccuracy.js)
+  ...ENEMY_FIRE_TUNING,
 
-  // Ranged accuracy (spread shrinks as enemy maintains continuous sight)
+  // Tracer spread (shrinks as enemy maintains continuous sight)
   aimSpreadMaxRad: 0.075,
   aimSpreadMinRad: 0.02,
-  aimFocusSeconds: 3.2,
 
   // Cover behavior
   coverHealthThreshold: 50,
@@ -965,7 +958,7 @@ export function createEnemies({
     let active = options.active !== undefined ? Boolean(options.active) : spec.active !== false;
     const layer = spec.timeline === 1 ? LAYER_NOW : LAYER_THEN;
 
-    // Warm muzzle glint sprite (brightens during 0.45 s attack telegraph windup).
+    // Warm muzzle glint sprite (brightens during the attack telegraph windup).
     const glintMat = new THREE.SpriteMaterial({
       map: glintTex,
       color: new THREE.Color(3.0, 2.0, 0.95),
@@ -1200,13 +1193,12 @@ export function createEnemies({
       _rayDir.divideScalar(distToPlayer);
 
       // Compute dynamic hit probability (drops with distance, player movement speed, and sliding).
-      const distPenalty = Math.max(0, distToPlayer - 7.5) * 0.016;
-      const baseChance = clamp(0.76 - distPenalty, 0.16, 0.78);
-      const speedNorm = clamp((player.horizSpeed || 0) / PLAYER_TUNING.sprintSpeed, 0, 1.3);
-      const speedFactor = lerp(1.0, 0.52, clamp(speedNorm, 0, 1));
-      const slideFactor = player.sliding ? 0.42 : 1.0;
-      const sightBonus = lerp(0.85, 1.15, clamp(sightDuration / ENEMY_TUNING.aimFocusSeconds, 0, 1));
-      const hitChance = clamp(baseChance * speedFactor * slideFactor * sightBonus, 0.08, 0.85);
+      const hitChance = enemyHitChance({
+        distance: distToPlayer,
+        sightSeconds: sightDuration,
+        speedRatio: (player.horizSpeed || 0) / PLAYER_TUNING.sprintSpeed,
+        sliding: player.sliding,
+      });
 
       // Check world cover obstruction along the direct line to player first.
       const directWallHit = collision

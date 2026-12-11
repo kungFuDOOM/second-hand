@@ -140,6 +140,13 @@ export const S3_WAVE2_ENEMY_SPECS = Object.freeze([
   }),
 ]);
 
+// Armor pickups: one behind the west cargo crates, one behind the tram stop on the flank route.
+// Both are more than 9 m from every ASF spawn at street level.
+export const S3_ARMOR_SPECS = Object.freeze([
+  Object.freeze({ id: 'sealing-s3-armor-crates', timeline: 0, x: -7.0, y: 0.0, z: -2.3 }),
+  Object.freeze({ id: 'sealing-s3-armor-tram', timeline: 0, x: -0.4, y: 0.16, z: 7.0 }),
+]);
+
 // Extra tactical cover points around market stalls, crates, handcart, walkway, and NOW flank exit.
 export const S3_COVER_POINTS = Object.freeze([
   Object.freeze({ id: 'then-s3-cov-stall1-e', timeline: 0, x: -4.1, y: 0.0, z: -4.6 }),
