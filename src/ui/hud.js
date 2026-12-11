@@ -23,7 +23,7 @@ const FEED_LIFE_MS = 4200;
 const MAX_FEED_ENTRIES = 4;
 const POPUP_LIFE_MS = 1300;
 const RELOAD_SECONDS = Object.freeze({ tac: 1.6, empty: 2.4 });
-const ENEMY_NAMES = Object.freeze({ 0: 'ASF TROOPER', 1: 'SALVAGE CREW' });
+const ENEMY_NAMES = Object.freeze({ asf: 'ASF TROOPER', salvage: 'SALVAGE CREW' });
 const RIFLE_ICON =
   '<svg class="feed-gun" viewBox="0 0 40 14" aria-hidden="true"><path d="M0 5h9l2-2h8V1h5v2h7v2h9v2h-9v1h-6l1 5h-4l-2-5h-3l-2 4h-4l1-4H9L2 11H0z"/></svg>';
 const HEAD_ICON =
@@ -34,6 +34,7 @@ const ARMOR_PICKUP_FLASH = 0.7;
 const RADIO_LIFE_MS = 7000;
 const MAX_RADIO_LINES = 3;
 const BANNER_SECONDS = 3.2;
+const HINT_SECONDS = 6;
 
 // Radar and compass (ported from the BVS minimap and compass strip).
 const RADAR_SIZE = 180;
@@ -224,6 +225,8 @@ export function createHud({
       <div id="hud-popups" class="hud-popups"></div>
     </div>
 
+    <div id="hud-hint" class="hud-hint" aria-live="polite" hidden></div>
+
     <div id="hud-vitals" class="hud-vitals">
     <div id="hud-armor" class="hud-panel hud-health hud-armor">
       <div class="hud-health-icon" aria-hidden="true">
@@ -323,6 +326,7 @@ export function createHud({
   const elBanner = root.querySelector('#hud-banner');
   const elBannerTitle = root.querySelector('#hud-banner-title');
   const elBannerSub = root.querySelector('#hud-banner-sub');
+  const elHint = root.querySelector('#hud-hint');
   const elHealth = root.querySelector('#hud-health');
   const elHealthValue = root.querySelector('#hud-health-value');
   const elHealthRegenTag = root.querySelector('#hud-health-regen-tag');
@@ -760,6 +764,7 @@ export function createHud({
   // ---------------------------------------------------------------------------
   let waypoint = null; // { x, z, timeline } world position of the current objective
   let bannerTimer = 0;
+  let hintTimer = 0;
   let progressValue = null;
   let radarBoxSource = null;
   let radarBoxCount = -1;
@@ -794,6 +799,18 @@ export function createHud({
     elBannerSub.textContent = String(sub || '');
     bannerTimer = Math.max(0.5, Number(seconds) || BANNER_SECONDS);
     elBanner.classList.add('show');
+  }
+
+  /** One control prompt under the crosshair; stays for `seconds` (Infinity allowed) or until clearHint. */
+  function hint(text, seconds = HINT_SECONDS) {
+    const clean = typeof text === 'string' ? text.trim() : '';
+    hintTimer = clean ? Math.max(0.5, Number(seconds) || HINT_SECONDS) : 0;
+    elHint.textContent = clean;
+    elHint.hidden = !clean;
+  }
+
+  function clearHint() {
+    hint('');
   }
 
   function radio(speaker, text, seconds = RADIO_LIFE_MS / 1000) {
@@ -1368,7 +1385,8 @@ export function createHud({
     unsubs.push(
       events.on('kill', (ev) => {
         const points = SCORE_ENEMY_KILL + (ev?.isHead ? SCORE_HEADSHOT_BONUS : 0);
-        const victim = ENEMY_NAMES[ev?.timeline === 1 ? 1 : 0];
+        const faction = ev?.target?.getState?.().faction ?? (ev?.timeline === 1 ? 'salvage' : 'asf');
+        const victim = ENEMY_NAMES[faction];
         pushTimed(
           elFeed,
           `<b>YOU</b>${RIFLE_ICON}${ev?.isHead ? HEAD_ICON : ''}<em>${victim}</em>`,
@@ -1466,6 +1484,10 @@ export function createHud({
         bannerTimer = Math.max(0, bannerTimer - dt);
         if (bannerTimer <= 0) elBanner.classList.remove('show');
       }
+      if (hintTimer > 0) {
+        hintTimer = Math.max(0, hintTimer - dt);
+        if (hintTimer <= 0) clearHint();
+      }
       updateDamageNumbers(dt);
       if (hitmarkerTimer > 0) {
         hitmarkerTimer = Math.max(0, hitmarkerTimer - dt);
@@ -1533,6 +1555,7 @@ export function createHud({
     bannerTimer = 0;
     elBanner.classList.remove('show');
     elRadio.innerHTML = '';
+    clearHint();
     killsCount = 0;
     score = 0;
     areaClear = false;
@@ -1594,6 +1617,8 @@ export function createHud({
       bannerVisible: elBanner.classList.contains('show'),
       bannerTitle: elBannerTitle.textContent || '',
       radioLines: elRadio.children.length,
+      hintVisible: !elHint.hidden,
+      hint: elHint.textContent || '',
     };
   }
 
@@ -1628,6 +1653,8 @@ export function createHud({
     setProgress,
     banner,
     radio,
+    hint,
+    clearHint,
     showDenyMessage,
     setSettingsOpen,
     get settingsOpen() {

@@ -434,7 +434,8 @@ function tickPlayerStage(dt, cmd) {
 function tickCombatStage(dt, cmd) {
   // Player weapon responsiveness stays on real dt; world actors/targets use global timeScale.
   weapon.tick(dt, player.dead ? null : cmd);
-  const worldDt = time.scaleDt(dt);
+  // The world holds still behind the title and pause overlay, so nobody is shot before pressing play.
+  const worldDt = appState.playing || appState.testMode ? time.scaleDt(dt) : 0;
   if (targets) {
     targets.tick(worldDt);
   }
@@ -450,7 +451,8 @@ function tickCombatStage(dt, cmd) {
 function tickPresentationStage(dt, cmd) {
   const worldDt = time.scaleDt(dt);
   cameraRig.tick(dt, player);
-  post.setDeathFade(player.dead ? player.deathProgress : 0);
+  // Same fade uniform for dying and for waking up at the start of the mission.
+  post.setDeathFade(player.dead ? player.deathProgress : mission?.wakeFade ?? 0);
 
   // Sync Web Audio spatial listener with world camera for positional enemy gunfire.
   camera.updateMatrixWorld();

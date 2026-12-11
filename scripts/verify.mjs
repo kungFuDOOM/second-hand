@@ -885,6 +885,11 @@ async function main() {
       return {
         programsBefore,
         enemyCount: initialEnemies.length,
+        sandbox: {
+          missionActive: sh.mission.state.active,
+          hintVisible: sh.hud.hintVisible,
+          corridorPlates: sh.targets.list.filter((t) => t.id.startsWith('sealing-s1-target')).map((t) => t.active),
+        },
         nowCount,
         thenCount,
         initialState,
@@ -2605,6 +2610,15 @@ async function main() {
         near(u7bChecks.firstDamageEvent?.absorbed, ENEMY_FIRE_TUNING.shotDamage * 0.75),
       'Enemy burst rounds deal the tuned shotDamage (8), armor taking 75 percent',
       JSON.stringify(u7bChecks.firstDamageEvent)
+    );
+    assertCheck(
+      checkFailures,
+      u7bSetup.sandbox.missionActive === false &&
+        u7bSetup.sandbox.hintVisible === false &&
+        u7bSetup.sandbox.corridorPlates.length === 3 &&
+        u7bSetup.sandbox.corridorPlates.every((active) => active === false),
+      'sandbox runs without the mission cold open or its prompts, corridor plates registered but dormant',
+      JSON.stringify(u7bSetup.sandbox)
     );
     assertCheck(
       checkFailures,

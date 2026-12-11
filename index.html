@@ -76,6 +76,7 @@
       #hud.hud-paused > .hud-topright,
       #hud.hud-paused > .hud-vitals,
       #hud.hud-paused > .hud-banner,
+      #hud.hud-paused > .hud-hint,
       #hud.hud-paused > .hud-reticle-layer,
       #hud.hud-paused > .hud-area-clear,
       #hud.hud-paused > .hud-deny-banner {
@@ -505,6 +506,27 @@
         color: var(--hud-orange);
         font-weight: 700;
         text-transform: uppercase;
+      }
+
+      /* Control prompt: one line centred under the crosshair */
+      .hud-hint {
+        position: fixed;
+        top: calc(50% + 72px);
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 5px 16px;
+        background: var(--hud-ink);
+        border-bottom: 2px solid var(--hud-orange);
+        color: var(--hud-text);
+        font-size: 18px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        white-space: nowrap;
+        pointer-events: none;
+      }
+
+      #hud.is-dead .hud-hint {
+        visibility: hidden;
       }
 
       /* Upper-center: AREA CLEAR banner */
@@ -1276,6 +1298,12 @@
 
       #hud.device-touch .hud-banner-sub {
         font-size: 11px;
+      }
+
+      #hud.device-touch .hud-hint {
+        padding: 3px 10px;
+        font-size: 13px;
+        letter-spacing: 0.02em;
       }
 
       #hud.device-touch .hud-vitals {

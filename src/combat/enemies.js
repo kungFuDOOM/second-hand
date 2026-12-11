@@ -1125,6 +1125,13 @@ export function createEnemies({
         const cp = candidates[i];
         const distFromSelf = Math.hypot(cp.x - pos.x, cp.z - pos.z);
         if (distFromSelf > 22) continue;
+        // Walled-in groups opt out of cover on the far side of their walls, which they can never reach.
+        if (
+          spec.coverInBounds &&
+          (cp.x < spec.bounds.minX || cp.x > spec.bounds.maxX || cp.z < spec.bounds.minZ || cp.z > spec.bounds.maxZ)
+        ) {
+          continue;
+        }
 
         // Avoid picking a cover point currently occupied by another living ally.
         let occupied = false;
