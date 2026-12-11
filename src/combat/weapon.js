@@ -22,8 +22,11 @@ export const WEAPON_TUNING = Object.freeze({
   maxReserve: 120,
   fireInterval: 0.098, // ~612 RPM full auto
   maxRange: 120,
-  damage: 24,
-  headshotMultiplier: 1.75,
+  // Damage model ported from the BVS rifle: body 25, head 56, each roll varies by 8 percent.
+  damage: 25,
+  headDamage: 56,
+  damageVariance: 0.08,
+  fireBufferSeconds: 0.25, // a trigger press during cooldown still fires as soon as it ends
 
   // Spread cone half-angle (radians): baseSpread * adsModifier + movement + bloom.
   hipSpreadBase: 0.008,
@@ -73,6 +76,13 @@ export const RECOIL_PATTERN = Object.freeze([
   Object.freeze({ pitch: 0.0112, yaw: 0.0022 }),
 ]);
 
+/** Rolls one shot of damage: head 56 or body 25, varied by +/- 8 percent. */
+export function rollDamage(isHead) {
+  const base = isHead ? WEAPON_TUNING.headDamage : WEAPON_TUNING.damage;
+  const v = WEAPON_TUNING.damageVariance;
+  return Math.round(base * (1 - v + Math.random() * 2 * v));
+}
+
 // Scratch vectors for zero-allocation firing rays.
 const _rayOrigin = new THREE.Vector3();
 const _rayDir = new THREE.Vector3();
@@ -110,6 +120,7 @@ export function createWeapon({
   let ammo = WEAPON_TUNING.magSize;
   let reserve = WEAPON_TUNING.maxReserve;
   let fireCooldown = 0;
+  let fireBuffer = 0;
   let bloom = 0;
   let burstIndex = 0;
   let burstResetTimer = 0;
@@ -434,9 +445,7 @@ export function createWeapon({
     const isHead = Boolean(chosenHit?.isHead);
 
     if (hitCategory === 'enemy' && chosenHit?.enemy) {
-      damageDealt = isHead
-        ? Math.round(WEAPON_TUNING.damage * WEAPON_TUNING.headshotMultiplier)
-        : WEAPON_TUNING.damage;
+      damageDealt = rollDamage(isHead);
       hitResult = chosenHit.enemy.hit(
         chosenHit.point,
         chosenHit.normal,
@@ -451,6 +460,7 @@ export function createWeapon({
           kills += 1;
         }
         audio?.playBodyHit?.(isHead);
+        if (killed) audio?.playKillConfirm?.();
 
         const hitPayload = {
           target: chosenHit.enemy,
@@ -486,9 +496,7 @@ export function createWeapon({
         }
       }
     } else if (hitCategory === 'target' && chosenHit?.target) {
-      damageDealt = isHead
-        ? Math.round(WEAPON_TUNING.damage * WEAPON_TUNING.headshotMultiplier)
-        : WEAPON_TUNING.damage;
+      damageDealt = rollDamage(isHead);
       hitResult = chosenHit.target.hit(
         chosenHit.point,
         chosenHit.normal,
@@ -519,6 +527,10 @@ export function createWeapon({
           kind: 'steel-plate',
         });
       }
+    }
+
+    if (hitCategory === 'world' && Math.random() < 0.35) {
+      audio?.playRicochet?.();
     }
 
     // 3. Spawn pooled FX (muzzle flash sprite + borrowed light, tracer, sparks, dust, decal).
@@ -609,6 +621,9 @@ export function createWeapon({
       if (fireCooldown > 0) {
         fireCooldown = Math.max(0, fireCooldown - dt);
       }
+      if (fireBuffer > 0) {
+        fireBuffer = Math.max(0, fireBuffer - dt);
+      }
       if (burstResetTimer > 0) {
         burstResetTimer = Math.max(0, burstResetTimer - dt);
         if (burstResetTimer <= 0) {
@@ -625,6 +640,7 @@ export function createWeapon({
 
     // Lock weapon while player is dead.
     if (player?.dead) {
+      fireBuffer = 0;
       if (reloading) {
         cancelReload('sprint');
       }
@@ -684,12 +700,14 @@ export function createWeapon({
     }
 
     // Full-auto firing at 0.098 s per shot while fire is held; first shot fires on press frame.
-    const wantsFire = Boolean(c.fire || c.firePressed);
+    if (c.firePressed) fireBuffer = WEAPON_TUNING.fireBufferSeconds;
+    const wantsFire = Boolean(c.fire || c.firePressed || fireBuffer > 0);
     if (wantsFire) {
       setState(WEAPON_STATES.FIRING);
       if (fireCooldown <= 0) {
         fireRound();
         fireCooldown = WEAPON_TUNING.fireInterval;
+        fireBuffer = 0;
       }
     } else if (fireCooldown > 0) {
       setState(WEAPON_STATES.FIRING);

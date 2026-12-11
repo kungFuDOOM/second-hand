@@ -948,44 +948,99 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   }
 
   /**
-   * Plays `body-hit.mp3` for enemy body impacts, and a louder, brighter variant
-   * (`playbackRate` 1.12 plus a crisp metallic tick) for headshots.
+   * Synth helpers for the hit feedback voices ported from the BVS rifle: a filtered noise
+   * burst and a pitch swept oscillator, each with an exponential decay and full cleanup.
+   */
+  function synthBurst(dest, { type = 'lowpass', f0 = 2000, f1 = 200, dur = 0.2, gain = 1, q = 0.8, delay = 0 }) {
+    if (!ctx || !whiteNoiseBuffer) return;
+    const t = ctx.currentTime + delay;
+    const src = ctx.createBufferSource();
+    src.buffer = whiteNoiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = type;
+    filter.Q.value = q;
+    filter.frequency.setValueAtTime(f0, t);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(gain, t);
+    env.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(filter);
+    filter.connect(env);
+    env.connect(dest);
+    src.start(t, randomNoiseOffset(whiteNoiseBuffer, dur + 0.05), dur + 0.05);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      env.disconnect();
+    };
+  }
+
+  function synthTone(dest, { type = 'sine', f0 = 440, f1 = f0, dur = 0.15, gain = 0.5, delay = 0 }) {
+    if (!ctx) return;
+    const t = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(f0, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(gain, t);
+    env.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    osc.connect(env);
+    env.connect(dest);
+    osc.start(t);
+    osc.stop(t + dur + 0.02);
+    osc.onended = () => {
+      osc.disconnect();
+      env.disconnect();
+    };
+  }
+
+  /** Per voice gain stage so the BVS recipes sit at their original relative levels. */
+  function synthOut(level) {
+    const out = ctx.createGain();
+    out.gain.value = level;
+    out.connect(worldSfxBus || sfxBus);
+    setTimeout(() => out.disconnect(), 1500);
+    return out;
+  }
+
+  /**
+   * Enemy impact feedback. Body hits keep the sampled thud (`body-hit.mp3`) and add the BVS
+   * hit tick on top. Headshots use the BVS headshot voice only: a sharp click, a crack, a
+   * short bright ring and a knock just behind the rifle transient.
    */
   function playBodyHit(isHead = false) {
     bodyHitSoundCount += 1;
     if (!unlock() || !ctx) return;
 
     const now = ctx.currentTime;
-    const hitBuffer = sampleSpecs.bodyHit.buffer;
 
+    if (isHead) {
+      const o = synthOut(0.9);
+      synthBurst(o, { type: 'highpass', f0: 7000, f1: 5000, dur: 0.016, gain: 1.0 });
+      synthTone(o, { type: 'square', f0: 2600, f1: 1500, dur: 0.022, gain: 0.35 });
+      synthBurst(o, { type: 'bandpass', f0: 2800, f1: 1300, dur: 0.065, gain: 1.4, q: 2.5, delay: 0.028 });
+      synthTone(o, { type: 'triangle', f0: 3350, f1: 3280, dur: 0.15, gain: 0.48, delay: 0.028 });
+      synthTone(o, { f0: 5020, f1: 4960, dur: 0.11, gain: 0.26, delay: 0.028 });
+      synthTone(o, { type: 'triangle', f0: 560, f1: 180, dur: 0.08, gain: 0.6, delay: 0.028 });
+      return;
+    }
+
+    const hitBuffer = sampleSpecs.bodyHit.buffer;
     if (hitBuffer) {
       enforceVoiceCap(activeBodyHitVoices, MAX_BODY_HIT_VOICES, now);
 
       const src = ctx.createBufferSource();
       src.buffer = hitBuffer;
-      const baseRate = isHead ? 1.12 + (Math.random() - 0.5) * 0.02 : 0.97 + Math.random() * 0.06;
+      const baseRate = 0.97 + Math.random() * 0.06;
       src.playbackRate.setValueAtTime(baseRate * worldPlaybackRate, now);
 
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(isHead ? 1.12 : 0.78, now);
+      gain.gain.setValueAtTime(0.7, now);
+      src.connect(gain);
+      gain.connect(worldSfxBus || sfxBus);
 
-      const nodes = [src, gain];
-      const outBus = worldSfxBus || sfxBus;
-      if (isHead) {
-        const shelf = ctx.createBiquadFilter();
-        shelf.type = 'highshelf';
-        shelf.frequency.setValueAtTime(2600, now);
-        shelf.gain.setValueAtTime(4.0, now);
-        src.connect(shelf);
-        shelf.connect(gain);
-        gain.connect(outBus);
-        nodes.push(shelf);
-      } else {
-        src.connect(gain);
-        gain.connect(outBus);
-      }
-
-      const voice = { src, baseRate, nodes, cleaned: false };
+      const voice = { src, baseRate, nodes: [src, gain], cleaned: false };
       activeBodyHitVoices.push(voice);
       src.onended = () => {
         cleanupPooledVoice(activeBodyHitVoices, voice);
@@ -995,31 +1050,24 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       src.start(now, 0);
     }
 
-    // Crisp headshot confirmation tick (static bandpass click, no sweep).
-    if (isHead && whiteNoiseBuffer) {
-      const dur = 0.009;
-      const tickSrc = ctx.createBufferSource();
-      tickSrc.buffer = whiteNoiseBuffer;
+    const o = synthOut(0.8);
+    synthTone(o, { type: 'square', f0: 2300, f1: 1700, dur: 0.045, gain: 0.22 });
+    synthBurst(o, { type: 'highpass', f0: 5000, f1: 4000, dur: 0.025, gain: 0.25 });
+  }
 
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(3600, now);
-      bp.Q.value = 4.2;
+  /** Kill confirm: two soft rising bell tones (BVS kill chime), just after the hit. */
+  function playKillConfirm() {
+    if (!unlock() || !ctx) return;
+    const o = synthOut(0.9);
+    synthTone(o, { type: 'triangle', f0: 880, f1: 860, dur: 0.07, gain: 0.35, delay: 0.05 });
+    synthTone(o, { type: 'triangle', f0: 1320, f1: 1280, dur: 0.14, gain: 0.35, delay: 0.12 });
+  }
 
-      const env = ctx.createGain();
-      env.gain.setValueAtTime(0.28, now);
-      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-
-      tickSrc.connect(bp);
-      bp.connect(env);
-      env.connect(worldSfxBus || sfxBus);
-      tickSrc.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.004);
-      tickSrc.onended = () => {
-        tickSrc.disconnect();
-        bp.disconnect();
-        env.disconnect();
-      };
-    }
+  /** Short bright ricochet sizzle for rounds that hit the world (BVS ricochet). */
+  function playRicochet() {
+    if (!unlock() || !ctx) return;
+    const o = synthOut(0.7);
+    synthBurst(o, { type: 'highpass', f0: 2500, f1: 5000, dur: 0.06, gain: 0.35 });
   }
 
   /**
@@ -1547,6 +1595,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     playDryClick,
     playTargetHit,
     playBodyHit,
+    playKillConfirm,
+    playRicochet,
     playEnemyShot,
     playEnemyTelegraph,
     playPlayerHurt,
