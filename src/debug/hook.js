@@ -294,6 +294,11 @@ export function createDebugHook({
         const c = getCinematics ? getCinematics() : null;
         return c ? c.setEnabled(value) : false;
       },
+      setDebugCamera(pos, look, fov) {
+        const c = getCinematics ? getCinematics() : null;
+        if (c) c.setDebugCamera(pos, look, fov);
+        return Boolean(c);
+      },
       advance(seconds = 1) {
         if (!simulate) return null;
         simulate({}, seconds, 1 / 30);

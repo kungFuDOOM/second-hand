@@ -365,6 +365,7 @@ settings.onChange((state, changedKey) => {
     lighting?.updateShadowResolution();
     atmosphere?.setQuality?.(state.quality);
     level?.setQuality?.(state.quality);
+    enemies?.setQuality?.(state.quality);
     hud?.sync();
   }
 });
@@ -735,6 +736,7 @@ createDebugHook({
     lighting?.updateShadowResolution();
     atmosphere?.setQuality?.(tier);
     level?.setQuality?.(tier);
+    enemies?.setQuality?.(tier);
   },
 });
 
@@ -855,6 +857,7 @@ async function boot() {
     audio,
     events,
     soldierAsset,
+    quality: settings.quality,
   });
   pickups = createPickups({ scene, player, audio, events });
   weapon.attachViewmodel(viewmodel);
