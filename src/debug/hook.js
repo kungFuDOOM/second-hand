@@ -299,6 +299,15 @@ export function createDebugHook({
         if (c) c.setDebugCamera(pos, look, fov);
         return Boolean(c);
       },
+      /** Stands a posed cutscene actor in the world (close ups of the soldier variants). */
+      stageActor(variant, [x, y, z], yaw = 0, clip = 'Idle_Gun', time = 0.5) {
+        const actor = getEnemies?.()?.acquireActor(variant);
+        if (!actor) return false;
+        actor.setPose(x, y, z, yaw);
+        actor.play(clip, { fade: 0 });
+        actor.update(time);
+        return true;
+      },
       advance(seconds = 1) {
         if (!simulate) return null;
         simulate({}, seconds, 1 / 30);

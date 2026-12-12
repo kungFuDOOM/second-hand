@@ -1,0 +1,838 @@
+"""Generates the SECOND HAND soldier meshes (original art) as skinned GLBs.
+
+Usage:
+    blender -b --python tools/blender/soldiers.py -- [--variant asf voss watch salvage] [--preview DIR]
+
+Reads public/assets/models/enemy_soldier.glb for the skeleton, the body to fit armor around and the
+skin weights. Writes public/assets/models/soldier_<variant>.glb and soldier_<variant>_low.glb. Each is
+one mesh, one material, textures baked in Cycles (base colour, normal, occlusion/roughness/metalness,
+emission). The files carry no animation: the game binds these meshes to the original skeleton by bone
+name and keeps playing the original clips.
+"""
+
+import math
+import os
+import sys
+import time
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Matrix, Vector
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+
+import geo  # noqa: E402
+import parts as P  # noqa: E402
+import weapons  # noqa: E402
+from pack_glb import pack  # noqa: E402
+
+BASE_GLB = os.path.join(ROOT, 'public/assets/models/enemy_soldier.glb')
+OUT_DIR = os.path.join(ROOT, 'public/assets/models')
+CLIP_IDLE = 'CharacterArmature|Idle_Gun_CharacterArmature'
+CLIP_POINT = 'CharacterArmature|Idle_Gun_Pointing_CharacterArmature'
+GAME_HEIGHT = 1.8
+WEAPON_GRIP_OFFSET = (0.0, -0.01, 0.06)  # game metres, mirrors soldierModel.js
+LOW_TRIS = 4800
+
+
+def hexrgb(h):
+    """sRGB hex -> linear RGB."""
+    h = h.lstrip('#')
+    out = []
+    for i in (0, 2, 4):
+        c = int(h[i:i + 2], 16) / 255
+        out.append(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
+    return tuple(out)
+
+
+# surface name -> (colour, roughness, metalness, bump kind, wear amount, emission colour or None)
+COMMON = {
+    'strap': ('#1b1c1d', 0.82, 0.0, 'weave', 0.1, None),
+    'rubber': ('#131416', 0.7, 0.0, 'grain', 0.12, None),
+    'gunmetal': ('#2b3037', 0.4, 0.85, 'metal', 0.45, None),
+    'metal': ('#8d949c', 0.33, 1.0, 'metal', 0.3, None),
+    'gunfurn': ('#20242a', 0.55, 0.25, 'grain', 0.3, None),
+    'brass': ('#c49a46', 0.3, 1.0, 'metal', 0.25, None),
+    'skin': ('#b98d70', 0.55, 0.0, 'skin', 0.0, None),
+    'lips': ('#8a4f49', 0.4, 0.0, 'skin', 0.0, None),
+    'stubble': ('#8b6c5b', 0.7, 0.0, 'skin', 0.0, None),
+    'hair': ('#2a1f19', 0.6, 0.0, 'hair', 0.0, None),
+    'eye': ('#d8d4cc', 0.15, 0.0, None, 0.0, None),
+    'pupil': ('#1d1a18', 0.08, 0.0, None, 0.0, None),
+    'wood': ('#5b3a22', 0.55, 0.0, 'wood', 0.3, None),
+}
+
+PALETTES = {
+    # Cold gunmetal blue, rust red accent, pale blue optics.
+    'asf': {
+        'cloth': ('#2c3440', 0.9, 0.0, 'weave', 0.08, None),
+        'webbing': ('#242a32', 0.85, 0.0, 'weave', 0.18, None),
+        'plate': ('#56657a', 0.42, 0.5, 'plate', 0.7, None),
+        'helmet': ('#4c5a6e', 0.38, 0.5, 'plate', 0.65, None),
+        'leather': ('#1d2025', 0.62, 0.0, 'leather', 0.2, None),
+        'boot': ('#1a1c1f', 0.6, 0.0, 'leather', 0.3, None),
+        'accent': ('#b4492c', 0.45, 0.2, 'plate', 0.55, None),
+        'visor': ('#0a1824', 0.06, 0.9, None, 0.0, None),
+        'glow': ('#7fc6ea', 0.3, 0.0, None, 0.0, '#5fb6e6'),
+    },
+    'voss': {
+        'cloth': ('#141519', 0.85, 0.0, 'weave', 0.05, None),
+        'coat': ('#1b1c23', 0.78, 0.0, 'wool', 0.1, None),
+        'lining': ('#641420', 0.55, 0.05, 'weave', 0.1, None),
+        'leather': ('#0e0e10', 0.42, 0.0, 'leather', 0.15, None),
+        'boot': ('#0c0c0e', 0.3, 0.05, 'leather', 0.2, None),
+        'gloss': ('#101014', 0.2, 0.2, 'leather', 0.15, None),
+        'plate': ('#202127', 0.35, 0.55, 'plate', 0.45, None),
+        'accent': ('#8c1522', 0.55, 0.05, 'wool', 0.1, None),
+        'hair': ('#6d6a66', 0.55, 0.0, 'hair', 0.0, None),
+        'skin': ('#b59079', 0.55, 0.0, 'skin', 0.0, None),
+        'visor': ('#111418', 0.08, 0.9, None, 0.0, None),
+        'glow': ('#c0303c', 0.4, 0.0, None, 0.0, '#40060a'),
+    },
+    # Harbour teal and cream canvas with brass: the city the ASF sealed over.
+    'watch': {
+        'cloth': ('#2f4a52', 0.9, 0.0, 'weave', 0.1, None),
+        'webbing': ('#8a7650', 0.88, 0.0, 'weave', 0.22, None),
+        'plate': ('#d5c9a8', 0.45, 0.15, 'plate', 0.55, None),
+        'helmet': ('#1f5e63', 0.35, 0.3, 'plate', 0.6, None),
+        'coat': ('#17484f', 0.82, 0.0, 'wool', 0.1, None),
+        'leather': ('#5a3820', 0.55, 0.0, 'leather', 0.3, None),
+        'boot': ('#3a2417', 0.5, 0.0, 'leather', 0.35, None),
+        'accent': ('#c49a46', 0.32, 0.9, 'metal', 0.3, None),
+        'hair': ('#4a2f1c', 0.6, 0.0, 'hair', 0.0, None),
+        'visor': ('#123038', 0.08, 0.9, None, 0.0, None),
+        'gunfurn': ('#5b3a22', 0.5, 0.0, 'wood', 0.3, None),
+        'glow': ('#ffd58a', 0.3, 0.0, None, 0.0, '#ffae45'),
+    },
+    'salvage': {
+        'cloth': ('#66623e', 0.92, 0.0, 'weave', 0.2, None),
+        'webbing': ('#6a4427', 0.86, 0.0, 'weave', 0.4, None),
+        'patch': ('#8a7a55', 0.9, 0.0, 'weave', 0.35, None),
+        'hood': ('#4a3a2c', 0.93, 0.0, 'weave', 0.2, None),
+        'scarf': ('#8a4a2c', 0.9, 0.0, 'weave', 0.2, None),
+        'plate': ('#7a5a42', 0.55, 0.55, 'plate', 1.0, None),
+        'leather': ('#4a2f1d', 0.65, 0.0, 'leather', 0.45, None),
+        'boot': ('#35261a', 0.68, 0.0, 'leather', 0.45, None),
+        'accent': ('#c4742c', 0.55, 0.3, 'plate', 0.8, None),
+        'visor': ('#3a2414', 0.1, 0.8, None, 0.0, None),
+        'glow': ('#ffb25c', 0.2, 0.3, None, 0.0, '#c96a18'),
+    },
+}
+
+
+# ---------------------------------------------------------------------------------------------
+# Base asset
+# ---------------------------------------------------------------------------------------------
+
+class Ctx:
+    pass
+
+
+def load_base():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=BASE_GLB)
+    arm = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
+    meshes = {o.name: o for o in bpy.data.objects if o.type == 'MESH' and o.name.startswith('Swat_')}
+    for o in [o for o in bpy.data.objects if o.type == 'MESH' and o.name not in meshes]:
+        bpy.data.objects.remove(o)
+    if arm.animation_data:
+        for track in arm.animation_data.nla_tracks:
+            track.mute = True
+        arm.animation_data.action = None
+    arm.data.pose_position = 'REST'
+    bpy.context.view_layer.update()
+    return arm, meshes
+
+
+def pose(arm, action_name):
+    arm.data.pose_position = 'POSE'
+    arm.animation_data_create()
+    action = bpy.data.actions[action_name]
+    arm.animation_data.action = action
+    if getattr(action, 'slots', None):
+        arm.animation_data.action_slot = action.slots[0]
+    bpy.context.scene.frame_set(0)
+    bpy.context.view_layer.update()
+
+
+def unpose(arm):
+    arm.animation_data.action = None
+    for b in arm.pose.bones:
+        b.matrix_basis = Matrix.Identity(4)
+    arm.data.pose_position = 'REST'
+    bpy.context.view_layer.update()
+
+
+def game_scale(arm, meshes):
+    """Template scale used by the runtime: 1.8 m over the Idle_Gun height."""
+    pose(arm, CLIP_IDLE)
+    dg = bpy.context.evaluated_depsgraph_get()
+    lo, hi = 1e9, -1e9
+    for o in meshes.values():
+        ev = o.evaluated_get(dg)
+        me = ev.to_mesh()
+        for v in me.vertices:
+            z = (ev.matrix_world @ v.co).z
+            lo, hi = min(lo, z), max(hi, z)
+        ev.to_mesh_clear()
+    unpose(arm)
+    return GAME_HEIGHT / (hi - lo)
+
+
+def extract(obj):
+    """World space verts, faces, per face material name, per vertex weights."""
+    names = {g.index: g.name for g in obj.vertex_groups}
+    verts = [obj.matrix_world @ v.co for v in obj.data.vertices]
+    weights = []
+    for v in obj.data.vertices:
+        w = {names[g.group]: g.weight for g in v.groups if g.weight > 1e-4}
+        total = sum(w.values()) or 1.0
+        weights.append({k: x / total for k, x in w.items()})
+    faces = [list(p.vertices) for p in obj.data.polygons]
+    mats = [obj.data.materials[p.material_index].name for p in obj.data.polygons]
+    return verts, faces, mats, weights
+
+
+ARM_PREFIX = ('Shoulder', 'UpperArm', 'LowerArm', 'Wrist', 'Index', 'Middle', 'Ring', 'Pinky', 'Thumb')
+HAND_PREFIX = ('Wrist', 'Index', 'Middle', 'Ring', 'Pinky', 'Thumb')
+
+
+def dominant(w):
+    return max(w, key=w.get) if w else 'Body'
+
+
+def build_sources(meshes):
+    ctx = Ctx()
+    data = {n: extract(o) for n, o in meshes.items()}
+    body_v, body_f, _, body_w = data['Swat_Body']
+    legs_v, legs_f, _, legs_w = data['Swat_Legs']
+
+    def region(verts, faces, weights, keep):
+        sel = [f for f in faces if all(keep(dominant(weights[i]), verts[i]) for i in f)]
+        used = sorted({i for f in sel for i in f})
+        remap = {i: k for k, i in enumerate(used)}
+        return geo.Source([verts[i] for i in used], [[remap[i] for i in f] for f in sel],
+                          [weights[i] for i in used])
+
+    is_arm = lambda b: b.startswith(('UpperArm', 'LowerArm') + HAND_PREFIX)
+    ctx.torso = region(body_v, body_f, body_w, lambda b, v: not is_arm(b))
+    off = len(legs_v)
+    both_v = legs_v + body_v
+    both_f = legs_f + [[i + off for i in f] for f in body_f]
+    both_w = legs_w + body_w
+    ctx.hips = region(both_v, both_f, both_w, lambda b, v: not is_arm(b) and 0.8 < v.z < 1.2)
+    ctx.arm = {s: region(body_v, body_f, body_w,
+                         lambda b, v, sx=sx: v.x * sx > 0.09) for s, sx in (('L', 1), ('R', -1))}
+    ctx.leg = {s: region(legs_v, legs_f, legs_w,
+                         lambda b, v, sx=sx: v.x * sx > 0.0) for s, sx in (('L', 1), ('R', -1))}
+    return ctx
+
+
+def subdivided(obj, levels=1):
+    """Smoothed copy of an original part: (verts, faces, material names, weights)."""
+    dup = obj.copy()
+    dup.data = obj.data.copy()
+    bpy.context.scene.collection.objects.link(dup)
+    bm = bmesh.new()
+    bm.from_mesh(dup.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
+    bm.to_mesh(dup.data)
+    bm.free()
+    for m in list(dup.modifiers):
+        dup.modifiers.remove(m)
+    mod = dup.modifiers.new('sub', 'SUBSURF')
+    mod.levels = levels
+    mod.render_levels = levels
+    dec = dup.modifiers.new('dec', 'DECIMATE')  # most of it sits under armor
+    dec.ratio = 0.42
+    dg = bpy.context.evaluated_depsgraph_get()
+    ev = dup.evaluated_get(dg)
+    me = bpy.data.meshes.new_from_object(ev, depsgraph=dg)
+    dup.data = me
+    dup.modifiers.clear()
+    out = extract(dup)
+    normals = [(dup.matrix_world.to_3x3() @ n.vector).normalized() for n in me.vertex_normals]
+    bpy.data.objects.remove(dup)
+    return out + (normals,)
+
+
+def under_suit(meshes, cloth='cloth', glove='leather', bare_hands=False):
+    """The original body and legs, smoothed, with cloth folds; hands become gloves."""
+    out = []
+    for name in ('Swat_Body', 'Swat_Legs'):
+        verts, faces, mats, weights, normals = subdivided(meshes[name])
+        for i, v in enumerate(verts):
+            bone = dominant(weights[i])
+            if bone.startswith(HAND_PREFIX):
+                continue
+            # Folds bunch at elbows, knees, waist and groin.
+            joint = max(math.exp(-((abs(v.x) - 0.33) / 0.06) ** 2) if v.z > 1.3 else 0.0,
+                        math.exp(-((v.z - 0.53) / 0.08) ** 2),
+                        math.exp(-((v.z - 0.96) / 0.07) ** 2),
+                        math.exp(-((v.z - 0.3) / 0.05) ** 2))
+            fold = math.sin(v.z * 150 + geo.fbm(v, 14) * 5) if v.z < 1.3 else math.sin(v.x * 170 + geo.fbm(v, 14) * 5)
+            verts[i] = v + normals[i] * (0.0045 * joint * fold + 0.004 * geo.fbm(v, 11))
+        groups = {}
+        for f in faces:
+            hand = all(dominant(weights[i]).startswith(HAND_PREFIX) for i in f)
+            groups.setdefault((glove if not bare_hands else 'skin') if hand else cloth, []).append(f)
+        for surface, sel in groups.items():
+            used = sorted({i for f in sel for i in f})
+            remap = {i: k for k, i in enumerate(used)}
+            out.append(geo.Part([verts[i] for i in used], [[remap[i] for i in f] for f in sel], surface,
+                                [weights[i] for i in used]))
+    return out
+
+
+# ---------------------------------------------------------------------------------------------
+# Variants
+# ---------------------------------------------------------------------------------------------
+
+def outfit(variant, ctx, meshes):
+    out = under_suit(meshes, glove='leather')
+    if variant == 'asf':
+        out += P.neck()
+        out += P.helmet() + P.visor_mask()
+        out += P.vest(ctx) + P.belt(ctx)
+        out += P.shoulders(ctx) + P.arms(ctx) + P.legs(ctx)
+        out += P.gloves(ctx) + P.boots(ctx)
+        # Sealing Force mark on the chest plate and left shoulder; collar guard.
+        pt, n = P.on(ctx.torso, 1.345, 22, 0.066)
+        out += P.insignia(pt, n, 0.033, 'accent', 'Chest')
+        out += P.insignia(Vector((0.205, -0.06, 1.512)), (0.25, 0, 1), 0.026, 'accent', 'UpperArmL')
+        gun = weapons.carbine()
+    elif variant == 'voss':
+        out += P.neck()[:1]
+        out += P.face(brows=True) + P.peaked_cap()
+        out += P.long_coat(ctx)
+        out += P.gloves(ctx, plates='gloss') + P.boots(ctx, cap='gloss')
+        gun = weapons.pistol()
+    elif variant == 'watch':
+        out += P.neck()
+        out += P.face() + P.helmet(antenna=False, crest=True)
+        out += P.vest(ctx, heavy=False) + P.belt(ctx, buckle='brass')
+        pt = (0, -0.045)
+        out += [geo.shell(ctx.torso, (0, -0.045, 1.22), (0, -0.045, 1.43), P.FRONT, -52, 52, offset=0.036,
+                          thick=0.022, surface='plate', nu=18, nv=8, groove_u=(0.5,), bevel=0.008, smooth=8,
+                          bulge=0.014, weights='Chest', boost=1.6,
+                          edge=lambda u: (0.2 * (abs(u - 0.5) * 2) ** 2, 1 - 0.22 * (abs(u - 0.5) * 2) ** 2))]
+        out += P.shoulders(ctx, layers=1) + P.arms(ctx) + P.legs(ctx, thigh=False)
+        out += P.gloves(ctx, plates='leather') + P.boots(ctx, cap='leather')
+        out += P.watch_extras(ctx)
+        gun = weapons.carbine(furniture='gunfurn', accent='brass', glow=False)
+    else:
+        out += P.neck('hood')
+        out += P.hood_and_goggles(ctx)
+        out += P.salvage_gear(ctx) + P.belt(ctx)
+        out += P.legs(ctx, thigh=False, shin=False, holster=False)
+        out += P.gloves(ctx, plates='strap') + P.boots(ctx, cap='plate')
+        gun = weapons.salvage_gun()
+    return out, gun
+
+
+def mount_weapon(arm, gun, scale):
+    """Moves weapon parts from mount space into the bind pose via the pointing pose of WristR."""
+    pose(arm, CLIP_POINT)
+    pb = arm.pose.bones['Wrist.R']
+    posed = arm.matrix_world @ pb.matrix
+    rest = arm.matrix_world @ pb.bone.matrix_local
+    wrist = posed.translation.copy()
+    unpose(arm)
+    gx, gy, gz = WEAPON_GRIP_OFFSET
+    origin = wrist + Vector((gx, -gz, gy)) / scale
+    to_bind = rest @ posed.inverted() @ Matrix.Translation(origin) @ Matrix.Scale(1 / scale, 4)
+    for part in gun:
+        part.verts = [to_bind @ v for v in part.verts]
+        part.weights = 'WristR'
+    return gun
+
+
+# ---------------------------------------------------------------------------------------------
+# Materials, UVs, baking
+# ---------------------------------------------------------------------------------------------
+
+def surface_material(name, spec):
+    color, rough, metal, bump, wear, emit = spec
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    new = nt.nodes.new
+    link = nt.links.new
+
+    def val(socket, v):
+        socket.default_value = v
+
+    def math_(op, a, b=None, clamp=False):
+        n = new('ShaderNodeMath')
+        n.operation = op
+        n.use_clamp = clamp
+        for sock, x in zip(n.inputs, (a, b)):
+            if x is None:
+                continue
+            if isinstance(x, (int, float)):
+                sock.default_value = x
+            else:
+                link(x, sock)
+        return n.outputs[0]
+
+    def mix(fac, a, b, mode='MIX'):
+        n = new('ShaderNodeMix')
+        n.data_type = 'RGBA'
+        n.blend_type = mode
+        for sock, x in ((n.inputs[0], fac), (n.inputs[6], a), (n.inputs[7], b)):
+            if isinstance(x, (int, float)):
+                sock.default_value = x
+            elif isinstance(x, tuple):
+                sock.default_value = (*x, 1.0)
+            else:
+                link(x, sock)
+        return n.outputs[2]
+
+    pos = new('ShaderNodeNewGeometry').outputs['Position']
+
+    def noise(scale, detail=3.0, stretch=None):
+        n = new('ShaderNodeTexNoise')
+        val(n.inputs['Scale'], scale)
+        val(n.inputs['Detail'], detail)
+        if stretch:
+            m = new('ShaderNodeMapping')
+            val(m.inputs['Scale'], stretch)
+            link(pos, m.inputs['Vector'])
+            link(m.outputs[0], n.inputs['Vector'])
+        else:
+            link(pos, n.inputs['Vector'])
+        return n.outputs['Fac']
+
+    def ramp(x, lo, hi):
+        n = new('ShaderNodeMapRange')
+        n.clamp = True
+        link(x, n.inputs['Value'])
+        val(n.inputs['From Min'], lo)
+        val(n.inputs['From Max'], hi)
+        return n.outputs[0]
+
+    def wave(scale, direction):
+        n = new('ShaderNodeTexWave')
+        n.bands_direction = direction
+        val(n.inputs['Scale'], scale)
+        val(n.inputs['Distortion'], 0.6)
+        link(pos, n.inputs['Vector'])
+        return n.outputs['Fac']
+
+    # Edge mask from the bevel node: where the rounded normal disagrees with the face normal.
+    bevel = new('ShaderNodeBevel')
+    bevel.samples = 8
+    val(bevel.inputs['Radius'], 0.006)
+    true_n = new('ShaderNodeNewGeometry').outputs['True Normal']
+    dot = new('ShaderNodeVectorMath')
+    dot.operation = 'DOT_PRODUCT'
+    link(bevel.outputs[0], dot.inputs[0])
+    link(true_n, dot.inputs[1])
+    edge = ramp(math_('SUBTRACT', 1.0, dot.outputs['Value']), 0.004, 0.09)
+    edge = math_('MULTIPLY', edge, ramp(noise(55, 4), 0.38, 0.66))
+
+    base = hexrgb(color)
+    bare = hexrgb('#aeb4bb') if metal > 0.15 else tuple(min(1.0, c * 2.2 + 0.03) for c in base)
+    col = mix(ramp(noise(7, 4), 0.3, 0.72), tuple(c * 0.74 for c in base),
+              tuple(min(1.0, c * 1.18) for c in base))
+    if wear:
+        # Grime low down, chips and scuffs, bright worn edges.
+        col = mix(math_('MULTIPLY', ramp(noise(16, 6), 0.55, 0.68), 0.6 * wear), col,
+                  tuple(c * 0.4 for c in base))
+        col = mix(math_('MULTIPLY', edge, min(1.0, wear * 1.2)), col, bare)
+        chips = math_('MULTIPLY', ramp(noise(75, 5), 0.66, 0.69), ramp(noise(9), 0.5, 0.65))
+        col = mix(math_('MULTIPLY', chips, wear * 0.8), col, bare)
+        z = new('ShaderNodeSeparateXYZ')
+        link(pos, z.inputs[0])
+        low = math_('SUBTRACT', 1.0, ramp(z.outputs['Z'], 0.02, 0.55))
+        col = mix(math_('MULTIPLY', math_('MULTIPLY', low, ramp(noise(22, 5), 0.35, 0.7)), 0.55), col,
+                  hexrgb('#4a4034'))
+    if bump == 'hair':
+        col = mix(noise(260, 2, (1, 1, 0.25)), tuple(c * 0.5 for c in base), tuple(min(1, c * 1.8) for c in base))
+    if bump == 'skin':
+        col = mix(ramp(noise(38, 4), 0.42, 0.7), col, (base[0] * 0.85, base[1] * 0.62, base[2] * 0.58))
+    if bump == 'wood':
+        col = mix(ramp(noise(30, 3, (6, 0.5, 6)), 0.4, 0.65), col, tuple(c * 0.45 for c in base))
+
+    rough_out = math_('ADD', rough, math_('MULTIPLY', math_('SUBTRACT', noise(30, 4), 0.5), 0.22 if wear else 0.0),
+                      clamp=True)
+    if wear and metal > 0.1:
+        rough_out = math_('SUBTRACT', rough_out, math_('MULTIPLY', edge, 0.15), clamp=True)
+
+    height, strength, dist = None, 1.0, 0.001
+    if bump == 'weave':
+        height = math_('ADD', math_('MULTIPLY', wave(95, 'X'), wave(95, 'Z')), math_('MULTIPLY', noise(20), 1.6))
+        dist = 0.0016
+    elif bump == 'wool':
+        height = math_('ADD', noise(220, 2), math_('MULTIPLY', noise(14), 2.5))
+        dist = 0.0014
+    elif bump == 'plate':
+        height = math_('ADD', math_('MULTIPLY', noise(160, 3), 0.25),
+                       math_('MULTIPLY', ramp(noise(45, 2, (1, 1, 7)), 0.62, 0.66), -0.7))
+        dist = 0.0012
+    elif bump == 'leather':
+        v = new('ShaderNodeTexVoronoi')
+        v.feature = 'DISTANCE_TO_EDGE'
+        val(v.inputs['Scale'], 190)
+        link(pos, v.inputs['Vector'])
+        height = math_('ADD', ramp(v.outputs['Distance'], 0.0, 0.2), math_('MULTIPLY', noise(18), 2.0))
+        dist = 0.0009
+    elif bump == 'metal':
+        height = noise(120, 3, (1, 5, 1))
+        dist = 0.0004
+    elif bump == 'grain':
+        height = noise(240, 2)
+        dist = 0.0007
+    elif bump == 'skin':
+        height = noise(260, 2)
+        dist = 0.0004
+    elif bump == 'hair':
+        height = noise(230, 2, (1, 1, 0.25))
+        dist = 0.003
+    elif bump == 'wood':
+        height = noise(60, 3, (6, 0.5, 6))
+        dist = 0.0008
+
+    normal = bevel.outputs[0]
+    if height is not None:
+        b = new('ShaderNodeBump')
+        val(b.inputs['Strength'], strength)
+        val(b.inputs['Distance'], dist)
+        link(height, b.inputs['Height'])
+        link(bevel.outputs[0], b.inputs['Normal'])
+        normal = b.outputs[0]
+
+    bsdf = new('ShaderNodeBsdfDiffuse')
+    link(normal, bsdf.inputs['Normal'])
+    emis = new('ShaderNodeEmission')
+    out = new('ShaderNodeOutputMaterial')
+    metal_node = new('ShaderNodeValue')
+    metal_node.outputs[0].default_value = metal
+    emit_node = new('ShaderNodeRGB')
+    emit_node.outputs[0].default_value = (*(hexrgb(emit) if emit else (0, 0, 0)), 1)
+    mat['_bake'] = True
+    # Sockets for the bake passes, looked up by node name.
+    for key, sock in (('albedo', col), ('rough', rough_out), ('metal', metal_node.outputs[0]),
+                      ('emit', emit_node.outputs[0])):
+        r = new('NodeReroute')
+        r.name = key
+        link(sock, r.inputs[0])
+    bsdf.name = 'bsdf'
+    emis.name = 'emis'
+    out.name = 'out'
+    return mat
+
+
+def assemble(variant, part_list, arm, name):
+    """Joins parts into one skinned object with material slots per surface and face tags."""
+    palette = {**COMMON, **PALETTES[variant]}
+    surfaces = sorted({p.surface for p in part_list})
+    verts, faces, fmat, fdetail, fboost, weights = [], [], [], [], [], []
+    for p in part_list:
+        off = len(verts)
+        verts += p.verts
+        weights += p.vertex_weights()
+        for f in p.faces:
+            faces.append([i + off for i in f])
+            fmat.append(surfaces.index(p.surface))
+            fdetail.append(int(p.detail))
+            fboost.append(p.boost)
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(verts, [], faces)
+    for s in surfaces:
+        me.materials.append(surface_material(f'{variant}-{s}', palette[s]))
+    me.polygons.foreach_set('material_index', fmat)
+    for key, kind, data in (('detail', 'INT', fdetail), ('boost', 'FLOAT', fboost)):
+        attr = me.attributes.new(key, kind, 'FACE')
+        attr.data.foreach_set('value', data)
+    me.polygons.foreach_set('use_smooth', [True] * len(faces))
+    me.validate(clean_customdata=False)
+    obj = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(obj)
+
+    bone_names = {b.name.replace('.', ''): b.name for b in arm.data.bones}
+    groups = {}
+    for i, w in enumerate(weights):
+        top = sorted(((k, v) for k, v in w.items() if v > 0.005), key=lambda kv: -kv[1])[:4]
+        total = sum(v for _, v in top)
+        if not total:
+            raise RuntimeError(f'{variant}: unweighted vertex {i} at {verts[i]}')
+        for k, v in top:
+            real = k if k in arm.data.bones else bone_names[k]
+            g = groups.get(real) or groups.setdefault(real, obj.vertex_groups.new(name=real))
+            g.add([i], v / total, 'REPLACE')
+    return obj
+
+
+def select_only(obj):
+    for o in bpy.context.selected_objects:
+        o.select_set(False)
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+
+
+def triangulate(obj):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    bm.to_mesh(obj.data)
+    bm.free()
+
+
+def unwrap(obj):
+    select_only(obj)
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.uv.smart_project(angle_limit=math.radians(62), island_margin=0.0, area_weight=0.0)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    me = obj.data
+    boost = np.zeros(len(me.polygons), np.float32)
+    me.attributes['boost'].data.foreach_get('value', boost)
+    uv = me.uv_layers.active.data
+    for poly, b in zip(me.polygons, boost):
+        if b != 1.0:
+            for li in poly.loop_indices:
+                uv[li].uv *= float(b)
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.uv.select_all(action='SELECT')
+    bpy.ops.uv.pack_islands(rotate=True, margin_method='FRACTION', margin=0.0016,
+                            shape_method='CONCAVE')
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+
+def bake(obj, size):
+    """Returns {name: float array (size, size, 4)} for albedo, normal, ao, rough, metal, emit."""
+    scene = bpy.context.scene
+    scene.render.engine = 'CYCLES'
+    scene.cycles.device = 'CPU'
+    scene.render.bake.margin = 6
+    scene.render.bake.margin_type = 'EXTEND'
+    scene.world = scene.world or bpy.data.worlds.new('w')
+    scene.world.light_settings.distance = 0.09
+    select_only(obj)
+    out = {}
+    passes = (('albedo', 'EMIT', 3, True), ('rough', 'EMIT', 2, False), ('metal', 'EMIT', 2, False),
+              ('emit', 'EMIT', 2, True), ('normal', 'NORMAL', 12, False), ('ao', 'AO', 48, False))
+    for key, kind, samples, srgb in passes:
+        img = bpy.data.images.new(f'bake-{key}', size, size, alpha=False, float_buffer=False)
+        img.colorspace_settings.name = 'sRGB' if srgb else 'Non-Color'
+        for mat in obj.data.materials:
+            nt = mat.node_tree
+            tex = nt.nodes.get('target') or nt.nodes.new('ShaderNodeTexImage')
+            tex.name = 'target'
+            tex.image = img
+            nt.nodes.active = tex
+            out_node, emis, bsdf = nt.nodes['out'], nt.nodes['emis'], nt.nodes['bsdf']
+            if kind == 'EMIT':
+                nt.links.new(nt.nodes[key].outputs[0], emis.inputs['Color'])
+                nt.links.new(emis.outputs[0], out_node.inputs['Surface'])
+            else:
+                nt.links.new(bsdf.outputs[0], out_node.inputs['Surface'])
+        scene.cycles.samples = samples
+        t = time.time()
+        bpy.ops.object.bake(type=kind)
+        buf = np.empty(size * size * 4, np.float32)
+        img.pixels.foreach_get(buf)
+        out[key] = buf.reshape(size, size, 4).copy()
+        bpy.data.images.remove(img)
+        print(f'  baked {key} in {time.time() - t:.1f}s', flush=True)
+    return out
+
+
+def make_image(name, data, srgb, size):
+    src = data.shape[0]
+    if src != size:
+        k = src // size
+        data = data.reshape(size, k, size, k, 4).mean(axis=(1, 3))
+    img = bpy.data.images.new(name, size, size, alpha=False)
+    img.colorspace_settings.name = 'sRGB' if srgb else 'Non-Color'
+    data = np.ascontiguousarray(data, np.float32)
+    data[..., 3] = 1.0
+    img.pixels.foreach_set(data.ravel())
+    img.pack()
+    return img
+
+
+def export_material(name, maps, size):
+    orm = maps['ao'].copy()
+    orm[..., 0] = np.clip(maps['ao'][..., 0] * 0.9 + 0.1, 0, 1)
+    orm[..., 1] = maps['rough'][..., 0]
+    orm[..., 2] = maps['metal'][..., 0]
+    albedo = maps['albedo'].copy()
+    albedo[..., :3] *= (0.62 + 0.38 * maps['ao'][..., :1])  # cavity shading survives direct light
+    images = {
+        'base': make_image(f'{name}-base', albedo, True, size),
+        'orm': make_image(f'{name}-orm', orm, False, size),
+        'normal': make_image(f'{name}-normal', maps['normal'].copy(), False, size),
+        'emit': make_image(f'{name}-emit', maps['emit'].copy(), True, size // 4),
+    }
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = nt.nodes['Principled BSDF']
+
+    def tex(img):
+        n = nt.nodes.new('ShaderNodeTexImage')
+        n.image = img
+        return n
+
+    nt.links.new(tex(images['base']).outputs['Color'], bsdf.inputs['Base Color'])
+    sep = nt.nodes.new('ShaderNodeSeparateColor')
+    nt.links.new(tex(images['orm']).outputs['Color'], sep.inputs['Color'])
+    nt.links.new(sep.outputs['Green'], bsdf.inputs['Roughness'])
+    nt.links.new(sep.outputs['Blue'], bsdf.inputs['Metallic'])
+    group = bpy.data.node_groups.get('glTF Material Output')
+    if not group:
+        group = bpy.data.node_groups.new('glTF Material Output', 'ShaderNodeTree')
+        group.interface.new_socket('Occlusion', in_out='INPUT', socket_type='NodeSocketFloat')
+    gn = nt.nodes.new('ShaderNodeGroup')
+    gn.node_tree = group
+    nt.links.new(sep.outputs['Red'], gn.inputs['Occlusion'])
+    nmap = nt.nodes.new('ShaderNodeNormalMap')
+    nt.links.new(tex(images['normal']).outputs['Color'], nmap.inputs['Color'])
+    nt.links.new(nmap.outputs[0], bsdf.inputs['Normal'])
+    nt.links.new(tex(images['emit']).outputs['Color'], bsdf.inputs['Emission Color'])
+    bsdf.inputs['Emission Strength'].default_value = 1.0
+    mat.use_backface_culling = True
+    return mat
+
+
+def bind(obj, arm):
+    obj.parent = arm
+    obj.matrix_parent_inverse = arm.matrix_world.inverted()
+    mod = obj.modifiers.new('Armature', 'ARMATURE')
+    mod.object = arm
+
+
+def export(obj, arm, path):
+    for o in bpy.context.selected_objects:
+        o.select_set(False)
+    arm.select_set(True)
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.export_scene.gltf(
+        filepath=path, export_format='GLB', use_selection=True, export_animations=False,
+        export_skins=True, export_def_bones=False, export_yup=True, export_image_format='WEBP',
+        export_image_quality=86, export_tangents=False, export_attributes=False,
+        export_rest_position_armature=True, export_apply=False,
+    )
+
+
+def make_low(high, arm, material):
+    low = high.copy()
+    low.data = high.data.copy()
+    low.name = high.name + '-low'
+    low.modifiers.clear()
+    bpy.context.scene.collection.objects.link(low)
+    bm = bmesh.new()
+    bm.from_mesh(low.data)
+    layer = bm.faces.layers.int['detail']
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f[layer]], context='FACES')
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0015)
+    bm.to_mesh(low.data)
+    bm.free()
+    tris = sum(len(p.vertices) - 2 for p in low.data.polygons)
+    select_only(low)
+    mod = low.modifiers.new('decimate', 'DECIMATE')
+    mod.ratio = min(1.0, LOW_TRIS / tris)
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    low.data.materials.clear()
+    low.data.materials.append(material)
+    for p in low.data.polygons:
+        p.material_index = 0
+    bind(low, arm)
+    return low
+
+
+def strip_attributes(obj):
+    for key in ('detail', 'boost'):
+        a = obj.data.attributes.get(key)
+        if a:
+            obj.data.attributes.remove(a)
+
+
+def preview(obj, out_dir, variant):
+    """Cycles turntable stills of the finished mesh, for eyeballing."""
+    scene = bpy.context.scene
+    scene.cycles.samples = 24
+    scene.render.resolution_x, scene.render.resolution_y = 700, 1000
+    scene.render.film_transparent = False
+    scene.world.use_nodes = True
+    bg = scene.world.node_tree.nodes['Background']
+    bg.inputs[0].default_value = (0.32, 0.34, 0.37, 1)
+    bg.inputs[1].default_value = 0.8
+    for o in [o for o in scene.collection.objects if o.type == 'MESH' and o != obj]:
+        o.hide_render = True
+    sun = bpy.data.objects.new('sun', bpy.data.lights.new('sun', 'SUN'))
+    sun.data.energy = 3.0
+    sun.rotation_euler = (math.radians(50), 0, math.radians(35))
+    scene.collection.objects.link(sun)
+    cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam'))
+    cam.data.lens = 85
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    for name, ang, target, dist in (('front', 25, (0, 0, 0.98), 4.7), ('back', 205, (0, 0, 0.98), 4.7),
+                                    ('head', 20, (0, -0.05, 1.56), 1.7)):
+        a = math.radians(ang)
+        t = Vector(target)
+        cam.location = t + Vector((math.sin(a), -math.cos(a), 0.08)) * dist
+        cam.rotation_euler = (t - cam.location).to_track_quat('-Z', 'Y').to_euler()
+        scene.render.filepath = os.path.join(out_dir, f'{variant}-{name}.png')
+        bpy.ops.render.render(write_still=True)
+
+
+def build(variant, preview_dir=None, size=1024):
+    print(f'== {variant}', flush=True)
+    arm, meshes = load_base()
+    scale = game_scale(arm, meshes)
+    ctx = build_sources(meshes)
+    part_list, gun = outfit(variant, ctx, meshes)
+    part_list += mount_weapon(arm, gun, scale)
+    for o in meshes.values():
+        bpy.data.objects.remove(o)
+    obj = assemble(variant, part_list, arm, f'soldier_{variant}')
+    triangulate(obj)
+    tris = len(obj.data.polygons)
+    unwrap(obj)
+    print(f'  {len(part_list)} parts, {tris} tris', flush=True)
+    maps = bake(obj, size)
+    high_mat = export_material(f'soldier-{variant}', maps, size)
+    low_mat = export_material(f'soldier-{variant}-low', maps, size // 2)
+    low = make_low(obj, arm, low_mat)
+    obj.data.materials.clear()
+    obj.data.materials.append(high_mat)
+    obj.data.polygons.foreach_set('material_index', [0] * len(obj.data.polygons))
+    bind(obj, arm)
+    low_tris = sum(len(p.vertices) - 2 for p in low.data.polygons)
+    for o in (obj, low):
+        strip_attributes(o)
+        path = os.path.join(OUT_DIR, f'{o.name.replace("-", "_")}.glb')
+        export(o, arm, path)
+        pack(path)
+        print(f'  wrote {os.path.basename(path)} {os.path.getsize(path) / 1024:.0f} KB', flush=True)
+    print(f'RESULT {variant} high={tris} low={low_tris}', flush=True)
+    if preview_dir:
+        low.hide_render = True
+        preview(obj, preview_dir, variant)
+
+
+def main():
+    argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    preview_dir = None
+    if '--preview' in argv:
+        i = argv.index('--preview')
+        preview_dir = argv[i + 1]
+        del argv[i:i + 2]
+        os.makedirs(preview_dir, exist_ok=True)
+    variants = [a for a in argv if not a.startswith('--')] or list(PALETTES)
+    for v in variants:
+        build(v, preview_dir)
+
+
+if __name__ == '__main__':
+    main()
