@@ -113,7 +113,6 @@ export function createIntroStage({ scene, lighting, getTier = () => 'High' }) {
     trim: std('#1a1d21', 0.55, 0.6),
     fluid: std('#063f48', 0.2, 0.0, { emissive: new THREE.Color('#00a7b0'), emissiveIntensity: 0.5, transparent: true, opacity: 0.27, depthWrite: false }),
     under: std('#171b20', 0.85, 0.1),
-    skin: std('#a97f60', 0.7, 0.0),
     escapement: std('#08181a', 0.3, 0.7, { emissive: new THREE.Color('#46d8d2'), emissiveIntensity: 1.8 }),
   };
   const shaftMat = new THREE.MeshBasicMaterial({ color: '#8fc8e0', map: shaftTexture(), transparent: true, opacity: 0.09, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
@@ -141,17 +140,20 @@ export function createIntroStage({ scene, lighting, getTier = () => 'High' }) {
 
   let pod = null;
   let debris = null;
+  let handModels = null;
   const base = import.meta.env?.BASE_URL || '/';
   const loader = new GLTFLoader();
   const load = () =>
     Promise.all([
       loader.loadAsync(`${base}assets/models/intro_pod.glb`),
       loader.loadAsync(`${base}assets/models/intro_debris.glb`),
+      loader.loadAsync(`${base}assets/models/intro_hands.glb`),
       loadBaseKit(),
     ])
-      .then(([p, d]) => {
+      .then(([p, d, h]) => {
         pod = p.scene;
         debris = d.scene;
+        handModels = h.scene;
         pod.traverse((o) => {
           if (!o.isMesh) return;
           if (o.material.name === 'pod_glass') {
@@ -292,10 +294,11 @@ export function createIntroStage({ scene, lighting, getTier = () => 'High' }) {
         m.rotation.x = rx;
         g.add(m);
       };
-      add(new THREE.CylinderGeometry(0.035, 0.055, 0.34, 14), mats.under, 0, 0, 0.17, -Math.PI / 2);
-      add(new THREE.BoxGeometry(0.075, 0.035, 0.09), mats.skin, 0, 0, -0.04);
-      for (let f = 0; f < 4; f++) add(new THREE.CapsuleGeometry(0.008, 0.05, 3, 8), mats.skin, -0.027 + f * 0.018, -0.008, -0.11, -1.2);
-      add(new THREE.CapsuleGeometry(0.01, 0.04, 3, 8), mats.skin, -side * 0.048, -0.01, -0.06, -1.3);
+      // Bare hand and undersuit forearm (tools/blender/fp_arms.py). end() disposes geometry, so clone.
+      const source = handModels?.getObjectByName(side < 0 ? 'HandL' : 'HandR');
+      source?.traverse((o) => {
+        if (o.isMesh) add(o.geometry.clone(), o.material, 0, 0, 0);
+      });
       if (side < 0) add(new THREE.CylinderGeometry(0.048, 0.048, 0.05, 18), mats.escapement, 0, 0, 0.06, -Math.PI / 2);
       const curve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(0, -0.01, -0.07),

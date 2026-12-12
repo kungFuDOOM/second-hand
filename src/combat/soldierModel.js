@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /**
  * Enemy soldier model loader.
@@ -12,7 +13,8 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
  *   tools/blender/soldiers.py) supply the visible soldier: armor, clothing, head and weapon in ONE
  *   skinned mesh with ONE textured material. They are rebound here onto the skeleton above by bone
  *   name, so the original clips drive them unchanged.
- * Every soldier therefore costs one draw call and shares geometry and textures with its variant.
+ * Every soldier therefore costs one draw call and shares geometry and textures with its variant. The
+ *   exception is a High tier soldier with a bare head, whose clear corneas are a second draw call.
  * - The template is scaled so the Idle_Gun pose is exactly `height` tall with feet at y = 0,
  *   facing local +Z (the enemy yaw convention).
  * - A `enemy-weapon-mount` node is parented to the right wrist, oriented so that in the
@@ -22,7 +24,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
  */
 
 export const SOLDIER_MODEL_PATH = 'assets/models/enemy_soldier.glb';
-export const SOLDIER_VARIANTS = Object.freeze(['asf', 'voss', 'watch', 'salvage']);
+export const SOLDIER_VARIANTS = Object.freeze(['asf', 'voss', 'watch', 'salvage', 'holt']);
 
 const variantPath = (variant, tier) => `assets/models/soldier_${variant}${tier === 'Low' ? '_low' : ''}.glb`;
 const CLIP_PREFIX = 'CharacterArmature|';
@@ -96,7 +98,7 @@ function replaceSkinnedParts(sceneRoot) {
  * the reference skeleton. Every joint must agree on the space change, which proves the two
  * skeletons share one rest pose.
  */
-function rebindGeometry(source, reference) {
+export function rebindGeometry(source, reference) {
   const boneIndex = new Map(reference.skeleton.bones.map((b, i) => [b.name, i]));
   const remap = [];
   let change = null;
@@ -127,19 +129,38 @@ function rebindGeometry(source, reference) {
   return geometry;
 }
 
+/** A wet film over the eye: black and additive, so only its reflections are drawn. */
+function makeCornea(material) {
+  material.name = 'soldier-cornea';
+  material.color.setScalar(0);
+  material.roughness = 0.04;
+  material.metalness = 0;
+  material.transparent = true;
+  material.blending = THREE.AdditiveBlending;
+  material.depthWrite = false;
+}
+
 async function loadTier(loader, reference, boundingSphere, tier) {
   const entries = await Promise.all(
     SOLDIER_VARIANTS.map(async (variant) => {
       const gltf = await loader.loadAsync(assetUrl(variantPath(variant, tier)));
       gltf.scene.updateMatrixWorld(true);
-      const [source] = skinnedParts(gltf.scene);
-      if (!source) throw new Error(`soldier variant "${variant}" has no skinned mesh`);
-      const geometry = rebindGeometry(source, reference);
+      // The textured body and head first; a High tier head also brings its corneas.
+      const sources = skinnedParts(gltf.scene).sort((a, b) => Boolean(b.material.map) - Boolean(a.material.map));
+      if (sources.length === 0) throw new Error(`soldier variant "${variant}" has no skinned mesh`);
+      const geometries = sources.map((source) => rebindGeometry(source, reference));
+      const geometry = geometries.length > 1 ? mergeGeometries(geometries, true) : geometries[0];
+      if (!geometry) throw new Error(`soldier variant "${variant}" surfaces cannot be merged`);
+      // A single surface still gets group 0: the far soldier LOD draws this Low geometry with the High
+      // tier's [skin, cornea] materials, and three.js draws nothing from an ungrouped geometry then.
+      if (geometries.length === 1) geometry.addGroup(0, geometry.index.count, 0);
       geometry.name = `soldier-${variant}-${tier}`;
       geometry.boundingSphere = boundingSphere.clone();
-      const material = source.material;
-      material.name = `enemy-${variant}-${tier.toLowerCase()}`;
-      material.map.anisotropy = 4;
+      const [skin, film] = sources.map((source) => source.material);
+      skin.name = `enemy-${variant}-${tier.toLowerCase()}`;
+      skin.map.anisotropy = 4;
+      if (film) makeCornea(film);
+      const material = film ? [skin, film] : skin;
       return [variant, { geometry, material, triangles: geometry.index.count / 3 }];
     })
   );

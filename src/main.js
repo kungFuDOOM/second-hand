@@ -382,6 +382,7 @@ settings.onChange((state, changedKey) => {
     level?.setQuality?.(state.quality);
     level?.extensions?.['sealing-pod']?.setQuality(state.quality);
     enemies?.setQuality?.(state.quality);
+    viewmodel?.setQuality(state.quality);
     hud?.sync();
   }
 });
@@ -762,6 +763,7 @@ createDebugHook({
     level?.setQuality?.(tier);
     level?.extensions?.['sealing-pod']?.setQuality(tier);
     enemies?.setQuality?.(tier);
+    viewmodel?.setQuality(tier);
   },
 });
 
@@ -856,7 +858,7 @@ async function boot() {
         extensions: [buildRationCorridorSection, buildPodBaySection, buildThenArcadeSection, buildThenMarketSection],
       })
     ),
-    createViewmodel({ vmScene, vmCamera, renderer, initialTimeline: appState.timeline }),
+    createViewmodel({ vmScene, vmCamera, renderer, initialTimeline: appState.timeline, quality: settings.quality }),
     audio.preload(),
     // Animated enemy soldier GLB; resolves null on failure so enemies fall back to primitives.
     loadSoldierModel({ height: ENEMY_TUNING.height, quality: settings.quality }),

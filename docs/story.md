@@ -8,7 +8,7 @@ Keep this in step with `src/cinematics/scenes.js`, the radio lines in `src/missi
 - **NOW, 2650.** Merrow Arc is a sealed concrete megastructure poured over the old city. The bronze plaque reads `MERROW ARC, SEALED 15.10.2411, WE ENDURE`. The two eras share one footprint, so a shift moves you to the same point in space, 239 years apart.
 - **The Authority** has run the Arc since the Sealing. Its armed wing is the **ASF, the Authority Sealing Force.** Their LEDs are cold blue, their line is "the Seal holds."
 - **Salvage crews** are the Arc's underclass. They scavenge, queue at **Ration Line 17** for bread, and live in the **scrubber halls** that clean the Arc's air.
-- **Merrow Watch** survives as a small underground cell with a base behind Line 17. They wear worn blue grey with orange armbands and carry no Sealing Force mark. In their pod bay they have kept one sleeper alive: Holt.
+- **Merrow Watch** survives as a small underground cell with a base behind Line 17. They wear worn blue grey with orange armbands and carry no Sealing Force mark. In their pod bay they have kept one sleeper alive: Holt. He sleeps in a close fitting dark stasis undersuit with raised seams and his wrist band, no armour; in play he wears the same suit's sleeves with tactical gloves.
 
 ## The player: Sergeant Vaughn Holt
 
@@ -40,20 +40,20 @@ Only The Sealing is built. Later maps are direction, not commitments.
 
 ## Cutscene beats
 
-### INTRO (about 43 s, `intro`)
+### INTRO (50 s, `intro`)
 1. Orbit: the planet from space with the title card 2650, Merrow Arc, sealed 239 years.
 2. Breach: the Sealing Force blows the blast wall of the Watch base.
 3. The enemy: Commander Voss walks in through the fire with his troopers, names himself and asks for Holt.
 4. Overrun: red alarms, the Watch falls back, Wren orders them to the pod.
-5. Pod bay: two of the Watch run in. Holt floats asleep in the tank as Wren calls him by full name and rank and says Voss wants the Escapement because it opens the Seal.
+5. Pod bay: two of the Watch run in. Holt floats asleep in the tank, in the undersuit, as Wren calls him by full name and rank and says Voss wants the Escapement because it opens the Seal.
 6. Wake: the tank drains and opens. In first person Holt pulls the lines away. Wren gives him his want, out, and her name. Play starts in the pod room where Holt woke, at the west end of Line 17. The blast door shuts behind Holt on the way out.
 
-### SPOTTED (about 7 s, `spotted`)
+### SPOTTED (8.2 s, `spotted`)
 1. Pike sees movement at the west end of the corridor.
 2. Okafor recognises the wrist band: that is Holt.
 3. Okafor relays Voss's order and the ASF fire.
 
-### OUTRO (about 16 s, `outro`)
+### OUTRO (17.5 s, `outro`)
 1. Wren: Holt is through, the scrubber halls are behind the wall.
 2. The ASF pull out, which they never do.
 3. The Escapement ticked twice, someone shifted with Holt. The hook that sets up S5.

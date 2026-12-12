@@ -1,7 +1,7 @@
 """Generates the SECOND HAND soldier meshes (original art) as skinned GLBs.
 
 Usage:
-    blender -b --python tools/blender/soldiers.py -- [--variant asf voss watch salvage] [--preview DIR]
+    blender -b --python tools/blender/soldiers.py -- [asf voss watch salvage holt] [--preview DIR]
 
 Reads public/assets/models/enemy_soldier.glb for the skeleton, the body to fit armor around and the
 skin weights. Writes public/assets/models/soldier_<variant>.glb and soldier_<variant>_low.glb. Each is
@@ -25,6 +25,8 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
 import geo  # noqa: E402
+import holt  # noqa: E402
+import mhhead  # noqa: E402
 import parts as P  # noqa: E402
 import weapons  # noqa: E402
 from pack_glb import pack  # noqa: E402
@@ -36,6 +38,9 @@ CLIP_POINT = 'CharacterArmature|Idle_Gun_Pointing_CharacterArmature'
 GAME_HEIGHT = 1.8
 WEAPON_GRIP_OFFSET = (0.0, -0.01, 0.06)  # game metres, mirrors soldierModel.js
 LOW_TRIS = 4800
+# Variants with a bare head get a second square of atlas for it, to the right of the body's.
+HEAD_VARIANTS = ('voss', 'watch', 'salvage', 'holt')
+LOW_BODY_TRIS, LOW_SKIN_TRIS, LOW_EYE_TRIS = 4200, 2200, 260
 
 
 def hexrgb(h):
@@ -56,12 +61,8 @@ COMMON = {
     'metal': ('#8d949c', 0.33, 1.0, 'metal', 0.3, None),
     'gunfurn': ('#20242a', 0.55, 0.25, 'grain', 0.3, None),
     'brass': ('#c49a46', 0.3, 1.0, 'metal', 0.25, None),
-    'skin': ('#b98d70', 0.55, 0.0, 'skin', 0.0, None),
-    'lips': ('#8a4f49', 0.4, 0.0, 'skin', 0.0, None),
-    'stubble': ('#8b6c5b', 0.7, 0.0, 'skin', 0.0, None),
-    'hair': ('#2a1f19', 0.6, 0.0, 'hair', 0.0, None),
-    'eye': ('#d8d4cc', 0.15, 0.0, None, 0.0, None),
-    'pupil': ('#1d1a18', 0.08, 0.0, None, 0.0, None),
+    # Colour and roughness come from the 'paint' vertex attribute (faces, eyes, bare skin).
+    'painted': ('#ffffff', 0.55, 0.0, 'pores', 0.0, None),
     'wood': ('#5b3a22', 0.55, 0.0, 'wood', 0.3, None),
 }
 
@@ -87,8 +88,6 @@ PALETTES = {
         'gloss': ('#101014', 0.2, 0.2, 'leather', 0.15, None),
         'plate': ('#202127', 0.35, 0.55, 'plate', 0.45, None),
         'accent': ('#8c1522', 0.55, 0.05, 'wool', 0.1, None),
-        'hair': ('#6d6a66', 0.55, 0.0, 'hair', 0.0, None),
-        'skin': ('#b59079', 0.55, 0.0, 'skin', 0.0, None),
         'visor': ('#111418', 0.08, 0.9, None, 0.0, None),
         'glow': ('#c0303c', 0.4, 0.0, None, 0.0, '#40060a'),
     },
@@ -102,7 +101,6 @@ PALETTES = {
         'leather': ('#5a3820', 0.55, 0.0, 'leather', 0.3, None),
         'boot': ('#3a2417', 0.5, 0.0, 'leather', 0.35, None),
         'accent': ('#c49a46', 0.32, 0.9, 'metal', 0.3, None),
-        'hair': ('#4a2f1c', 0.6, 0.0, 'hair', 0.0, None),
         'visor': ('#123038', 0.08, 0.9, None, 0.0, None),
         'gunfurn': ('#5b3a22', 0.5, 0.0, 'wood', 0.3, None),
         'glow': ('#ffd58a', 0.3, 0.0, None, 0.0, '#ffae45'),
@@ -120,6 +118,8 @@ PALETTES = {
         'visor': ('#3a2414', 0.1, 0.8, None, 0.0, None),
         'glow': ('#ffb25c', 0.2, 0.3, None, 0.0, '#c96a18'),
     },
+    # Holt out of stasis: a form fitting undersuit, teal wrist band, no armour.
+    'holt': holt.PALETTE,
 }
 
 
@@ -259,7 +259,7 @@ def subdivided(obj, levels=1):
     return out + (normals,)
 
 
-def under_suit(meshes, cloth='cloth', glove='leather', bare_hands=False):
+def under_suit(meshes, cloth='cloth', glove='leather'):
     """The original body and legs, smoothed, with cloth folds; hands become gloves."""
     out = []
     for name in ('Swat_Body', 'Swat_Legs'):
@@ -278,7 +278,7 @@ def under_suit(meshes, cloth='cloth', glove='leather', bare_hands=False):
         groups = {}
         for f in faces:
             hand = all(dominant(weights[i]).startswith(HAND_PREFIX) for i in f)
-            groups.setdefault((glove if not bare_hands else 'skin') if hand else cloth, []).append(f)
+            groups.setdefault(glove if hand else cloth, []).append(f)
         for surface, sel in groups.items():
             used = sorted({i for f in sel for i in f})
             remap = {i: k for k, i in enumerate(used)}
@@ -291,7 +291,9 @@ def under_suit(meshes, cloth='cloth', glove='leather', bare_hands=False):
 # Variants
 # ---------------------------------------------------------------------------------------------
 
-def outfit(variant, ctx, meshes):
+def outfit(variant, ctx, meshes, arm):
+    if variant == 'holt':
+        return holt.outfit(ctx, meshes, arm), []
     out = under_suit(meshes, glove='leather')
     if variant == 'asf':
         out += P.neck()
@@ -305,14 +307,13 @@ def outfit(variant, ctx, meshes):
         out += P.insignia(Vector((0.205, -0.06, 1.512)), (0.25, 0, 1), 0.026, 'accent', 'UpperArmL')
         gun = weapons.carbine()
     elif variant == 'voss':
-        out += P.neck()[:1]
-        out += P.face(brows=True) + P.peaked_cap()
+        out += mhhead.head('voss') + P.peaked_cap()
         out += P.long_coat(ctx)
         out += P.gloves(ctx, plates='gloss') + P.boots(ctx, cap='gloss')
         gun = weapons.pistol()
     elif variant == 'watch':
-        out += P.neck()
-        out += P.face() + P.helmet(antenna=False, crest=True)
+        out += P.neck()[1:]  # collar ring only, the head brings its own neck
+        out += mhhead.head('watch') + P.helmet(antenna=False, crest=True)
         out += P.vest(ctx, heavy=False) + P.belt(ctx, buckle='brass')
         pt = (0, -0.045)
         out += [geo.shell(ctx.torso, (0, -0.045, 1.22), (0, -0.045, 1.43), P.FRONT, -52, 52, offset=0.036,
@@ -324,7 +325,7 @@ def outfit(variant, ctx, meshes):
         out += P.watch_extras(ctx)
         gun = weapons.carbine(furniture='gunfurn', accent='brass', glow=False)
     else:
-        out += P.neck('hood')
+        out += P.neck('hood')[1:]
         out += P.hood_and_goggles(ctx)
         out += P.salvage_gear(ctx) + P.belt(ctx)
         out += P.legs(ctx, thigh=False, shin=False, holster=False)
@@ -451,15 +452,21 @@ def surface_material(name, spec):
         low = math_('SUBTRACT', 1.0, ramp(z.outputs['Z'], 0.02, 0.55))
         col = mix(math_('MULTIPLY', math_('MULTIPLY', low, ramp(noise(22, 5), 0.35, 0.7)), 0.55), col,
                   hexrgb('#4a4034'))
-    if bump == 'hair':
-        col = mix(noise(260, 2, (1, 1, 0.25)), tuple(c * 0.5 for c in base), tuple(min(1, c * 1.8) for c in base))
-    if bump == 'skin':
-        col = mix(ramp(noise(38, 4), 0.42, 0.7), col, (base[0] * 0.85, base[1] * 0.62, base[2] * 0.58))
     if bump == 'wood':
         col = mix(ramp(noise(30, 3, (6, 0.5, 6)), 0.4, 0.65), col, tuple(c * 0.45 for c in base))
 
+    paint = None
+    if name.endswith('-painted'):
+        paint = new('ShaderNodeAttribute')
+        paint.attribute_name = 'paint'
+        col = mix(ramp(noise(420, 3), 0.35, 0.68), paint.outputs['Color'],
+                  mix(1.0, paint.outputs['Color'], (0.86, 0.82, 0.8), 'MULTIPLY'))
+
     rough_out = math_('ADD', rough, math_('MULTIPLY', math_('SUBTRACT', noise(30, 4), 0.5), 0.22 if wear else 0.0),
                       clamp=True)
+    if paint:
+        rough_out = math_('ADD', paint.outputs['Alpha'], math_('MULTIPLY', math_('SUBTRACT', noise(150, 2), 0.5), 0.08),
+                          clamp=True)
     if wear and metal > 0.1:
         rough_out = math_('SUBTRACT', rough_out, math_('MULTIPLY', edge, 0.15), clamp=True)
 
@@ -487,12 +494,10 @@ def surface_material(name, spec):
     elif bump == 'grain':
         height = noise(240, 2)
         dist = 0.0007
-    elif bump == 'skin':
-        height = noise(260, 2)
-        dist = 0.0004
-    elif bump == 'hair':
-        height = noise(230, 2, (1, 1, 0.25))
-        dist = 0.003
+    elif bump == 'pores':
+        # Faint: eyes and lids share this surface.
+        height = noise(330, 2)
+        dist = 0.00012
     elif bump == 'wood':
         height = noise(60, 3, (6, 0.5, 6))
         dist = 0.0008
@@ -517,9 +522,13 @@ def surface_material(name, spec):
     mat['_bake'] = True
     # Sockets for the bake passes, looked up by node name.
     for key, sock in (('albedo', col), ('rough', rough_out), ('metal', metal_node.outputs[0]),
-                      ('emit', emit_node.outputs[0])):
+                      ('emit', emit_node.outputs[0]), ('alpha', None)):
         r = new('NodeReroute')
         r.name = key
+        if sock is None:  # opaque: alpha 1
+            one = new('ShaderNodeValue')
+            one.outputs[0].default_value = 1.0
+            sock = one.outputs[0]
         link(sock, r.inputs[0])
     bsdf.name = 'bsdf'
     emis.name = 'emis'
@@ -527,28 +536,103 @@ def surface_material(name, spec):
     return mat
 
 
+def texture_material(name, tex):
+    """A head surface: colour, roughness, bump and alpha from images in the 'mh' UV layer."""
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    new, link = nt.nodes.new, nt.links.new
+    uv = new('ShaderNodeUVMap')
+    uv.uv_map = 'mh'
+
+    def image(img):
+        n = new('ShaderNodeTexImage')
+        n.image = img
+        n.extension = 'EXTEND'
+        link(uv.outputs[0], n.inputs['Vector'])
+        return n
+
+    def value(v):
+        n = new('ShaderNodeValue')
+        n.outputs[0].default_value = v
+        return n.outputs[0]
+
+    def rgb(v):
+        n = new('ShaderNodeRGB')
+        n.outputs[0].default_value = (v, v, v, 1)
+        return n.outputs[0]
+
+    color = image(tex['color']) if tex['color'] else None
+    rough = tex['rough']
+    normal = new('ShaderNodeNewGeometry').outputs['Normal']
+    if 'height' in tex:
+        bump = new('ShaderNodeBump')
+        bump.inputs['Distance'].default_value = tex['bump']
+        link(image(tex['height']).outputs['Color'], bump.inputs['Height'])
+        normal = bump.outputs[0]
+    bsdf = new('ShaderNodeBsdfDiffuse')
+    link(normal, bsdf.inputs['Normal'])
+    emis = new('ShaderNodeEmission')
+    out = new('ShaderNodeOutputMaterial')
+    sockets = (('albedo', color.outputs['Color'] if color else rgb(0)),
+               ('rough', image(rough).outputs['Color'] if hasattr(rough, 'pixels') else value(rough)),
+               ('metal', value(0.0)), ('emit', rgb(0)),
+               ('alpha', color.outputs['Alpha'] if tex.get('alpha') else value(1.0)))
+    for key, sock in sockets:
+        r = new('NodeReroute')
+        r.name = key
+        link(sock, r.inputs[0])
+    bsdf.name, emis.name, out.name = 'bsdf', 'emis', 'out'
+    return mat
+
+
+def cornea_material():
+    """Clear film over the iris. The game draws it additively, so only its reflections show."""
+    mat = bpy.data.materials.new('soldier-cornea')
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes['Principled BSDF']
+    bsdf.inputs['Base Color'].default_value = (0, 0, 0, 1)
+    bsdf.inputs['Roughness'].default_value = 0.04
+    mat.use_backface_culling = True
+    return mat
+
+
 def assemble(variant, part_list, arm, name):
     """Joins parts into one skinned object with material slots per surface and face tags."""
     palette = {**COMMON, **PALETTES[variant]}
-    surfaces = sorted({p.surface for p in part_list})
-    verts, faces, fmat, fdetail, fboost, weights = [], [], [], [], [], []
+    surfaces = sorted({x for p in part_list for x in getattr(p, 'face_surfaces', [p.surface])})
+    verts, faces, fmat, fdetail, fboost, weights, paint = [], [], [], [], [], [], []
+    fkind, atlas_uv, image_uv = [], [], []
     for p in part_list:
         off = len(verts)
         verts += p.verts
         weights += p.vertex_weights()
-        for f in p.faces:
+        paint += getattr(p, 'paint', None) or [(1.0, 1.0, 1.0, 0.55)] * len(p.verts)
+        for k, f in enumerate(p.faces):
             faces.append([i + off for i in f])
-            fmat.append(surfaces.index(p.surface))
+            own = getattr(p, 'face_surfaces', None)
+            fmat.append(surfaces.index(own[k] if own else p.surface))
             fdetail.append(int(p.detail))
             fboost.append(p.boost)
+            fkind.append(getattr(p, 'kind', mhhead.BODY))
+            zero = [(0.0, 0.0)] * len(f)
+            atlas_uv += p.auv[k] if hasattr(p, 'auv') else zero
+            image_uv += p.muv[k] if hasattr(p, 'muv') else zero
     me = bpy.data.meshes.new(name)
     me.from_pydata(verts, [], faces)
     for s in surfaces:
-        me.materials.append(surface_material(f'{variant}-{s}', palette[s]))
+        me.materials.append(texture_material(f'{variant}-{s}', mhhead.IMAGES[s]) if s.startswith('mh')
+                            else surface_material(f'{variant}-{s}', palette[s]))
     me.polygons.foreach_set('material_index', fmat)
-    for key, kind, data in (('detail', 'INT', fdetail), ('boost', 'FLOAT', fboost)):
+    textured = any(hasattr(p, 'auv') for p in part_list)
+    for layer, data in (('UVMap', atlas_uv), ('mh', image_uv)) if textured else ():
+        me.uv_layers.new(name=layer, do_init=False).data.foreach_set('uv', np.array(data, np.float32).ravel())
+    for key, kind, data in (('detail', 'INT', fdetail), ('boost', 'FLOAT', fboost), ('kind', 'INT', fkind)):
         attr = me.attributes.new(key, kind, 'FACE')
         attr.data.foreach_set('value', data)
+    attr = me.attributes.new('paint', 'FLOAT_COLOR', 'POINT')
+    attr.data.foreach_set('color', np.array(paint, np.float32).ravel())
     me.polygons.foreach_set('use_smooth', [True] * len(faces))
     me.validate(clean_customdata=False)
     obj = bpy.data.objects.new(name, me)
@@ -583,30 +667,70 @@ def triangulate(obj):
     bm.free()
 
 
-def unwrap(obj):
+def face_values(me, key, dtype):
+    out = np.zeros(len(me.polygons), dtype)
+    me.attributes[key].data.foreach_get('value', out)
+    return out
+
+
+def unwrap(obj, head=False):
+    me = obj.data
+    if 'UVMap' not in me.uv_layers:
+        me.uv_layers.new(name='UVMap')
+    me.uv_layers.active = me.uv_layers['UVMap']
+    kind = face_values(me, 'kind', np.int32)
+    head_uv = [[tuple(me.uv_layers['UVMap'].data[li].uv) for li in p.loop_indices] if kind[p.index] else None
+               for p in me.polygons]
     select_only(obj)
     bpy.ops.object.mode_set(mode='EDIT')
-    bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.mesh.select_mode(type='FACE')
+    bpy.ops.mesh.select_all(action='DESELECT')
+    bpy.ops.object.mode_set(mode='OBJECT')
+    me.polygons.foreach_set('select', kind == mhhead.BODY)
+    bpy.ops.object.mode_set(mode='EDIT')
     bpy.ops.uv.smart_project(angle_limit=math.radians(62), island_margin=0.0, area_weight=0.0)
     bpy.ops.object.mode_set(mode='OBJECT')
     me = obj.data
-    boost = np.zeros(len(me.polygons), np.float32)
-    me.attributes['boost'].data.foreach_get('value', boost)
-    uv = me.uv_layers.active.data
+    boost = face_values(me, 'boost', np.float32)
+    uv = me.uv_layers['UVMap'].data
     for poly, b in zip(me.polygons, boost):
-        if b != 1.0:
+        if b != 1.0 and kind[poly.index] == mhhead.BODY:
             for li in poly.loop_indices:
                 uv[li].uv *= float(b)
     bpy.ops.object.mode_set(mode='EDIT')
-    bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.uv.select_all(action='SELECT')
     bpy.ops.uv.pack_islands(rotate=True, margin_method='FRACTION', margin=0.0016,
                             shape_method='CONCAVE')
     bpy.ops.object.mode_set(mode='OBJECT')
+    if head:
+        uv = obj.data.uv_layers['UVMap'].data
+        for poly in obj.data.polygons:
+            for k, li in enumerate(poly.loop_indices):
+                if kind[poly.index]:
+                    u, v = head_uv[poly.index][k]
+                    uv[li].uv = (0.5 + 0.5 * u, v)
+                else:
+                    uv[li].uv.x *= 0.5
 
 
-def bake(obj, size):
-    """Returns {name: float array (size, size, 4)} for albedo, normal, ao, rough, metal, emit."""
+def hide_from_ao(obj, hidden):
+    """Moves hair cards and corneas far away (or back): they must not shade the skin and eyes."""
+    me = obj.data
+    kind = face_values(me, 'kind', np.int32)
+    moved = {}
+    for poly in me.polygons:
+        if kind[poly.index] in (mhhead.CARD, mhhead.CORNEA):
+            for i in poly.vertices:
+                moved[i] = kind[poly.index]
+    for i, k in moved.items():
+        me.vertices[i].co.z += (10.0 + float(k)) * (1 if hidden else -1) / obj.scale.z
+    me.update()
+
+
+def bake(obj, width, height=None):
+    """Returns {name: float array (height, width, 4)} for albedo, normal, ao, rough, metal, emit and,
+    with a head in the atlas, alpha."""
+    height = height or width
     scene = bpy.context.scene
     scene.render.engine = 'CYCLES'
     scene.cycles.device = 'CPU'
@@ -618,8 +742,10 @@ def bake(obj, size):
     out = {}
     passes = (('albedo', 'EMIT', 3, True), ('rough', 'EMIT', 2, False), ('metal', 'EMIT', 2, False),
               ('emit', 'EMIT', 2, True), ('normal', 'NORMAL', 12, False), ('ao', 'AO', 48, False))
+    if width != height:
+        passes += (('alpha', 'EMIT', 4, False),)
     for key, kind, samples, srgb in passes:
-        img = bpy.data.images.new(f'bake-{key}', size, size, alpha=False, float_buffer=False)
+        img = bpy.data.images.new(f'bake-{key}', width, height, alpha=False, float_buffer=False)
         img.colorspace_settings.name = 'sRGB' if srgb else 'Non-Color'
         for mat in obj.data.materials:
             nt = mat.node_tree
@@ -635,41 +761,57 @@ def bake(obj, size):
                 nt.links.new(bsdf.outputs[0], out_node.inputs['Surface'])
         scene.cycles.samples = samples
         t = time.time()
+        if key == 'ao':
+            hide_from_ao(obj, True)
         bpy.ops.object.bake(type=kind)
-        buf = np.empty(size * size * 4, np.float32)
+        if key == 'ao':
+            hide_from_ao(obj, False)
+        buf = np.empty(width * height * 4, np.float32)
         img.pixels.foreach_get(buf)
-        out[key] = buf.reshape(size, size, 4).copy()
+        out[key] = buf.reshape(height, width, 4).copy()
         bpy.data.images.remove(img)
         print(f'  baked {key} in {time.time() - t:.1f}s', flush=True)
     return out
 
 
-def make_image(name, data, srgb, size):
-    src = data.shape[0]
-    if src != size:
-        k = src // size
-        data = data.reshape(size, k, size, k, 4).mean(axis=(1, 3))
-    img = bpy.data.images.new(name, size, size, alpha=False)
+def make_image(name, data, srgb, width, height, alpha=False):
+    src_h, src_w = data.shape[:2]
+    if (src_w, src_h) != (width, height):
+        data = data.reshape(height, src_h // height, width, src_w // width, 4).mean(axis=(1, 3))
+    img = bpy.data.images.new(name, width, height, alpha=alpha)
     img.colorspace_settings.name = 'sRGB' if srgb else 'Non-Color'
     data = np.ascontiguousarray(data, np.float32)
-    data[..., 3] = 1.0
+    if not alpha:
+        data[..., 3] = 1.0
     img.pixels.foreach_set(data.ravel())
     img.pack()
     return img
 
 
-def export_material(name, maps, size):
+def export_material(name, maps, size, low=False):
+    """`size` is the atlas height; an atlas holding a head is twice as wide."""
+    head = 'alpha' in maps
+    width = size * 2 if head else size
     orm = maps['ao'].copy()
     orm[..., 0] = np.clip(maps['ao'][..., 0] * 0.9 + 0.1, 0, 1)
     orm[..., 1] = maps['rough'][..., 0]
     orm[..., 2] = maps['metal'][..., 0]
     albedo = maps['albedo'].copy()
-    albedo[..., :3] *= (0.62 + 0.38 * maps['ao'][..., :1])  # cavity shading survives direct light
+    ao = maps['ao'][..., :1]
+    shade = np.repeat(0.62 + 0.38 * ao, 3, axis=2)  # cavity shading survives direct light
+    if head:
+        # Skin cavities darken toward a warm red, as light scattered under the surface would.
+        half = albedo.shape[1] // 2
+        shade[:, half:] = np.array((0.80, 0.68, 0.65)) + ao[:, half:] * np.array((0.20, 0.32, 0.35))
+    albedo[..., :3] *= shade
+    if head:
+        # Half size mips thin the hairs out, so the Low atlas gets a little more coverage.
+        albedo[..., 3] = np.clip(maps['alpha'][..., 0] * (1.35 if low else 1.0), 0, 1)
     images = {
-        'base': make_image(f'{name}-base', albedo, True, size),
-        'orm': make_image(f'{name}-orm', orm, False, size),
-        'normal': make_image(f'{name}-normal', maps['normal'].copy(), False, size),
-        'emit': make_image(f'{name}-emit', maps['emit'].copy(), True, size // 4),
+        'base': make_image(f'{name}-base', albedo, True, width, size, alpha=head),
+        'orm': make_image(f'{name}-orm', orm, False, width, size),
+        'normal': make_image(f'{name}-normal', maps['normal'].copy(), False, width, size),
+        'emit': make_image(f'{name}-emit', maps['emit'].copy(), True, width // 4, size // 4),
     }
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
@@ -681,7 +823,10 @@ def export_material(name, maps, size):
         n.image = img
         return n
 
-    nt.links.new(tex(images['base']).outputs['Color'], bsdf.inputs['Base Color'])
+    base = tex(images['base'])
+    nt.links.new(base.outputs['Color'], bsdf.inputs['Base Color'])
+    if head:
+        nt.links.new(base.outputs['Alpha'], bsdf.inputs['Alpha'])
     sep = nt.nodes.new('ShaderNodeSeparateColor')
     nt.links.new(tex(images['orm']).outputs['Color'], sep.inputs['Color'])
     nt.links.new(sep.outputs['Green'], bsdf.inputs['Roughness'])
@@ -723,42 +868,68 @@ def export(obj, arm, path):
     )
 
 
-def make_low(high, arm, material):
-    low = high.copy()
-    low.data = high.data.copy()
-    low.name = high.name + '-low'
-    low.modifiers.clear()
-    bpy.context.scene.collection.objects.link(low)
+def decimated(high, kinds, tris, weld):
+    """A copy of `high` with only the faces of `kinds` (detail faces dropped), at about `tris`."""
+    part = high.copy()
+    part.data = high.data.copy()
+    part.modifiers.clear()
+    bpy.context.scene.collection.objects.link(part)
     bm = bmesh.new()
-    bm.from_mesh(low.data)
-    layer = bm.faces.layers.int['detail']
-    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f[layer]], context='FACES')
-    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0015)
-    bm.to_mesh(low.data)
+    bm.from_mesh(part.data)
+    detail, kind = bm.faces.layers.int['detail'], bm.faces.layers.int['kind']
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f[detail] or f[kind] not in kinds], context='FACES')
+    if weld:
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=weld)
+    bm.to_mesh(part.data)
     bm.free()
-    tris = sum(len(p.vertices) - 2 for p in low.data.polygons)
-    select_only(low)
-    mod = low.modifiers.new('decimate', 'DECIMATE')
-    mod.ratio = min(1.0, LOW_TRIS / tris)
-    bpy.ops.object.modifier_apply(modifier=mod.name)
+    count = sum(len(p.vertices) - 2 for p in part.data.polygons)
+    if count and tris and count > tris:
+        select_only(part)
+        mod = part.modifiers.new('decimate', 'DECIMATE')
+        mod.ratio = tris / count
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+    return part
+
+
+def make_low(high, arm, material, low_tris=LOW_TRIS, head=False):
+    if head:
+        parts = [decimated(high, (mhhead.BODY,), LOW_BODY_TRIS, 0.0015),
+                 decimated(high, (mhhead.SKIN,), LOW_SKIN_TRIS, 0),
+                 decimated(high, (mhhead.EYE,), LOW_EYE_TRIS, 0),
+                 decimated(high, (mhhead.CARD,), 0, 0)]
+        select_only(parts[0])
+        for p in parts[1:]:
+            p.select_set(True)
+        bpy.ops.object.join()
+        low = parts[0]
+    else:
+        low = decimated(high, (mhhead.BODY,), low_tris, 0.0015)
+    low.name = high.name + '-low'
     low.data.materials.clear()
     low.data.materials.append(material)
     for p in low.data.polygons:
         p.material_index = 0
-    bind(low, arm)
+    if arm:
+        bind(low, arm)
     return low
 
 
 def strip_attributes(obj):
-    for key in ('detail', 'boost'):
+    for key in ('detail', 'boost', 'paint', 'kind'):
         a = obj.data.attributes.get(key)
         if a:
             obj.data.attributes.remove(a)
+    mh = obj.data.uv_layers.get('mh')
+    if mh:
+        obj.data.uv_layers.remove(mh)
 
 
 def preview(obj, out_dir, variant):
     """Cycles turntable stills of the finished mesh, for eyeballing."""
     scene = bpy.context.scene
+    film = bpy.data.materials.get('soldier-cornea')
+    if film:  # additive in the game; here it would just paint the iris black
+        film.node_tree.nodes['Principled BSDF'].inputs['Alpha'].default_value = 0.0
     scene.cycles.samples = 24
     scene.render.resolution_x, scene.render.resolution_y = 700, 1000
     scene.render.film_transparent = False
@@ -777,7 +948,8 @@ def preview(obj, out_dir, variant):
     scene.collection.objects.link(cam)
     scene.camera = cam
     for name, ang, target, dist in (('front', 25, (0, 0, 0.98), 4.7), ('back', 205, (0, 0, 0.98), 4.7),
-                                    ('head', 20, (0, -0.05, 1.56), 1.7)):
+                                    ('head', 20, (0, -0.05, 1.56), 1.7), ('face', 0, (0, -0.09, 1.675), 0.95),
+                                    ('face34', 38, (0, -0.09, 1.675), 0.95), ('face90', 88, (0, -0.07, 1.675), 0.95)):
         a = math.radians(ang)
         t = Vector(target)
         cam.location = t + Vector((math.sin(a), -math.cos(a), 0.08)) * dist
@@ -791,29 +963,40 @@ def build(variant, preview_dir=None, size=1024):
     arm, meshes = load_base()
     scale = game_scale(arm, meshes)
     ctx = build_sources(meshes)
-    part_list, gun = outfit(variant, ctx, meshes)
-    part_list += mount_weapon(arm, gun, scale)
+    part_list, gun = outfit(variant, ctx, meshes, arm)
+    if gun:
+        part_list += mount_weapon(arm, gun, scale)
     for o in meshes.values():
         bpy.data.objects.remove(o)
     obj = assemble(variant, part_list, arm, f'soldier_{variant}')
     triangulate(obj)
     tris = len(obj.data.polygons)
-    unwrap(obj)
-    print(f'  {len(part_list)} parts, {tris} tris', flush=True)
-    maps = bake(obj, size)
+    head = variant in HEAD_VARIANTS
+    unwrap(obj, head)
+    kind = face_values(obj.data, 'kind', np.int32)
+    head_tris = int((kind != mhhead.BODY).sum())
+    print(f'  {len(part_list)} parts, {tris} tris, head {head_tris}', flush=True)
+    maps = bake(obj, size * 2 if head else size, size)
     high_mat = export_material(f'soldier-{variant}', maps, size)
-    low_mat = export_material(f'soldier-{variant}-low', maps, size // 2)
-    low = make_low(obj, arm, low_mat)
+    low_mat = export_material(f'soldier-{variant}-low', maps, size // 2, low=True)
+    low = make_low(obj, arm, low_mat, head=head)
     obj.data.materials.clear()
     obj.data.materials.append(high_mat)
-    obj.data.polygons.foreach_set('material_index', [0] * len(obj.data.polygons))
+    index = np.zeros(len(obj.data.polygons), np.int32)
+    if head:
+        obj.data.materials.append(cornea_material())
+        index[kind == mhhead.CORNEA] = 1
+    obj.data.polygons.foreach_set('material_index', index)
     bind(obj, arm)
     low_tris = sum(len(p.vertices) - 2 for p in low.data.polygons)
+    if head:
+        low_kind = face_values(low.data, 'kind', np.int32)
+        print(f'  low head {sum(len(p.vertices) - 2 for p in low.data.polygons if low_kind[p.index])} tris')
     for o in (obj, low):
         strip_attributes(o)
         path = os.path.join(OUT_DIR, f'{o.name.replace("-", "_")}.glb')
         export(o, arm, path)
-        pack(path)
+        pack(path, mask=f'soldier-{variant}' if head else None)
         print(f'  wrote {os.path.basename(path)} {os.path.getsize(path) / 1024:.0f} KB', flush=True)
     print(f'RESULT {variant} high={tris} low={low_tris}', flush=True)
     if preview_dir:
