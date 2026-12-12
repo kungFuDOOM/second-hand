@@ -223,6 +223,21 @@ function normalizeForMerge(rawGeom, matrix, { boxUvScale = null } = {}) {
   return g;
 }
 
+// Geometry starting east of this is street side of the sealed bulkhead, unseen from the pod room.
+const SEALED_VIEW_X = -19.5;
+
+/** Moves west-of-bulkhead geometries to the front and returns their vertex (or index) count. */
+function sortSealedViewFirst(geometries) {
+  const isWest = (g) => {
+    g.computeBoundingBox();
+    return g.boundingBox.min.x < SEALED_VIEW_X;
+  };
+  const west = geometries.filter(isWest);
+  const count = west.reduce((n, g) => n + (g.index ?? g.attributes.position).count, 0);
+  geometries.splice(0, geometries.length, ...west, ...geometries.filter((g) => !west.includes(g)));
+  return count;
+}
+
 /**
  * Collects architectural geometries per (layer, materialKey, shadowFlags) and merges
  * each bucket into a single Mesh to keep draw calls well under 300.
@@ -316,6 +331,7 @@ class GeometryBatcher {
     const meshes = [];
     for (const bucket of this.buckets.values()) {
       if (bucket.geometries.length === 0) continue;
+      const sealedCount = sortSealedViewFirst(bucket.geometries);
       const merged = mergeGeometries(bucket.geometries, false);
       for (const g of bucket.geometries) g.dispose();
       if (!merged) continue;
@@ -326,6 +342,7 @@ class GeometryBatcher {
       mesh.layers.set(bucket.layer);
       mesh.castShadow = bucket.castShadow;
       mesh.receiveShadow = bucket.receiveShadow;
+      mesh.userData.sealedCount = sealedCount;
       parentGroup.add(mesh);
       meshes.push(mesh);
     }
@@ -2378,6 +2395,22 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
 
   const allMaterials = [...Object.values(materials), ...Object.values(signMaterials), ...extraMaterials];
 
+  // Pod room view: draw only what lies west of the bulkhead (draw range, so no extra meshes).
+  let sealedView = false;
+  function setSealedView(sealed) {
+    if (sealed === sealedView) return;
+    sealedView = sealed;
+    for (const mesh of mergedMeshes) {
+      const count = mesh.userData.sealedCount;
+      mesh.geometry.setDrawRange(0, sealed ? count : Infinity);
+      mesh.visible = !sealed || count > 0;
+    }
+    for (const mesh of signGroup.children) {
+      mesh.geometry.computeBoundingBox();
+      mesh.visible = !sealed || mesh.geometry.boundingBox.min.x < SEALED_VIEW_X;
+    }
+  }
+
   function tick(dt) {
     if (dt > 0) {
       levelTimeUniform.value += dt;
@@ -2469,6 +2502,7 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
     // Modular map section handles registered via extensions.
     extensions: extensionHandles,
     setQuality,
+    setSealedView,
     tick,
     dispose,
   };

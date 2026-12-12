@@ -519,6 +519,13 @@ export function createEnemies({
     fadePrototypeMat.map = variantAsset('asf').material.map;
   }
 
+  // Gameplay soldiers seen from far away (the pod room view) use the decimated Low geometry. It is
+  // the same UV layout, so materials, shadows and hit detection stay as they are.
+  let farDetail = false;
+  if (soldierAsset && !lowTier) {
+    soldierAsset.loadTier('Low').catch((error) => console.warn('[enemies] far soldier meshes failed to load', error));
+  }
+
   const holtLooks = new Map();
   /** Watch mesh minus the triangles rigid to the right wrist (the baked-in weapon), darkened. */
   function holtLook() {
@@ -636,6 +643,13 @@ export function createEnemies({
         if (rig.band) rig.band.visible = bare;
         if (rig.head) rig.head.visible = bare;
         rig.helmet?.scale.setScalar(bare ? 0.001 : 1); // hides the helmet and face with the Head bone
+        rig.applyDetail();
+      },
+      /** Picks near or far geometry. Cutscene actors and the bare headed look always stay near. */
+      applyDetail() {
+        if (!rig.gameplay || rig.variant === 'holt') return;
+        const far = farDetail && !lowTier && soldierAsset.tiers.Low;
+        mesh.geometry = (far ? soldierAsset.tiers.Low[rig.variant] : variantAsset(rig.variant)).geometry;
       },
       /** Applies the current quality tier. */
       refresh() {
@@ -645,6 +659,12 @@ export function createEnemies({
     rig.setVariant(variant);
     rigs.add(rig);
     return rig;
+  }
+
+  function setFarDetail(far) {
+    farDetail = far;
+    if (!soldierAsset) return;
+    for (const rig of rigs) rig.applyDetail();
   }
 
   function setQuality(tier) {
@@ -680,6 +700,7 @@ export function createEnemies({
 
   function createSkinnedVisual(spec) {
     const rig = cloneSoldierRig(spec.id, spec.variant);
+    rig.gameplay = true;
     const { model, mesh, mount } = rig;
     const muzzle = MUZZLES[rig.variant];
 
@@ -2464,6 +2485,7 @@ export function createEnemies({
     acquireActor,
     releaseActor,
     setQuality,
+    setFarDetail,
     setCutsceneHidden,
     get hasActors() {
       return Boolean(soldierAsset);
