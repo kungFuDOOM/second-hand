@@ -8,7 +8,8 @@ import struct
 import numpy as np
 
 
-def pack(path):
+def pack(path, mask=None):
+    """`mask` is a material name prefix whose base alpha is a cutout (hair cards)."""
     data = open(path, 'rb').read()
     n = struct.unpack('<I', data[12:16])[0]
     doc = json.loads(data[20:20 + n])
@@ -55,6 +56,10 @@ def pack(path):
                 if acc['componentType'] == 5126:
                     replace(acc, np.round(floats(acc, 4)).astype(np.uint8), 5121, 4)
                     acc['normalized'] = False
+
+    for mat in doc.get('materials', []):
+        if mask and mat['name'].startswith(mask):
+            mat['alphaMode'], mat['alphaCutoff'] = 'MASK', 0.4
 
     for key in ('extensionsUsed', 'extensionsRequired'):
         doc[key] = sorted(set(doc.get(key, [])) | {'KHR_mesh_quantization'})

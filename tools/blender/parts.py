@@ -8,7 +8,7 @@ import math
 from mathutils import Vector
 
 import geo
-import heads
+import mhhead
 from geo import box, disc, lerp, shell, smoothstep, surface_grid, torus, tube
 
 FRONT = (0, -1, 0)
@@ -690,7 +690,7 @@ def long_coat(ctx):
 # ---------------------------------------------------------------------------------------------
 
 def hood_and_goggles(ctx):
-    parts = heads.head('salvage')
+    parts = mhhead.head('salvage')
     c = HEAD_C + Vector((0, 0.008, -0.004))
 
     def hood(u, v):
@@ -717,7 +717,7 @@ def hood_and_goggles(ctx):
     parts.append(tube([_ell(c, 0.125, 0.145, 0.15, lerp(0.55, 2 * math.pi - 0.55, i / 24), 0.3)
                        for i in range(25)], 0.008, 'strap', 'Head', segments=7))
     # Scarf wound over the chin and neck.
-    for i, (z, r) in enumerate(((1.585, 0.092), (1.548, 0.102), (1.51, 0.112))):
+    for i, (z, r) in enumerate(((1.552, 0.092), (1.522, 0.102), (1.494, 0.112))):
         def scarf(u, z=z, r=r, i=i):
             a = u * 2 * math.pi
             wr = 0.008 * math.sin(a * 5 + i * 2)

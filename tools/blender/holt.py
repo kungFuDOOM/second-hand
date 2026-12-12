@@ -14,7 +14,7 @@ from mathutils.bvhtree import BVHTree
 
 import geo
 import hands
-import heads
+import mhhead
 from geo import Part, lerp, torus, tube
 
 PALETTE = {
@@ -169,7 +169,7 @@ def skin_hands(arm, tris=2600):
         wrist = at[f'Wrist{s}'][0]
         stub = wrist + (at[f'LowerArm{s}'][0] - wrist).normalized() * 0.04
         hand = hands.Hand(wrist, stub, chains, (0, 0, 1), bones, unit=0.01, scale=0.8)
-        parts += hands.bare(hand, tuple(heads.lin(heads.LOOKS['holt']['skin'])), tris=tris, boost=1.5)
+        parts += hands.bare(hand, mhhead.skin_rgb('holt'), tris=tris, boost=1.5)
     return parts
 
 
@@ -286,12 +286,6 @@ def outfit(ctx, meshes, arm):
                            (0.4965, 0.0022, 'glow')):
         major = _interp(ARM, x)[0] + (0.0085 if surf == 'glow' else 0.002)
         out.append(torus((x, cy + (0.50 - x) * 0.13, cz), (1, 0, 0), major, minor, surf, 'LowerArmL', seg=28, side=8))
-    # Head, neck and hands.
-    def head_w(p):
-        k = geo.smoothstep(1.56, 1.62, p.z)
-        return {'Head': k, 'Neck': 1 - k} if k < 1 else {'Head': 1.0}
-
-    out += heads.head('holt', weights=head_w)
-    out += heads.neck_skin(heads.LOOKS['holt'], head_w)
+    out += mhhead.head('holt')  # head and neck
     out += skin_hands(arm)
     return out

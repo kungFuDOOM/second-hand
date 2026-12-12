@@ -31,7 +31,9 @@ sys.path.insert(0, HERE)
 
 import geo  # noqa: E402
 import hands  # noqa: E402
-import heads  # noqa: E402
+import painted  # noqa: E402
+
+HOLT_SKIN = '#b3876a'
 import soldiers  # noqa: E402
 from geo import Part, lerp, smoothstep, tube  # noqa: E402
 from pack_glb import pack  # noqa: E402
@@ -172,7 +174,7 @@ def sleeve(rig, s, src, seg=40):
 
     bvh_weights = src.transfer
     verts = [point(i, k) for i in range(len(rings)) for k in range(seg)]
-    faces = heads.grid_faces(len(rings), seg)
+    faces = painted.grid_faces(len(rings), seg)
     # Make the winding face outward.
     f = faces[0]
     n = (verts[f[1]] - verts[f[0]]).cross(verts[f[3]] - verts[f[0]])
@@ -245,7 +247,7 @@ def intro_hand(sx):
                        B(-sx * 0.059, -0.028, -0.090), B(-sx * 0.058, -0.040, -0.112)]
     bones['thumb'] = ['w'] * 3
     hand = hands.Hand(B(0, 0, 0), B(0, 0, 0.03), chains, B(0, 1, 0), bones, unit=0.01, scale=0.76)
-    skin = tuple(heads.lin(heads.LOOKS['holt']['skin']))
+    skin = tuple(painted.lin(HOLT_SKIN))
     parts = hands.bare(hand, skin, tris=4600, boost=2.6)
 
     # Undersuit forearm with cuff and seams.
@@ -261,7 +263,7 @@ def intro_hand(sx):
         return B(math.cos(t) * (rx + fold + lift), math.sin(t) * (ry + fold + lift), z)
 
     verts = [point(i / (rows - 1), k) for i in range(rows) for k in range(seg)]
-    faces = heads.grid_faces(rows, seg)
+    faces = painted.grid_faces(rows, seg)
     q = faces[0]
     if (verts[q[1]] - verts[q[0]]).cross(verts[q[3]] - verts[q[0]]).dot(verts[q[0]] - B(0, 0, profile[0][0])) < 0:
         faces = [f[::-1] for f in faces]

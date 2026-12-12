@@ -248,8 +248,8 @@ def glove(hand, tris=6500, boost=2.0):
 # ---------------------------------------------------------------------------------------------
 
 def bare(hand, skin, tris=2600, boost=2.0):
-    """`skin` is a linear RGB triple. Returns painted parts (see heads.Painted)."""
-    from heads import Painted
+    """`skin` is a linear RGB triple. Returns painted parts (see painted.Painted)."""
+    from painted import Painted
 
     verts, faces = hand.remesh(tris, voxel=0.2)
     paint = []

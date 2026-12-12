@@ -596,7 +596,7 @@ export function createEnemies({
     mount.add(muzzleAnchor);
 
     const fadeMat = fadePrototypeMat.clone();
-    fadeMat.map = rig.material.map;
+    fadeMat.map = [rig.material].flat()[0].map; // first: the textured surface
     ownedMaterials.push(fadeMat);
 
     // Procedural cover crouch (no crouch clip ships with the model).
