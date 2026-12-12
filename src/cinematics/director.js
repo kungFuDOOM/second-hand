@@ -624,10 +624,21 @@ export function createCinematicDirector({
     if (t >= duration) finish();
   }
 
+  let debugCam = null;
+  const _dbgM = new THREE.Matrix4();
+  const _dbgUp = new THREE.Vector3(0, 1, 0);
+
   /** Called after cameraRig.tick: overrides the camera while a scene plays or blends out. */
   function applyCamera() {
     if (scene) {
       camFov = updateCameraPose(Math.min(t, duration), camPos, camQuat);
+      if (debugCam) {
+        // Test/screenshot override: fixed close-up framing while the scene still runs.
+        _dbgM.lookAt(debugCam.pos, debugCam.look, _dbgUp);
+        camPos.copy(debugCam.pos);
+        camQuat.setFromRotationMatrix(_dbgM);
+        camFov = debugCam.fov;
+      }
       camera.position.copy(camPos);
       camera.quaternion.copy(camQuat);
       if (Math.abs(camera.fov - camFov) > 1e-4) {
@@ -698,6 +709,11 @@ export function createCinematicDirector({
     reset,
     tick,
     applyCamera,
+    setDebugCamera(pos, look, fov = 40) {
+      debugCam = pos
+        ? { pos: new THREE.Vector3(...pos), look: new THREE.Vector3(...look), fov }
+        : null;
+    },
     getState,
     list,
     dispose,

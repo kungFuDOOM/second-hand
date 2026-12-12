@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { buildGearKit } from './soldierGear.js';
 
 /**
  * Enemy soldier model loader (public/assets/models/enemy_soldier.glb, Quaternius "SWAT", CC0).
@@ -64,6 +65,56 @@ function sampleClipPose(root, clip, time) {
   };
 }
 
+// Faces meeting at less than this angle share smooth normals; harder edges stay crisp.
+const CREASE_ANGLE = (58 * Math.PI) / 180;
+const DETAIL_UV_PER_METRE = 2.0;
+
+/**
+ * The source mesh is faceted (one normal per face) and has no usable UVs. Re-derive creased
+ * smooth normals (skin attributes survive: toCreasedNormals only rewrites normals) and add a
+ * box-projected UV set in bind-pose metres so the fabric weave normal map has something to sample.
+ */
+function smoothAndMap(source) {
+  const src = source.clone();
+  if (src.attributes.uv) src.deleteAttribute('uv');
+  const g = toCreasedNormals(src, CREASE_ANGLE);
+  src.dispose();
+  const pos = g.attributes.position;
+  const uv = new Float32Array(pos.count * 2);
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i += 3) {
+    a.fromBufferAttribute(pos, i);
+    b.fromBufferAttribute(pos, i + 1);
+    c.fromBufferAttribute(pos, i + 2);
+    n.crossVectors(b.clone().sub(a), c.clone().sub(a));
+    const ax = Math.abs(n.x);
+    const ay = Math.abs(n.y);
+    const az = Math.abs(n.z);
+    for (let k = 0; k < 3; k++) {
+      const v = k === 0 ? a : k === 1 ? b : c;
+      let u;
+      let w;
+      if (ax >= ay && ax >= az) {
+        u = v.z;
+        w = v.y;
+      } else if (ay >= az) {
+        u = v.x;
+        w = v.z;
+      } else {
+        u = v.x;
+        w = v.y;
+      }
+      uv[(i + k) * 2] = u * DETAIL_UV_PER_METRE;
+      uv[(i + k) * 2 + 1] = w * DETAIL_UV_PER_METRE;
+    }
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return g;
+}
+
 /**
  * Merges all skinned primitives into one multi-group SkinnedMesh. Throws when the parts do not
  * share one skeleton and bind matrix (the caller then falls back to primitive soldiers).
@@ -90,10 +141,7 @@ function mergeSkinnedParts(sceneRoot) {
   for (const p of parts) {
     const srcMat = Array.isArray(p.material) ? p.material[0] : p.material;
     const slot = SLOT_BY_SOURCE_MATERIAL[srcMat?.name] || 'gear';
-    const g = p.geometry.clone();
-    // Flat coloured model: no textures, so UVs are dead weight.
-    if (g.attributes.uv) g.deleteAttribute('uv');
-    bySlot.get(slot).push(g);
+    bySlot.get(slot).push(smoothAndMap(p.geometry));
   }
 
   const slotGeoms = [];
@@ -107,6 +155,7 @@ function mergeSkinnedParts(sceneRoot) {
     slots.push(slot);
   }
   const geometry = mergeGeometries(slotGeoms, true);
+  if (geometry) geometry.computeBoundingSphere();
   if (!geometry) throw new Error('failed to merge soldier geometry');
   geometry.name = 'enemy-soldier-geometry';
 
@@ -161,6 +210,13 @@ export function buildSoldierAsset(gltf, { height = 1.8 } = {}) {
   sceneRoot.position.y = -box.min.y * scale;
   template.updateMatrixWorld(true);
 
+  // Armor kit: authored against the standing gun idle pose, converted to bind space once.
+  restore = sampleClipPose(sceneRoot, clips.get('Idle_Gun'), 0);
+  template.updateMatrixWorld(true);
+  const gearKit = buildGearKit(sceneRoot, mesh);
+  restore();
+  template.updateMatrixWorld(true);
+
   const bone = (name) => {
     const b = sceneRoot.getObjectByName(name);
     if (!b) throw new Error(`enemy soldier is missing bone ${name}`);
@@ -209,6 +265,7 @@ export function buildSoldierAsset(gltf, { height = 1.8 } = {}) {
     template,
     clips,
     slots,
+    gearKit,
     height,
     scale,
     rig: {

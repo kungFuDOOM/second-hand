@@ -18,7 +18,7 @@ Keep this in step with `src/cinematics/scenes.js`, the radio lines in `src/missi
 
 ## The cast
 
-- **Commander Voss (ASF).** Hunts the Escapement. Calm, formal, never raises his voice. He believes only an Escapement can open the Seal, and that opening it would end the Arc. He wants the wearer taken, "arm and all." His line: "The second hand always catches up." He is revealed to hold a second Escapement.
+- **Commander Voss (ASF).** Hunts the Escapement. Calm, formal, never raises his voice. He believes only an Escapement can open the Seal, and that opening it would end the Arc. He wants the wearer taken, "arm and all." His line: "The second hand always catches up." He is revealed to hold a second Escapement. On screen he is the only ASF figure in an ink black long coat and cape lined in dark crimson, a peaked cap with a crimson band, gold rank bars on the epaulettes and a holstered sidearm. Troopers wear gunmetal plate armor with a rust red accent, a domed helmet with a glossy visor and the Sealing Force mark (a ring cut by a clock hand) on chest and left shoulder.
 - **Wren (radio callsign CONTROL).** A scrubber hall engineer and former Authority archivist. She speaks to Holt over the salvage crew net and is the player's voice in their ear. Dry, fast, warm underneath. She knows more about Holt than she has said.
 - **Garrick.** Foreman of the scrubber halls, Wren's partner in the crews. A veteran who carries a heavy pistol, introduced in the next shift. Gruff, protective of the crews, distrusts the Escapement.
 - **Pike and Okafor.** ASF troopers at the west end of the corridor. Pike spots, Okafor recognises the wrist band and relays Voss's order. They make the soldiers human: orders, not hatred.

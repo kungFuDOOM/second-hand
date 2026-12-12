@@ -15,6 +15,7 @@
 - **Source:** https://poly.pizza/m/Btfn3G5Xv4
 - **License:** CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/)
 - **Adaptations:** Shipped as the original GLB (not recompressed). At runtime its skinned parts are merged into one mesh, scaled to the 1.8 m enemy height, tinted per faction (ASF troopers cold grey blue with a pale visor, salvage crew worn olive and rust browns), given an in-repo primitive sidearm on the right hand, and its animation clips are remapped to the enemy AI states (idle, patrol, run, aim, shoot, hit flinch, death) with a procedural cover crouch.
+- **Armor and look (in-repo, no new third-party assets):** The faceted source normals are replaced with creased smooth normals and a box-projected UV set so the existing tactical weave normal map (`src/render/pbrDetail.js`) covers the fabric. ASF troopers and Commander Voss wear procedurally built armor (`src/combat/soldierGear.js`): chest and back plates, shoulder pads, forearm guards, knee and thigh plates, helmet or peaked cap, a canvas-drawn Sealing Force insignia and, for Voss, a coat, cape and gold rank bars. The Low quality tier drops the detail maps and the extra pieces.
 
 ## Environment Maps (HDRIs)
 

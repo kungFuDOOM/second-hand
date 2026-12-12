@@ -88,11 +88,15 @@ const INTRO = {
     // Breach: two ASF run in from the bulkhead end, Voss's order lands as they arrive.
     { t: 12.0, type: 'spawn', id: 'a1', variant: 'asf', at: [-23.6, 0, -1.0], yaw: -HALF_PI, clip: 'Idle_Gun' },
     { t: 12.0, type: 'spawn', id: 'a2', variant: 'asf', at: [-22.4, 0, 0.9], yaw: -HALF_PI, clip: 'Idle_Gun' },
+    // Commander Voss strides in behind them and stops mid corridor.
+    { t: 12.0, type: 'spawn', id: 'voss', variant: 'voss', at: [-22.8, 0, -0.1], yaw: -HALF_PI, clip: 'Idle_Gun' },
+    { t: 12.2, type: 'move', id: 'voss', path: [[-33.4, 0, -0.2]], speed: 2.3, clip: 'Walk', after: 'Idle_Gun' },
     { t: 12.4, type: 'move', id: 'a1', path: [[-37.0, 0, -1.4]], speed: 3.4, clip: 'Run', after: 'Idle_Gun_Pointing' },
     { t: 12.6, type: 'move', id: 'a2', path: [[-36.0, 0, 1.2]], speed: 3.4, clip: 'Run', after: 'Idle_Gun_Pointing' },
     { t: 15.2, type: 'play', id: 'a1', clip: 'Run_Shoot' },
     { t: 15.8, type: 'play', id: 'q2', clip: 'Death', fade: 0.1 },
     // Stakes: one of the queue looks straight into the camera as Wren names Holt.
+    { t: 18.5, type: 'despawn', id: 'voss' },
     { t: 18.5, type: 'despawn', id: 'a1' },
     { t: 18.5, type: 'despawn', id: 'a2' },
     { t: 19.0, type: 'face', id: 'q3', lookAt: 'camera' },
