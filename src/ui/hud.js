@@ -384,6 +384,7 @@ export function createHud({
   let hapticsValueEl = null;
   let sensSliderEl = null;
   let sensValueEl = null;
+  let volumeControls = [];
 
   function buildSettingsUi() {
     if (playOverlay) {
@@ -516,6 +517,22 @@ export function createHud({
             </div>
             <input id="settings-sens-slider" class="settings-slider" type="range" min="0.2" max="3.0" step="0.05" value="1.0" />
           </div>
+
+          <div class="settings-group">
+            <div class="settings-row">
+              <label for="settings-music-slider" class="settings-label">MUSIC</label>
+              <span id="settings-music-value" class="settings-value">60%</span>
+            </div>
+            <input id="settings-music-slider" class="settings-slider" type="range" min="0" max="100" step="5" value="60" />
+          </div>
+
+          <div class="settings-group">
+            <div class="settings-row">
+              <label for="settings-voice-slider" class="settings-label">VOICE</label>
+              <span id="settings-voice-value" class="settings-value">100%</span>
+            </div>
+            <input id="settings-voice-slider" class="settings-slider" type="range" min="0" max="100" step="5" value="100" />
+          </div>
         </div>
       </div>
     `;
@@ -533,6 +550,15 @@ export function createHud({
     hapticsValueEl = settingsPanel.querySelector('#settings-haptics-value');
     sensSliderEl = settingsPanel.querySelector('#settings-sens-slider');
     sensValueEl = settingsPanel.querySelector('#settings-sens-value');
+    volumeControls = [
+      ['music', 'musicVolume', 'setMusicVolume'],
+      ['voice', 'voiceVolume', 'setVoiceVolume'],
+    ].map(([id, key, setter]) => ({
+      key,
+      setter,
+      slider: settingsPanel.querySelector(`#settings-${id}-slider`),
+      value: settingsPanel.querySelector(`#settings-${id}-value`),
+    }));
     const closeBtn = settingsPanel.querySelector('#settings-close');
 
     settingsPanel.addEventListener('pointerdown', (ev) => {
@@ -592,6 +618,13 @@ export function createHud({
       syncSettingsControls();
     });
 
+    for (const { setter, slider } of volumeControls) {
+      slider.addEventListener('input', () => {
+        settings?.[setter]?.(clamp(Number(slider.value) || 0, 0, 100) / 100);
+        syncSettingsControls();
+      });
+    }
+
     syncSettingsControls();
   }
 
@@ -633,6 +666,12 @@ export function createHud({
     const sens = clamp(Number(snap.sensitivity) || 1.0, 0.2, 3.0);
     if (sensSliderEl) sensSliderEl.value = sens.toFixed(2);
     if (sensValueEl) sensValueEl.textContent = `${sens.toFixed(2)}x`;
+
+    for (const { key, slider, value } of volumeControls) {
+      const pct = Math.round(clamp(snap[key] ?? 1, 0, 1) * 100);
+      slider.value = String(pct);
+      value.textContent = `${pct}%`;
+    }
   }
 
   function setSettingsOpen(open) {
