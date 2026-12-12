@@ -108,18 +108,18 @@ export const SEALING_STEPS = Object.freeze([
   }),
 ]);
 
-// HUD callouts per step: the big centre banner (title, subtitle) and a radio line (speaker, text).
+// HUD callouts per step: the big centre banner (title, subtitle) and a radio line (speaker, text, voice id).
 const STEP_CALLOUTS = Object.freeze({
-  wake: { banner: ['STASIS BAY', 'MERROW ARC 2650, ASF RAID'], radio: ['CONTROL', 'ASF are storming Line 17. Out of the pod room and move.'] },
-  ration_contact: { radio: ['ASF', 'Armed contact in the queue. Put them down.'] },
-  push_through: { radio: ['CONTROL', 'Line broken. Reload and push for the bulkhead.'] },
-  bulkhead_corner: { banner: ['CORNERED', 'ASF AT THE SIDE DOOR'], radio: ['CONTROL', 'Breach at the side door. Hold while the Escapement cycles.'] },
-  first_shift: { banner: ['FIRST SHIFT', 'THE WALL IS A DOOR IN 2411'], radio: ['CONTROL', 'The Escapement is unlocked. Shift now and get out of there.'] },
-  cross_arcade: { radio: ['CONTROL', 'Follow the gold chevrons through the arcade.'] },
-  arcade_exited: { banner: ['SECTION 2 COMPLETE', 'MARKET STREET'], radio: ['CONTROL', 'Market ahead. Expect ASF.'] },
-  market_wave1: { banner: ['WAVE 1', 'ASF PATROL'], radio: ['ASF', 'Contact. Hold the chokepoint.'] },
-  market_wave2: { banner: ['WAVE 2', 'REINFORCEMENTS'], radio: ['ASF', 'Flank them. Walkway and alley.'] },
-  market_clear: { banner: ['MARKET CLEAR', 'SHIFT TO NOW'], radio: ['CONTROL', 'The east gate is open in NOW.'] },
+  wake: { banner: ['STASIS BAY', 'MERROW ARC 2650, ASF RAID'], radio: ['CONTROL', 'ASF are storming Line 17. Out of the pod room and move.', 'radio_wake'] },
+  ration_contact: { radio: ['ASF', 'Armed contact in the queue. Put them down.', 'radio_ration'] },
+  push_through: { radio: ['CONTROL', 'Line broken. Reload and push for the bulkhead.', 'radio_push'] },
+  bulkhead_corner: { banner: ['CORNERED', 'ASF AT THE SIDE DOOR'], radio: ['CONTROL', 'Breach at the side door. Hold while the Escapement cycles.', 'radio_corner'] },
+  first_shift: { banner: ['FIRST SHIFT', 'THE WALL IS A DOOR IN 2411'], radio: ['CONTROL', 'The Escapement is unlocked. Shift now and get out of there.', 'radio_shift'] },
+  cross_arcade: { radio: ['CONTROL', 'Follow the gold chevrons through the arcade.', 'radio_arcade'] },
+  arcade_exited: { banner: ['SECTION 2 COMPLETE', 'MARKET STREET'], radio: ['CONTROL', 'Market ahead. Expect ASF.', 'radio_market'] },
+  market_wave1: { banner: ['WAVE 1', 'ASF PATROL'], radio: ['ASF', 'Contact. Hold the chokepoint.', 'radio_wave1'] },
+  market_wave2: { banner: ['WAVE 2', 'REINFORCEMENTS'], radio: ['ASF', 'Flank them. Walkway and alley.', 'radio_wave2'] },
+  market_clear: { banner: ['MARKET CLEAR', 'SHIFT TO NOW'], radio: ['CONTROL', 'The east gate is open in NOW.', 'radio_gate'] },
   scrubber_entrance: { banner: ['SECTION 3 COMPLETE', 'SCRUBBER HALLS'] },
 });
 
@@ -440,7 +440,11 @@ export function createSealingMission({
     const callout = STEP_CALLOUTS[stepId];
     if (!callout || !hud) return;
     if (callout.banner) hud.banner?.(callout.banner[0], callout.banner[1]);
-    if (callout.radio) hud.radio?.(callout.radio[0], callout.radio[1]);
+    if (callout.radio) {
+      const [speaker, text, voice] = callout.radio;
+      hud.radio?.(speaker, text);
+      if (!cutscenes?.isActive) audio?.playVoice?.(voice);
+    }
   }
 
   /**

@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "verify": "node scripts/verify.mjs",
     "verify:jump": "node scripts/verify-jump.mjs",
-    "verify:cutscenes": "node scripts/verify-cutscenes.mjs"
+    "verify:cutscenes": "node scripts/verify-cutscenes.mjs",
+    "verify:audio": "node scripts/verify-audio.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

@@ -18,6 +18,7 @@ import { createLevelDressing } from './world/levelDressing.js';
 import { createSealingMission } from './mission/sealing.js';
 import { createShiftSystem } from './world/shift.js';
 import { createAudioEngine } from './fx/audio.js';
+import { createMusicDirector } from './fx/musicDirector.js';
 import { createCombatFx } from './fx/fx.js';
 import { createTargets } from './combat/targets.js';
 import { createEnemies, ENEMY_TUNING } from './combat/enemies.js';
@@ -280,6 +281,15 @@ const weapon = createWeapon({
   getTimeline: () => appState.timeline,
 });
 
+const musicDirector = createMusicDirector({
+  audio,
+  player,
+  getEnemies: () => enemies,
+  getTimeline: () => appState.timeline,
+  isCinematic: () => Boolean(cine?.isActive),
+  isLive: () => appState.ready && (appState.playing || appState.testMode),
+});
+
 /**
  * Performs the instant world swap (no load, no compile):
  * camera layer flip + active CollisionWorld swap + shared light pool + fog/env + AO history reset.
@@ -509,6 +519,7 @@ function tickPresentationStage(dt, cmd) {
   post.tickEffects(dt);
   shift.tickEffects(dt);
   audio.tick(dt, time.scale);
+  musicDirector.tick(dt);
   hud?.tick(dt);
 
   // Advance hitstop / time-slow envelope at end of tick so every system saw this frame's scale.
