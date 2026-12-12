@@ -1,6 +1,7 @@
-// Close-up screenshots of ASF soldiers (and Commander Voss) mid cutscene, plus draw call / program counts.
+// Close-up screenshots of the four soldier variants lined up in the ration corridor (ASF trooper,
+// Commander Voss, Merrow Watch, salvage crew), plus draw call / program counts mid intro cutscene.
 // Usage: node scripts/shots-soldiers.mjs [--measure-only] [--low]
-// Requires `npm run build` first. Writes /workspace/second-hand-shots/asf-soldiers-{desktop,phone}.png.
+// Requires `npm run build` first. Writes /workspace/second-hand-shots/blender-soldiers-{desktop,phone}.png.
 
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
@@ -29,10 +30,17 @@ async function waitHttp(url) {
   throw new Error('preview server timeout');
 }
 
-// Close-up rig: [camera pos, look target, fov] aimed at the ASF squad once they hold the line.
+// Lineup: [variant, position, yaw, clip]. The soldiers face -X, toward the camera.
+const FACE = -Math.PI / 2;
+const LINEUP = [
+  ['salvage', [-31.9, 0, -1.2], FACE + 0.25, 'Idle_Gun'],
+  ['asf', [-32.4, 0, -0.45], FACE + 0.1, 'Idle_Gun_Pointing'],
+  ['voss', [-32.4, 0, 0.4], FACE - 0.15, 'Idle_Gun'],
+  ['watch', [-31.9, 0, 1.15], FACE - 0.3, 'Idle_Gun'],
+];
 const CLOSE = {
-  desktop: { pos: [-31.9, 1.55, 0.3], look: [-27.4, 1.4, -0.2], fov: 34 },
-  phone: { pos: [-31.9, 1.55, 0.3], look: [-27.4, 1.4, -0.2], fov: 40 },
+  desktop: { pos: [-35.7, 1.3, 0.0], look: [-32.0, 0.88, 0.0], fov: 42 },
+  phone: { pos: [-35.6, 1.3, 0.0], look: [-32.0, 0.88, 0.0], fov: 42 },
 };
 const SHOT_T = 14.4; // two troopers sprint in with Voss striding behind them
 
@@ -64,13 +72,23 @@ async function run(browser, baseUrl, kind) {
   await page.evaluate((s) => window.__sh.cinematics.advance(s), SHOT_T - 0.5);
   await frames();
   out.squadWide = await info();
-  const c = CLOSE[kind];
-  await page.evaluate((c) => window.__sh.cinematics.setDebugCamera(c.pos, c.look, c.fov), c);
-  await frames(4);
-  out.closeUp = await info();
   if (!args.has('--measure-only')) {
     mkdirSync(SHOTS_DIR, { recursive: true });
-    await page.screenshot({ path: path.join(SHOTS_DIR, `asf-soldiers-${kind}.png`) });
+    await page.screenshot({ path: path.join(SHOTS_DIR, `blender-soldiers-action-${kind}.png`) });
+  }
+  // Fresh intro, stopped before the squad arrives, so the corridor is clear for the lineup.
+  await page.evaluate(() => { const c = window.__sh.cinematics; c.reset(); c.play('intro'); c.advance(10); });
+  await page.evaluate(({ lineup, c }) => {
+    const cine = window.__sh.cinematics;
+    for (const l of lineup) cine.stageActor(...l);
+    cine.setDebugCamera(c.pos, c.look, c.fov);
+  }, { lineup: LINEUP, c: CLOSE[kind] });
+  await page.addStyleTag({ content: '#cine-sub, #cine-skip { display: none !important; }' });
+  await frames(4);
+  out.lineup = await info();
+  if (!args.has('--measure-only')) {
+    mkdirSync(SHOTS_DIR, { recursive: true });
+    await page.screenshot({ path: path.join(SHOTS_DIR, `blender-soldiers-${kind}.png`) });
   }
   out.errors = errors;
   await ctx.close();

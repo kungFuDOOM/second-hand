@@ -833,7 +833,7 @@ async function boot() {
     createViewmodel({ vmScene, vmCamera, renderer, initialTimeline: appState.timeline }),
     audio.preload(),
     // Animated enemy soldier GLB; resolves null on failure so enemies fall back to primitives.
-    loadSoldierModel({ height: ENEMY_TUNING.height }),
+    loadSoldierModel({ height: ENEMY_TUNING.height, quality: settings.quality }),
   ]);
 
   lighting = loadedLighting;

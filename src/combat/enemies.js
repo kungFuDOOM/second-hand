@@ -4,7 +4,6 @@ import { clone as cloneSkinnedHierarchy } from 'three/addons/utils/SkeletonUtils
 import { clamp, damp, lerp } from '../core/math.js';
 import { ENEMY_FIRE_TUNING, enemyHitChance } from './enemyAccuracy.js';
 import { createSoldierCrouch, findSoldierMesh } from './soldierModel.js';
-import { createSoldierTextures } from './soldierGear.js';
 import { PLAYER_TUNING } from '../player/player.js';
 import { LAYER_NOW, LAYER_SHARED, LAYER_THEN } from '../world/levelMerrow.js';
 
@@ -69,59 +68,12 @@ const HIT_VOLUMES = Object.freeze({
   body: Object.freeze({ hx: 0.28, hy: 0.66, hz: 0.22, cy: 0.72, cz: 0.04 }),
 });
 
-/**
- * Faction tints for the soldier model's four material slots (shared per variant).
- * ASF troopers: cold dark grey blue with a pale visor. Salvage crew: worn olive and rust browns.
- */
-const FACTION_PALETTES = Object.freeze({
-  asf: Object.freeze({
-    body: { color: '#3c4553', roughness: 0.78, metalness: 0.08, normalScale: 0.7 },
-    gear: { color: '#1c2128', roughness: 0.6, metalness: 0.3, normalScale: 0.5 },
-    skin: { color: '#b48a6c', roughness: 0.68, metalness: 0.0 },
-    visor: { color: '#06090c', roughness: 0.05, metalness: 0.92, emissive: '#5fa9cf', emissiveIntensity: 0.35, envMapIntensity: 1.6 },
-    fade: '#3c4553',
-    gear3d: 'trooper',
-  }),
-  // Commander Voss: ink black coat uniform, bare face under the peaked cap.
-  voss: Object.freeze({
-    body: { color: '#17181d', roughness: 0.7, metalness: 0.1, normalScale: 0.6 },
-    gear: { color: '#0b0b0e', roughness: 0.5, metalness: 0.35, normalScale: 0.4 },
-    skin: { color: '#26262c', roughness: 0.55, metalness: 0.05 }, // gloves and high collar
-    visor: { color: '#c09b82', roughness: 0.66, metalness: 0.0 },
-    fade: '#17181d',
-    gear3d: 'voss',
-  }),
-  salvage: Object.freeze({
-    body: { color: '#5b5a38', roughness: 0.86, metalness: 0.06, normalScale: 0.8 },
-    gear: { color: '#46301f', roughness: 0.8, metalness: 0.16, normalScale: 0.6 },
-    skin: { color: '#a97f60', roughness: 0.7, metalness: 0.0 },
-    visor: { color: '#4a3220', roughness: 0.3, metalness: 0.2, emissive: '#ff9f43', emissiveIntensity: 0.35 },
-    fade: '#5b5a38',
-    gear3d: null,
-  }),
-  // Merrow Watch (intro allies): worn blue grey, orange armbands, no Sealing Force armor or mark.
-  watch: Object.freeze({
-    body: { color: '#667686', roughness: 0.88, metalness: 0.04, normalScale: 0.9 },
-    gear: { color: '#46525c', roughness: 0.78, metalness: 0.14, normalScale: 0.6 },
-    skin: { color: '#a97f60', roughness: 0.7, metalness: 0.0 },
-    visor: { color: '#b48a6c', roughness: 0.68, metalness: 0.0 },
-    fade: '#667686',
-    gear3d: null,
-    band: { bone: 'UpperArmL', color: '#ff7a1c', emissive: 0.45 },
-  }),
-  // Holt in the stasis pod: bare head, dark undersuit, Escapement on the left wrist.
-  holt: Object.freeze({
-    body: { color: '#2a3138', roughness: 0.6, metalness: 0.1, normalScale: 0.5 },
-    gear: { color: '#171b20', roughness: 0.55, metalness: 0.2, normalScale: 0.4 },
-    skin: { color: '#b48a6c', roughness: 0.66, metalness: 0.0 },
-    visor: { color: '#b48a6c', roughness: 0.66, metalness: 0.0 },
-    fade: '#2a3138',
-    gear3d: null,
-    band: { bone: 'LowerArmL', color: '#46d8d2', emissive: 1.4 },
-  }),
-});
-
-const factionKey = (variant) => (FACTION_PALETTES[variant] ? variant : 'salvage');
+// Look variants: one mesh and material each (soldierModel.js); anything else is salvage crew.
+// Holt (stasis pod) is derived from the Merrow Watch mesh: no weapon, bare head, Escapement band.
+const factionKey = (variant) =>
+  variant === 'asf' || variant === 'voss' || variant === 'watch' || variant === 'holt' ? variant : 'salvage';
+const HOLT_TINT = '#6c737c'; // darkens the Watch texture into an undersuit
+const HOLT_BAND = Object.freeze({ bone: 'LowerArmL', color: '#46d8d2', emissive: 1.4 });
 
 // Animation clip timing.
 const ANIM_FADE = 0.2;
@@ -147,8 +99,13 @@ const SOLDIER_LOOP_CLIPS = Object.freeze([
 ]);
 const SOLDIER_ONE_SHOT_CLIPS = Object.freeze(['Idle_Gun_Shoot', 'HitRecieve', 'HitRecieve_2', 'Death']);
 
-// Sidearm muzzle in weapon-mount space (+Z down the barrel).
-const SIDEARM_MUZZLE = Object.freeze({ x: 0, y: 0.06, z: 0.32 });
+// Muzzle of each variant's baked-in weapon, in weapon-mount space (+Z down the barrel).
+const MUZZLES = Object.freeze({
+  asf: Object.freeze({ x: 0, y: 0.06, z: 0.43 }),
+  watch: Object.freeze({ x: 0, y: 0.06, z: 0.43 }),
+  salvage: Object.freeze({ x: 0, y: 0.064, z: 0.41 }),
+  voss: Object.freeze({ x: 0, y: 0.066, z: 0.17 }),
+});
 
 /**
  * 6 salvage crew enemies across Merrow block: 4 in NOW (2650) and 2 in THEN (2411).
@@ -425,26 +382,6 @@ function mergePrimitiveParts(parts) {
 }
 
 /**
- * Compact sidearm carried in the soldier model's right hand (one shared geometry for all enemies).
- * Origin at the grip, barrel down +Z, muzzle at SIDEARM_MUZZLE.
- */
-function createSidearmGeometry() {
-  return mergePrimitiveParts([
-    [new THREE.BoxGeometry(0.05, 0.075, 0.28).translate(0, 0.05, 0.07), null],
-    [
-      new THREE.CylinderGeometry(0.013, 0.013, 0.1, 8)
-        .rotateX(Math.PI * 0.5)
-        .translate(0, SIDEARM_MUZZLE.y, SIDEARM_MUZZLE.z - 0.05),
-      null,
-    ],
-    [new THREE.BoxGeometry(0.035, 0.1, 0.045).rotateX(-0.25).translate(0, -0.025, 0.0), null],
-    [new THREE.BoxGeometry(0.03, 0.13, 0.04).translate(0, -0.04, 0.12), null],
-    [new THREE.BoxGeometry(0.035, 0.05, 0.12).translate(0, 0.045, -0.13), null],
-    [new THREE.BoxGeometry(0.02, 0.02, 0.05).translate(0, 0.098, 0.02), null],
-  ]);
-}
-
-/**
  * Fallback primitive soldier geometries, used only when enemy_soldier.glb fails to load.
  * Local forward is +Z, feet sit at y = 0.
  */
@@ -570,103 +507,66 @@ export function createEnemies({
   }
 
   // ---------------------------------------------------------------------------
-  // Skinned soldier resources (enemy_soldier.glb), shared by every enemy.
+  // Skinned soldier resources (soldierModel.js), shared by every enemy.
   // ---------------------------------------------------------------------------
-  const sidearmGeom = soldierAsset ? createSidearmGeometry() : null;
-  if (sidearmGeom) ownedGeometries.push(sidearmGeom);
-
-  // Quality tier: Low drops the detail maps and the extra armor pieces (smaller gear geometry).
+  // Quality tier: Low uses the decimated meshes with half size textures (same shader programs).
   let lowTier = quality === 'Low';
-  const soldierTex = soldierAsset ? createSoldierTextures() : null;
-  const plateMats = { high: null, low: null };
-  function getPlateMaterial() {
-    const tierKey = lowTier ? 'low' : 'high';
-    if (plateMats[tierKey]) return plateMats[tierKey];
-    const mat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      vertexColors: true,
-      roughness: 0.6,
-      metalness: 0.32,
-    });
-    if (!lowTier) {
-      mat.map = soldierTex.atlas;
-      soldierTex.plateNormal.channel = 1;
-      soldierTex.plateRough.channel = 1;
-      mat.normalMap = soldierTex.plateNormal;
-      mat.normalScale.set(0.45, 0.45);
-      mat.roughnessMap = soldierTex.plateRough;
-    }
-    mat.name = `enemy-gear-plate-${tierKey}`;
-    plateMats[tierKey] = mat;
-    ownedMaterials.push(mat);
-    return mat;
+  const variantAsset = (key) =>
+    (soldierAsset.tiers[lowTier ? 'Low' : 'High'] ?? soldierAsset.tiers[lowTier ? 'High' : 'Low'])[key];
+  if (soldierAsset) {
+    // The death fade keeps each soldier's own texture, so the prototype needs a map to share its program.
+    fadePrototypeMat.color.set('#ffffff');
+    fadePrototypeMat.map = variantAsset('asf').material.map;
   }
 
-  const factionMaterials = new Map();
-  function getFactionMaterials(variant) {
-    const key = factionKey(variant);
-    const mapKey = `${key}:${lowTier ? 'low' : 'high'}`;
-    let entry = factionMaterials.get(mapKey);
-    if (entry) return entry;
-    const palette = FACTION_PALETTES[key];
-    const bySlot = {};
-    for (const slot of ['body', 'gear', 'skin', 'visor']) {
-      const p = palette[slot];
-      const mat = new THREE.MeshStandardMaterial({
-        color: p.color,
-        roughness: p.roughness,
-        metalness: p.metalness,
-      });
-      if (p.emissive) {
-        mat.emissive.set(p.emissive);
-        mat.emissiveIntensity = p.emissiveIntensity;
-      }
-      if (p.envMapIntensity) mat.envMapIntensity = p.envMapIntensity;
-      if (!lowTier && (slot === 'body' || slot === 'gear')) {
-        // Fabric weave micro normal (UVs are bind-pose metres).
-        mat.normalMap = soldierTex.weaveNormal;
-        mat.normalScale.set(p.normalScale, p.normalScale);
-      }
-      mat.name = `enemy-${mapKey}-${slot}`;
-      bySlot[slot] = mat;
-      ownedMaterials.push(mat);
+  const holtLooks = new Map();
+  /** Watch mesh minus the triangles rigid to the right wrist (the baked-in weapon), darkened. */
+  function holtLook() {
+    const watch = variantAsset('watch');
+    let look = holtLooks.get(watch);
+    if (look) return look;
+    const wrist = soldierAsset.mesh.skeleton.bones.findIndex((b) => b.name === 'WristR');
+    const { skinIndex, skinWeight } = watch.geometry.attributes;
+    const onWrist = (v) =>
+      [0, 1, 2, 3].some((k) => skinIndex.getComponent(v, k) === wrist && skinWeight.getComponent(v, k) > 0.99);
+    const source = watch.geometry.index.array;
+    const kept = [];
+    for (let i = 0; i < source.length; i += 3) {
+      const tri = [source[i], source[i + 1], source[i + 2]];
+      if (!tri.every(onWrist)) kept.push(...tri);
     }
-    entry = {
-      key,
-      list: soldierAsset ? soldierAsset.slots.map((slot) => bySlot[slot]) : [],
-      fadeColor: palette.fade,
-      gearKind: palette.gear3d,
-    };
-    factionMaterials.set(mapKey, entry);
-    return entry;
+    const geometry = new THREE.BufferGeometry();
+    for (const [name, attribute] of Object.entries(watch.geometry.attributes)) geometry.setAttribute(name, attribute);
+    geometry.setIndex(kept);
+    geometry.boundingSphere = watch.geometry.boundingSphere;
+    const material = watch.material.clone();
+    material.color.set(HOLT_TINT);
+    ownedGeometries.push(geometry);
+    ownedMaterials.push(material);
+    look = { geometry, material };
+    holtLooks.set(watch, look);
+    return look;
   }
 
   /**
-   * Skinned soldier visual: SkeletonUtils clone of the shared template, faction materials,
-   * sidearm in the right hand, and one AnimationMixer mapping AI state to authored clips.
-   */
-  /**
-   * Shared soldier clone (faction materials, armor kit, sidearm in the right hand), used by
-   * enemies and cutscene actors. `rig.setVariant` swaps faction look; `rigs` lets a quality
-   * change re-skin every live soldier.
+   * Shared soldier clone (one textured mesh per variant, weapon included), used by enemies and
+   * cutscene actors. `rig.setVariant` swaps the look; `rigs` lets a quality change re-skin every
+   * live soldier.
    */
   const rigs = new Set();
   const bandGeom = new THREE.CylinderGeometry(0.083, 0.083, 0.085, 16, 1, true);
   ownedGeometries.push(bandGeom);
-  const bandMats = new Map();
-  function getBand(model, key) {
-    const spec = FACTION_PALETTES[key].band;
-    const bone = model.getObjectByName(spec.bone);
+  let bandMat = null;
+  function getBand(model) {
+    const bone = model.getObjectByName(HOLT_BAND.bone);
     if (!bone) return null;
-    let mat = bandMats.get(key);
-    if (!mat) {
-      mat = new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.7, side: THREE.DoubleSide });
-      mat.emissive.set(spec.color);
-      mat.emissiveIntensity = spec.emissive;
-      bandMats.set(key, mat);
-      ownedMaterials.push(mat);
+    if (!bandMat) {
+      bandMat = new THREE.MeshStandardMaterial({ color: HOLT_BAND.color, roughness: 0.7, side: THREE.DoubleSide });
+      bandMat.emissive.set(HOLT_BAND.color);
+      bandMat.emissiveIntensity = HOLT_BAND.emissive;
+      ownedMaterials.push(bandMat);
     }
-    const band = new THREE.Mesh(bandGeom, mat);
+    const band = new THREE.Mesh(bandGeom, bandMat);
     model.updateMatrixWorld(true);
     band.scale.setScalar(1 / bone.getWorldScale(new THREE.Vector3()).x);
     const child = bone.children.find((c) => c.isBone);
@@ -711,67 +611,33 @@ export function createEnemies({
     model.name = `${id}-soldier`;
     const mesh = findSoldierMesh(model);
     mesh.name = `${id}-soldier-mesh`;
+    mesh.boundingSphere = soldierAsset.mesh.boundingSphere;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-
-    // One skinned armor mesh per soldier, sharing the main skeleton (rigid pieces + Voss coat).
-    const gear = new THREE.SkinnedMesh(
-      soldierAsset.gearKit.trooper.high,
-      getPlateMaterial()
-    );
-    gear.name = `${id}-gear`;
-    gear.position.copy(mesh.position);
-    gear.quaternion.copy(mesh.quaternion);
-    gear.scale.copy(mesh.scale);
-    mesh.parent.add(gear);
-    gear.updateMatrixWorld(true);
-    gear.bind(mesh.skeleton, mesh.bindMatrix);
-    gear.boundingSphere = mesh.boundingSphere;
-    gear.castShadow = true;
-    gear.receiveShadow = true;
-
-    const mount = model.getObjectByName('enemy-weapon-mount');
-    const gunMesh = new THREE.Mesh(sidearmGeom, weaponMat);
-    gunMesh.name = `${id}-sidearm`;
-    gunMesh.castShadow = false;
-    gunMesh.receiveShadow = true;
-    mount.add(gunMesh);
 
     const rig = {
       model,
       mesh,
-      gear,
-      mount,
-      gunMesh,
-      faction: null,
+      mount: model.getObjectByName('enemy-weapon-mount'),
       variant: null,
-      bands: {},
+      material: null,
+      band: null,
       head: null,
       helmet: model.getObjectByName('Head'),
       setVariant(next) {
-        const faction = getFactionMaterials(next);
-        rig.faction = faction;
-        rig.variant = faction.key;
-        gunMesh.visible = faction.key !== 'holt';
-        for (const [k, b] of Object.entries(rig.bands)) b.visible = k === faction.key;
-        if (FACTION_PALETTES[faction.key].band && !rig.bands[faction.key]) {
-          const band = getBand(model, faction.key);
-          if (band) rig.bands[faction.key] = band;
-        }
-        mesh.material = faction.list;
-        const bare = faction.key === 'holt';
+        rig.variant = factionKey(next);
+        const bare = rig.variant === 'holt';
+        const look = bare ? holtLook() : variantAsset(rig.variant);
+        rig.material = look.material;
+        mesh.geometry = look.geometry;
+        mesh.material = look.material;
+        if (bare && !rig.band) rig.band = getBand(model);
         if (bare && !rig.head) rig.head = buildBareHead(model);
+        if (rig.band) rig.band.visible = bare;
         if (rig.head) rig.head.visible = bare;
-        rig.helmet?.scale.setScalar(bare ? 0.001 : 1);
-        if (faction.gearKind) {
-          gear.geometry = soldierAsset.gearKit[faction.gearKind][lowTier ? 'low' : 'high'];
-          gear.material = getPlateMaterial();
-          gear.visible = true;
-        } else {
-          gear.visible = false;
-        }
+        rig.helmet?.scale.setScalar(bare ? 0.001 : 1); // hides the helmet and face with the Head bone
       },
-      /** Applies the current quality tier to materials and armor geometry. */
+      /** Applies the current quality tier. */
       refresh() {
         rig.setVariant(rig.variant);
       },
@@ -785,22 +651,26 @@ export function createEnemies({
     const next = tier === 'Low';
     if (next === lowTier) return;
     lowTier = next;
-    for (const rig of rigs) rig.refresh();
+    if (!soldierAsset) return;
+    soldierAsset.loadTier(tier).then(
+      () => {
+        for (const rig of rigs) rig.refresh();
+      },
+      (error) => console.warn('[enemies] soldier meshes for this quality tier failed to load', error)
+    );
   }
 
-  // Hidden skinned instances revealed only during boot warmup: one opaque (shadow + AO + forward
-  // skinned programs) and one with the death-fade material (transparent skinned program).
+  // Hidden skinned instances revealed only during boot warmup: one opaque per variant (shader
+  // programs, geometry and textures) and one with the death-fade material (transparent program).
   const warmupSoldiers = [];
   if (soldierAsset) {
-    const opaque = cloneSoldierRig('enemy-warmup', 'asf').model;
-    opaque.name = 'enemy-soldier-warmup';
+    const opaque = ['asf', 'voss', 'watch', 'salvage'].map((v) => cloneSoldierRig(`enemy-warmup-${v}`, v).model);
     const faded = cloneSoldierRig('enemy-fade-warmup', 'asf');
     faded.model.name = 'enemy-soldier-fade-warmup';
-    for (const m of [faded.mesh, faded.gear]) {
-      m.material = fadePrototypeMat;
-      m.castShadow = false;
-    }
-    for (const w of [opaque, faded.model]) {
+    faded.mesh.material = fadePrototypeMat;
+    faded.mesh.castShadow = false;
+    rigs.delete(faded);
+    for (const w of [...opaque, faded.model]) {
       setObjectLayer(w, LAYER_SHARED);
       w.visible = false;
       root.add(w);
@@ -810,14 +680,15 @@ export function createEnemies({
 
   function createSkinnedVisual(spec) {
     const rig = cloneSoldierRig(spec.id, spec.variant);
-    const { faction, model, mesh, mount, gunMesh } = rig;
+    const { model, mesh, mount } = rig;
+    const muzzle = MUZZLES[rig.variant];
 
     const muzzleAnchor = new THREE.Object3D();
-    muzzleAnchor.position.set(SIDEARM_MUZZLE.x, SIDEARM_MUZZLE.y, SIDEARM_MUZZLE.z);
+    muzzleAnchor.position.set(muzzle.x, muzzle.y, muzzle.z);
     mount.add(muzzleAnchor);
 
     const fadeMat = fadePrototypeMat.clone();
-    fadeMat.color.set(faction.fadeColor);
+    fadeMat.map = rig.material.map;
     ownedMaterials.push(fadeMat);
 
     // Procedural cover crouch (no crouch clip ships with the model).
@@ -1008,18 +879,10 @@ export function createEnemies({
         {
           mesh,
           get origMat() {
-            return rig.faction.list;
+            return rig.material;
           },
           castsShadow: true,
         },
-        {
-          mesh: rig.gear,
-          get origMat() {
-            return getPlateMaterial();
-          },
-          castsShadow: true,
-        },
-        { mesh: gunMesh, origMat: weaponMat, castsShadow: false },
       ],
       bones: mesh.skeleton.bones.length,
       update,
@@ -2419,11 +2282,11 @@ export function createEnemies({
           w.position
             .copy(_vecA)
             .addScaledVector(_vecB, 3.4)
-            .addScaledVector(_vecC, i === 0 ? -0.6 : 0.6);
+            .addScaledVector(_vecC, (i - (warmupSoldiers.length - 1) / 2) * 0.55);
           w.position.y = _vecA.y - 1.5;
           w.rotation.y = Math.atan2(-_vecB.x, -_vecB.z);
         } else {
-          w.position.set(i === 0 ? -0.6 : 0.6, 0, -3.4);
+          w.position.set((i - (warmupSoldiers.length - 1) / 2) * 0.55, 0, -3.4);
         }
         w.visible = true;
         w.updateMatrixWorld(true);
@@ -2441,7 +2304,7 @@ export function createEnemies({
 
   // ---------------------------------------------------------------------------
   // Cutscene actors: pooled stand-in soldiers with their own mixers (the world clock may be frozen).
-  // They reuse the enemy materials, sidearm geometry and clips, so no new shader programs appear.
+  // They reuse the enemy meshes, materials and clips, so no new shader programs appear.
   // ---------------------------------------------------------------------------
   const ACTOR_POOL_MAX = 8;
   const actorPool = [];
