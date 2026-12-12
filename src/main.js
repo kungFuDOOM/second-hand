@@ -14,6 +14,7 @@ import {
 import { buildRationCorridorSection } from './world/sealing/rationCorridor.js';
 import { buildThenArcadeSection } from './world/sealing/thenArcade.js';
 import { buildThenMarketSection } from './world/sealing/thenMarket.js';
+import { createLevelDressing } from './world/levelDressing.js';
 import { createSealingMission } from './mission/sealing.js';
 import { createShiftSystem } from './world/shift.js';
 import { createAudioEngine } from './fx/audio.js';
@@ -109,6 +110,7 @@ const vmCamera = new THREE.PerspectiveCamera(
 
 // Runtime world references populated during async boot().
 let level = null;
+let dressing = null;
 let lighting = null;
 let atmosphere = null;
 let viewmodel = null;
@@ -502,6 +504,7 @@ function tickPresentationStage(dt, cmd) {
   if (atmosphere) {
     atmosphere.tick(worldDt);
   }
+  dressing?.tick(worldDt, { timeline: appState.timeline });
   cine?.lateTick();
   post.tickEffects(dt);
   shift.tickEffects(dt);
@@ -853,6 +856,9 @@ async function boot() {
   viewmodel = loadedViewmodel;
   activeCollision = level.collision.then;
 
+  // Blender prop dressing, storm, fire, fog and reflections (before warmup so shaders compile once).
+  dressing = await createLevelDressing({ renderer, scene, camera, level, post, audio, settings });
+
   // Build lightweight per-timeline atmosphere (THEN drifting petals, NOW dust motes, lamp light cards).
   atmosphere = createAtmosphere({ scene, settings });
   atmosphere.resize(
@@ -927,7 +933,9 @@ async function boot() {
   );
   cameraRig.snap(player);
 
-  // Start in THEN (2411).
+  // Capture the reflection probes under NOW lighting, then start in THEN (2411).
+  applyTimeline(1, { renderNow: false });
+  dressing.captureReflections();
   applyTimeline(0, { renderNow: false });
 
   loadingStatus.textContent = 'Warming shaders and post pipeline...';
