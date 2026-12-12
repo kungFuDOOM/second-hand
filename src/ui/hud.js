@@ -1580,9 +1580,18 @@ export function createHud({
     syncDom();
   }
 
+  // Cutscenes hide the whole HUD (and the settings / inspect buttons) while the director plays.
+  let cinematic = false;
+  function setCinematic(on) {
+    cinematic = Boolean(on);
+    root.classList.toggle('hud-cinematic', cinematic);
+    document.body.classList.toggle('sh-cinematic', cinematic);
+  }
+
   function getState() {
     const tl = getTimeline() === 1 ? 1 : 0;
     return {
+      hudHidden: cinematic,
       timeline: tl,
       timelineLabel: TIMELINE_COPY[tl].tag,
       timelineSub: TIMELINE_COPY[tl].sub,
@@ -1657,6 +1666,7 @@ export function createHud({
     clearHint,
     showDenyMessage,
     setSettingsOpen,
+    setCinematic,
     get settingsOpen() {
       return settingsOpen;
     },

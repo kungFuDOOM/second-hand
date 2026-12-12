@@ -1,0 +1,725 @@
+import * as THREE from 'three';
+import { CUTSCENES } from './scenes.js';
+
+/**
+ * In-engine cutscene director (real-time game graphics, no video).
+ *
+ * A scene is plain data (see scenes.js): consecutive shots with camera position / look / fov
+ * curves, actor cues (pooled stand-in soldiers from enemies.js), subtitle, sfx and event cues.
+ * While a scene plays the director owns the camera (applied after the camera rig each frame),
+ * hides the HUD and viewmodel, locks input, and main.js freezes enemies, AI and mission timers.
+ * Every scene plays once per run, can be skipped, and hands control back with either a short
+ * camera blend or a dip to black.
+ */
+
+const BLEND_SECONDS = 0.6;
+const SKIP_LOCKOUT_SECONDS = 0.25;
+const KEY_SUPPRESS_MS = 450;
+const SKIP_KEYS = new Set(['Enter', 'Escape', 'Space', 'NumpadEnter']);
+const PAD_SKIP_BUTTONS = [0, 1, 9]; // A, B, Start
+const WALK_REF_SPEED = 1.6;
+const RUN_REF_SPEED = 4.0;
+
+const STYLE = `
+#cine { position: fixed; inset: 0; pointer-events: none; z-index: 22; visibility: hidden;
+  --cine-bar: max(7dvh, calc((100dvh - 100vw / 2.39) / 2));
+  font-family: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif; }
+@supports not (height: 1dvh) {
+  #cine { --cine-bar: max(7vh, calc((100vh - 100vw / 2.39) / 2)); } }
+#cine.on, #cine.leaving { visibility: visible; }
+#cine .cine-bar { position: absolute; left: 0; right: 0; height: var(--cine-bar); background: #000;
+  transform: scaleY(0); transition: transform 450ms cubic-bezier(0.2, 0.7, 0.2, 1); }
+#cine .cine-top { top: 0; transform-origin: top; }
+#cine .cine-bottom { bottom: 0; transform-origin: bottom; }
+#cine.on .cine-bar { transform: scaleY(1); }
+#cine-sub { position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--cine-bar) + 2dvh + env(safe-area-inset-bottom, 0px));
+  max-width: min(86vw, 900px); box-sizing: border-box; padding: 0.35em 0.8em 0.4em;
+  text-align: center; color: #f2f5f7; font-size: clamp(15px, 2.6vw, 24px); line-height: 1.25;
+  letter-spacing: 0.02em; background: rgba(6, 9, 12, 0.72); border-radius: 4px;
+  text-shadow: 0 1px 3px #000, 0 0 2px #000; opacity: 0; transition: opacity 160ms ease; }
+#cine-sub.show { opacity: 1; }
+#cine-sub .cine-spk { display: block; font-size: 0.72em; letter-spacing: 0.16em; font-weight: 700;
+  color: #46d8d2; text-transform: uppercase; }
+#cine-sub.asf .cine-spk { color: #f4b942; }
+#cine-skip { position: absolute; pointer-events: auto; cursor: pointer;
+  top: calc(var(--cine-bar) + 8px + env(safe-area-inset-top, 0px));
+  right: max(12px, env(safe-area-inset-right, 0px)); min-width: 44px; min-height: 44px;
+  padding: 0 16px; border-radius: 6px; border: 1px solid rgba(238, 242, 245, 0.55);
+  background: rgba(8, 11, 14, 0.66); color: #eef2f5; font: inherit; font-size: 15px; font-weight: 700;
+  letter-spacing: 0.14em; opacity: 0; transition: opacity 300ms ease; touch-action: manipulation; }
+#cine.on #cine-skip { opacity: 1; }
+#cine-skip:focus-visible { outline: 2px solid #46d8d2; outline-offset: 2px; }
+@media (max-height: 420px) {
+  #cine { --cine-bar: max(7dvh, calc((100dvh - 100vw / 2.39) / 2)); }
+  #cine-sub { font-size: clamp(14px, 2.2vw, 16px); bottom: calc(var(--cine-bar) + 1.5dvh + env(safe-area-inset-bottom, 0px)); }
+  #cine-skip { font-size: 13px; padding: 0 12px; }
+}
+`;
+
+const smooth = (u) => u * u * (3 - 2 * u);
+const EASE = {
+  linear: (u) => u,
+  inOut: smooth,
+  out: (u) => 1 - (1 - u) * (1 - u),
+  in: (u) => u * u,
+};
+
+function wrapAngle(a) {
+  const twoPi = Math.PI * 2;
+  return a - Math.round(a / twoPi) * twoPi;
+}
+
+/** Position/look curve over normalized time: 1 point = constant, 2 = lerp, 3+ = centripetal Catmull-Rom. */
+function makeCurve(points) {
+  if (points.length === 1) return () => points[0];
+  if (points.length === 2) {
+    const out = new THREE.Vector3();
+    return (u) => out.lerpVectors(points[0], points[1], u);
+  }
+  const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal');
+  const out = new THREE.Vector3();
+  return (u) => curve.getPoint(u, out);
+}
+
+function makeScalarCurve(values, fallback) {
+  if (!Array.isArray(values) || values.length === 0) return () => fallback;
+  if (values.length === 1) return () => values[0];
+  return (u) => {
+    const f = u * (values.length - 1);
+    const i = Math.min(values.length - 2, Math.floor(f));
+    return values[i] + (values[i + 1] - values[i]) * (f - i);
+  };
+}
+
+export function createCinematicDirector({
+  camera,
+  cameraRig = null,
+  player,
+  vmScene = null,
+  hud = null,
+  input = null,
+  audio = null,
+  settings = null,
+  getEnemies = () => null,
+  isPlaying = () => true,
+  enabled = true,
+}) {
+  let isEnabled = Boolean(enabled);
+  const played = new Set();
+
+  // Active scene runtime.
+  let scene = null;
+  let sceneId = null;
+  let t = 0;
+  let shots = [];
+  let duration = 0;
+  let shotIndex = 0;
+  let onEnd = null;
+  let cues = [];
+  let cueCursor = 0;
+  let subs = [];
+  let subText = { speaker: '', text: '' };
+  const actors = new Map();
+  let sceneSeed = 0;
+  let lastDevice = '';
+  let padPrev = false;
+  let suppressKeysUntil = 0;
+  let fadeValue = 0;
+  let viewmodelHidden = false;
+
+  // Handoff blend (camera returns to the live player camera).
+  let blending = false;
+  let blendT = 0;
+  const blendPos = new THREE.Vector3();
+  const blendQuat = new THREE.Quaternion();
+  let blendFov = 50;
+
+  // Last camera pose written by the director.
+  const camPos = new THREE.Vector3();
+  const camQuat = new THREE.Quaternion();
+  let camFov = 50;
+
+  const _eye = new THREE.Vector3();
+  const _look = new THREE.Vector3();
+  const _up = new THREE.Vector3(0, 1, 0);
+  const _zAxis = new THREE.Vector3(0, 0, 1);
+  const _m = new THREE.Matrix4();
+  const _q = new THREE.Quaternion();
+  const _tgtPos = new THREE.Vector3();
+  const _tgtQuat = new THREE.Quaternion();
+  const _origin = new THREE.Vector3();
+
+  // ---------------------------------------------------------------------------
+  // DOM
+  // ---------------------------------------------------------------------------
+  const styleEl = document.createElement('style');
+  styleEl.id = 'cine-style';
+  styleEl.textContent = STYLE;
+  document.head.appendChild(styleEl);
+
+  const root = document.createElement('div');
+  root.id = 'cine';
+  root.setAttribute('aria-hidden', 'true');
+  root.innerHTML = `
+    <div class="cine-bar cine-top"></div>
+    <div class="cine-bar cine-bottom"></div>
+    <div id="cine-sub" aria-live="polite"><span class="cine-spk"></span><span class="cine-txt"></span></div>
+    <button id="cine-skip" type="button">SKIP</button>`;
+  document.body.appendChild(root);
+  const elBarTop = root.querySelector('.cine-top');
+  const elSub = root.querySelector('#cine-sub');
+  const elSpk = root.querySelector('.cine-spk');
+  const elTxt = root.querySelector('.cine-txt');
+  const elSkip = root.querySelector('#cine-skip');
+  let leaveTimer = 0;
+
+  elSkip.addEventListener('pointerdown', (event) => event.stopPropagation());
+  elSkip.addEventListener('click', (event) => {
+    event.stopPropagation();
+    requestSkip();
+  });
+
+  function onKeyDown(event) {
+    if (!SKIP_KEYS.has(event.code)) return;
+    if (!scene) {
+      // Swallow the auto-repeat of the key that skipped, so a held Space is not a jump.
+      if (event.repeat && performance.now() < suppressKeysUntil) event.stopImmediatePropagation();
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!event.repeat) requestSkip();
+  }
+  window.addEventListener('keydown', onKeyDown, true);
+
+  function setSkipLabel() {
+    const device = input ? input.activeDevice : 'kbm';
+    if (device === lastDevice) return;
+    lastDevice = device;
+    elSkip.textContent = device === 'touch' ? 'SKIP' : device === 'gamepad' ? 'SKIP [A]' : 'SKIP [ENTER]';
+  }
+
+  function setSubtitle(speaker, text) {
+    if (speaker === subText.speaker && text === subText.text) return;
+    subText = { speaker, text };
+    if (text) {
+      elSpk.textContent = speaker || '';
+      elSpk.hidden = !speaker;
+      elTxt.textContent = text;
+      elSub.classList.toggle('asf', /^ASF\b/.test(speaker || ''));
+    }
+    elSub.classList.toggle('show', Boolean(text));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scene setup
+  // ---------------------------------------------------------------------------
+  function resolvePoint(pt, out = new THREE.Vector3()) {
+    if (Array.isArray(pt)) return out.set(pt[0], pt[1], pt[2]);
+    out.set(pt.p[0], pt.p[1], pt.p[2]);
+    if (pt.rel === 'player') {
+      out.x += _origin.x;
+      out.y += _origin.y;
+      out.z += _origin.z;
+    }
+    return out;
+  }
+
+  function compileScene(def) {
+    _origin.set(player.pos.x, player.pos.y, player.pos.z);
+    let start = 0;
+    shots = def.shots.map((shot) => {
+      const cam = shot.cam || {};
+      const compiled = {
+        start,
+        dur: shot.dur,
+        ease: EASE[cam.ease] || EASE.inOut,
+        sway: cam.sway ?? 0.012,
+        pos: makeCurve((cam.pos || [[0, 1.6, 0]]).map((p) => resolvePoint(p))),
+        look: makeCurve((cam.look || [[0, 1.6, 1]]).map((p) => resolvePoint(p))),
+        fov: makeScalarCurve(cam.fov, 50),
+        roll: cam.roll || 0,
+      };
+      start += shot.dur;
+      return compiled;
+    });
+    duration = start;
+
+    cues = [];
+    for (const a of def.actors || []) cues.push({ t: a.t ?? 0, type: 'spawn', ...a });
+    for (const c of def.cues || []) cues.push({ ...c });
+    for (const s of def.sfx || []) cues.push({ t: s.t, type: 'sfx', ...s });
+    for (const e of def.events || []) cues.push({ t: e.t, type: 'event', ...e });
+    cues.sort((a, b) => a.t - b.t);
+    cueCursor = 0;
+    subs = (def.subtitles || []).slice().sort((a, b) => a.t - b.t);
+  }
+
+  function updateCameraPose(time, outPos, outQuat) {
+    let idx = shots.length - 1;
+    for (let i = 0; i < shots.length; i++) {
+      if (time < shots[i].start + shots[i].dur) {
+        idx = i;
+        break;
+      }
+    }
+    shotIndex = idx;
+    const shot = shots[idx];
+    const u = Math.min(1, Math.max(0, (time - shot.start) / shot.dur));
+    const e = shot.ease(u);
+    _eye.copy(shot.pos(e));
+    _look.copy(shot.look(e));
+    const shakeScale = settings?.state ? Math.min(1, Math.max(0, Number(settings.state.screenShake ?? 1))) : 1;
+    if (shot.sway > 0 && shakeScale > 0) {
+      const s = shot.sway * shakeScale;
+      _eye.x += Math.sin(time * 1.7 + sceneSeed) * s;
+      _eye.y += Math.sin(time * 2.3 + sceneSeed * 2) * s * 0.7;
+      _eye.z += Math.sin(time * 1.3 + sceneSeed * 3) * s;
+    }
+    _m.lookAt(_eye, _look, _up);
+    outQuat.setFromRotationMatrix(_m);
+    if (shot.roll) {
+      _q.setFromAxisAngle(_zAxis, shot.roll * e);
+      outQuat.multiply(_q);
+    }
+    outPos.copy(_eye);
+    return shot.fov(e);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Actors
+  // ---------------------------------------------------------------------------
+  function enemiesApi() {
+    return getEnemies();
+  }
+
+  function spawnActor(cue) {
+    const enemies = enemiesApi();
+    if (!enemies?.acquireActor) return;
+    const existing = actors.get(cue.id);
+    if (existing) releaseActorEntry(cue.id);
+    const actor = enemies.acquireActor(cue.variant || 'asf');
+    if (!actor) return;
+    const p = resolvePoint(cue.at);
+    const yaw = cue.yaw ?? 0;
+    actor.setPose(p.x, p.y, p.z, yaw);
+    actor.play(cue.clip || 'Idle_Gun', { fade: 0, offset: ((sceneSeed + actors.size * 0.37) % 1) * 0.8 });
+    actors.set(cue.id, {
+      actor,
+      pos: p,
+      yaw,
+      yawTarget: yaw,
+      path: null,
+    });
+    actor.root.updateMatrixWorld(true);
+  }
+
+  function releaseActorEntry(id) {
+    const entry = actors.get(id);
+    if (!entry) return;
+    enemiesApi()?.releaseActor?.(entry.actor);
+    actors.delete(id);
+  }
+
+  function startMove(entry, cue) {
+    const pts = [entry.pos.clone()];
+    for (const p of cue.path) pts.push(resolvePoint(p));
+    const speed = cue.speed || RUN_REF_SPEED;
+    entry.path = { pts, seg: 0, speed, pending: cue.after || null };
+    if (cue.clip) {
+      const ref = cue.clip === 'Walk' ? WALK_REF_SPEED : RUN_REF_SPEED;
+      entry.actor.play(cue.clip, { fade: cue.fade ?? 0.2, timeScale: Math.min(1.4, Math.max(0.6, speed / ref)) });
+    }
+  }
+
+  function faceYaw(entry, cue) {
+    if (typeof cue.yaw === 'number') return cue.yaw;
+    const target = cue.lookAt === 'camera' ? camPos : cue.lookAt ? resolvePoint(cue.lookAt) : null;
+    if (!target) return entry.yawTarget;
+    return Math.atan2(target.x - entry.pos.x, target.z - entry.pos.z);
+  }
+
+  function tickActors(dt) {
+    for (const entry of actors.values()) {
+      const path = entry.path;
+      if (path) {
+        let step = path.speed * dt;
+        while (step > 0 && path.seg < path.pts.length - 1) {
+          const b = path.pts[path.seg + 1];
+          const dx = b.x - entry.pos.x;
+          const dz = b.z - entry.pos.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 1e-4) entry.yawTarget = Math.atan2(dx, dz);
+          if (dist <= step) {
+            entry.pos.set(b.x, b.y, b.z);
+            step -= dist;
+            path.seg += 1;
+          } else {
+            const k = step / dist;
+            entry.pos.x += dx * k;
+            entry.pos.z += dz * k;
+            step = 0;
+          }
+        }
+        if (path.seg >= path.pts.length - 1) {
+          entry.path = null;
+          if (path.pending) entry.actor.play(path.pending, { fade: 0.2 });
+        }
+      }
+      // Smooth turn toward the target yaw.
+      const diff = wrapAngle(entry.yawTarget - entry.yaw);
+      entry.yaw += diff * Math.min(1, dt * (entry.path ? 14 : 7));
+      entry.actor.setPose(entry.pos.x, entry.pos.y, entry.pos.z, entry.yaw);
+      entry.actor.update(dt);
+    }
+  }
+
+  function runCue(cue) {
+    switch (cue.type) {
+      case 'spawn':
+        spawnActor(cue);
+        break;
+      case 'despawn':
+        releaseActorEntry(cue.id);
+        break;
+      case 'play': {
+        const entry = actors.get(cue.id);
+        entry?.actor.play(cue.clip, { fade: cue.fade ?? 0.2, timeScale: cue.timeScale ?? 1 });
+        break;
+      }
+      case 'face': {
+        const entry = actors.get(cue.id);
+        if (entry) entry.yawTarget = faceYaw(entry, cue);
+        break;
+      }
+      case 'move': {
+        const entry = actors.get(cue.id);
+        if (entry) startMove(entry, cue);
+        break;
+      }
+      case 'sfx':
+        playSfx(cue);
+        break;
+      case 'event':
+        runEvent(cue);
+        break;
+      default:
+        break;
+    }
+  }
+
+  function playSfx(cue) {
+    if (!audio) return;
+    switch (cue.name) {
+      case 'enemyShot':
+        audio.playEnemyShot?.(cue.at ? resolvePoint(cue.at) : camPos);
+        break;
+      case 'telegraph':
+        audio.playEnemyTelegraph?.(cue.at ? resolvePoint(cue.at) : camPos);
+        break;
+      case 'tick':
+        audio.playLockoutReadyTick?.();
+        break;
+      case 'deny':
+        audio.playDeny?.();
+        break;
+      case 'bodyHit':
+        audio.playBodyHit?.(false);
+        break;
+      default:
+        break;
+    }
+  }
+
+  function runEvent(cue) {
+    if (cue.name === 'shake') cameraRig?.addShakeTrauma?.(cue.trauma ?? 0.4);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lifecycle
+  // ---------------------------------------------------------------------------
+  function setLocked(locked) {
+    if (locked) {
+      input?.setGameplayActive(false);
+    } else if (isPlaying()) {
+      input?.flush?.();
+      input?.setGameplayActive(true);
+    }
+  }
+
+  function setViewmodelHidden(hide) {
+    viewmodelHidden = hide;
+    if (vmScene) vmScene.visible = !hide;
+  }
+
+  function canPlay(id) {
+    return Boolean(isEnabled && CUTSCENES[id] && !scene && !played.has(id) && !player.dead);
+  }
+
+  function play(id, { onEnd: cb = null, force = false } = {}) {
+    const def = CUTSCENES[id];
+    if (!isEnabled || !def || scene || player.dead) return false;
+    if (played.has(id) && !force) return false;
+    played.add(id);
+
+    scene = def;
+    sceneId = id;
+    onEnd = cb;
+    t = 0;
+    shotIndex = 0;
+    sceneSeed = (id.length * 1.7) % 6.28;
+    compileScene(def);
+    setLocked(true);
+    setSubtitle('', '');
+    setViewmodelHidden(true);
+    hud?.setCinematic?.(true);
+    enemiesApi()?.setCutsceneHidden?.(true);
+    lastDevice = '';
+    setSkipLabel();
+    padPrev = true; // a pad button already held must not skip
+    clearTimeout(leaveTimer);
+    root.classList.remove('leaving');
+    root.classList.add('on');
+    root.setAttribute('aria-hidden', 'false');
+    blending = false;
+    fadeValue = def.fadeIn ? 1 : 0;
+
+    // First frame pose, so the very first rendered frame already belongs to the scene.
+    camFov = updateCameraPose(0, camPos, camQuat);
+    runDueCues();
+    return true;
+  }
+
+  function runDueCues() {
+    while (cueCursor < cues.length && cues[cueCursor].t <= t + 1e-6) {
+      runCue(cues[cueCursor]);
+      cueCursor += 1;
+    }
+  }
+
+  function clearActors() {
+    for (const id of Array.from(actors.keys())) releaseActorEntry(id);
+  }
+
+  /** Ends the running scene. `silent` skips the onEnd callback (mission restarts, debug cancel). */
+  function finish({ silent = false } = {}) {
+    if (!scene) return;
+    const def = scene;
+    const cb = onEnd;
+    scene = null;
+    sceneId = null;
+    onEnd = null;
+    clearActors();
+    enemiesApi()?.setCutsceneHidden?.(false);
+    setSubtitle('', '');
+    hud?.setCinematic?.(false);
+    setLocked(false);
+    suppressKeysUntil = performance.now() + KEY_SUPPRESS_MS;
+    fadeValue = 0;
+
+    root.classList.remove('on');
+    root.classList.add('leaving');
+    clearTimeout(leaveTimer);
+    leaveTimer = setTimeout(() => root.classList.remove('leaving'), 500);
+    root.setAttribute('aria-hidden', 'true');
+
+    if (!silent && def.handoff !== 'fade') {
+      blending = true;
+      blendT = 0;
+      blendPos.copy(camPos);
+      blendQuat.copy(camQuat);
+      blendFov = camFov;
+    } else {
+      blending = false;
+      setViewmodelHidden(false);
+    }
+    if (!silent && cb) cb();
+  }
+
+  function cancel() {
+    if (!scene) return;
+    finish({ silent: true });
+  }
+
+  function requestSkip() {
+    if (!scene || t < SKIP_LOCKOUT_SECONDS) return false;
+    finish();
+    return true;
+  }
+
+  function skip() {
+    if (!scene) return false;
+    finish();
+    return true;
+  }
+
+  function reset() {
+    cancel();
+    blending = false;
+    setViewmodelHidden(false);
+    played.clear();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Per frame
+  // ---------------------------------------------------------------------------
+  function pollGamepad() {
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
+    let down = false;
+    const pads = navigator.getGamepads();
+    for (const pad of pads) {
+      if (!pad) continue;
+      for (const b of PAD_SKIP_BUTTONS) {
+        if (pad.buttons[b]?.pressed) down = true;
+      }
+    }
+    if (down && !padPrev) requestSkip();
+    padPrev = down;
+  }
+
+  function tick(dt) {
+    if (blending) {
+      blendT += dt / BLEND_SECONDS;
+      if (blendT >= 0.5) setViewmodelHidden(false);
+      if (blendT >= 1) blending = false;
+    }
+    if (!scene) return;
+
+    if (player.dead) {
+      finish();
+      return;
+    }
+    // Keep the lock even if a pause/resume or gamepad start re-enabled gameplay input.
+    if (input?.gameplayActive) input.setGameplayActive(false);
+    setSkipLabel();
+
+    // Scene time only advances while the game is live (not behind the pause overlay).
+    if (!isPlaying()) return;
+    pollGamepad();
+    if (!scene) return;
+
+    t += dt;
+    runDueCues();
+    tickActors(dt);
+
+    // Subtitles.
+    let line = null;
+    for (const s of subs) {
+      if (t >= s.t && t < s.t + s.dur) {
+        line = s;
+        break;
+      }
+    }
+    setSubtitle(line ? line.speaker || '' : '', line ? line.text : '');
+
+    // Fade envelope (scene start and the dip to black before a fade handoff).
+    let fade = 0;
+    if (scene.fadeIn) fade = Math.max(fade, 1 - Math.min(1, t / scene.fadeIn));
+    if (scene.handoff === 'fade' && scene.fadeOut) {
+      fade = Math.max(fade, smooth(Math.min(1, Math.max(0, (t - (duration - scene.fadeOut)) / scene.fadeOut))));
+    }
+    fadeValue = fade;
+
+    if (t >= duration) finish();
+  }
+
+  /** Called after cameraRig.tick: overrides the camera while a scene plays or blends out. */
+  function applyCamera() {
+    if (scene) {
+      camFov = updateCameraPose(Math.min(t, duration), camPos, camQuat);
+      camera.position.copy(camPos);
+      camera.quaternion.copy(camQuat);
+      if (Math.abs(camera.fov - camFov) > 1e-4) {
+        camera.fov = camFov;
+        camera.updateProjectionMatrix();
+      }
+      return;
+    }
+    if (blending) {
+      const k = smooth(Math.min(1, blendT));
+      _tgtPos.copy(camera.position);
+      _tgtQuat.copy(camera.quaternion);
+      const targetFov = camera.fov;
+      camera.position.lerpVectors(blendPos, _tgtPos, k);
+      camera.quaternion.slerpQuaternions(blendQuat, _tgtQuat, k);
+      camera.fov = blendFov + (targetFov - blendFov) * k;
+      camera.updateProjectionMatrix();
+    }
+  }
+
+  function getState() {
+    const actorCount = actors.size;
+    return {
+      enabled: isEnabled,
+      current: sceneId,
+      active: Boolean(scene),
+      shotIndex: scene ? shotIndex : -1,
+      shotCount: scene ? shots.length : 0,
+      elapsed: Number(t.toFixed(3)),
+      duration: Number(duration.toFixed(3)),
+      played: Array.from(played),
+      blending,
+      fade: Number(fadeValue.toFixed(3)),
+      letterbox: {
+        visible: root.classList.contains('on'),
+        barHeight: elBarTop.offsetHeight,
+      },
+      subtitle: subText.text ? { ...subText } : null,
+      actors: actorCount,
+      viewmodelVisible: vmScene ? vmScene.visible : true,
+      skipButtonVisible: root.classList.contains('on') && elSkip.offsetParent !== null,
+    };
+  }
+
+  function list() {
+    return Object.keys(CUTSCENES).map((id) => ({
+      id,
+      duration: CUTSCENES[id].shots.reduce((sum, s) => sum + s.dur, 0),
+      shots: CUTSCENES[id].shots.length,
+      handoff: CUTSCENES[id].handoff,
+      played: played.has(id),
+    }));
+  }
+
+  function dispose() {
+    cancel();
+    window.removeEventListener('keydown', onKeyDown, true);
+    clearTimeout(leaveTimer);
+    root.remove();
+    styleEl.remove();
+  }
+
+  return {
+    play,
+    canPlay,
+    skip,
+    cancel,
+    reset,
+    tick,
+    applyCamera,
+    getState,
+    list,
+    dispose,
+    setEnabled(value) {
+      isEnabled = Boolean(value);
+      if (!isEnabled) cancel();
+      return isEnabled;
+    },
+    get enabled() {
+      return isEnabled;
+    },
+    get isActive() {
+      return Boolean(scene);
+    },
+    get isBlending() {
+      return blending;
+    },
+    get fade() {
+      return fadeValue;
+    },
+    get hidesViewmodel() {
+      return viewmodelHidden;
+    },
+  };
+}

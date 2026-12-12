@@ -31,6 +31,7 @@ import { createPostStack } from './render/post.js';
 import { warmupRenderer } from './render/warmup.js';
 import { createViewmodel } from './viewmodel/viewmodel.js';
 import { createHud } from './ui/hud.js';
+import { createCinematicDirector } from './cinematics/director.js';
 import { createDebugHook } from './debug/hook.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -38,6 +39,8 @@ const isTestMode = params.get('test') === '1';
 const isProfileMode = params.get('profile') === '1';
 const missionParam = params.get('mission');
 const isSandboxMode = params.get('sandbox') === '1';
+// Cutscenes: off in ?test=1 sandbox runs unless ?cutscenes=1, and off everywhere with ?nocutscenes=1.
+const cutscenesEnabled = params.get('nocutscenes') !== '1' && (!isTestMode || params.get('cutscenes') === '1');
 const startInSealingMission = missionParam === 'sealing' || (!isTestMode && !isSandboxMode);
 
 const canvas = document.getElementById('viewport');
@@ -112,6 +115,7 @@ let pickups = null;
 let fx = null;
 let hud = null;
 let mission = null;
+let cine = null;
 let activeCollision = null;
 
 // Scratch vectors for per-frame Web Audio spatial listener sync.
@@ -193,7 +197,7 @@ const input = createInput({
     hud?.sync();
   },
   onGamepadStart() {
-    if (!appState.ready || appState.testMode || hud?.settingsOpen) return;
+    if (!appState.ready || appState.testMode || hud?.settingsOpen || cine?.isActive) return;
     audio.unlock();
     appState.playing = true;
     input.setActiveDevice('gamepad');
@@ -420,12 +424,12 @@ function respawnPlayer() {
 function resolveShiftStage(dt, cmd) {
   // Always handled FIRST in the tick before player movement (PLAN.md section 2).
   // Input is locked while dead.
-  shift.tick(dt, player.dead ? null : cmd, loop ? loop.telemetry.frameCount : 0);
+  shift.tick(dt, player.dead || cine?.isActive ? null : cmd, loop ? loop.telemetry.frameCount : 0);
 }
 
 function tickPlayerStage(dt, cmd) {
   if (!activeCollision) return;
-  player.tick(dt, player.dead ? null : cmd, activeCollision);
+  player.tick(dt, player.dead || cine?.isActive ? null : cmd, activeCollision);
   if (player.readyToRespawn) {
     respawnPlayer();
   }
@@ -433,9 +437,11 @@ function tickPlayerStage(dt, cmd) {
 
 function tickCombatStage(dt, cmd) {
   // Player weapon responsiveness stays on real dt; world actors/targets use global timeScale.
-  weapon.tick(dt, player.dead ? null : cmd);
+  const cineActive = Boolean(cine?.isActive);
+  weapon.tick(dt, player.dead || cineActive ? null : cmd);
   // The world holds still behind the title and pause overlay, so nobody is shot before pressing play.
-  const worldDt = appState.playing || appState.testMode ? time.scaleDt(dt) : 0;
+  // Cutscenes freeze enemies, AI and mission timers the same way.
+  const worldDt = !cineActive && (appState.playing || appState.testMode) ? time.scaleDt(dt) : 0;
   if (targets) {
     targets.tick(worldDt);
   }
@@ -451,8 +457,15 @@ function tickCombatStage(dt, cmd) {
 function tickPresentationStage(dt, cmd) {
   const worldDt = time.scaleDt(dt);
   cameraRig.tick(dt, player);
-  // Same fade uniform for dying and for waking up at the start of the mission.
-  post.setDeathFade(player.dead ? player.deathProgress : mission?.wakeFade ?? 0);
+  // Cutscene director owns the camera while a scene plays (and blends it back afterwards).
+  if (cine) {
+    cine.tick(dt);
+    cine.applyCamera();
+  }
+  // Same fade uniform for dying, waking up at the start of the mission, and cutscene dips to black.
+  post.setDeathFade(
+    player.dead ? player.deathProgress : Math.max(mission?.wakeFade ?? 0, cine?.fade ?? 0)
+  );
 
   // Sync Web Audio spatial listener with world camera for positional enemy gunfire.
   camera.updateMatrixWorld();
@@ -461,10 +474,11 @@ function tickPresentationStage(dt, cmd) {
   audio.updateListener(_listenerPos, _listenerFwd, camera.up);
 
   if (viewmodel) {
-    if (!player.dead && cmd?.meleePressed) {
+    const cineActive = Boolean(cine?.isActive);
+    if (!player.dead && !cineActive && cmd?.meleePressed) {
       viewmodel.playMelee();
     }
-    viewmodel.tick(dt, player, player.dead ? null : cmd, { hitstopFrozen: time.isHitstop });
+    viewmodel.tick(dt, player, player.dead || cineActive ? null : cmd, { hitstopFrozen: time.isHitstop });
   }
   if (fx) {
     fx.tick(worldDt, dt);
@@ -643,6 +657,7 @@ createDebugHook({
   getPickups: () => pickups,
   getFx: () => fx,
   getMission: () => mission,
+  getCinematics: () => cine,
   simulate,
   onFire(n = 1, options = {}) {
     const count = Math.max(1, Math.floor(Number(n) || 1));
@@ -844,7 +859,22 @@ async function boot() {
   pickups = createPickups({ scene, player, audio, events });
   weapon.attachViewmodel(viewmodel);
 
+  cine = createCinematicDirector({
+    camera,
+    cameraRig,
+    player,
+    vmScene,
+    hud,
+    input,
+    audio,
+    settings,
+    getEnemies: () => enemies,
+    isPlaying: () => appState.playing || appState.testMode,
+    enabled: cutscenesEnabled,
+  });
+
   mission = createSealingMission({
+    cutscenes: cine,
     level,
     player,
     cameraRig,

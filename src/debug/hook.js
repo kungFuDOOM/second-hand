@@ -31,6 +31,7 @@ export function createDebugHook({
   getPickups = null,
   getFx,
   getMission = null,
+  getCinematics = null,
   simulate,
   onFire,
   onReload,
@@ -240,6 +241,64 @@ export function createDebugHook({
       resetSection() {
         const m = getMission ? getMission() : null;
         return m ? m.resetSection() : false;
+      },
+    },
+
+    /**
+     * Cutscene director surface: state getters, play/skip/reset, and a deterministic `advance(seconds)`
+     * that runs the exact frame order (the director only advances while the game is live).
+     */
+    cinematics: {
+      get state() {
+        const c = getCinematics ? getCinematics() : null;
+        return c ? c.getState() : null;
+      },
+      getState() {
+        const c = getCinematics ? getCinematics() : null;
+        return c ? c.getState() : null;
+      },
+      get current() {
+        const c = getCinematics ? getCinematics() : null;
+        return c ? c.getState().current : null;
+      },
+      get shotIndex() {
+        const c = getCinematics ? getCinematics() : null;
+        return c ? c.getState().shotIndex : -1;
+      },
+      get elapsed() {
+        const c = getCinematics ? getCinematics() : null;
+        return c ? c.getState().elapsed : 0;
+      },
+      get played() {
+        const c = getCinematics ? getCinematics() : null;
+        return c ? c.getState().played : [];
+      },
+      list() {
+        const c = getCinematics ? getCinematics() : null;
+        return c ? c.list() : [];
+      },
+      play(id, options = {}) {
+        const c = getCinematics ? getCinematics() : null;
+        return c ? c.play(id, options) : false;
+      },
+      skip() {
+        const c = getCinematics ? getCinematics() : null;
+        return c ? c.skip() : false;
+      },
+      reset() {
+        const c = getCinematics ? getCinematics() : null;
+        if (c) c.reset();
+        return true;
+      },
+      setEnabled(value) {
+        const c = getCinematics ? getCinematics() : null;
+        return c ? c.setEnabled(value) : false;
+      },
+      advance(seconds = 1) {
+        if (!simulate) return null;
+        simulate({}, seconds, 1 / 30);
+        const c = getCinematics ? getCinematics() : null;
+        return c ? c.getState() : null;
       },
     },
 
