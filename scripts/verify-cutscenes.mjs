@@ -123,10 +123,19 @@ async function desktopRun(browser, baseUrl) {
   await advance(page, 1.5);
   const s2 = await cine(page);
   check(!!s2.subtitle?.text && s2.subtitle.speaker === 'CONTROL', 'subtitle shown with speaker', JSON.stringify(s2.subtitle));
-  await advance(page, 13.5 - s2.elapsed);
+  await advance(page, 3.0 - s2.elapsed);
+  mkdirSync(SHOTS_DIR, { recursive: true });
+  await page.waitForTimeout(900); // title and subtitle fade in on wall clock
+  await page.screenshot({ path: path.join(SHOTS_DIR, 'intro-planet-desktop.png') });
+  for (const [at, name] of [[7.35, 'intro-blast'], [9.5, 'intro-fire'], [16.5, 'intro-voss'], [21.5, 'intro-overrun'], [27, 'intro-rescue'], [32.5, 'intro-tank'], [37.6, 'intro-drain'], [41.2, 'intro-hands']]) {
+    await advance(page, at - (await cine(page)).elapsed);
+    await page.screenshot({ path: path.join(SHOTS_DIR, `${name}.png`) });
+  }
+  await page.evaluate(() => { window.__sh.cinematics.reset(); window.__sh.mission.start({ fresh: true }); });
+  await waitCurrent(page, 'intro');
+  await advance(page, 13.5);
   const s3 = await cine(page);
   check(s3.shotIndex === 2 && s3.actors >= 4, 'breach shot has actors on stage', `shot=${s3.shotIndex} actors=${s3.actors}`);
-  mkdirSync(SHOTS_DIR, { recursive: true });
   await page.screenshot({ path: path.join(SHOTS_DIR, 'cine-intro.png') });
   await advance(page, 3.5);
   await page.screenshot({ path: path.join(SHOTS_DIR, 'cine-intro-stakes.png') });
@@ -192,7 +201,7 @@ async function desktopRun(browser, baseUrl) {
   // 5. Once per run, durations, reset.
   const list = await page.evaluate(() => window.__sh.cinematics.list());
   const dur = Object.fromEntries(list.map((x) => [x.id, x.duration]));
-  check(dur.intro >= 20 && dur.intro <= 30 && dur.spotted >= 4 && dur.spotted <= 7 && dur.outro >= 8 && dur.outro <= 18, 'durations in range', JSON.stringify(dur));
+  check(dur.intro >= 30 && dur.intro <= 45 && dur.spotted >= 4 && dur.spotted <= 7 && dur.outro >= 8 && dur.outro <= 18, 'durations in range', JSON.stringify(dur));
   const again = await page.evaluate(() => window.__sh.cinematics.play('outro'));
   check(again === false, 'scene does not replay in the same run', String(again));
   const forced = await page.evaluate(() => { window.__sh.cinematics.reset(); return window.__sh.cinematics.play('outro'); });
@@ -250,6 +259,10 @@ async function touchRun(browser, baseUrl, size) {
   check(r.font >= 14 && r.sub.x >= 0 && r.sub.r <= r.vw && r.sub.b <= r.vh - r.bar && !!r.state.subtitle, `${tag}: subtitle readable and in view`, `font=${r.font} sub=${JSON.stringify(r.sub)}`);
   check(r.touchUI === false && r.label === 'SKIP', `${tag}: touch controls hidden, SKIP label`, `${r.touchUI} ${r.label}`);
   await page.screenshot({ path: path.join(SHOTS_DIR, `cine-touch-${size.width}.png`) });
+  if (size.width === 844) {
+    await advance(page, 32.6 - r.state.elapsed);
+    await page.screenshot({ path: path.join(SHOTS_DIR, 'intro-pod-phone.png') });
+  }
   await page.tap('#cine-skip');
   await frames(page, 4);
   const after = await page.evaluate(() => ({ c: window.__sh.cinematics.state, input: window.__sh.input, hud: window.__sh.hud }));

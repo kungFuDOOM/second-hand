@@ -39,6 +39,12 @@ const STYLE = `
   letter-spacing: 0.02em; background: rgba(6, 9, 12, 0.72); border-radius: 4px;
   text-shadow: 0 1px 3px #000, 0 0 2px #000; opacity: 0; transition: opacity 160ms ease; }
 #cine-sub.show { opacity: 1; }
+#cine-title { position: absolute; left: 7vw; bottom: calc(var(--cine-bar) + 16dvh); color: #eef6fa;
+  opacity: 0; transition: opacity 700ms ease; text-shadow: 0 0 18px rgba(40, 120, 200, 0.8), 0 2px 4px #000; }
+#cine-title.show { opacity: 1; }
+#cine-title b { display: block; font-size: clamp(48px, 10vw, 128px); line-height: 0.95; letter-spacing: 0.1em; }
+#cine-title span { display: block; font-size: clamp(15px, 2.4vw, 28px); font-weight: 700; letter-spacing: 0.5em;
+  color: #46d8d2; border-top: 1px solid rgba(238, 246, 250, 0.5); padding-top: 6px; }
 #cine-sub .cine-spk { display: block; font-size: 0.72em; letter-spacing: 0.16em; font-weight: 700;
   color: #46d8d2; text-transform: uppercase; }
 #cine-sub.asf .cine-spk { color: #f4b942; }
@@ -104,6 +110,7 @@ export function createCinematicDirector({
   getEnemies = () => null,
   isPlaying = () => true,
   enabled = true,
+  stage = null,
 }) {
   let isEnabled = Boolean(enabled);
   const played = new Set();
@@ -119,6 +126,8 @@ export function createCinematicDirector({
   let cues = [];
   let cueCursor = 0;
   let subs = [];
+  let titles = [];
+  let shakeAmp = 0;
   let subText = { speaker: '', text: '' };
   const actors = new Map();
   let sceneSeed = 0;
@@ -165,6 +174,7 @@ export function createCinematicDirector({
     <div class="cine-bar cine-top"></div>
     <div class="cine-bar cine-bottom"></div>
     <div id="cine-sub" aria-live="polite"><span class="cine-spk"></span><span class="cine-txt"></span></div>
+    <div id="cine-title"><b></b><span></span></div>
     <button id="cine-skip" type="button">SKIP</button>`;
   document.body.appendChild(root);
   const elBarTop = root.querySelector('.cine-top');
@@ -172,6 +182,14 @@ export function createCinematicDirector({
   const elSpk = root.querySelector('.cine-spk');
   const elTxt = root.querySelector('.cine-txt');
   const elSkip = root.querySelector('#cine-skip');
+  const elTitle = root.querySelector('#cine-title');
+  function setTitle(card) {
+    if (card) {
+      elTitle.firstElementChild.textContent = card.title;
+      elTitle.lastElementChild.textContent = card.place;
+    }
+    elTitle.classList.toggle('show', Boolean(card));
+  }
   let leaveTimer = 0;
 
   elSkip.addEventListener('pointerdown', (event) => event.stopPropagation());
@@ -254,6 +272,8 @@ export function createCinematicDirector({
     cues.sort((a, b) => a.t - b.t);
     cueCursor = 0;
     subs = (def.subtitles || []).slice().sort((a, b) => a.t - b.t);
+    titles = def.titles || [];
+    shakeAmp = 0;
   }
 
   function updateCameraPose(time, outPos, outQuat) {
@@ -276,6 +296,11 @@ export function createCinematicDirector({
       _eye.x += Math.sin(time * 1.7 + sceneSeed) * s;
       _eye.y += Math.sin(time * 2.3 + sceneSeed * 2) * s * 0.7;
       _eye.z += Math.sin(time * 1.3 + sceneSeed * 3) * s;
+    }
+    if (shakeAmp > 0.001 && shakeScale > 0) {
+      const a = shakeAmp * shakeAmp * 0.3 * shakeScale;
+      _eye.x += Math.sin(time * 53) * a;
+      _eye.y += Math.sin(time * 41 + 1.3) * a;
     }
     _m.lookAt(_eye, _look, _up);
     outQuat.setFromRotationMatrix(_m);
@@ -433,7 +458,8 @@ export function createCinematicDirector({
   }
 
   function runEvent(cue) {
-    if (cue.name === 'shake') cameraRig?.addShakeTrauma?.(cue.trauma ?? 0.4);
+    if (cue.name === 'shake') shakeAmp = cue.trauma ?? 0.4;
+    if (cue.name === 'stage' && scene?.stage) stage?.show(cue.id);
   }
 
   // ---------------------------------------------------------------------------
@@ -470,6 +496,8 @@ export function createCinematicDirector({
     shotIndex = 0;
     sceneSeed = (id.length * 1.7) % 6.28;
     compileScene(def);
+    setTitle(null);
+    if (def.stage) stage?.begin();
     setLocked(true);
     setSubtitle('', '');
     setViewmodelHidden(true);
@@ -511,6 +539,8 @@ export function createCinematicDirector({
     sceneId = null;
     onEnd = null;
     clearActors();
+    if (def.stage) stage?.end();
+    setTitle(null);
     enemiesApi()?.setCutsceneHidden?.(false);
     setSubtitle('', '');
     hud?.setCinematic?.(false);
@@ -600,7 +630,9 @@ export function createCinematicDirector({
     if (!scene) return;
 
     t += dt;
+    shakeAmp = Math.max(0, shakeAmp - dt * 0.8);
     runDueCues();
+    setTitle(titles.find((c) => t >= c.t && t < c.t + c.dur) || null);
     tickActors(dt);
 
     // Subtitles.
@@ -701,7 +733,13 @@ export function createCinematicDirector({
     styleEl.remove();
   }
 
+  /** Called after the lighting tick: animates the scene's staging set and its borrowed lights. */
+  function lateTick() {
+    if (scene?.stage) stage?.update(t, camera);
+  }
+
   return {
+    lateTick,
     play,
     canPlay,
     skip,

@@ -32,6 +32,7 @@ import { warmupRenderer } from './render/warmup.js';
 import { createViewmodel } from './viewmodel/viewmodel.js';
 import { createHud } from './ui/hud.js';
 import { createCinematicDirector } from './cinematics/director.js';
+import { createIntroStage } from './cinematics/introSet.js';
 import { createDebugHook } from './debug/hook.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -493,6 +494,7 @@ function tickPresentationStage(dt, cmd) {
   if (atmosphere) {
     atmosphere.tick(worldDt);
   }
+  cine?.lateTick();
   post.tickEffects(dt);
   shift.tickEffects(dt);
   audio.tick(dt, time.scale);
@@ -862,7 +864,11 @@ async function boot() {
   pickups = createPickups({ scene, player, audio, events });
   weapon.attachViewmodel(viewmodel);
 
+  const introStage = createIntroStage({ scene, lighting, getTier: () => settings.quality });
+  if (cutscenesEnabled) await introStage.load();
+
   cine = createCinematicDirector({
+    stage: introStage,
     camera,
     cameraRig,
     player,
@@ -928,6 +934,7 @@ async function boot() {
       pickups?.setWarmupVisible(true, camera);
       level?.extensions?.['sealing-s2']?.setWarmupVisible?.(true);
       level?.extensions?.['sealing-s3']?.setWarmupVisible?.(true);
+      if (cutscenesEnabled) introStage.setWarmupVisible(true, camera);
       post.uniforms.uFlash.value = 0.12;
       post.uniforms.uSweepIntensity.value = 0.5;
       post.uniforms.uSweepProgress.value = 0.5;
@@ -945,6 +952,7 @@ async function boot() {
       pickups?.setWarmupVisible(false);
       level?.extensions?.['sealing-s2']?.setWarmupVisible?.(false);
       level?.extensions?.['sealing-s3']?.setWarmupVisible?.(false);
+      if (cutscenesEnabled) introStage.setWarmupVisible(false, camera);
       post.uniforms.uFlash.value = 0.0;
       post.uniforms.uSweepIntensity.value = 0.0;
       post.uniforms.uSweepProgress.value = 0.0;
