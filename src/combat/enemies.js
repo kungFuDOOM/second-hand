@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinnedHierarchy } from 'three/addons/utils/SkeletonUtils.js';
 import { clamp, damp, lerp } from '../core/math.js';
 import { ENEMY_FIRE_TUNING, enemyHitChance } from './enemyAccuracy.js';
-import { createSoldierCrouch, findSoldierMesh } from './soldierModel.js';
+import { createSoldierCrouch, findSoldierMesh, SOLDIER_VARIANTS } from './soldierModel.js';
 import { PLAYER_TUNING } from '../player/player.js';
 import { LAYER_NOW, LAYER_SHARED, LAYER_THEN } from '../world/levelMerrow.js';
 
@@ -69,11 +69,9 @@ const HIT_VOLUMES = Object.freeze({
 });
 
 // Look variants: one mesh and material each (soldierModel.js); anything else is salvage crew.
-// Holt (stasis pod) is derived from the Merrow Watch mesh: no weapon, bare head, Escapement band.
+// Holt (stasis pod, cutscenes only) has his own mesh: undersuit, bare head and hands, no weapon.
 const factionKey = (variant) =>
   variant === 'asf' || variant === 'voss' || variant === 'watch' || variant === 'holt' ? variant : 'salvage';
-const HOLT_TINT = '#6c737c'; // darkens the Watch texture into an undersuit
-const HOLT_BAND = Object.freeze({ bone: 'LowerArmL', color: '#46d8d2', emissive: 1.4 });
 
 // Animation clip timing.
 const ANIM_FADE = 0.2;
@@ -519,93 +517,12 @@ export function createEnemies({
     fadePrototypeMat.map = variantAsset('asf').material.map;
   }
 
-  const holtLooks = new Map();
-  /** Watch mesh minus the triangles rigid to the right wrist (the baked-in weapon), darkened. */
-  function holtLook() {
-    const watch = variantAsset('watch');
-    let look = holtLooks.get(watch);
-    if (look) return look;
-    const wrist = soldierAsset.mesh.skeleton.bones.findIndex((b) => b.name === 'WristR');
-    const { skinIndex, skinWeight } = watch.geometry.attributes;
-    const onWrist = (v) =>
-      [0, 1, 2, 3].some((k) => skinIndex.getComponent(v, k) === wrist && skinWeight.getComponent(v, k) > 0.99);
-    const source = watch.geometry.index.array;
-    const kept = [];
-    for (let i = 0; i < source.length; i += 3) {
-      const tri = [source[i], source[i + 1], source[i + 2]];
-      if (!tri.every(onWrist)) kept.push(...tri);
-    }
-    const geometry = new THREE.BufferGeometry();
-    for (const [name, attribute] of Object.entries(watch.geometry.attributes)) geometry.setAttribute(name, attribute);
-    geometry.setIndex(kept);
-    geometry.boundingSphere = watch.geometry.boundingSphere;
-    const material = watch.material.clone();
-    material.color.set(HOLT_TINT);
-    ownedGeometries.push(geometry);
-    ownedMaterials.push(material);
-    look = { geometry, material };
-    holtLooks.set(watch, look);
-    return look;
-  }
-
   /**
    * Shared soldier clone (one textured mesh per variant, weapon included), used by enemies and
    * cutscene actors. `rig.setVariant` swaps the look; `rigs` lets a quality change re-skin every
    * live soldier.
    */
   const rigs = new Set();
-  const bandGeom = new THREE.CylinderGeometry(0.083, 0.083, 0.085, 16, 1, true);
-  ownedGeometries.push(bandGeom);
-  let bandMat = null;
-  function getBand(model) {
-    const bone = model.getObjectByName(HOLT_BAND.bone);
-    if (!bone) return null;
-    if (!bandMat) {
-      bandMat = new THREE.MeshStandardMaterial({ color: HOLT_BAND.color, roughness: 0.7, side: THREE.DoubleSide });
-      bandMat.emissive.set(HOLT_BAND.color);
-      bandMat.emissiveIntensity = HOLT_BAND.emissive;
-      ownedMaterials.push(bandMat);
-    }
-    const band = new THREE.Mesh(bandGeom, bandMat);
-    model.updateMatrixWorld(true);
-    band.scale.setScalar(1 / bone.getWorldScale(new THREE.Vector3()).x);
-    const child = bone.children.find((c) => c.isBone);
-    if (child) band.position.copy(child.position).multiplyScalar(0.55);
-    bone.add(band);
-    return band;
-  }
-  const headGeom = new THREE.SphereGeometry(1, 24, 18);
-  ownedGeometries.push(headGeom);
-  let headMats = null;
-  /** A bare head (face, cropped hair, closed eyes) on the neck, for the pod shot. */
-  function buildBareHead(model) {
-    if (!headMats) {
-      headMats = ['#b48a6c', '#2a1c12', '#5a3a2c'].map((color) => new THREE.MeshStandardMaterial({ color, roughness: 0.72 }));
-      ownedMaterials.push(...headMats);
-    }
-    const neck = model.getObjectByName('Neck');
-    if (!neck) return null;
-    model.updateMatrixWorld(true);
-    const g = new THREE.Group();
-    const part = (mat, sx, sy, sz, x, y, z) => {
-      const m = new THREE.Mesh(headGeom, headMats[mat]);
-      m.scale.set(sx, sy, sz);
-      m.position.set(x, y, z);
-      g.add(m);
-    };
-    part(0, 0.105, 0.135, 0.115, 0, 0.13, 0.01); // skull and face
-    part(0, 0.055, 0.09, 0.055, 0, 0.02, 0); // neck
-    part(1, 0.112, 0.09, 0.122, 0, 0.19, -0.012); // cropped hair
-    part(0, 0.018, 0.035, 0.028, 0, 0.115, 0.122); // nose
-    for (const s of [-1, 1]) part(2, 0.024, 0.006, 0.01, s * 0.04, 0.142, 0.118); // closed eyes
-    // Keep the head upright in model space whatever the bone axes are.
-    const q = neck.getWorldQuaternion(new THREE.Quaternion()).invert();
-    g.quaternion.copy(q.multiply(model.getWorldQuaternion(new THREE.Quaternion())));
-    g.scale.setScalar(1 / neck.getWorldScale(new THREE.Vector3()).x);
-    neck.add(g);
-    return g;
-  }
-
   function cloneSoldierRig(id, variant) {
     const model = cloneSkinnedHierarchy(soldierAsset.template);
     model.name = `${id}-soldier`;
@@ -621,21 +538,12 @@ export function createEnemies({
       mount: model.getObjectByName('enemy-weapon-mount'),
       variant: null,
       material: null,
-      band: null,
-      head: null,
-      helmet: model.getObjectByName('Head'),
       setVariant(next) {
         rig.variant = factionKey(next);
-        const bare = rig.variant === 'holt';
-        const look = bare ? holtLook() : variantAsset(rig.variant);
+        const look = variantAsset(rig.variant);
         rig.material = look.material;
         mesh.geometry = look.geometry;
         mesh.material = look.material;
-        if (bare && !rig.band) rig.band = getBand(model);
-        if (bare && !rig.head) rig.head = buildBareHead(model);
-        if (rig.band) rig.band.visible = bare;
-        if (rig.head) rig.head.visible = bare;
-        rig.helmet?.scale.setScalar(bare ? 0.001 : 1); // hides the helmet and face with the Head bone
       },
       /** Applies the current quality tier. */
       refresh() {
@@ -664,7 +572,7 @@ export function createEnemies({
   // programs, geometry and textures) and one with the death-fade material (transparent program).
   const warmupSoldiers = [];
   if (soldierAsset) {
-    const opaque = ['asf', 'voss', 'watch', 'salvage'].map((v) => cloneSoldierRig(`enemy-warmup-${v}`, v).model);
+    const opaque = SOLDIER_VARIANTS.map((v) => cloneSoldierRig(`enemy-warmup-${v}`, v).model);
     const faded = cloneSoldierRig('enemy-fade-warmup', 'asf');
     faded.model.name = 'enemy-soldier-fade-warmup';
     faded.mesh.material = fadePrototypeMat;
@@ -2394,8 +2302,6 @@ export function createEnemies({
       },
       update(dt) {
         mixer.update(dt);
-        // Clips may key bone scales, so re-hide the helmet after sampling.
-        if (variant === 'holt') rig.helmet?.scale.setScalar(0.001);
       },
       reset() {
         mixer.stopAllAction();

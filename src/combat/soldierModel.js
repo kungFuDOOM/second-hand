@@ -22,7 +22,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
  */
 
 export const SOLDIER_MODEL_PATH = 'assets/models/enemy_soldier.glb';
-export const SOLDIER_VARIANTS = Object.freeze(['asf', 'voss', 'watch', 'salvage']);
+export const SOLDIER_VARIANTS = Object.freeze(['asf', 'voss', 'watch', 'salvage', 'holt']);
 
 const variantPath = (variant, tier) => `assets/models/soldier_${variant}${tier === 'Low' ? '_low' : ''}.glb`;
 const CLIP_PREFIX = 'CharacterArmature|';
@@ -96,7 +96,7 @@ function replaceSkinnedParts(sceneRoot) {
  * the reference skeleton. Every joint must agree on the space change, which proves the two
  * skeletons share one rest pose.
  */
-function rebindGeometry(source, reference) {
+export function rebindGeometry(source, reference) {
   const boneIndex = new Map(reference.skeleton.bones.map((b, i) => [b.name, i]));
   const remap = [];
   let change = null;

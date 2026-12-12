@@ -1,7 +1,7 @@
 """Generates the SECOND HAND soldier meshes (original art) as skinned GLBs.
 
 Usage:
-    blender -b --python tools/blender/soldiers.py -- [--variant asf voss watch salvage] [--preview DIR]
+    blender -b --python tools/blender/soldiers.py -- [asf voss watch salvage holt] [--preview DIR]
 
 Reads public/assets/models/enemy_soldier.glb for the skeleton, the body to fit armor around and the
 skin weights. Writes public/assets/models/soldier_<variant>.glb and soldier_<variant>_low.glb. Each is
@@ -25,6 +25,8 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
 import geo  # noqa: E402
+import heads  # noqa: E402
+import holt  # noqa: E402
 import parts as P  # noqa: E402
 import weapons  # noqa: E402
 from pack_glb import pack  # noqa: E402
@@ -56,12 +58,8 @@ COMMON = {
     'metal': ('#8d949c', 0.33, 1.0, 'metal', 0.3, None),
     'gunfurn': ('#20242a', 0.55, 0.25, 'grain', 0.3, None),
     'brass': ('#c49a46', 0.3, 1.0, 'metal', 0.25, None),
-    'skin': ('#b98d70', 0.55, 0.0, 'skin', 0.0, None),
-    'lips': ('#8a4f49', 0.4, 0.0, 'skin', 0.0, None),
-    'stubble': ('#8b6c5b', 0.7, 0.0, 'skin', 0.0, None),
-    'hair': ('#2a1f19', 0.6, 0.0, 'hair', 0.0, None),
-    'eye': ('#d8d4cc', 0.15, 0.0, None, 0.0, None),
-    'pupil': ('#1d1a18', 0.08, 0.0, None, 0.0, None),
+    # Colour and roughness come from the 'paint' vertex attribute (faces, eyes, bare skin).
+    'painted': ('#ffffff', 0.55, 0.0, 'pores', 0.0, None),
     'wood': ('#5b3a22', 0.55, 0.0, 'wood', 0.3, None),
 }
 
@@ -87,8 +85,6 @@ PALETTES = {
         'gloss': ('#101014', 0.2, 0.2, 'leather', 0.15, None),
         'plate': ('#202127', 0.35, 0.55, 'plate', 0.45, None),
         'accent': ('#8c1522', 0.55, 0.05, 'wool', 0.1, None),
-        'hair': ('#6d6a66', 0.55, 0.0, 'hair', 0.0, None),
-        'skin': ('#b59079', 0.55, 0.0, 'skin', 0.0, None),
         'visor': ('#111418', 0.08, 0.9, None, 0.0, None),
         'glow': ('#c0303c', 0.4, 0.0, None, 0.0, '#40060a'),
     },
@@ -102,7 +98,6 @@ PALETTES = {
         'leather': ('#5a3820', 0.55, 0.0, 'leather', 0.3, None),
         'boot': ('#3a2417', 0.5, 0.0, 'leather', 0.35, None),
         'accent': ('#c49a46', 0.32, 0.9, 'metal', 0.3, None),
-        'hair': ('#4a2f1c', 0.6, 0.0, 'hair', 0.0, None),
         'visor': ('#123038', 0.08, 0.9, None, 0.0, None),
         'gunfurn': ('#5b3a22', 0.5, 0.0, 'wood', 0.3, None),
         'glow': ('#ffd58a', 0.3, 0.0, None, 0.0, '#ffae45'),
@@ -120,6 +115,8 @@ PALETTES = {
         'visor': ('#3a2414', 0.1, 0.8, None, 0.0, None),
         'glow': ('#ffb25c', 0.2, 0.3, None, 0.0, '#c96a18'),
     },
+    # Holt out of stasis: a form fitting undersuit, teal wrist band, no armour.
+    'holt': holt.PALETTE,
 }
 
 
@@ -259,7 +256,7 @@ def subdivided(obj, levels=1):
     return out + (normals,)
 
 
-def under_suit(meshes, cloth='cloth', glove='leather', bare_hands=False):
+def under_suit(meshes, cloth='cloth', glove='leather'):
     """The original body and legs, smoothed, with cloth folds; hands become gloves."""
     out = []
     for name in ('Swat_Body', 'Swat_Legs'):
@@ -278,7 +275,7 @@ def under_suit(meshes, cloth='cloth', glove='leather', bare_hands=False):
         groups = {}
         for f in faces:
             hand = all(dominant(weights[i]).startswith(HAND_PREFIX) for i in f)
-            groups.setdefault((glove if not bare_hands else 'skin') if hand else cloth, []).append(f)
+            groups.setdefault(glove if hand else cloth, []).append(f)
         for surface, sel in groups.items():
             used = sorted({i for f in sel for i in f})
             remap = {i: k for k, i in enumerate(used)}
@@ -291,7 +288,9 @@ def under_suit(meshes, cloth='cloth', glove='leather', bare_hands=False):
 # Variants
 # ---------------------------------------------------------------------------------------------
 
-def outfit(variant, ctx, meshes):
+def outfit(variant, ctx, meshes, arm):
+    if variant == 'holt':
+        return holt.outfit(ctx, meshes, arm), []
     out = under_suit(meshes, glove='leather')
     if variant == 'asf':
         out += P.neck()
@@ -306,13 +305,13 @@ def outfit(variant, ctx, meshes):
         gun = weapons.carbine()
     elif variant == 'voss':
         out += P.neck()[:1]
-        out += P.face(brows=True) + P.peaked_cap()
+        out += heads.head('voss') + P.peaked_cap()
         out += P.long_coat(ctx)
         out += P.gloves(ctx, plates='gloss') + P.boots(ctx, cap='gloss')
         gun = weapons.pistol()
     elif variant == 'watch':
         out += P.neck()
-        out += P.face() + P.helmet(antenna=False, crest=True)
+        out += heads.head('watch') + P.helmet(antenna=False, crest=True)
         out += P.vest(ctx, heavy=False) + P.belt(ctx, buckle='brass')
         pt = (0, -0.045)
         out += [geo.shell(ctx.torso, (0, -0.045, 1.22), (0, -0.045, 1.43), P.FRONT, -52, 52, offset=0.036,
@@ -451,15 +450,21 @@ def surface_material(name, spec):
         low = math_('SUBTRACT', 1.0, ramp(z.outputs['Z'], 0.02, 0.55))
         col = mix(math_('MULTIPLY', math_('MULTIPLY', low, ramp(noise(22, 5), 0.35, 0.7)), 0.55), col,
                   hexrgb('#4a4034'))
-    if bump == 'hair':
-        col = mix(noise(260, 2, (1, 1, 0.25)), tuple(c * 0.5 for c in base), tuple(min(1, c * 1.8) for c in base))
-    if bump == 'skin':
-        col = mix(ramp(noise(38, 4), 0.42, 0.7), col, (base[0] * 0.85, base[1] * 0.62, base[2] * 0.58))
     if bump == 'wood':
         col = mix(ramp(noise(30, 3, (6, 0.5, 6)), 0.4, 0.65), col, tuple(c * 0.45 for c in base))
 
+    paint = None
+    if name.endswith('-painted'):
+        paint = new('ShaderNodeAttribute')
+        paint.attribute_name = 'paint'
+        col = mix(ramp(noise(420, 3), 0.35, 0.68), paint.outputs['Color'],
+                  mix(1.0, paint.outputs['Color'], (0.86, 0.82, 0.8), 'MULTIPLY'))
+
     rough_out = math_('ADD', rough, math_('MULTIPLY', math_('SUBTRACT', noise(30, 4), 0.5), 0.22 if wear else 0.0),
                       clamp=True)
+    if paint:
+        rough_out = math_('ADD', paint.outputs['Alpha'], math_('MULTIPLY', math_('SUBTRACT', noise(150, 2), 0.5), 0.08),
+                          clamp=True)
     if wear and metal > 0.1:
         rough_out = math_('SUBTRACT', rough_out, math_('MULTIPLY', edge, 0.15), clamp=True)
 
@@ -487,12 +492,10 @@ def surface_material(name, spec):
     elif bump == 'grain':
         height = noise(240, 2)
         dist = 0.0007
-    elif bump == 'skin':
-        height = noise(260, 2)
-        dist = 0.0004
-    elif bump == 'hair':
-        height = noise(230, 2, (1, 1, 0.25))
-        dist = 0.003
+    elif bump == 'pores':
+        # Faint: eyes and lids share this surface.
+        height = noise(330, 2)
+        dist = 0.00012
     elif bump == 'wood':
         height = noise(60, 3, (6, 0.5, 6))
         dist = 0.0008
@@ -530,15 +533,17 @@ def surface_material(name, spec):
 def assemble(variant, part_list, arm, name):
     """Joins parts into one skinned object with material slots per surface and face tags."""
     palette = {**COMMON, **PALETTES[variant]}
-    surfaces = sorted({p.surface for p in part_list})
-    verts, faces, fmat, fdetail, fboost, weights = [], [], [], [], [], []
+    surfaces = sorted({x for p in part_list for x in getattr(p, 'face_surfaces', [p.surface])})
+    verts, faces, fmat, fdetail, fboost, weights, paint = [], [], [], [], [], [], []
     for p in part_list:
         off = len(verts)
         verts += p.verts
         weights += p.vertex_weights()
-        for f in p.faces:
+        paint += getattr(p, 'paint', None) or [(1.0, 1.0, 1.0, 0.55)] * len(p.verts)
+        for k, f in enumerate(p.faces):
             faces.append([i + off for i in f])
-            fmat.append(surfaces.index(p.surface))
+            own = getattr(p, 'face_surfaces', None)
+            fmat.append(surfaces.index(own[k] if own else p.surface))
             fdetail.append(int(p.detail))
             fboost.append(p.boost)
     me = bpy.data.meshes.new(name)
@@ -549,6 +554,8 @@ def assemble(variant, part_list, arm, name):
     for key, kind, data in (('detail', 'INT', fdetail), ('boost', 'FLOAT', fboost)):
         attr = me.attributes.new(key, kind, 'FACE')
         attr.data.foreach_set('value', data)
+    attr = me.attributes.new('paint', 'FLOAT_COLOR', 'POINT')
+    attr.data.foreach_set('color', np.array(paint, np.float32).ravel())
     me.polygons.foreach_set('use_smooth', [True] * len(faces))
     me.validate(clean_customdata=False)
     obj = bpy.data.objects.new(name, me)
@@ -723,7 +730,7 @@ def export(obj, arm, path):
     )
 
 
-def make_low(high, arm, material):
+def make_low(high, arm, material, low_tris=LOW_TRIS):
     low = high.copy()
     low.data = high.data.copy()
     low.name = high.name + '-low'
@@ -739,18 +746,19 @@ def make_low(high, arm, material):
     tris = sum(len(p.vertices) - 2 for p in low.data.polygons)
     select_only(low)
     mod = low.modifiers.new('decimate', 'DECIMATE')
-    mod.ratio = min(1.0, LOW_TRIS / tris)
+    mod.ratio = min(1.0, low_tris / tris)
     bpy.ops.object.modifier_apply(modifier=mod.name)
     low.data.materials.clear()
     low.data.materials.append(material)
     for p in low.data.polygons:
         p.material_index = 0
-    bind(low, arm)
+    if arm:
+        bind(low, arm)
     return low
 
 
 def strip_attributes(obj):
-    for key in ('detail', 'boost'):
+    for key in ('detail', 'boost', 'paint'):
         a = obj.data.attributes.get(key)
         if a:
             obj.data.attributes.remove(a)
@@ -777,7 +785,8 @@ def preview(obj, out_dir, variant):
     scene.collection.objects.link(cam)
     scene.camera = cam
     for name, ang, target, dist in (('front', 25, (0, 0, 0.98), 4.7), ('back', 205, (0, 0, 0.98), 4.7),
-                                    ('head', 20, (0, -0.05, 1.56), 1.7)):
+                                    ('head', 20, (0, -0.05, 1.56), 1.7), ('face', 0, (0, -0.09, 1.675), 0.95),
+                                    ('face34', 38, (0, -0.09, 1.675), 0.95), ('face90', 88, (0, -0.07, 1.675), 0.95)):
         a = math.radians(ang)
         t = Vector(target)
         cam.location = t + Vector((math.sin(a), -math.cos(a), 0.08)) * dist
@@ -791,8 +800,9 @@ def build(variant, preview_dir=None, size=1024):
     arm, meshes = load_base()
     scale = game_scale(arm, meshes)
     ctx = build_sources(meshes)
-    part_list, gun = outfit(variant, ctx, meshes)
-    part_list += mount_weapon(arm, gun, scale)
+    part_list, gun = outfit(variant, ctx, meshes, arm)
+    if gun:
+        part_list += mount_weapon(arm, gun, scale)
     for o in meshes.values():
         bpy.data.objects.remove(o)
     obj = assemble(variant, part_list, arm, f'soldier_{variant}')

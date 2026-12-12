@@ -1,5 +1,6 @@
-"""Shrinks a skinned GLB from Blender: normals to int8 (KHR_mesh_quantization), UVs to normalized
-uint16 and skin weights to normalized uint8. Indices, positions and images are left as they are."""
+"""Shrinks a GLB from Blender: normals to int8 (KHR_mesh_quantization), UVs to normalized uint16 and
+skin weights to normalized uint8. Also handles static meshes and the _JOINTS/_WEIGHTS attributes of
+the first person arms. Indices, positions and images are left as they are."""
 
 import json
 import struct
@@ -39,12 +40,21 @@ def pack(path):
             if uv.min() >= -1e-4 and uv.max() <= 1.0001:
                 replace(acc, np.round(np.clip(uv, 0, 1) * 65535).astype(np.uint16), 5123, 4)
 
-            acc = doc['accessors'][attrs['WEIGHTS_0']]
-            if acc['componentType'] == 5126:
-                w = floats(acc, 4)
-                q = np.round(w / np.maximum(w.sum(1, keepdims=True), 1e-8) * 255).astype(np.int32)
-                q[np.arange(len(q)), q.argmax(1)] += 255 - q.sum(1)  # each row sums to exactly 1
-                replace(acc, q.astype(np.uint8), 5121, 4)
+            for key in ('WEIGHTS_0', '_WEIGHTS'):
+                if key not in attrs:
+                    continue
+                acc = doc['accessors'][attrs[key]]
+                if acc['componentType'] == 5126:
+                    w = floats(acc, 4)
+                    q = np.round(w / np.maximum(w.sum(1, keepdims=True), 1e-8) * 255).astype(np.int32)
+                    q[np.arange(len(q)), q.argmax(1)] += 255 - q.sum(1)  # each row sums to exactly 1
+                    replace(acc, q.astype(np.uint8), 5121, 4)
+
+            if '_JOINTS' in attrs:
+                acc = doc['accessors'][attrs['_JOINTS']]
+                if acc['componentType'] == 5126:
+                    replace(acc, np.round(floats(acc, 4)).astype(np.uint8), 5121, 4)
+                    acc['normalized'] = False
 
     for key in ('extensionsUsed', 'extensionsRequired'):
         doc[key] = sorted(set(doc.get(key, [])) | {'KHR_mesh_quantization'})

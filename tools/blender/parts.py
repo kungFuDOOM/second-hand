@@ -8,6 +8,7 @@ import math
 from mathutils import Vector
 
 import geo
+import heads
 from geo import box, disc, lerp, shell, smoothstep, surface_grid, torus, tube
 
 FRONT = (0, -1, 0)
@@ -471,79 +472,6 @@ def visor_mask(surface='visor', guard='helmet', glow=True):
     return parts
 
 
-def face(hair='hair', brows=True, stubble=False):
-    """Sculpted bare head: brow, nose, eye sockets, lips, chin, jaw, ears, eyes and short hair."""
-    c = Vector((0.0, -0.047, 1.678))
-
-    def g(x, z, cx, cz, sx, sz):
-        return math.exp(-((x - cx) / sx) ** 2 - ((z - cz) / sz) ** 2)
-
-    def point(u, v):
-        az = u * 2 * math.pi
-        el = lerp(-1.5, 1.55, v)
-        p = _ell(c, 0.082, 0.1, 0.122, az, el)
-        d = p - c
-        if el < -0.2:  # taper the jaw
-            k = smoothstep(-0.2, -1.2, el)
-            d.x *= 1 - 0.3 * k
-        front = max(0.0, math.cos(az)) * max(0.0, math.cos(el))
-        x, z = d.x, d.z
-        out = 0.0
-        if front > 0.3:
-            out += 0.012 * g(x, z, 0, 0.028, 0.055, 0.012)  # brow
-            out -= 0.014 * (g(x, z, 0.031, 0.01, 0.017, 0.012) + g(x, z, -0.031, 0.01, 0.017, 0.012))
-            out += 0.02 * g(x, z, 0, -0.02, 0.012, 0.018) + 0.012 * g(x, z, 0, 0.004, 0.008, 0.022)  # nose
-            out += 0.004 * (g(x, z, 0.013, -0.028, 0.007, 0.007) + g(x, z, -0.013, -0.028, 0.007, 0.007))
-            out += 0.006 * g(x, z, 0, -0.052, 0.022, 0.006) + 0.005 * g(x, z, 0, -0.065, 0.019, 0.006)  # lips
-            out -= 0.004 * g(x, z, 0, -0.058, 0.026, 0.0028)
-            out += 0.009 * g(x, z, 0, -0.094, 0.028, 0.016)  # chin
-            out += 0.004 * (g(x, z, 0.047, -0.012, 0.02, 0.016) + g(x, z, -0.047, -0.012, 0.02, 0.016))
-        return c + d + Vector((0, -out, 0))
-
-    parts = [surface_grid(point, 48, 34, 'skin', 'Head', closed=True, boost=3.0)]
-    for sx in (1, -1):
-        eye = c + Vector((sx * 0.031, -0.079, 0.01))
-        parts.append(_blob(eye, (0.013, 0.012, 0.009), 'eye', 'Head', 12, 8, boost=2.0))
-        parts.append(disc(eye + Vector((0, -0.0122, 0)), (0, -1, 0), 0.0045, 0.002, 'pupil', 'Head',
-                          segments=10, detail=True))
-        parts.append(tube([eye + Vector((-0.015, -0.011, 0.006)), eye + Vector((0, -0.015, 0.0095)),
-                           eye + Vector((0.015, -0.011, 0.006))], 0.0033, 'skin', 'Head', segments=6))
-        if brows:
-            parts.append(tube([c + Vector((sx * 0.012, -0.108, 0.027)), c + Vector((sx * 0.033, -0.108, 0.034)),
-                               c + Vector((sx * 0.055, -0.093, 0.028))], [0.0042, 0.0056, 0.0028], hair, 'Head',
-                              segments=6, detail=True))
-        ear = c + Vector((sx * 0.084, 0.012, -0.004))
-        parts.append(torus(ear, (sx, 0, 0), 0.022, 0.0075, 'skin', 'Head', seg=14, side=7))
-        parts.append(_blob(ear, (0.006, 0.014, 0.022), 'skin', 'Head', 10, 8))
-    # Lips and nostrils sit just proud of the sculpt so they read at a distance.
-    def on_face(x, z, lift):
-        v = (math.asin(max(-1, min(1, (z - c.z) / 0.122))) + 1.5) / 3.05
-        u = (math.asin(x / (0.082 * math.cos(lerp(-1.5, 1.55, v)) * 0.93))) / (2 * math.pi)
-        return point(u % 1, v) + Vector((0, -lift, 0))
-
-    for z, r in ((c.z - 0.052, 0.0034), (c.z - 0.065, 0.004)):
-        parts.append(tube([on_face(x, z, 0.0004) for x in (-0.02, -0.01, 0.0, 0.01, 0.02)],
-                          [0.0012, r * 0.9, r, r * 0.9, 0.0012], 'lips', 'Head', segments=6))
-    for sx in (1, -1):
-        parts.append(disc(on_face(sx * 0.009, c.z - 0.031, 0.001), (0, -1, -0.4), 0.0032, 0.003, 'pupil',
-                          'Head', segments=8, detail=True))
-    # Short hair: a cap that leaves the face clear.
-    def hairline(u, v):
-        az = u * 2 * math.pi
-        f = math.cos(az)
-        lo = lerp(-0.45, 0.55, smoothstep(-0.2, 0.85, f))
-        el = lerp(lo, 1.55, v)
-        p = _ell(c, 0.088, 0.106, 0.128, az, el)
-        return p + (p - c).normalized() * (0.0025 * geo.fbm(p, 90))
-
-    parts.append(surface_grid(hairline, 30, 10, hair, 'Head', closed=True))
-    if stubble:
-        parts.append(surface_grid(
-            lambda u, v: point(0.5 * (u - 0.5) % 1, lerp(0.12, 0.27, v)) + Vector((0, -0.0012, 0)),
-            24, 8, 'stubble', 'Head'))
-    return parts
-
-
 def peaked_cap(body='coat', band='accent'):
     c = Vector((0.0, -0.046, 1.752))
 
@@ -762,7 +690,7 @@ def long_coat(ctx):
 # ---------------------------------------------------------------------------------------------
 
 def hood_and_goggles(ctx):
-    parts = face(brows=True, stubble=True)
+    parts = heads.head('salvage')
     c = HEAD_C + Vector((0, 0.008, -0.004))
 
     def hood(u, v):

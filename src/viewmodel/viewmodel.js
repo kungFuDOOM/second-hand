@@ -4,6 +4,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clamp, damp, lerp, TwoStageSpring } from '../core/math.js';
 import { PLAYER_TUNING } from '../player/player.js';
 import { createEscapement } from './escapement.js';
+import { createArmSkin } from './armSkin.js';
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
 
@@ -532,7 +533,7 @@ function createViewmodelLights(vmScene) {
  * sets up the dedicated 3-point viewmodel lighting, parent procedural motion rig,
  * clip-time-driven reload beats, sprint-cancel crossfading, and debug inspection hooks.
  */
-export async function createViewmodel({ vmScene, vmCamera, renderer, initialTimeline = 0 }) {
+export async function createViewmodel({ vmScene, vmCamera, renderer, initialTimeline = 0, quality = 'High' }) {
   const vmLights = createViewmodelLights(vmScene);
   vmLights.applyTimeline(initialTimeline);
 
@@ -582,6 +583,10 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   const assetRoot = gltf.scene;
   assetRoot.name = 'fps_animated_smg';
   modelRoot.add(assetRoot);
+
+  // Original gloved hands and sleeves replace the authored arm mesh; gun, skeleton and clips stay.
+  const armSkin = createArmSkin({ assetRoot, loader, renderer, url: assetUrl });
+  await armSkin.setQuality(quality);
 
   const materials = polishViewmodelMaterials(assetRoot, renderer);
 
@@ -1921,6 +1926,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     cancelReloadForFire,
     startInspect,
     cancelInspect,
+    setQuality: armSkin.setQuality,
     setPose,
     seek,
     resume,
