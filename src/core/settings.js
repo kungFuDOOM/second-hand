@@ -57,6 +57,8 @@ const DEFAULTS = Object.freeze({
   screenShake: 1.0,
   haptics: true,
   fov: 80,
+  musicVolume: 0.6,
+  voiceVolume: 1.0,
 });
 
 function readStoredSettings() {
@@ -190,11 +192,15 @@ export function createSettings(search = window.location.search) {
     ),
     haptics: stored.haptics !== undefined ? Boolean(stored.haptics) : DEFAULTS.haptics,
     fov: clamp(Number(stored.fov ?? DEFAULTS.fov) || DEFAULTS.fov, 60, 110),
+    musicVolume: clamp(Number(stored.musicVolume ?? DEFAULTS.musicVolume), 0.0, 1.0),
+    voiceVolume: clamp(Number(stored.voiceVolume ?? DEFAULTS.voiceVolume), 0.0, 1.0),
   };
 
   if (Number.isNaN(state.flashIntensity)) state.flashIntensity = DEFAULTS.flashIntensity;
   if (Number.isNaN(state.caIntensity)) state.caIntensity = DEFAULTS.caIntensity;
   if (Number.isNaN(state.screenShake)) state.screenShake = DEFAULTS.screenShake;
+  if (Number.isNaN(state.musicVolume)) state.musicVolume = DEFAULTS.musicVolume;
+  if (Number.isNaN(state.voiceVolume)) state.voiceVolume = DEFAULTS.voiceVolume;
 
   const listeners = new Set();
 
@@ -420,6 +426,24 @@ export function createSettings(search = window.location.search) {
       state.haptics = next;
       persist();
       notify('haptics');
+      return next;
+    },
+
+    setMusicVolume(value) {
+      const next = clamp(Number(value), 0.0, 1.0);
+      if (Number.isNaN(next) || state.musicVolume === next) return state.musicVolume;
+      state.musicVolume = next;
+      persist();
+      notify('musicVolume');
+      return next;
+    },
+
+    setVoiceVolume(value) {
+      const next = clamp(Number(value), 0.0, 1.0);
+      if (Number.isNaN(next) || state.voiceVolume === next) return state.voiceVolume;
+      state.voiceVolume = next;
+      persist();
+      notify('voiceVolume');
       return next;
     },
 

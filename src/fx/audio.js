@@ -1,4 +1,5 @@
 import { clamp } from '../core/math.js';
+import { createMusicMixer } from './music.js';
 
 // Equal-power 25 ms crossfade curve points (cos/sin at 0, 1/4, 1/2, 3/4, 1).
 const XFADE_SECONDS = 0.025;
@@ -94,6 +95,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let ctx = null;
   let masterGain = null;
   let muted = false;
+  const mixer = createMusicMixer({ assetUrl, settings });
   let limiter = null;
   let shiftBus = null;
   let sfxBus = null;
@@ -353,6 +355,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     thenBedGain.connect(ambienceBus);
     nowBedGain.connect(ambienceBus);
 
+    mixer.attach(ctx, masterGain);
+
     initialized = true;
     for (const key of Object.keys(sampleSpecs)) {
       if (sampleSpecs[key].buffer) {
@@ -376,6 +380,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     }
     startAmbienceLoopIfReady('then');
     startAmbienceLoopIfReady('now');
+    mixer.unlock();
     return true;
   }
 
@@ -1541,10 +1546,12 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       reloadBoltPlayCount,
       lastShiftFilterHz,
       lastDuckAmount,
+      mix: mixer.getDebug(),
     };
   }
 
   function dispose() {
+    mixer.dispose();
     disposed = true;
     while (activeShiftVoices.length > 0) {
       const voice = activeShiftVoices[0];
@@ -1632,6 +1639,12 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     duck,
     tick,
     getState,
+    setMusicState: mixer.setMusicState,
+    playVoice: mixer.playVoice,
+    stopVoice: mixer.stopVoice,
+    preloadVoices: mixer.preloadVoices,
+    setCutscenePaused: mixer.setCutscenePaused,
+    getDebug: mixer.getDebug,
     dispose,
   };
 }

@@ -269,6 +269,9 @@ export function createCinematicDirector({
     for (const c of def.cues || []) cues.push({ ...c });
     for (const s of def.sfx || []) cues.push({ t: s.t, type: 'sfx', ...s });
     for (const e of def.events || []) cues.push({ t: e.t, type: 'event', ...e });
+    for (const s of def.subtitles || []) if (s.voice) cues.push({ t: s.t, type: 'voice', voice: s.voice });
+    for (const v of def.voices || []) cues.push({ type: 'voice', ...v });
+    audio?.preloadVoices?.(cues.filter((c) => c.type === 'voice').map((c) => c.voice));
     cues.sort((a, b) => a.t - b.t);
     cueCursor = 0;
     subs = (def.subtitles || []).slice().sort((a, b) => a.t - b.t);
@@ -429,6 +432,9 @@ export function createCinematicDirector({
       case 'event':
         runEvent(cue);
         break;
+      case 'voice':
+        audio?.playVoice?.(cue.voice, { volume: cue.volume, overlap: cue.overlap });
+        break;
       default:
         break;
     }
@@ -496,6 +502,9 @@ export function createCinematicDirector({
     shotIndex = 0;
     sceneSeed = (id.length * 1.7) % 6.28;
     compileScene(def);
+    // A leftover radio line must not talk over the scene.
+    audio?.stopVoice?.();
+    if (def.music) audio?.setMusicState?.(def.music);
     setTitle(null);
     if (def.stage) stage?.begin();
     setLocked(true);
@@ -531,9 +540,12 @@ export function createCinematicDirector({
   }
 
   /** Ends the running scene. `silent` skips the onEnd callback (mission restarts, debug cancel). */
-  function finish({ silent = false } = {}) {
+  function finish({ silent = false, ended = false } = {}) {
     if (!scene) return;
     const def = scene;
+    if (!ended) audio?.stopVoice?.();
+    if (def.music === 'cutscene') audio?.setMusicState?.('explore', { fade: ended ? 1.5 : 0.8 });
+    audio?.setCutscenePaused?.(false);
     const cb = onEnd;
     scene = null;
     sceneId = null;
@@ -625,6 +637,7 @@ export function createCinematicDirector({
     setSkipLabel();
 
     // Scene time only advances while the game is live (not behind the pause overlay).
+    audio?.setCutscenePaused?.(!isPlaying());
     if (!isPlaying()) return;
     pollGamepad();
     if (!scene) return;
@@ -639,8 +652,7 @@ export function createCinematicDirector({
     let line = null;
     for (const s of subs) {
       if (t >= s.t && t < s.t + s.dur) {
-        line = s;
-        break;
+        line = s; // no break: a newer line wins over the tail of the one before it
       }
     }
     setSubtitle(line ? line.speaker || '' : '', line ? line.text : '');
@@ -653,7 +665,7 @@ export function createCinematicDirector({
     }
     fadeValue = fade;
 
-    if (t >= duration) finish();
+    if (t >= duration) finish({ ended: true });
   }
 
   let debugCam = null;
@@ -735,7 +747,7 @@ export function createCinematicDirector({
 
   /** Called after the lighting tick: animates the scene's staging set and its borrowed lights. */
   function lateTick() {
-    if (scene?.stage) stage?.update(t, camera);
+    if (scene?.stage) stage?.update(scene.stageTime?.(t) ?? t, camera);
   }
 
   return {
