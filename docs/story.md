@@ -46,7 +46,7 @@ Only The Sealing is built. Later maps are direction, not commitments.
 3. The enemy: Commander Voss walks in through the fire with his troopers, names himself and asks for Holt.
 4. Overrun: red alarms, the Watch falls back, Wren orders them to the pod.
 5. Pod bay: two of the Watch run in. Holt floats asleep in the tank, in the undersuit, as Wren calls him by full name and rank and says Voss wants the Escapement because it opens the Seal.
-6. Wake: the tank drains and opens. In first person Holt pulls the lines away. Wren gives him his want, out, and her name. Play starts on Line 17.
+6. Wake: the tank drains and opens. In first person Holt pulls the lines away. Wren gives him his want, out, and her name. Play starts in the pod room where Holt woke, at the west end of Line 17. The blast door shuts behind Holt on the way out.
 
 ### SPOTTED (about 7 s, `spotted`)
 1. Pike sees movement at the west end of the corridor.

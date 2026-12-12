@@ -151,6 +151,9 @@ async function loadTier(loader, reference, boundingSphere, tier) {
       const geometries = sources.map((source) => rebindGeometry(source, reference));
       const geometry = geometries.length > 1 ? mergeGeometries(geometries, true) : geometries[0];
       if (!geometry) throw new Error(`soldier variant "${variant}" surfaces cannot be merged`);
+      // A single surface still gets group 0: the far soldier LOD draws this Low geometry with the High
+      // tier's [skin, cornea] materials, and three.js draws nothing from an ungrouped geometry then.
+      if (geometries.length === 1) geometry.addGroup(0, geometry.index.count, 0);
       geometry.name = `soldier-${variant}-${tier}`;
       geometry.boundingSphere = boundingSphere.clone();
       const [skin, film] = sources.map((source) => source.material);

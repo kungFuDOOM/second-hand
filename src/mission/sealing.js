@@ -31,9 +31,8 @@ const OPEN_MAG = 15; // partial magazine, so the first contact really drains it
 const OPEN_RESERVE = 120;
 const LOW_MAG = 5;
 const WAKE_FADE_SECONDS = 1.1;
-const WAKE_MIN_SECONDS = 1.4;
-const WAKE_MAX_SECONDS = 3.5; // a player who stays put still gets a moment before the ASF turn
-const WAKE_MOVE_METERS = 0.8;
+const WAKE_MAX_SECONDS = 20; // a player who stays in the pod room still gets attacked
+const POD_EXIT_X = -45.6; // past the pod room doorway
 const HINT_MOVED_METERS = 1.2;
 const COVER_HINT_SECONDS = 4.0; // a suggestion, so it gives up instead of nagging
 // Pinned at the bulkhead before the Escapement comes back, shorter once the push is beaten.
@@ -43,7 +42,7 @@ const CORNER_CLEAR_SECONDS = 2.0;
 export const SEALING_STEPS = Object.freeze([
   Object.freeze({
     id: 'wake',
-    label: 'wake in the ration line',
+    label: 'wake in the pod room',
     sectionId: 's1-ration-corridor',
     sectionTitle: 'Ration Corridor',
   }),
@@ -111,7 +110,7 @@ export const SEALING_STEPS = Object.freeze([
 
 // HUD callouts per step: the big centre banner (title, subtitle) and a radio line (speaker, text).
 const STEP_CALLOUTS = Object.freeze({
-  wake: { banner: ['RATION LINE 17', 'MERROW ARC 2650, ASF RAID'], radio: ['CONTROL', 'ASF are storming the ration line. On your feet and move.'] },
+  wake: { banner: ['STASIS BAY', 'MERROW ARC 2650, ASF RAID'], radio: ['CONTROL', 'ASF are storming Line 17. Out of the pod room and move.'] },
   ration_contact: { radio: ['ASF', 'Armed contact in the queue. Put them down.'] },
   push_through: { radio: ['CONTROL', 'Line broken. Reload and push for the bulkhead.'] },
   bulkhead_corner: { banner: ['CORNERED', 'ASF AT THE SIDE DOOR'], radio: ['CONTROL', 'Breach at the side door. Hold while the Escapement cycles.'] },
@@ -196,6 +195,7 @@ export function createSealingMission({
   getCollision,
 }) {
   const s1Section = level?.extensions?.['sealing-s1'] || null;
+  const podSection = level?.extensions?.['sealing-pod'] || null;
   const s2Section = level?.extensions?.['sealing-s2'] || null;
   const s3Section = level?.extensions?.['sealing-s3'] || null;
 
@@ -453,6 +453,9 @@ export function createSealingMission({
     s1Section?.setSideDoorOpen(idx >= CORNER_STEP_INDEX, {
       immediate: immediateDoor || idx >= FIRST_SHIFT_STEP_INDEX,
     });
+
+    // The pod room door reopens on a wake reset; otherwise it shuts once the player is through.
+    if (stepId === 'wake') podSection?.setDoorClosed(false, { immediate: true });
 
     if (stepId === 'wake') {
       introPending = false;
@@ -860,11 +863,16 @@ export function createSealingMission({
     s1Section?.tick?.(dt);
     s2Section?.tick?.(dt);
     s3Section?.tick?.(dt);
+    if (podSection && player) {
+      podSection.tick(dt, player);
+      if (active && stepIndex > 0 && !podSection.doorClosed && player.pos.x > POD_EXIT_X) podSection.setDoorClosed(true);
+    }
 
     // Keep pooled lighting zone synced with player location.
     syncLightingZoneForPlayer();
 
     if (!active || !player || player.dead) return;
+    if (!introPending) podSection?.updateLights(lighting, player);
 
     // Update device-specific prompts if the active input device changed.
     const curDevice = input ? input.activeDevice : 'kbm';
@@ -897,8 +905,8 @@ export function createSealingMission({
     updateHint(dt);
 
     if (step.id === 'wake') {
-      const acted = movedSinceWake() >= WAKE_MOVE_METERS || weapon.getState().shotsFired !== shotsAtWake;
-      if (wakeStarted && stepTime >= WAKE_MIN_SECONDS && (acted || stepTime >= WAKE_MAX_SECONDS)) {
+      // The ASF come for Holt when they step out of the pod room, or after a while regardless.
+      if (wakeStarted && (player.pos.x > POD_EXIT_X || stepTime >= WAKE_MAX_SECONDS)) {
         advanceStep();
       }
     } else if (step.id === 'ration_contact') {

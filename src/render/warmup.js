@@ -1,3 +1,23 @@
+import * as THREE from 'three';
+
+/**
+ * The GTAO normal pass draws instanced FX quads (no normal attribute) with its override material.
+ * That variant only compiles if draw order happens to force it, so request it explicitly.
+ */
+function compileInstancedNormalPass({ renderer, scene, camera, post }) {
+  const gtao = post?.passes?.gtaoPass;
+  if (!gtao) return;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+  const mesh = new THREE.InstancedMesh(geometry, gtao.normalMaterial, 1);
+  const target = renderer.getRenderTarget();
+  renderer.setRenderTarget(gtao.normalRenderTarget);
+  renderer.compile(mesh, camera, scene);
+  renderer.setRenderTarget(target);
+  mesh.dispose();
+  geometry.dispose();
+}
+
 /**
  * Pre-compiles shaders for both the world scene (across all timeline layers)
  * and the viewmodel scene, then renders two warm frames through the full
@@ -47,6 +67,7 @@ export async function warmupRenderer({
   if (vmScene && vmCamera) {
     renderer.compile(vmScene, vmCamera);
   }
+  compileInstancedNormalPass({ renderer, scene, camera, post });
 
   const compileMs = performance.now() - startMs;
 

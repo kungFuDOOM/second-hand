@@ -14,6 +14,7 @@ import {
 import { buildRationCorridorSection } from './world/sealing/rationCorridor.js';
 import { buildThenArcadeSection } from './world/sealing/thenArcade.js';
 import { buildThenMarketSection } from './world/sealing/thenMarket.js';
+import { createLevelDressing } from './world/levelDressing.js';
 import { createSealingMission } from './mission/sealing.js';
 import { createShiftSystem } from './world/shift.js';
 import { createAudioEngine } from './fx/audio.js';
@@ -33,6 +34,8 @@ import { createViewmodel } from './viewmodel/viewmodel.js';
 import { createHud } from './ui/hud.js';
 import { createCinematicDirector } from './cinematics/director.js';
 import { createIntroStage } from './cinematics/introSet.js';
+import { loadBaseKit } from './world/sealing/baseKit.js';
+import { buildPodBaySection } from './world/sealing/podBay.js';
 import { createDebugHook } from './debug/hook.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -107,6 +110,7 @@ const vmCamera = new THREE.PerspectiveCamera(
 
 // Runtime world references populated during async boot().
 let level = null;
+let dressing = null;
 let lighting = null;
 let atmosphere = null;
 let viewmodel = null;
@@ -366,6 +370,7 @@ settings.onChange((state, changedKey) => {
     lighting?.updateShadowResolution();
     atmosphere?.setQuality?.(state.quality);
     level?.setQuality?.(state.quality);
+    level?.extensions?.['sealing-pod']?.setQuality(state.quality);
     enemies?.setQuality?.(state.quality);
     viewmodel?.setQuality(state.quality);
     hud?.sync();
@@ -465,6 +470,11 @@ function tickPresentationStage(dt, cmd) {
     cine.tick(dt);
     cine.applyCamera();
   }
+  // The pod room only looks down the sealed ration corridor, so drop what it cannot see.
+  const inPodRoom = level?.extensions?.['sealing-pod']?.updateView(camera) ?? false;
+  level?.setSealedView(inPodRoom);
+  enemies?.setFarDetail(inPodRoom);
+  targets?.setVisible(!inPodRoom);
   // Same fade uniform for dying, waking up at the start of the mission, and cutscene dips to black.
   post.setDeathFade(
     player.dead ? player.deathProgress : Math.max(mission?.wakeFade ?? 0, cine?.fade ?? 0)
@@ -495,6 +505,7 @@ function tickPresentationStage(dt, cmd) {
   if (atmosphere) {
     atmosphere.tick(worldDt);
   }
+  dressing?.tick(worldDt, { timeline: appState.timeline });
   cine?.lateTick();
   post.tickEffects(dt);
   shift.tickEffects(dt);
@@ -739,6 +750,7 @@ createDebugHook({
     lighting?.updateShadowResolution();
     atmosphere?.setQuality?.(tier);
     level?.setQuality?.(tier);
+    level?.extensions?.['sealing-pod']?.setQuality(tier);
     enemies?.setQuality?.(tier);
     viewmodel?.setQuality(tier);
   },
@@ -826,12 +838,15 @@ async function boot() {
 
   const [loadedLighting, loadedLevel, loadedViewmodel, , soldierAsset] = await Promise.all([
     createLightingRig({ renderer, scene, vmScene, settings }),
-    buildLevelMerrow({
-      renderer,
-      scene,
-      settings,
-      extensions: [buildRationCorridorSection, buildThenArcadeSection, buildThenMarketSection],
-    }),
+    // Extensions build synchronously, so the base kit models load first.
+    loadBaseKit().then(() =>
+      buildLevelMerrow({
+        renderer,
+        scene,
+        settings,
+        extensions: [buildRationCorridorSection, buildPodBaySection, buildThenArcadeSection, buildThenMarketSection],
+      })
+    ),
     createViewmodel({ vmScene, vmCamera, renderer, initialTimeline: appState.timeline, quality: settings.quality }),
     audio.preload(),
     // Animated enemy soldier GLB; resolves null on failure so enemies fall back to primitives.
@@ -842,6 +857,9 @@ async function boot() {
   level = loadedLevel;
   viewmodel = loadedViewmodel;
   activeCollision = level.collision.then;
+
+  // Blender prop dressing, storm, fire, fog and reflections (before warmup so shaders compile once).
+  dressing = await createLevelDressing({ renderer, scene, camera, level, post, audio, settings });
 
   // Build lightweight per-timeline atmosphere (THEN drifting petals, NOW dust motes, lamp light cards).
   atmosphere = createAtmosphere({ scene, settings });
@@ -866,6 +884,7 @@ async function boot() {
   pickups = createPickups({ scene, player, audio, events });
   weapon.attachViewmodel(viewmodel);
 
+  level.extensions['sealing-pod']?.setQuality(settings.quality);
   const introStage = createIntroStage({ scene, lighting, getTier: () => settings.quality });
   if (cutscenesEnabled) await introStage.load();
 
@@ -916,7 +935,9 @@ async function boot() {
   );
   cameraRig.snap(player);
 
-  // Start in THEN (2411).
+  // Capture the reflection probes under NOW lighting, then start in THEN (2411).
+  applyTimeline(1, { renderNow: false });
+  dressing.captureReflections();
   applyTimeline(0, { renderNow: false });
 
   loadingStatus.textContent = 'Warming shaders and post pipeline...';
@@ -934,6 +955,7 @@ async function boot() {
       fx?.setWarmupVisible(true, camera);
       enemies?.setWarmupVisible(true, camera);
       pickups?.setWarmupVisible(true, camera);
+      level?.extensions?.['sealing-pod']?.setWarmupVisible(true);
       level?.extensions?.['sealing-s2']?.setWarmupVisible?.(true);
       level?.extensions?.['sealing-s3']?.setWarmupVisible?.(true);
       if (cutscenesEnabled) introStage.setWarmupVisible(true, camera);
@@ -952,6 +974,7 @@ async function boot() {
       fx?.setWarmupVisible(false, camera);
       enemies?.setWarmupVisible(false, camera);
       pickups?.setWarmupVisible(false);
+      level?.extensions?.['sealing-pod']?.setWarmupVisible(false);
       level?.extensions?.['sealing-s2']?.setWarmupVisible?.(false);
       level?.extensions?.['sealing-s3']?.setWarmupVisible?.(false);
       if (cutscenesEnabled) introStage.setWarmupVisible(false, camera);

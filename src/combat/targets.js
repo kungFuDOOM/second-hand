@@ -722,6 +722,9 @@ export function createTargets({ scene, specs = MERROW_TARGET_SPECS } = {}) {
   }
 
   return {
+    setVisible(visible) {
+      root.visible = visible;
+    },
     root,
     entities,
     addGroup,

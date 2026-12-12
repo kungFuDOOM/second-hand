@@ -697,6 +697,12 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     keyLight,
     hemiLight,
     pointLights,
+    /** Puts borrowed pooled lights back on the active zone preset. */
+    restorePointLights() {
+      for (let i = 0; i < pointLights.length; i++) {
+        if (!(i === MUZZLE_POOL_INDEX && muzzleLightActive)) restorePointLightSlot(i);
+      }
+    },
     skyDome: skyDome.mesh,
     fog,
     get timeline() {
