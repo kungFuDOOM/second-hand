@@ -39,7 +39,7 @@ put(NOW, 'wreck_flyer', 15.62, 0.16, 7.9, 0.12, { solid: true, detail: false });
 put(NOW, 'barrel_cluster', -10.2, 0.16, 8.3, 0.4, solid);
 put(NOW, 'pallet_stack', -6.0, 0.16, 8.35, 0.05, solid);
 put(NOW, 'crate_stack', -2.5, 0.16, 8.55, PI, solid);
-put(NOW, 'sack_pile', -8.2, 0.16, 8.55, PI, solid);
+put(NOW, 'sack_pile', -8.9, 0.16, 9.1, PI, solid);
 put(NOW, 'barrel_cluster', 16.6, 0, -5.2, 1.9, solid);
 put(NOW, 'crate_stack', -5.8, 0.16, -9.6, 0, solid);
 put(NOW, 'pallet_stack', -0.9, 0.16, -9.55, 0.1, solid);
