@@ -557,7 +557,10 @@ export function createEnemies({
       applyDetail() {
         if (!rig.gameplay || rig.variant === 'holt') return;
         const far = farDetail && !lowTier && soldierAsset.tiers.Low;
-        mesh.geometry = (far ? soldierAsset.tiers.Low[rig.variant] : variantAsset(rig.variant)).geometry;
+        const geometry = (far ? soldierAsset.tiers.Low[rig.variant] : variantAsset(rig.variant)).geometry;
+        // Low meshes have no cornea surface; one group keeps a [skin, cornea] material drawing the skin.
+        if (far && geometry.groups.length === 0) geometry.addGroup(0, geometry.index.count, 0);
+        mesh.geometry = geometry;
       },
       /** Applies the current quality tier. */
       refresh() {
