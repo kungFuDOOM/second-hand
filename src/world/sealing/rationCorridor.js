@@ -12,8 +12,8 @@ export const S1_BOUNDS = Object.freeze({
 });
 
 export const S1_SPAWNS = Object.freeze({
-  // Cold open: the player wakes in the queue at the West dead end (start checkpoint).
-  entrance: Object.freeze({ x: -44.2, y: 0.0, z: 0.0, yaw: -Math.PI * 0.5, pitch: 0.0 }),
+  // Cold open: the player wakes in front of the stasis pod, facing the doorway (start checkpoint).
+  entrance: Object.freeze({ x: -50.4, y: 0.0, z: 0.0, yaw: -Math.PI * 0.5, pitch: 0.0 }),
   // Debug skip spot between the two contacts, one step short of the pallet cover and armor plate.
   push: Object.freeze({ x: -38.4, y: 0.0, z: 0.0, yaw: -Math.PI * 0.5, pitch: 0.0 }),
   // Cornered between the side door and the sealed bulkhead (checkpoint 1).
@@ -288,12 +288,15 @@ export function buildRationCorridorSection(ctx) {
     boxUvScale: 0.28,
   });
 
-  // West dead-end entrance wall (x = -46.4..-46.0).
-  addNowSolid('nowConcrete', -46.25, 1.65, 0.0, 0.5, 3.3, 5.2, { id: 'sealing-s1-west-wall', tag: 'wall' }, {
+  // West wall, split around the doorway into the pod room (sealing/podBay.js).
+  for (const side of [-1, 1]) {
+    addNowSolid('nowConcrete', -46.25, 1.65, side * 1.85, 0.5, 3.3, 1.5, { id: `sealing-s1-west-wall-${side > 0 ? 's' : 'n'}`, tag: 'wall' }, {
+      boxUvScale: 0.34,
+    });
+  }
+  addNowSolid('nowConcrete', -46.25, 2.95, 0.0, 0.5, 0.7, 2.2, { id: 'sealing-s1-west-lintel', tag: 'wall' }, {
     boxUvScale: 0.34,
   });
-  batcher.addBox(LAYER_NOW, 'authoritySteel', -45.96, 1.45, 0.0, 0.14, 2.5, 2.2, { bevel: 0.02 });
-  batcher.addBox(LAYER_NOW, 'darkSteel', -45.92, 1.45, 0.0, 0.12, 0.14, 2.3, {});
 
   // South corridor wall (z = +2.2..+2.65, continuous from x = -46.0 to -20.0).
   addNowSolid('nowConcrete', -33.0, 1.65, 2.42, 26.2, 3.3, 0.44, { id: 'sealing-s1-south-wall', tag: 'wall' }, {
