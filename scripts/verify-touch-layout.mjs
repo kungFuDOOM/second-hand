@@ -193,7 +193,7 @@ async function main() {
   mkdirSync(SHOTS_DIR, { recursive: true });
   const port = await getFreePort();
   const preview = startPreviewServer(port);
-  const baseUrl = `http://127.0.0.1:${port}/second-hand/`;
+  const baseUrl = `http://127.0.0.1:${port}/second-hand/?nocutscenes=1`;
   const errors = { consoleErrors: [], pageErrors: [], failedRequests: [] };
   const failures = [];
   let browser;

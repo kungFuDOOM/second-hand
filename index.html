@@ -70,6 +70,14 @@
         text-shadow: 0 1px 3px #000, 0 0 2px #000;
       }
 
+      #hud.hud-cinematic > *,
+      body.sh-cinematic #settings-toggle,
+      body.sh-cinematic #inspect-toggle {
+        opacity: 0 !important;
+        visibility: hidden !important;
+        pointer-events: none !important;
+      }
+
       #hud.hud-paused > .hud-panel,
       #hud.hud-paused > .hud-topleft,
       #hud.hud-paused > .hud-topcenter,

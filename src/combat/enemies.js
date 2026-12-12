@@ -595,22 +595,28 @@ export function createEnemies({
    * Skinned soldier visual: SkeletonUtils clone of the shared template, faction materials,
    * sidearm in the right hand, and one AnimationMixer mapping AI state to authored clips.
    */
-  function createSkinnedVisual(spec) {
-    const faction = getFactionMaterials(spec.variant);
+  /** Shared soldier clone (faction materials, sidearm in the right hand), used by enemies and cutscene actors. */
+  function cloneSoldierRig(id, variant) {
+    const faction = getFactionMaterials(variant);
     const model = cloneSkinnedHierarchy(soldierAsset.template);
-    model.name = `${spec.id}-soldier`;
+    model.name = `${id}-soldier`;
     const mesh = findSoldierMesh(model);
-    mesh.name = `${spec.id}-soldier-mesh`;
+    mesh.name = `${id}-soldier-mesh`;
     mesh.material = faction.list;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
 
     const mount = model.getObjectByName('enemy-weapon-mount');
     const gunMesh = new THREE.Mesh(sidearmGeom, weaponMat);
-    gunMesh.name = `${spec.id}-sidearm`;
+    gunMesh.name = `${id}-sidearm`;
     gunMesh.castShadow = false;
     gunMesh.receiveShadow = true;
     mount.add(gunMesh);
+    return { faction, model, mesh, mount, gunMesh };
+  }
+
+  function createSkinnedVisual(spec) {
+    const { faction, model, mesh, mount, gunMesh } = cloneSoldierRig(spec.id, spec.variant);
 
     const muzzleAnchor = new THREE.Object3D();
     muzzleAnchor.position.set(SIDEARM_MUZZLE.x, SIDEARM_MUZZLE.y, SIDEARM_MUZZLE.z);
@@ -2216,6 +2222,134 @@ export function createEnemies({
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Cutscene actors: pooled stand-in soldiers with their own mixers (the world clock may be frozen).
+  // They reuse the enemy materials, sidearm geometry and clips, so no new shader programs appear.
+  // ---------------------------------------------------------------------------
+  const ACTOR_POOL_MAX = 8;
+  const actorPool = [];
+  const actorRoot = new THREE.Group();
+  actorRoot.name = 'cine-actors';
+  scene.add(actorRoot);
+  const ACTOR_ONCE_CLIPS = new Set(['Idle_Gun_Shoot', 'HitRecieve', 'HitRecieve_2', 'Death']);
+
+  function buildActor() {
+    const { model } = cloneSoldierRig(`cine-actor-${actorPool.length}`, 'asf');
+    const mesh = findSoldierMesh(model);
+    const holder = new THREE.Group();
+    holder.name = `cine-actor-${actorPool.length}`;
+    holder.add(model);
+    setObjectLayer(holder, LAYER_SHARED);
+    holder.visible = false;
+    actorRoot.add(holder);
+
+    const mixer = new THREE.AnimationMixer(model);
+    const actions = new Map();
+    let current = null;
+    let currentName = '';
+    let variant = 'asf';
+
+    function actionFor(name) {
+      let a = actions.get(name);
+      if (a) return a;
+      const clip = soldierAsset.clips.get(name);
+      if (!clip) return null;
+      a = mixer.clipAction(clip);
+      if (ACTOR_ONCE_CLIPS.has(name)) {
+        a.setLoop(THREE.LoopOnce, 1);
+        a.clampWhenFinished = true;
+      }
+      actions.set(name, a);
+      return a;
+    }
+
+    const actor = {
+      root: holder,
+      busy: false,
+      get clip() {
+        return currentName;
+      },
+      get variant() {
+        return variant;
+      },
+      setVariant(next) {
+        const key = next === 'asf' ? 'asf' : 'salvage';
+        if (key === variant) return;
+        variant = key;
+        mesh.material = getFactionMaterials(key).list;
+      },
+      setPose(x, y, z, yawRad) {
+        holder.position.set(x, y, z);
+        holder.rotation.y = yawRad;
+      },
+      setYaw(yawRad) {
+        holder.rotation.y = yawRad;
+      },
+      play(name, { fade = 0.2, timeScale = 1, offset = 0 } = {}) {
+        const next = actionFor(name);
+        if (!next) return false;
+        if (current === next && !ACTOR_ONCE_CLIPS.has(name)) {
+          next.setEffectiveTimeScale(timeScale);
+          return true;
+        }
+        next.reset();
+        next.setEffectiveTimeScale(timeScale);
+        next.setEffectiveWeight(1);
+        next.time = offset;
+        next.play();
+        if (current && current !== next) {
+          if (fade > 0) {
+            next.fadeIn(fade);
+            current.fadeOut(fade);
+          } else {
+            current.stop();
+          }
+        }
+        current = next;
+        currentName = name;
+        return true;
+      },
+      setTimeScale(value) {
+        if (current) current.setEffectiveTimeScale(value);
+      },
+      update(dt) {
+        mixer.update(dt);
+      },
+      reset() {
+        mixer.stopAllAction();
+        current = null;
+        currentName = '';
+        holder.visible = false;
+        actor.busy = false;
+      },
+    };
+    return actor;
+  }
+
+  /** Borrows a pooled actor (null without the skinned soldier asset or when the pool is exhausted). */
+  function acquireActor(variant = 'asf') {
+    if (!soldierAsset) return null;
+    let actor = actorPool.find((a) => !a.busy);
+    if (!actor) {
+      if (actorPool.length >= ACTOR_POOL_MAX) return null;
+      actor = buildActor();
+      actorPool.push(actor);
+    }
+    actor.busy = true;
+    actor.setVariant(variant);
+    actor.root.visible = true;
+    return actor;
+  }
+
+  function releaseActor(actor) {
+    if (actor) actor.reset();
+  }
+
+  /** Hides every real enemy while stand-in actors play a scene. */
+  function setCutsceneHidden(hidden) {
+    root.visible = !hidden;
+  }
+
   function getList({ includeInactive = false } = {}) {
     return enemies
       .filter((e) => includeInactive || e.active)
@@ -2224,6 +2358,7 @@ export function createEnemies({
 
   function dispose() {
     scene.remove(root);
+    scene.remove(actorRoot);
     for (const g of ownedGeometries) g.dispose();
     for (const m of ownedMaterials) m.dispose();
     glintTex.dispose();
@@ -2244,6 +2379,12 @@ export function createEnemies({
     killAll,
     resetAll,
     setWarmupVisible,
+    acquireActor,
+    releaseActor,
+    setCutsceneHidden,
+    get hasActors() {
+      return Boolean(soldierAsset);
+    },
     getList,
     dispose,
   };

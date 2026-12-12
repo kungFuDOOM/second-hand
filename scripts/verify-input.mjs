@@ -882,6 +882,12 @@ async function main() {
     baseUrl = `http://127.0.0.1:${port}/second-hand/`;
     await waitForHttp(baseUrl);
   }
+  // Gameplay must start right after the tap: cutscenes are covered by verify-cutscenes.mjs.
+  {
+    const u = new URL(baseUrl);
+    if (!u.searchParams.has('nocutscenes')) u.searchParams.set('nocutscenes', '1');
+    baseUrl = u.toString();
+  }
 
   const errors = {
     consoleErrors: [],

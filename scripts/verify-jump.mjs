@@ -50,7 +50,7 @@ try {
   {
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
     track(page, 'desktop');
-    await page.goto(`${url}?test=1`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${url}?test=1&nocutscenes=1`, { waitUntil: 'domcontentloaded' });
     await ready(page); await frames(page, 3);
     await page.evaluate(() => window.__sh.teleport(-14, 0, 0.8, -Math.PI / 2, 0));
     await frames(page, 20);
@@ -67,7 +67,7 @@ try {
       userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' });
     const page = await ctx.newPage(); const cdp = await ctx.newCDPSession(page);
     track(page, 'touch');
-    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${url}?nocutscenes=1`, { waitUntil: 'domcontentloaded' });
     await ready(page); await frames(page, 2);
     await page.tap('#play-overlay'); await frames(page, 5);
     await page.evaluate(() => window.__sh.teleport(-14, 0, 0.8, -Math.PI / 2, 0));
@@ -88,7 +88,7 @@ try {
         buttons: Array.from({ length: 18 }, () => ({ pressed: false, touched: false, value: 0 })), vibrationActuator: null };
       window.__fakePad = pad; navigator.getGamepads = () => [pad, null, null, null];
     });
-    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${url}?nocutscenes=1`, { waitUntil: 'domcontentloaded' });
     await ready(page); await frames(page, 2);
     const setA = (v) => page.evaluate((v) => { window.__fakePad.buttons[0] = { pressed: !!v, touched: !!v, value: v }; window.__fakePad.timestamp = performance.now(); }, v);
     await setA(1); await frames(page, 2); await setA(0); await frames(page, 3); // starts the game

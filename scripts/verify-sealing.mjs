@@ -136,7 +136,7 @@ async function main() {
       } catch {}
     });
 
-    const sealingUrl = `${baseUrl}?test=1&mission=sealing`;
+    const sealingUrl = `${baseUrl}?test=1&mission=sealing&nocutscenes=1`;
     await page.goto(sealingUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await waitReady(page);
     await waitFrames(page, 3);
@@ -880,7 +880,7 @@ async function main() {
       pageErrors.push(`[low] ${err.stack || err.message || String(err)}`);
     });
 
-    await lowPage.goto(`${baseUrl}?test=1&low=1`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await lowPage.goto(`${baseUrl}?test=1&low=1&nocutscenes=1`, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await waitReady(lowPage);
 
     const lowMetrics = await lowPage.evaluate(() => {

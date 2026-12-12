@@ -175,6 +175,7 @@ function cloneSpawn(sp) {
  * checkpoint respawn on death, and the window.__sh.mission debug surface.
  */
 export function createSealingMission({
+  cutscenes = null,
   level,
   player,
   cameraRig,
@@ -226,6 +227,7 @@ export function createSealingMission({
   let stepTime = 0;
   let wakeStarted = false;
   let wakeFade = 0;
+  let introPending = false; // the intro cutscene is playing; beginWake runs when it ends
   let openSeconds = 0; // from the first live wake frame to the first shift
   let shotsAtWake = 0;
   let shownHint = '';
@@ -453,6 +455,7 @@ export function createSealingMission({
     });
 
     if (stepId === 'wake') {
+      introPending = false;
       wakeStarted = false;
       wakeFade = 0;
       openSeconds = 0;
@@ -614,7 +617,15 @@ export function createSealingMission({
     }
 
     // The wake-up callout waits for the first live frame, see beginWake.
-    if (step.id !== 'wake') showCallout(step.id);
+    // Cutscenes only play when the player walks into a step: MID on first contact, OUTRO at the end.
+    const walkedIn = !teleport && !fromCheckpoint;
+    let calloutDeferred = false;
+    if (step.id === 'ration_contact' && walkedIn) {
+      cutscenes?.play('spotted');
+    } else if (step.id === 'scrubber_entrance' && walkedIn && cutscenes?.canPlay('outro')) {
+      calloutDeferred = cutscenes.play('outro', { onEnd: () => showCallout('scrubber_entrance') });
+    }
+    if (step.id !== 'wake' && !calloutDeferred) showCallout(step.id);
 
     syncHudObjective();
     hud?.sync();
@@ -629,8 +640,10 @@ export function createSealingMission({
 
   function start({ fresh = false, useSavedCheckpoint = true, renderNow = false } = {}) {
     active = true;
+    cutscenes?.cancel();
     if (fresh) {
       clearCheckpoint();
+      cutscenes?.reset();
     }
 
     // Keep Merrow sandbox enemies dormant during S1 and S2 so combat & HUD stay clean.
@@ -654,6 +667,8 @@ export function createSealingMission({
   }
 
   function stop({ restoreSandbox = true } = {}) {
+    cutscenes?.cancel();
+    introPending = false;
     active = false;
     escapementUnlocked = false;
     firstShiftDone = false;
@@ -683,6 +698,7 @@ export function createSealingMission({
     if (idx === -1) {
       return { ok: false, reason: `Unknown mission step: ${stepIdOrIndex}`, state: getState() };
     }
+    cutscenes?.cancel();
     if (!active) {
       active = true;
       enemies?.deactivateGroup('merrow');
@@ -859,6 +875,19 @@ export function createSealingMission({
 
     const step = getStepDef(stepIndex);
     const inCorridor = player.pos.x <= S1_BOUNDS.zoneCutoffX && Math.abs(player.pos.z) <= S1_BOUNDS.maxZ + 0.4;
+    if (dt > 0 && step.id === 'wake' && !wakeStarted) {
+      // INTRO plays on the first live frame, before the wake-up beat. It runs once per run.
+      if (introPending) return;
+      if (cutscenes?.canPlay('intro')) {
+        introPending = cutscenes.play('intro', {
+          onEnd: () => {
+            introPending = false;
+            if (active && getStepDef(stepIndex).id === 'wake') beginWake();
+          },
+        });
+        if (introPending) return;
+      }
+    }
     if (dt > 0) {
       stepTime += dt;
       if (step.id === 'wake' && !wakeStarted) beginWake();

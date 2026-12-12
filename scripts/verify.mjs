@@ -113,6 +113,8 @@ function appendTestQuery(rawUrl) {
   if (!u.searchParams.has('test')) {
     u.searchParams.set('test', '1');
   }
+  // Gameplay must start immediately here; cutscenes have their own script (verify-cutscenes.mjs).
+  if (!u.searchParams.has('nocutscenes')) u.searchParams.set('nocutscenes', '1');
   return u.toString();
 }
 
