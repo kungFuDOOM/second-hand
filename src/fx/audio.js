@@ -1606,6 +1606,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   return {
     preload,
     unlock,
+    /** Ambient world bus for extra synthesized beds (storm). Null until the context exists. */
+    getBus: () => (ctx && worldBus ? { ctx, bus: worldBus } : null),
     setMuted,
     isMuted: () => muted,
     updateListener,
