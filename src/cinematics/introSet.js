@@ -6,6 +6,8 @@
  */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createFireSystem } from '../fx/fireSmoke.js';
+import { createKitMaterials, instantiateKit, loadBaseKit } from '../world/sealing/baseKit.js';
 
 export const SPACE_Z = 600;
 export const BASE_Z = 300;
@@ -33,28 +35,6 @@ function radialTexture(stops) {
   for (const [at, col] of stops) grad.addColorStop(at, col);
   g.fillStyle = grad;
   g.fillRect(0, 0, 128, 128);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-/** Ragged flame blob: hot core with licking tongues, drawn from overlapping soft circles. */
-function flameTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d');
-  g.globalCompositeOperation = 'lighter';
-  for (let i = 0; i < 70; i++) {
-    const h = hash(i + 300);
-    const y = 104 - h * 84;
-    const x = 64 + (hash(i + 400) - 0.5) * 62 * (1 - h);
-    const r = 6 + (1 - h) * 20 * hash(i + 500);
-    const grad = g.createRadialGradient(x, y, 0, x, y, r);
-    grad.addColorStop(0, 'rgba(255,255,255,0.3)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = grad;
-    g.fillRect(x - r, y - r, r * 2, r * 2);
-  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
@@ -126,16 +106,11 @@ export function createIntroStage({ scene, lighting, getTier = () => 'High' }) {
   const std = (color, roughness, metalness, extra = {}) =>
     new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
   const glowTex = radialTexture([[0, 'rgba(255,255,255,1)'], [0.35, 'rgba(255,255,255,0.55)'], [1, 'rgba(255,255,255,0)']]);
-  const smokeTex = radialTexture([[0, 'rgba(255,255,255,0.8)'], [0.6, 'rgba(255,255,255,0.35)'], [1, 'rgba(255,255,255,0)']]);
-  const flameTex = flameTexture();
+  const kit = createKitMaterials();
   const mats = {
-    floor: std('#2a2e33', 0.32, 0.55),
-    podFloor: std('#1b2228', 0.18, 0.6, { transparent: true, opacity: 0.8 }),
-    wall: std('#3a3f45', 0.85, 0.15),
+    lamp: kit.lamp,
+    strip: kit.strip,
     trim: std('#1a1d21', 0.55, 0.6),
-    crate: std('#4a4232', 0.8, 0.2),
-    lamp: std('#200000', 0.5, 0.0, { emissive: new THREE.Color('#ff1a10'), emissiveIntensity: 3 }),
-    strip: std('#0a1416', 0.5, 0.0, { emissive: new THREE.Color('#9fd8e8'), emissiveIntensity: 1.6 }),
     fluid: std('#063f48', 0.2, 0.0, { emissive: new THREE.Color('#00a7b0'), emissiveIntensity: 0.5, transparent: true, opacity: 0.27, depthWrite: false }),
     under: std('#171b20', 0.85, 0.1),
     skin: std('#a97f60', 0.7, 0.0),
@@ -152,8 +127,17 @@ export function createIntroStage({ scene, lighting, getTier = () => 'High' }) {
   const spriteMat = (map, color, additive) =>
     new THREE.SpriteMaterial({ map, color, transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending });
   const flashMat = spriteMat(glowTex, '#fff1d0', true);
-  const fireMats = Array.from({ length: 26 }, (_, i) => spriteMat(flameTex, i % 3 === 0 ? '#ffd27a' : i % 3 === 1 ? '#ff7a1e' : '#e8400c', true));
-  const smokeMats = Array.from({ length: 22 }, () => spriteMat(smokeTex, '#26211f', false));
+  // Explosion at the blast wall, then five standing fires. Times are seconds since the blast.
+  const fire = createFireSystem({
+    emitters: [
+      { x: 0, y: 1.8, z: -10.8, size: 1.1, burst: 1.3 },
+      { x: -4.4, y: 0, z: -8.5, size: 1.15 },
+      { x: -1.9, y: 0, z: -11, size: 0.85 },
+      { x: 2.0, y: 0, z: -10.5, size: 0.9 },
+      { x: 4.8, y: 0, z: -7, size: 1.2 },
+      { x: 0.4, y: 0, z: -11.6, size: 0.7 },
+    ],
+  });
 
   let pod = null;
   let debris = null;
@@ -163,6 +147,7 @@ export function createIntroStage({ scene, lighting, getTier = () => 'High' }) {
     Promise.all([
       loader.loadAsync(`${base}assets/models/intro_pod.glb`),
       loader.loadAsync(`${base}assets/models/intro_debris.glb`),
+      loadBaseKit(),
     ])
       .then(([p, d]) => {
         pod = p.scene;
@@ -230,26 +215,15 @@ export function createIntroStage({ scene, lighting, getTier = () => 'High' }) {
 
     // ---- base hangar ----
     const hall = group(0, BASE_Z);
-    box(hall, 16, 0.2, 34, 0, -0.1, -4, mats.floor);
-    for (const s of [-1, 1]) {
-      box(hall, 0.4, 6, 34, s * 7, 3, -4, mats.wall);
-      for (let z = -15; z <= 11; z += 5.2) {
-        box(hall, 0.6, 6, 0.5, s * 6.6, 3, z, mats.trim);
-        box(hall, 0.12, 0.22, 0.5, s * 6.25, 3.4, z, mats.lamp);
-      }
-      box(hall, 5.2, 6, 0.8, s * 4.4, 3, -12, mats.wall); // blast wall halves
-      box(hall, 0.5, 4, 1.1, s * 1.95, 2, -12, mats.trim);
-      box(hall, 1.2, 1.1, 1.2, s * 4.2, 0.55, -3 + s, mats.crate);
-      box(hall, 0.9, 0.9, 0.9, s * 4.6, 0.45, -0.8 + s, mats.crate);
-    }
-    box(hall, 3.8, 2.2, 0.8, 0, 4.9, -12, mats.wall);
-    box(hall, 16, 6, 0.3, 0, 3, -18, mats.under);
-    for (const z of [-7, 0, 7]) {
-      box(hall, 3, 0.08, 0.25, 0, 5.6, z, mats.strip);
-      shaft(hall, 0, 5.6, z);
-    }
-    // Door panel that the blast throws into the room.
-    const door = box(hall, 3.4, 3.8, 0.3, 0, 1.9, -12, mats.trim);
+    const hallKit = instantiateKit('hall', kit);
+    hall.add(hallKit.group);
+    for (const z of [-7, 0, 7]) shaft(hall, 0, 5.6, z);
+    // Door that the blast throws into the room.
+    const door = hallKit.door;
+    door.position.set(0, 1.9, -12);
+    fire.object.visible = false;
+    fire.setDetail(high);
+    hall.add(fire.object);
     const chunks = [];
     const chunkSrc = debris ? debris.children : [];
     for (let i = 0; i < (high ? 26 : 12); i++) {
@@ -272,22 +246,13 @@ export function createIntroStage({ scene, lighting, getTier = () => 'High' }) {
       return s;
     };
     const flash = sprite(flashMat);
-    const fire = fireMats.slice(0, high ? 26 : 10).map(sprite);
-    const smoke = smokeMats.slice(0, high ? 22 : 8).map(sprite);
     const sparks = points(hall, high ? 260 : 80, sparkMat);
 
     // ---- pod bay ----
     const bay = group(POD_X, BASE_Z);
-    box(bay, 10, 0.02, 10, 0, 0, 0, mats.podFloor);
-    box(bay, 10, 5, 0.3, 0, 2.5, -4.4, mats.wall);
-    for (const s of [-1, 1]) box(bay, 0.3, 5, 10, s * 4.6, 2.5, 0, mats.wall);
-    box(bay, 0.12, 2.8, 1.8, 4.4, 1.4, 1.8, mats.strip); // lit doorway
-    for (let i = -2; i <= 2; i++) {
-      box(bay, 0.25, 5, 0.25, i * 1.9, 2.5, -4.2, mats.trim);
-      box(bay, 0.08, 0.5, 0.08, i * 1.9 + 0.2, 3.3, -4.1, i % 2 ? mats.lamp : mats.strip);
-    }
-    box(bay, 0.6, 1, 0.5, -2, 0.5, -2.6, mats.trim);
-    box(bay, 0.5, 0.3, 0.04, -2, 1.15, -2.34, mats.strip);
+    const bayKit = instantiateKit('bay', kit);
+    bay.add(bayKit.group);
+    if (!high) for (const m of [...hallKit.details, ...bayKit.details]) m.visible = false;
     shaft(bay, 0, 4.6, -1.5);
 
     const podGroup = new THREE.Group();
@@ -307,14 +272,6 @@ export function createIntroStage({ scene, lighting, getTier = () => 'High' }) {
     parts.PodHose?.position.copy(mouth);
     const tubes = [0, 1, 2, 3].map((i) => parts[`PodTube${i}`]).filter(Boolean);
     for (const t of tubes) t.position.set(0, 1.52, 0.2);
-    if (high) {
-      // Cheap wet floor reflection: a mirrored copy of the pod seen through the glossy floor.
-      const mirror = new THREE.Group();
-      for (const n of ['PodBase', 'PodFrame', 'PodGlass']) if (parts[n]) mirror.add(parts[n].clone());
-      mirror.scale.y = -1;
-      mirror.position.copy(podGroup.position);
-      bay.add(mirror);
-    }
     const fluidGeo = new THREE.CylinderGeometry(0.53, 0.53, 1.98, 32);
     fluidGeo.translate(0, 0.99, 0);
     const fluid = new THREE.Mesh(fluidGeo, mats.fluid);
@@ -355,7 +312,7 @@ export function createIntroStage({ scene, lighting, getTier = () => 'High' }) {
 
     // Holt's Escapement and other shared bits stay inside their own groups.
     scene.add(root);
-    return { root, space, hall, bay, planet, door, chunks, flash, fire, smoke, sparks, parts, tubes, fluid, bubbles, hands, armL, armR };
+    return { root, high, details: [...hallKit.details, ...bayKit.details], space, hall, bay, planet, door, chunks, flash, sparks, parts, tubes, fluid, bubbles, hands, armL, armR };
   }
 
   // ---- borrowed lights ----
@@ -391,33 +348,7 @@ export function createIntroStage({ scene, lighting, getTier = () => 'High' }) {
       rt.flash.scale.setScalar(4 + b * 22);
       flashMat.opacity = 1 - b / 0.7;
     }
-    rt.fire.forEach((s, i) => {
-      s.visible = after;
-      if (!after) return;
-      const burst = i < 9 && b < 1.4;
-      const life = burst ? clamp01(b / 1.4) : ((b * (0.7 + hash(i) * 0.6) + hash(i + 7)) % 1);
-      if (burst) {
-        const r = smooth(b / 0.5) * 3.4;
-        s.position.set((hash(i + 1) - 0.5) * r * 1.7, 1.6 + (hash(i + 2) - 0.3) * r, -10.6 + hash(i + 3) * r * 0.7);
-        s.scale.setScalar(1.8 + r);
-        s.material.opacity = 1 - life * 0.85;
-      } else {
-        // Five standing fires: flames are born low and wide, then stretch up and thin out.
-        const k = i % 5;
-        const size = 1 - life * 0.65;
-        s.position.set([-4.4, -1.9, 2.0, 4.8, 0.4][k] + (hash(i + 1) - 0.5) * 0.9, 0.5 + life * 1.6, [-8.5, -11, -10.5, -7, -11.6][k] + (hash(i + 3) - 0.5) * 0.6);
-        s.scale.set(1.5 * size, 2.2 * size, 1);
-        s.material.opacity = Math.min(1, 1.5 * Math.sin(life * Math.PI));
-      }
-    });
-    rt.smoke.forEach((s, i) => {
-      s.visible = after && b > 0.15;
-      if (!s.visible) return;
-      const life = (b * 0.16 + hash(i + 40)) % 1;
-      s.position.set((hash(i + 41) - 0.5) * 7, 0.6 + life * 4.2, -11.6 + hash(i + 42) * 2 + life * 4);
-      s.scale.setScalar(1.6 + life * 3.2);
-      s.material.opacity = 0.62 * Math.sin(life * Math.PI) * smooth(b);
-    });
+    fire.update(b);
     const sp = rt.sparks.geometry.attributes.position;
     rt.sparks.visible = after;
     for (let i = 0; i < sp.count; i++) {
@@ -433,7 +364,7 @@ export function createIntroStage({ scene, lighting, getTier = () => 'High' }) {
     }
     sp.needsUpdate = true;
     const boom = after ? Math.max(0, 1 - b / 0.8) : 0;
-    const flicker = after ? 0.8 + 0.2 * Math.sin(t * 23) * Math.sin(t * 37) : 0;
+    const flicker = after ? fire.flicker(t) : 0;
     light(0, 0, 2.2, BASE_Z - 9.5, '#ff7a26', 70 * flicker + 320 * boom, 24);
     light(1, -5, 3.2, BASE_Z - 2, '#ff1808', 55 * (after ? alarm : 0), 16);
     if (t > 12 && t < 19) light(2, 1.4, 2.8, BASE_Z - 2.6, '#b8cce0', 26, 14);
@@ -508,7 +439,11 @@ export function createIntroStage({ scene, lighting, getTier = () => 'High' }) {
     end() {
       if (!rt) return;
       scene.remove(rt.root);
-      rt.root.traverse((o) => o.geometry?.dispose?.()); // sprites share one geometry, three re-uploads it
+      fire.object.removeFromParent();
+      // Sprites share one geometry, three re-uploads it. Kit geometry is shared with the level.
+      rt.root.traverse((o) => {
+        if (!o.geometry?.userData.shared) o.geometry?.dispose?.();
+      });
       rt = null;
       if (lightsBorrowed) {
         lightsBorrowed = false;
@@ -521,6 +456,7 @@ export function createIntroStage({ scene, lighting, getTier = () => 'High' }) {
         this.begin();
         for (const g of [rt.space, rt.hall, rt.bay, rt.hands]) g.visible = true;
         rt.hands.position.copy(camera.position);
+        fire.update(0.5);
         rt.root.traverse((o) => {
           o.visible = true;
           o.frustumCulled = false;
