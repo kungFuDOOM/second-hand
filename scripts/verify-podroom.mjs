@@ -62,7 +62,10 @@ try {
       console.log('DRAW', tag, tier, JSON.stringify(draws[`${tag} ${tier}`]));
       await page.screenshot({ path: path.join(SHOTS, `pod-${tag}-${tier}.png`) });
     }
-    await page.evaluate(() => window.__sh.setQuality('High'));
+    // Measure both tiers, then do the walking on Low so software rendering keeps up.
+    await page.evaluate(() => window.__sh.setQuality('Low'));
+    const high = draws[`${tag} High`];
+    check(high.calls < 200 && high.triangles < 350000, `${tag}: High stays in budget`, JSON.stringify(high));
   };
   await measure('facing-door');
   await page.evaluate(() => window.__sh.teleport(-47.0, 0, -1.5, Math.PI / 2 + 0.35, 0));

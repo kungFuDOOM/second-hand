@@ -467,6 +467,11 @@ function tickPresentationStage(dt, cmd) {
     cine.tick(dt);
     cine.applyCamera();
   }
+  // The pod room only looks down the sealed ration corridor, so drop what it cannot see.
+  const inPodRoom = level?.extensions?.['sealing-pod']?.updateView(camera) ?? false;
+  level?.setSealedView(inPodRoom);
+  enemies?.setFarDetail(inPodRoom);
+  targets?.setVisible(!inPodRoom);
   // Same fade uniform for dying, waking up at the start of the mission, and cutscene dips to black.
   post.setDeathFade(
     player.dead ? player.deathProgress : Math.max(mission?.wakeFade ?? 0, cine?.fade ?? 0)
@@ -940,6 +945,7 @@ async function boot() {
       fx?.setWarmupVisible(true, camera);
       enemies?.setWarmupVisible(true, camera);
       pickups?.setWarmupVisible(true, camera);
+      level?.extensions?.['sealing-pod']?.setWarmupVisible(true);
       level?.extensions?.['sealing-s2']?.setWarmupVisible?.(true);
       level?.extensions?.['sealing-s3']?.setWarmupVisible?.(true);
       if (cutscenesEnabled) introStage.setWarmupVisible(true, camera);
@@ -958,6 +964,7 @@ async function boot() {
       fx?.setWarmupVisible(false, camera);
       enemies?.setWarmupVisible(false, camera);
       pickups?.setWarmupVisible(false);
+      level?.extensions?.['sealing-pod']?.setWarmupVisible(false);
       level?.extensions?.['sealing-s2']?.setWarmupVisible?.(false);
       level?.extensions?.['sealing-s3']?.setWarmupVisible?.(false);
       if (cutscenesEnabled) introStage.setWarmupVisible(false, camera);

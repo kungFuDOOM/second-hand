@@ -5,11 +5,12 @@
  */
 import * as THREE from 'three';
 import { createFireSystem } from '../../fx/fireSmoke.js';
-import { createKitMaterials, getKitAsset, instantiateKit } from './baseKit.js';
+import { createKitMaterials, getKitAsset, instantiateKit, mergeSurfaces } from './baseKit.js';
 
 const CENTER_X = -50.0;
 const DOOR_X = -46.25;
 const DOOR_UP = 2.6;
+const BULKHEAD_X = -23.4;
 const FIRE = Object.freeze({ x: -47.0, z: 3.65 });
 
 export function buildPodBaySection(ctx) {
@@ -19,26 +20,35 @@ export function buildPodBaySection(ctx) {
   root.add(room);
 
   // ---- art: bay local (x, z) maps to world (CENTER_X + z, -x) ----
+  // Baked to one mesh for the room and one for the door, to keep the draw calls down.
   const materials = createKitMaterials();
+  const lamp = { value: 0 };
+  const source = new THREE.Group();
   const bay = instantiateKit('bay', materials);
   bay.group.position.set(CENTER_X, 0, 0);
   bay.group.rotation.y = Math.PI / 2;
-  room.add(bay.group);
+  source.add(bay.group);
 
+  const holder = new THREE.Group();
+  holder.position.set(CENTER_X - 1.5, 0, 0);
+  holder.rotation.y = Math.PI / 2;
+  source.add(holder);
   for (const child of getKitAsset('pod')?.children ?? []) {
-    if (!['PodBase', 'PodFrame', 'PodCables'].includes(child.name)) continue;
-    const mesh = child.clone();
-    const holder = new THREE.Group();
-    holder.position.set(CENTER_X - 1.5, 0, 0);
-    holder.rotation.y = Math.PI / 2;
-    holder.add(mesh);
-    room.add(holder);
+    if (['PodBase', 'PodFrame', 'PodCables'].includes(child.name)) holder.add(child.clone());
   }
+  source.updateMatrixWorld(true);
+  const core = [];
+  source.traverse((o) => {
+    if (o.isMesh && !bay.details.includes(o)) core.push(o);
+  });
+  const shell = mergeSurfaces({ core, detail: bay.details, lampMaterial: materials.lamp, lamp });
+  room.add(shell.mesh);
 
   // Blast door behind the player: the intro hall's door, scaled to the doorway.
-  const hall = instantiateKit('hall', materials);
-  const door = hall.door;
-  door.removeFromParent();
+  const hallDoor = instantiateKit('hall', materials).door;
+  hallDoor.updateMatrixWorld(true);
+  const door = new THREE.Group();
+  door.add(mergeSurfaces({ core: hallDoor.children }).mesh);
   door.scale.set(2.3 / 3.4, 2.55 / 3.8, 0.7);
   door.rotation.y = Math.PI / 2;
   door.position.set(DOOR_X, 1.26 + DOOR_UP, 0);
@@ -122,10 +132,19 @@ export function buildPodBaySection(ctx) {
       time += dt;
       lift = THREE.MathUtils.clamp(lift + (closed ? -dt : dt) * 2.2, 0, 1);
       door.position.y = 1.26 + DOOR_UP * lift;
-      // Skip drawing the room once it is sealed off behind the player.
-      room.visible = !player || lift > 0 || player.pos.x < -45.4;
       if (room.visible) fire.update(time);
-      materials.lamp.emissiveIntensity = Math.sin(time * 6) > 0 ? 3.2 : 0.5;
+      lamp.value = Math.sin(time * 6) > 0 ? 3.2 : 0.5;
+    },
+    /**
+     * Called every frame with the world camera. The room is not drawn from beyond the bulkhead, or
+     * from the corridor once the door has shut. Returns true while the camera is in the room.
+     */
+    updateView(camera) {
+      const { x, z } = camera.position;
+      const inside = x < -45.4 && Math.abs(z) < 6;
+      room.visible = inside || (lift > 0 && x < BULKHEAD_X);
+      door.visible = x < BULKHEAD_X;
+      return inside;
     },
     /** Borrows three pooled lights while the player is inside (no light count change). */
     updateLights(lighting, player) {
@@ -150,9 +169,13 @@ export function buildPodBaySection(ctx) {
       set(2, -51.9, 0.9, 0.9, '#35e0e0', 8, 8);
       set(0, FIRE.x - 0.4, 1.1, FIRE.z - 0.5, '#ff7a26', 13 * fire.flicker(time), 10);
     },
+    /** Boot warmup: the single room mesh is behind the camera, so force it to draw once. */
+    setWarmupVisible(visible) {
+      shell.mesh.frustumCulled = !visible;
+    },
     setQuality(tier) {
       const high = tier !== 'Low';
-      for (const m of bay.details) m.visible = high;
+      shell.setDetail(high);
       fire.setDetail(high);
     },
   };

@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const assets = { hall: null, bay: null, pod: null };
 let loading = null;
@@ -66,4 +67,81 @@ export function instantiateKit(key, materials) {
   }
   if (door.children.length) group.add(door);
   return { group, door, details };
+}
+
+const SURFACE_SHADER = {
+  vertex: [
+    ['#include <common>', '#include <common>\nattribute vec2 aSurface;\nattribute vec4 aGlow;\nvarying vec2 vSurface;\nvarying vec4 vGlow;'],
+    ['#include <begin_vertex>', '#include <begin_vertex>\nvSurface = aSurface;\nvGlow = aGlow;'],
+  ],
+  fragment: [
+    ['#include <common>', '#include <common>\nuniform float uLamp;\nvarying vec2 vSurface;\nvarying vec4 vGlow;'],
+    ['#include <roughnessmap_fragment>', 'float roughnessFactor = vSurface.x;'],
+    ['#include <metalnessmap_fragment>', 'float metalnessFactor = vSurface.y;'],
+    ['#include <emissivemap_fragment>', 'totalEmissiveRadiance = vGlow.rgb * mix( 1.0, uLamp, vGlow.a );'],
+  ],
+};
+
+/** One material for any mix of untextured surfaces: colour, roughness, metalness and glow per vertex. */
+function createSurfaceMaterial(lamp) {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uLamp = lamp;
+    for (const [from, to] of SURFACE_SHADER.vertex) shader.vertexShader = shader.vertexShader.replace(from, to);
+    for (const [from, to] of SURFACE_SHADER.fragment) shader.fragmentShader = shader.fragmentShader.replace(from, to);
+  };
+  material.customProgramCacheKey = () => 'kit-surface';
+  return material;
+}
+
+/**
+ * Bakes static, untextured, opaque meshes (world matrices up to date) into one geometry, so they cost
+ * one draw call. `lampMaterial` marks the surfaces whose glow follows `lamp.value`.
+ */
+function bakeSurfaces(meshes, lampMaterial) {
+  const parts = meshes.map((mesh) => {
+    const { geometry: source, material } = mesh;
+    const count = source.attributes.position.count;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setIndex(source.index.clone());
+    // Kit attributes are quantized: expand to floats before applying the transform.
+    for (const name of ['position', 'normal']) {
+      const from = source.attributes[name];
+      const to = new THREE.Float32BufferAttribute(count * 3, 3);
+      for (let i = 0; i < count; i++) to.setXYZ(i, from.getX(i), from.getY(i), from.getZ(i));
+      geometry.setAttribute(name, to);
+    }
+    geometry.applyMatrix4(mesh.matrixWorld);
+    const isLamp = material === lampMaterial;
+    const glow = material.emissive.clone().multiplyScalar(isLamp ? 1 : material.emissiveIntensity);
+    const tint = material.vertexColors ? source.attributes.color : null;
+    const color = new Float32Array(count * 3);
+    const surface = new Float32Array(count * 2);
+    const glows = new Float32Array(count * 4);
+    for (let i = 0; i < count; i++) {
+      const c = material.color;
+      color.set([c.r * (tint?.getX(i) ?? 1), c.g * (tint?.getY(i) ?? 1), c.b * (tint?.getZ(i) ?? 1)], i * 3);
+      surface.set([material.roughness, material.metalness], i * 2);
+      glows.set([glow.r, glow.g, glow.b, isLamp ? 1 : 0], i * 4);
+    }
+    geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
+    geometry.setAttribute('aSurface', new THREE.BufferAttribute(surface, 2));
+    geometry.setAttribute('aGlow', new THREE.BufferAttribute(glows, 4));
+    return geometry;
+  });
+  const merged = mergeGeometries(parts, false);
+  for (const part of parts) part.dispose();
+  return merged;
+}
+
+/**
+ * Single mesh for `core` then `detail` meshes. Returns { mesh, setDetail(high) }: detail is a draw
+ * range at the end, so Low drops it without a second mesh.
+ */
+export function mergeSurfaces({ core, detail = [], lampMaterial = null, lamp = { value: 0 } }) {
+  const geometry = bakeSurfaces([...core, ...detail], lampMaterial);
+  const coreCount = core.reduce((n, mesh) => n + mesh.geometry.index.count, 0);
+  const mesh = new THREE.Mesh(geometry, createSurfaceMaterial(lamp));
+  mesh.receiveShadow = true;
+  return { mesh, setDetail: (high) => geometry.setDrawRange(0, high ? Infinity : coreCount) };
 }
