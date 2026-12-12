@@ -473,15 +473,21 @@ def visor_mask(surface='visor', guard='helmet', glow=True):
 
 
 def peaked_cap(body='coat', band='accent'):
-    c = Vector((0.0, -0.046, 1.752))
+    """Officer's cap fitted to Voss's skull: the band hugs the forehead just above the brows (about
+    65 mm half width, 98 mm half depth there), tipped forward so the peak shades the brow line."""
+    c = Vector((0.0, -0.048, 1.712))
+    rx, ry = 0.070, 0.102
 
-    def ring(u, r_x, r_y, z, yoff=0.0):
+    def ring(u, r_x, r_y, z):
         a = u * 2 * math.pi
         front = math.cos(a)
-        return c + Vector((math.sin(a) * r_x, -front * r_y + yoff, z + 0.012 * front * max(0, z / 0.06)))
+        # The whole band rides higher on the forehead than at the nape; the crown rises at the front.
+        lift = front * (0.010 + 0.010 * max(0.0, z / 0.09)) * min(1.0, r_x / rx)
+        return c + Vector((math.sin(a) * r_x, -front * r_y, z + lift))
 
-    profile = [(0.093, 0.11, 0.0), (0.097, 0.114, 0.028), (0.122, 0.14, 0.052), (0.128, 0.146, 0.062),
-               (0.118, 0.134, 0.07), (0.06, 0.07, 0.078), (0.002, 0.002, 0.08)]
+    # (half width, half depth, height above the band's lower edge)
+    profile = [(rx, ry, 0.0), (rx + 0.004, ry + 0.003, 0.030), (0.097, 0.125, 0.064), (0.103, 0.131, 0.076),
+               (0.095, 0.122, 0.090), (0.052, 0.068, 0.103), (0.002, 0.002, 0.107)]
 
     def crown(u, v):
         f = v * (len(profile) - 1)
@@ -490,28 +496,32 @@ def peaked_cap(body='coat', band='accent'):
         a, b = profile[i], profile[i + 1]
         return ring(u, lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k))
 
-    parts = [surface_grid(crown, 32, 10, body, 'Head', closed=True, boost=1.8)]
-    parts.append(surface_grid(lambda u, v: ring(u, 0.0995, 0.1165, lerp(-0.002, 0.03, v)), 40, 2, band,
-                              'Head', thick=0.008, center=c, closed=True, bevel=0.002))
-    for z in (0.0, 0.031):
-        parts.append(tube([ring(i / 40, 0.101, 0.118, z) for i in range(41)], 0.0025, 'brass', 'Head',
+    parts = [surface_grid(crown, 48, 12, body, 'Head', closed=True, boost=1.8)]
+    parts.append(surface_grid(lambda u, v: ring(u, rx + 0.0015 + 0.004 * v, ry + 0.0015 + 0.003 * v,
+                                                lerp(-0.001, 0.030, v)), 48, 2, band,
+                              'Head', thick=0.005, center=c, closed=True, bevel=0.0015))
+    # Sweatband: closes the underside down to the skin, so there is no see through gap.
+    parts.append(surface_grid(lambda u, v: ring(u, lerp(rx - 0.010, rx + 0.002, v),
+                                                lerp(ry - 0.010, ry + 0.002, v), 0.0),
+                              48, 1, 'strap', 'Head', closed=True))
+    for z, grow in ((0.0, 0.0045), (0.030, 0.0085)):
+        parts.append(tube([ring(i / 48, rx + grow, ry + grow, z) for i in range(49)], 0.0022, 'brass', 'Head',
                           segments=6, caps=False, detail=True))
-    parts.append(tube([ring(i / 40, 0.129, 0.147, 0.061) for i in range(41)], 0.0028, 'brass', 'Head',
+    parts.append(tube([ring(i / 48, 0.104, 0.132, 0.076) for i in range(49)], 0.0028, 'brass', 'Head',
                       segments=6, caps=False, detail=True))
 
     def peak(u, v):
-        a = lerp(-1.15, 1.15, u)
-        reach = v * 0.062 * math.cos(a * 1.18) ** 0.6
-        return c + Vector((math.sin(a) * (0.099 + reach * 0.7), -math.cos(a) * (0.116 + reach),
-                           0.004 - v * 0.028))
+        a = lerp(-1.2, 1.2, u)
+        reach = v * 0.050 * math.cos(a * 1.18) ** 0.6
+        return ring(a / (2 * math.pi), rx + 0.004 + reach * 0.7, ry + 0.004 + reach, 0.001) \
+            - Vector((0, 0, v * 0.013 * math.cos(a) ** 0.5))
 
-    parts.append(surface_grid(peak, 24, 4, 'gloss', 'Head', thick=0.009, center=c + Vector((0, 0, -0.5)),
-                              bevel=0.003))
-    parts.append(tube([peak(i / 20, 0.12) + Vector((0, 0, 0.012)) for i in range(21)], 0.0038, 'brass', 'Head',
+    parts.append(surface_grid(peak, 32, 5, 'gloss', 'Head', thick=0.006, center=c + Vector((0, 0, -0.5)),
+                              bevel=0.002))
+    parts.append(tube([peak(i / 24, 0.1) + Vector((0, 0, 0.008)) for i in range(25)], 0.0034, 'brass', 'Head',
                       segments=6, detail=True))
     # Badge: ring cut by a clock hand, the Sealing Force mark.
-    b = c + Vector((0, -0.133, 0.042))
-    parts += insignia(b, (0, -1, 0.25), 0.017, 'brass', 'Head')
+    parts += insignia(ring(0.0, 0.0, 0.119, 0.049), (0, -1, 0.25), 0.016, 'brass', 'Head')
     return parts
 
 
