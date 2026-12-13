@@ -9,21 +9,59 @@ const SKY_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uFlash;
   uniform float uFire;
+  uniform float uHigh;
   varying vec2 vUv;
   varying vec3 vW;
+
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float vnoise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
   }
+
   void main() {
-    vec2 p = vec2(vW.x + vW.z * 0.3, mix(vW.z, vW.y * 2.0, uFire)) * 0.9 + vec2(uTime * 0.45, uTime * 0.08);
-    float n = vnoise(p) * 0.55 + vnoise(p * 2.3) * 0.3 + vnoise(p * 5.1) * 0.15;
-    vec3 c = mix(vec3(0.012, 0.018, 0.035), vec3(0.16, 0.19, 0.27), n * n);
-    c += vec3(0.9, 1.05, 1.5) * uFlash * (0.35 + n);
-    float glow = uFire * smoothstep(0.75, 0.0, vUv.y) * (0.6 + 0.4 * vnoise(vec2(vUv.x * 9.0, uTime * 6.0 - vUv.y * 5.0)));
-    c += vec3(1.8, 0.55, 0.08) * glow;
+    vec2 baseCoord = vec2(vW.x + vW.z * 0.35, mix(vW.z, vW.y * 2.1, uFire));
+    vec2 p = baseCoord * 0.72 + vec2(uTime * 0.38, uTime * 0.09);
+
+    // High tier adds domain-warped billowing storm thunderheads & sheet-lightning arcs; Low stays 2-octave cheap.
+    float n1 = vnoise(p);
+    float n2 = vnoise(p * 2.15 + vec2(4.2, -2.7));
+    float cloud = n1 * 0.62 + n2 * 0.38;
+    float billow = cloud;
+    float rim = 0.0;
+    float bolt = 0.0;
+
+    if (uHigh > 0.5) {
+      vec2 warp = vec2(n1 - 0.5, n2 - 0.5) * 1.45;
+      float n3 = vnoise((p + warp) * 3.4 - vec2(uTime * 0.22, uTime * 0.06));
+      float n4 = vnoise((p - warp * 0.6) * 7.2 + vec2(uTime * 0.31, -uTime * 0.12));
+      billow = cloud * 0.50 + n3 * 0.34 + n4 * 0.16;
+      // Silver-blue backlit cloud rims peeking through dark bruised storm bellies.
+      rim = smoothstep(0.56, 0.88, billow) * (1.0 - smoothstep(0.84, 0.98, billow));
+      // Jagged sheet-lightning vein crackling across cloud fissures during lightning flash.
+      float ridge = 1.0 - abs(vnoise(baseCoord * 1.6 + vec2(uTime * 0.15, floor(uTime * 1.3) * 3.7)) * 2.0 - 1.0);
+      bolt = pow(clamp(ridge, 0.0, 1.0), 14.0) * smoothstep(0.18, 0.9, uFlash);
+    }
+
+    vec3 belly = vec3(0.008, 0.014, 0.028);
+    vec3 slate = vec3(0.065, 0.105, 0.165);
+    vec3 silver = vec3(0.22, 0.34, 0.48);
+    vec3 c = mix(belly, slate, smoothstep(0.22, 0.76, billow));
+    c += silver * rim * 0.72;
+
+    // Electric ice-blue lightning scatter illuminating cloud undersides + crisp arc vein.
+    c += vec3(0.75, 1.05, 1.65) * uFlash * (0.28 + billow * 1.15);
+    c += vec3(2.2, 2.8, 3.8) * bolt * 2.2;
+
+    // Distant burning city skyline glow & rolling smoke silhouettes through corridor windows.
+    if (uFire > 0.5) {
+      float smoke = vnoise(vec2(vUv.x * 6.5 + uTime * 0.28, vUv.y * 4.5 - uTime * 0.95));
+      float flicker = 0.68 + 0.32 * vnoise(vec2(vUv.x * 11.0, uTime * 5.5 - vUv.y * 5.0));
+      float horizonFire = smoothstep(0.82, 0.02, vUv.y) * flicker;
+      vec3 emberCol = mix(vec3(2.1, 0.48, 0.06), vec3(1.1, 0.22, 0.03), vUv.y);
+      c += emberCol * horizonFire * (0.45 + 0.75 * (1.0 - smoke * 0.55));
+    }
     gl_FragColor = vec4(c, 1.0);
   }
 `;
@@ -36,15 +74,20 @@ const RAIN_VERT = /* glsl */ `
   uniform float uTime;
   uniform float uWind;
   varying float vA;
+  varying float vGlint;
   void main() {
     float h = aDrop.z;
-    float t = fract(uTime * (11.0 / h) * (0.85 + fract(aDrop.w * 7.3) * 0.3) + aDrop.w);
+    float t = fract(uTime * (11.5 / h) * (0.85 + fract(aDrop.w * 7.3) * 0.3) + aDrop.w);
     float y = aBase.y + h * (1.0 - t);
-    vec3 dir = normalize(vec3(uWind * 0.16, -1.0, 0.03));
-    vec3 p = vec3(aBase.x + aDrop.x + uWind * 0.16 * h * t, y, aBase.z + aDrop.y);
-    vec3 side = normalize(cross(dir, p - cameraPosition));
-    p += side * position.x * 0.007 + dir * position.y * 0.36;
-    vA = (position.y + 0.5) * 0.8;
+    vec3 dir = normalize(vec3(uWind * 0.18, -1.0, 0.04));
+    vec3 p = vec3(aBase.x + aDrop.x + uWind * 0.18 * h * t, y, aBase.z + aDrop.y);
+    vec3 toCam = p - cameraPosition;
+    float dist = max(0.5, length(toCam));
+    vec3 side = normalize(cross(dir, toCam));
+    p += side * position.x * 0.0085 + dir * position.y * 0.44;
+    float distFade = smoothstep(0.9, 2.2, dist) * (1.0 - smoothstep(24.0, 42.0, dist));
+    vA = (position.y + 0.5) * distFade;
+    vGlint = fract(aDrop.w * 19.37);
     gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
   }
 `;
@@ -56,11 +99,11 @@ const SPLASH_VERT = /* glsl */ `
   varying vec2 vUv;
   varying float vA;
   void main() {
-    float t = fract(uTime * 2.4 + aDrop.w * 3.7);
-    float s = 0.04 + t * 0.17;
+    float t = fract(uTime * 2.5 + aDrop.w * 3.7);
+    float s = 0.045 + t * 0.21;
     vec3 p = vec3(aBase.x + aDrop.x, aBase.y + 0.015, aBase.z + aDrop.y) + vec3(position.x, 0.0, position.y) * s;
     vUv = uv;
-    vA = 1.0 - t;
+    vA = (1.0 - t) * (1.0 - t * 0.35);
     gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
   }
 `;
@@ -148,12 +191,12 @@ function createAudioBed(audio) {
 }
 
 export function createStorm({ rifts, windows, audio, floorAt = () => 0 }) {
-  const uniforms = { uTime: { value: 0 }, uFlash: { value: 0 }, uWind: { value: 1 } };
+  const uniforms = { uTime: { value: 0 }, uFlash: { value: 0 }, uWind: { value: 1 }, uHigh: { value: 1 } };
   const sky = new THREE.Group();
   const fx = new THREE.Group();
   const skyMat = (fire) =>
     new THREE.ShaderMaterial({
-      uniforms: { uTime: uniforms.uTime, uFlash: uniforms.uFlash, uFire: { value: fire } },
+      uniforms: { uTime: uniforms.uTime, uFlash: uniforms.uFlash, uFire: { value: fire }, uHigh: uniforms.uHigh },
       vertexShader: UV_VERT,
       fragmentShader: SKY_FRAG,
     });
@@ -165,15 +208,23 @@ export function createStorm({ rifts, windows, audio, floorAt = () => 0 }) {
   const panes = windows.map((w) => new THREE.PlaneGeometry(1.64, 0.82).rotateY(w.yaw).translate(w.x, w.y, w.z));
   sky.add(new THREE.Mesh(mergeGeometries(holes), skyMat(0)), new THREE.Mesh(mergeGeometries(panes), skyMat(1)));
 
-  const RAIN = 1800;
-  const SPLASH = 160;
+  const RAIN = 2000;
+  const SPLASH = 200;
   const rain = new THREE.Mesh(
     instancedQuads(rifts, RAIN, floorAt),
     new THREE.ShaderMaterial({
       uniforms,
       vertexShader: RAIN_VERT,
-      fragmentShader:
-        'uniform float uFlash; varying float vA; void main(){ gl_FragColor = vec4(vec3(0.42, 0.52, 0.7) * (1.0 + uFlash * 3.0), vA * 0.27); }',
+      fragmentShader: /* glsl */ `
+        uniform float uFlash;
+        varying float vA;
+        varying float vGlint;
+        void main() {
+          vec3 col = mix(vec3(0.46, 0.64, 0.86), vec3(0.95, 0.72, 0.45), step(0.84, vGlint) * 0.55);
+          col *= (1.0 + uFlash * 3.4);
+          gl_FragColor = vec4(col, vA * 0.34);
+        }
+      `,
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -184,8 +235,19 @@ export function createStorm({ rifts, windows, audio, floorAt = () => 0 }) {
     new THREE.ShaderMaterial({
       uniforms,
       vertexShader: SPLASH_VERT,
-      fragmentShader:
-        'varying vec2 vUv; varying float vA; void main(){ float d = length(vUv * 2.0 - 1.0); float ring = smoothstep(0.55, 0.8, d) * smoothstep(1.0, 0.85, d); gl_FragColor = vec4(0.55, 0.65, 0.8, ring * vA * 0.55); }',
+      fragmentShader: /* glsl */ `
+        uniform float uFlash;
+        varying vec2 vUv;
+        varying float vA;
+        void main() {
+          float d = length(vUv * 2.0 - 1.0);
+          float outerRing = smoothstep(0.60, 0.82, d) * smoothstep(1.0, 0.86, d);
+          float innerRing = smoothstep(0.24, 0.42, d) * smoothstep(0.56, 0.44, d) * 0.45;
+          float ring = outerRing + innerRing;
+          vec3 col = vec3(0.58, 0.74, 0.92) * (1.0 + uFlash * 2.4);
+          gl_FragColor = vec4(col, ring * vA * 0.62);
+        }
+      `,
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -203,8 +265,9 @@ export function createStorm({ rifts, windows, audio, floorAt = () => 0 }) {
     sky,
     fx,
     setLow(low) {
-      rain.geometry.instanceCount = low ? RAIN / 4 : RAIN;
-      splash.geometry.instanceCount = low ? SPLASH / 4 : SPLASH;
+      uniforms.uHigh.value = low ? 0 : 1;
+      rain.geometry.instanceCount = low ? 450 : RAIN;
+      splash.geometry.instanceCount = low ? 40 : SPLASH;
     },
     strike() {
       strikeAge = 0;

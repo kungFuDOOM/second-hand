@@ -122,15 +122,17 @@ export async function createLevelDressing({
   root.name = 'level-dressing';
   scene.add(root);
 
+  const dressingTime = { value: 0 };
+
   const matte = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.88,
-    metalness: 0.04,
+    roughness: 0.86,
+    metalness: 0.05,
     normalMap: stoneN,
     roughnessMap: stoneR,
-    envMapIntensity: 0.85,
+    envMapIntensity: 0.92,
   });
-  matte.normalScale.set(0.75, 0.75);
+  matte.normalScale.set(0.95, 0.95);
 
   const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
 
@@ -140,14 +142,14 @@ export async function createLevelDressing({
     if (!metals[key]) {
       const m = new THREE.MeshStandardMaterial({
         vertexColors: true,
-        roughness: 0.52,
-        metalness: 0.62,
+        roughness: era ? 0.44 : 0.50,
+        metalness: era ? 0.72 : 0.62,
         normalMap: metalN,
         roughnessMap: metalR,
-        envMapIntensity: era ? 1.45 : 0.9,
+        envMapIntensity: era ? 1.65 : 0.95,
       });
-      m.normalScale.set(0.58, 0.58);
-      metals[key] = era ? boxProject(m, zone) : m;
+      m.normalScale.set(0.76, 0.76);
+      metals[key] = era ? boxProject(m, zone, { edgeWear: 0.78 }) : m;
     }
     return metals[key];
   };
@@ -394,17 +396,18 @@ export async function createLevelDressing({
   for (const [zone, list] of Object.entries(puddleGeos)) {
     puddleMats[zone] = boxProject(
       new THREE.MeshStandardMaterial({
-        color: '#202832',
-        roughness: 0.035,
-        metalness: 0.88,
+        color: '#18222c',
+        roughness: 0.03,
+        metalness: 0.92,
         alphaMap: mask,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.92,
         depthWrite: false,
         polygonOffset: true,
         polygonOffsetFactor: -2,
       }),
-      zone
+      zone,
+      { puddles: true, timeUniform: dressingTime }
     );
     const mesh = new THREE.Mesh(mergeGeometries(list, false), puddleMats[zone]);
     mesh.name = `puddles-${zone}`;
@@ -419,8 +422,8 @@ export async function createLevelDressing({
   for (const group of [puddles, fire.group, storm.sky, storm.fx]) group.traverse((o) => o.layers.set(2));
 
   const volumes = [
-    ...FIRES.filter((_, i) => i !== 1).map((f) => ({ x: f.x, y: f.y, z: f.z, r: 3.4, color: [0.38, 0.13, 0.03], strength: 0.34 })),
-    ...RIFTS.map((r) => ({ x: r.x, y: r.y * 0.4, z: r.z, r: r.r * 1.65, color: [0.10, 0.14, 0.21], strength: 0.28 })),
+    ...FIRES.filter((_, i) => i !== 1).map((f) => ({ x: f.x, y: f.y + 0.35, z: f.z, r: 4.2, color: [0.54, 0.19, 0.045], strength: 0.46 })),
+    ...RIFTS.map((r) => ({ x: r.x, y: r.y * 0.42, z: r.z, r: r.r * 1.85, color: [0.14, 0.23, 0.36], strength: 0.38 })),
   ];
 
   // During GTAO depth/normal prepass: hide non-solid detail & transparent FX, swap solid chunks to LOD1,
@@ -543,6 +546,7 @@ export async function createLevelDressing({
     },
     tick(dt, { timeline }) {
       // Intro cutscene sets live far outside the block: no storm or fog there.
+      if (dt > 0) dressingTime.value += dt;
       const inLevel = Math.abs(camera.position.z) < 20;
       const now = timeline === 1 && inLevel;
       if (visible && inLevel) {
@@ -553,13 +557,16 @@ export async function createLevelDressing({
       }
       const flash = storm.tick(dt, { active: now && visible && !sealedPodRoom, camera });
       const s = settings.state;
-      const mult = 1 + (s.reducedFlash ? 0 : flash * 0.42 * (s.flashIntensity ?? 1));
+      // Gate outdoor lightning flash indoors (Stasis Bay & roofed Ration Corridor x < -20) so indoor mist never washes pale blue.
+      const outdoorWeight = sealedWest ? 0 : Math.max(0, Math.min(1, (camera.position.x + 21.0) / 3.0));
+      const outdoorFlash = s.reducedFlash ? 0 : flash * outdoorWeight;
+      const mult = 1 + outdoorFlash * 0.38 * (s.flashIntensity ?? 1);
       if (post?.setExposureMultiplier) {
         post.setExposureMultiplier(mult);
       }
       fog.tick(dt, {
         timeline,
-        flash: s.reducedFlash ? 0 : flash,
+        flash: outdoorFlash,
         enabled: visible && inLevel && !low && !sealedPodRoom,
       });
     },

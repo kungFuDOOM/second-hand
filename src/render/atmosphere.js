@@ -158,23 +158,24 @@ function createThenPetals(maxCount = 148) {
  * Creates GPU-animated floating industrial dust motes for NOW (2650) in 1 draw call.
  * Spans Ration Corridor (-45.5..-20), Merrow Street (-18..18), and Scrubber Vestibule (19..25).
  */
-function createNowDustMotes(maxCount = 190) {
+function createNowDustMotes(maxCount = 240) {
   const rand = mulberry32(26501015);
   const positions = new Float32Array(maxCount * 3);
   const seeds = new Float32Array(maxCount * 4);
   const colors = new Float32Array(maxCount * 3);
 
   const sodiumSpots = [
+    new THREE.Vector3(-48.6, 1.4, 2.3),  // Pod-bay wreckage fire
     new THREE.Vector3(-29.6, 2.72, 0.0), // Ration corridor sodium junction
     new THREE.Vector3(-8.0, 5.4, -1.2),  // West avenue sodium overhead
     new THREE.Vector3(0.2, 3.1, 3.6),    // South checkpoint sodium lamp
   ];
-  const warmCol = new THREE.Color('#ffba6e');
-  const coolCol = new THREE.Color('#9ecce6');
+  const warmCol = new THREE.Color('#ffbd6e');
+  const coolCol = new THREE.Color('#92d4f0');
   const tmpPos = new THREE.Vector3();
   const tmpCol = new THREE.Color();
 
-  const minY = 0.4;
+  const minY = 0.35;
   const maxY = 8.8;
   const minZ = -8.4;
   const maxZ = 8.4;
@@ -183,7 +184,12 @@ function createNowDustMotes(maxCount = 190) {
     let x;
     let y;
     let z;
-    if (i < maxCount * 0.28) {
+    if (i < maxCount * 0.14) {
+      // Pod-bay stasis chamber motes catching teal pod glow and firelight.
+      x = -52.2 + rand() * 5.8;
+      y = 0.4 + rand() * 2.7;
+      z = -3.4 + rand() * 6.8;
+    } else if (i < maxCount * 0.38) {
       // Narrow Ration Corridor volume: keep motes inside corridor bounds.
       x = -45.2 + rand() * 24.4;
       y = 0.45 + rand() * 2.45;
@@ -200,8 +206,8 @@ function createNowDustMotes(maxCount = 190) {
 
     seeds[i * 4] = rand() * Math.PI * 2;
     seeds[i * 4 + 1] = 0.32 + rand() * 0.56;
-    seeds[i * 4 + 2] = 0.04 + rand() * 0.048;
-    seeds[i * 4 + 3] = 0.55 + rand() * 0.45;
+    seeds[i * 4 + 2] = 0.045 + rand() * 0.058;
+    seeds[i * 4 + 3] = 0.60 + rand() * 0.40;
 
     tmpPos.set(x, y, z);
     let dSodium = 999;
@@ -210,7 +216,7 @@ function createNowDustMotes(maxCount = 190) {
       if (d < dSodium) dSodium = d;
     }
     const warmMix = THREE.MathUtils.clamp(1.0 - dSodium / 10.5, 0.0, 1.0);
-    tmpCol.copy(coolCol).lerp(warmCol, warmMix * 0.88);
+    tmpCol.copy(coolCol).lerp(warmCol, warmMix * 0.92);
     colors[i * 3] = tmpCol.r;
     colors[i * 3 + 1] = tmpCol.g;
     colors[i * 3 + 2] = tmpCol.b;
@@ -220,7 +226,7 @@ function createNowDustMotes(maxCount = 190) {
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 4));
   geometry.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
-  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(-10, 4.5, 0), 42);
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(-12, 4.5, 0), 46);
 
   const uniforms = {
     uTime: { value: 0 },
@@ -249,24 +255,24 @@ function createNowDustMotes(maxCount = 190) {
         float spd = aSeed.y;
         float t = uTime * spd;
 
-        // Local orbital drift so narrow corridor motes never clip through walls.
+        // Local orbital drift so narrow corridor & pod-bay motes never clip through walls.
         vec3 pos = position;
-        float ampXZ = position.x < -19.5 ? 0.28 : 0.62;
-        float ampY = position.x < -19.5 ? 0.18 : 0.42;
+        float ampXZ = position.x < -19.5 ? 0.28 : 0.64;
+        float ampY = position.x < -19.5 ? 0.18 : 0.44;
         pos.x += sin(t * 0.45 + phase) * ampXZ + cos(t * 0.22 + phase * 1.9) * (ampXZ * 0.45);
         pos.y += cos(t * 0.35 + phase * 1.4) * ampY;
         pos.z += sin(t * 0.40 + phase * 0.7) * ampXZ;
 
         vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
-        float dist = max(0.8, -mvPosition.z);
+        float dist = max(0.7, -mvPosition.z);
 
-        float shimmer = 0.70 + 0.30 * sin(uTime * 1.55 + phase * 3.0);
-        float nearFade = smoothstep(0.75, 1.9, dist);
-        float farFade = 1.0 - smoothstep(18.0, 34.0, dist);
-        vAlpha = aSeed.w * shimmer * nearFade * farFade * 0.38;
+        float shimmer = 0.68 + 0.32 * sin(uTime * 1.65 + phase * 3.0);
+        float nearFade = smoothstep(0.65, 1.75, dist);
+        float farFade = 1.0 - smoothstep(18.0, 36.0, dist);
+        vAlpha = aSeed.w * shimmer * nearFade * farFade * 0.56;
         vColor = aColor;
 
-        gl_PointSize = clamp((aSeed.z * uPixelScale) / dist, 1.6, 8.8);
+        gl_PointSize = clamp((aSeed.z * uPixelScale) / dist, 1.8, 10.2);
         gl_Position = projectionMatrix * mvPosition;
       }
     `,
@@ -290,6 +296,124 @@ function createNowDustMotes(maxCount = 190) {
   points.layers.set(LAYER_NOW);
   points.frustumCulled = false;
   points.renderOrder = 5;
+
+  return { points, geometry, material, uniforms, maxCount };
+}
+
+/**
+ * Rising & wind-blown glowing fire embers for NOW (2650) in 1 GPU Points draw call (High tier only).
+ * Spawns around the burning street wrecks and drifts across Merrow avenue with warm HDR spark glow.
+ */
+function createNowEmbers(maxCount = 128) {
+  const rand = mulberry32(26509941);
+  const sources = [
+    { x: -11.5, y: 0.6, z: -2.6, spread: 4.5 },
+    { x: -3.2, y: 0.5, z: 2.2, spread: 5.5 },
+    { x: 6.4, y: 0.6, z: -1.8, spread: 6.0 },
+    { x: 13.8, y: 0.5, z: 1.5, spread: 5.0 },
+  ];
+
+  const positions = new Float32Array(maxCount * 3);
+  const seeds = new Float32Array(maxCount * 4);
+  const colors = new Float32Array(maxCount * 3);
+  const emberPalette = [
+    new THREE.Color(2.4, 0.95, 0.22), // hot orange-gold spark (triggers selective HDR bloom)
+    new THREE.Color(2.6, 1.35, 0.38), // incandescent yellow-orange cinder
+    new THREE.Color(1.9, 0.52, 0.14), // deep crimson-orange coal
+  ];
+
+  for (let i = 0; i < maxCount; i++) {
+    const src = sources[i % sources.length];
+    positions[i * 3] = src.x + (rand() - 0.5) * src.spread * 2.0;
+    positions[i * 3 + 1] = src.y + rand() * 0.5;
+    positions[i * 3 + 2] = src.z + (rand() - 0.5) * src.spread * 1.6;
+
+    seeds[i * 4] = rand();                      // cycle offset [0..1]
+    seeds[i * 4 + 1] = 0.16 + rand() * 0.22;    // cycle speed
+    seeds[i * 4 + 2] = 3.2 + rand() * 4.8;      // rise height
+    seeds[i * 4 + 3] = 0.042 + rand() * 0.046;  // world spark size
+
+    const c = emberPalette[Math.floor(rand() * emberPalette.length)];
+    colors[i * 3] = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 4));
+  geometry.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(2, 3, 0), 32);
+
+  const uniforms = {
+    uTime: { value: 0 },
+    uPixelScale: { value: 720 },
+  };
+
+  const material = new THREE.ShaderMaterial({
+    name: 'SecondHandNowEmbersShader',
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    blending: THREE.AdditiveBlending,
+    uniforms,
+    vertexShader: /* glsl */ `
+      attribute vec4 aSeed;
+      attribute vec3 aColor;
+
+      uniform float uTime;
+      uniform float uPixelScale;
+
+      varying vec3 vColor;
+      varying float vAlpha;
+
+      void main() {
+        float phase = aSeed.x;
+        float cycle = fract(phase + uTime * aSeed.y);
+        float rise = cycle * aSeed.z;
+        float swirl = uTime * 1.9 + phase * 18.84;
+
+        vec3 pos = position;
+        // Wind-carried upward helical drift across the wet street.
+        pos.x += cycle * 3.8 + sin(swirl) * (0.45 + cycle * 0.75);
+        pos.y += rise;
+        pos.z += cycle * 1.1 + cos(swirl * 0.82) * (0.35 + cycle * 0.6);
+
+        vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+        float dist = max(0.8, -mvPosition.z);
+
+        float env = smoothstep(0.0, 0.14, cycle) * (1.0 - smoothstep(0.58, 1.0, cycle));
+        float flicker = 0.65 + 0.35 * sin(uTime * 14.0 + phase * 41.0);
+        float nearFade = smoothstep(0.8, 2.0, dist);
+        float farFade = 1.0 - smoothstep(22.0, 38.0, dist);
+        vAlpha = env * flicker * nearFade * farFade * 0.92;
+        vColor = aColor * (1.15 - cycle * 0.45);
+
+        gl_PointSize = clamp((aSeed.w * uPixelScale) / dist, 1.8, 8.2);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec3 vColor;
+      varying float vAlpha;
+
+      void main() {
+        vec2 p = gl_PointCoord - 0.5;
+        float r2 = dot(p, p) * 4.0;
+        if (r2 > 1.0) discard;
+        float core = exp(-r2 * 5.2);
+        float halo = (1.0 - r2) * (1.0 - r2) * 0.45;
+        float a = (core + halo) * vAlpha;
+        gl_FragColor = vec4(vColor * a, a);
+      }
+    `,
+  });
+
+  const points = new THREE.Points(geometry, material);
+  points.name = 'merrow-L2-fire-embers';
+  points.layers.set(LAYER_NOW);
+  points.frustumCulled = false;
+  points.renderOrder = 6;
 
   return { points, geometry, material, uniforms, maxCount };
 }
@@ -648,7 +772,8 @@ export function createAtmosphere({ scene, settings }) {
 
   const sharedTimeUniform = { value: 0 };
   const thenPetals = createThenPetals(148);
-  const nowDust = createNowDustMotes(190);
+  const nowDust = createNowDustMotes(240);
+  const nowEmbers = createNowEmbers(128);
   const nowSteam = createNowVentSteam();
 
   const cardGeom = new THREE.PlaneGeometry(1, 1);
@@ -670,22 +795,22 @@ export function createAtmosphere({ scene, settings }) {
   // NOW (2650) sodium pool, Authority LED, and bulkhead beacon light cards across all sections.
   const nowCardSpecs = [
     // Ration Corridor fixtures
-    { pos: [-42.2, 3.0, 0.0], size: 1.85, color: '#9ee2ff', intensity: 0.42 },
-    { pos: [-35.8, 3.0, 0.0], size: 1.8, color: '#9ee2ff', intensity: 0.38 },
-    { pos: [-29.6, 2.9, 0.0], size: 2.35, color: '#ff9638', intensity: 0.58 },
-    { pos: [-24.6, 3.0, 0.0], size: 1.8, color: '#9adfff', intensity: 0.40 },
-    { pos: [-20.84, 2.84, 0.0], size: 1.35, color: '#ff3832', intensity: 0.52 },
+    { pos: [-42.2, 3.0, 0.0], size: 2.0, color: '#8ee0ff', intensity: 0.56 },
+    { pos: [-35.8, 3.0, 0.0], size: 1.95, color: '#8ee0ff', intensity: 0.52 },
+    { pos: [-29.6, 2.9, 0.0], size: 2.65, color: '#ff9028', intensity: 0.76 },
+    { pos: [-24.6, 3.0, 0.0], size: 1.95, color: '#8adfff', intensity: 0.54 },
+    { pos: [-20.84, 2.84, 0.0], size: 1.55, color: '#ff2e28', intensity: 0.72 },
     // Merrow avenue & checkpoint fixtures
-    { pos: [-8.0, 5.42, -1.2], size: 3.2, color: '#ff9432', intensity: 0.58 },
-    { pos: [3.82, 3.31, -3.2], size: 2.7, color: '#9ce2ff', intensity: 0.46 },
-    { pos: [0.2, 3.1, 3.6], size: 2.8, color: '#ff9432', intensity: 0.54 },
-    { pos: [16.95, 5.42, 0.4], size: 3.7, color: '#9ce0ff', intensity: 0.50 },
-    { pos: [-13.5, 4.38, 8.78], size: 2.1, color: '#ff9a3e', intensity: 0.44 },
-    { pos: [-4.5, 4.38, 8.78], size: 2.1, color: '#ff9a3e', intensity: 0.44 },
-    { pos: [6.0, 4.38, 8.78], size: 2.1, color: '#ff9a3e', intensity: 0.44 },
-    { pos: [14.0, 4.38, 8.78], size: 2.1, color: '#ff9a3e', intensity: 0.44 },
+    { pos: [-8.0, 5.42, -1.2], size: 3.5, color: '#ff8e24', intensity: 0.76 },
+    { pos: [3.82, 3.31, -3.2], size: 2.9, color: '#8ce2ff', intensity: 0.62 },
+    { pos: [0.2, 3.1, 3.6], size: 3.1, color: '#ff9028', intensity: 0.72 },
+    { pos: [16.95, 5.42, 0.4], size: 4.0, color: '#8ae0ff', intensity: 0.66 },
+    { pos: [-13.5, 4.38, 8.78], size: 2.35, color: '#ff9432', intensity: 0.58 },
+    { pos: [-4.5, 4.38, 8.78], size: 2.35, color: '#ff9432', intensity: 0.58 },
+    { pos: [6.0, 4.38, 8.78], size: 2.35, color: '#ff9432', intensity: 0.58 },
+    { pos: [14.0, 4.38, 8.78], size: 2.35, color: '#ff9432', intensity: 0.58 },
     // Scrubber vestibule cold LED
-    { pos: [21.8, 4.18, 0.4], size: 2.6, color: '#96deff', intensity: 0.44 },
+    { pos: [21.8, 4.18, 0.4], size: 2.85, color: '#86deff', intensity: 0.58 },
   ];
 
   const thenLightCards = buildLightCardInstancedMesh(
@@ -710,33 +835,41 @@ export function createAtmosphere({ scene, settings }) {
     LAYER_THEN,
     [
       // Golden shafts filtering through Stone Arcade pergola onto cobbles
-      { origin: [-23.4, 5.6, -2.4], dir: sunShaftDir, topR: 0.55, botR: 1.55, length: 7.2, color: '#ffe4a8', opacity: 0.085 },
-      { origin: [-19.4, 5.8, -2.2], dir: sunShaftDir, topR: 0.65, botR: 1.75, length: 7.4, color: '#ffe6ad', opacity: 0.082 },
+      { origin: [-23.4, 5.6, -2.4], dir: sunShaftDir, topR: 0.55, botR: 1.65, length: 7.2, color: '#ffe29c', opacity: 0.13 },
+      { origin: [-19.4, 5.8, -2.2], dir: sunShaftDir, topR: 0.65, botR: 1.85, length: 7.4, color: '#ffe4a2', opacity: 0.125 },
       // Broad harbour sunbeams slanting across Merrow Market Street
-      { origin: [-11.5, 9.4, -4.8], dir: sunShaftDir, topR: 1.35, botR: 3.1, length: 12.2, color: '#ffeaaf', opacity: 0.068 },
-      { origin: [-2.2, 9.6, -4.5], dir: sunShaftDir, topR: 1.5, botR: 3.4, length: 12.5, color: '#ffebb5', opacity: 0.065 },
-      { origin: [7.8, 9.2, -4.4], dir: sunShaftDir, topR: 1.4, botR: 3.2, length: 12.0, color: '#ffe8ab', opacity: 0.068 },
-      { origin: [14.4, 8.6, -3.2], dir: sunShaftDir, topR: 1.3, botR: 2.9, length: 11.0, color: '#ffebb8', opacity: 0.062 },
+      { origin: [-11.5, 9.4, -4.8], dir: sunShaftDir, topR: 1.45, botR: 3.3, length: 12.2, color: '#ffe8a6', opacity: 0.105 },
+      { origin: [-2.2, 9.6, -4.5], dir: sunShaftDir, topR: 1.6, botR: 3.6, length: 12.5, color: '#ffe8aa', opacity: 0.10 },
+      { origin: [7.8, 9.2, -4.4], dir: sunShaftDir, topR: 1.5, botR: 3.4, length: 12.0, color: '#ffe6a2', opacity: 0.105 },
+      { origin: [14.4, 8.6, -3.2], dir: sunShaftDir, topR: 1.4, botR: 3.1, length: 11.0, color: '#ffe8b0', opacity: 0.095 },
     ],
     sharedTimeUniform
   );
 
-  // Dusty volumetric downward light cones under NOW sodium & Authority LED fixtures (1 draw call, High only).
+  // Dusty volumetric light cones under NOW sodium, Authority LEDs, storm rifts & pod-bay overhead (1 draw call, High only).
   const nowShafts = createVolumetricShaftsMesh(
     'merrow-L2-lamp-cones',
     LAYER_NOW,
     [
+      // Pod-bay overhead strip & doorway light cones
+      { origin: [-49.1, 3.05, 0.0], dir: [0.06, -1, 0], topR: 0.42, botR: 1.75, length: 3.0, color: '#78d8ee', opacity: 0.125 },
+      { origin: [-46.2, 2.95, 0.0], dir: [-0.25, -0.96, 0], topR: 0.36, botR: 1.55, length: 2.95, color: '#8ad4f4', opacity: 0.115 },
       // Ration corridor sodium pool & cold LED cones
-      { origin: [-42.2, 3.0, 0.0], dir: [0, -1, 0], topR: 0.35, botR: 1.55, length: 2.95, color: '#8dd8ff', opacity: 0.065 },
-      { origin: [-29.6, 2.9, 0.0], dir: [0, -1, 0], topR: 0.42, botR: 1.95, length: 2.85, color: '#ff9a38', opacity: 0.105 },
-      { origin: [-24.6, 3.0, 0.0], dir: [0, -1, 0], topR: 0.35, botR: 1.55, length: 2.95, color: '#8dd8ff', opacity: 0.065 },
-      // Merrow avenue sodium pools & overhead scrubber lid shafts
-      { origin: [-8.0, 5.42, -1.2], dir: [0, -1, 0], topR: 0.55, botR: 3.2, length: 5.35, color: '#ff9634', opacity: 0.095 },
-      { origin: [3.82, 3.31, -3.2], dir: [0, -1, 0], topR: 0.45, botR: 2.2, length: 3.25, color: '#8ed8ff', opacity: 0.075 },
-      { origin: [0.2, 3.1, 3.6], dir: [0, -1, 0], topR: 0.42, botR: 2.3, length: 3.05, color: '#ff9836', opacity: 0.092 },
-      { origin: [16.95, 5.42, 0.4], dir: [0, -1, 0], topR: 0.6, botR: 3.3, length: 5.35, color: '#8cd6ff', opacity: 0.082 },
+      { origin: [-42.2, 3.0, 0.0], dir: [0, -1, 0], topR: 0.38, botR: 1.7, length: 2.95, color: '#82d6ff', opacity: 0.14 },
+      { origin: [-35.8, 3.0, 0.0], dir: [0, -1, 0], topR: 0.36, botR: 1.65, length: 2.95, color: '#82d6ff', opacity: 0.125 },
+      { origin: [-29.6, 2.9, 0.0], dir: [0, -1, 0], topR: 0.46, botR: 2.15, length: 2.85, color: '#ff9024', opacity: 0.21 },
+      { origin: [-24.6, 3.0, 0.0], dir: [0, -1, 0], topR: 0.38, botR: 1.7, length: 2.95, color: '#82d6ff', opacity: 0.14 },
+      // Merrow avenue sodium pools & cold LED pools
+      { origin: [-8.0, 5.42, -1.2], dir: [0, -1, 0], topR: 0.6, botR: 3.5, length: 5.35, color: '#ff8e24', opacity: 0.185 },
+      { origin: [3.82, 3.31, -3.2], dir: [0, -1, 0], topR: 0.48, botR: 2.4, length: 3.25, color: '#82d8ff', opacity: 0.145 },
+      { origin: [0.2, 3.1, 3.6], dir: [0, -1, 0], topR: 0.46, botR: 2.5, length: 3.05, color: '#ff9228', opacity: 0.175 },
+      { origin: [16.95, 5.42, 0.4], dir: [0, -1, 0], topR: 0.65, botR: 3.6, length: 5.35, color: '#80d4ff', opacity: 0.16 },
+      // Slanted icy-blue storm-sky shafts pouring down through broken lid ceiling rifts
+      { origin: [-10.0, 12.8, -1.6], dir: [0.22, -0.96, 0.16], topR: 1.1, botR: 3.4, length: 11.8, color: '#70b4dc', opacity: 0.125 },
+      { origin: [2.2, 12.8, 0.5], dir: [0.22, -0.96, 0.16], topR: 1.25, botR: 3.8, length: 11.8, color: '#6cb0da', opacity: 0.12 },
+      { origin: [12.5, 12.6, -1.0], dir: [0.22, -0.96, 0.16], topR: 1.15, botR: 3.5, length: 11.5, color: '#72b6de', opacity: 0.12 },
       // Scrubber vestibule cold LED shaft
-      { origin: [21.8, 4.18, 0.4], dir: [0, -1, 0], topR: 0.55, botR: 2.5, length: 4.1, color: '#8ad8ff', opacity: 0.078 },
+      { origin: [21.8, 4.18, 0.4], dir: [0, -1, 0], topR: 0.58, botR: 2.7, length: 4.1, color: '#80d8ff', opacity: 0.15 },
     ],
     sharedTimeUniform
   );
@@ -744,6 +877,7 @@ export function createAtmosphere({ scene, settings }) {
   group.add(
     thenPetals.points,
     nowDust.points,
+    nowEmbers.points,
     nowSteam.points,
     thenLightCards,
     nowLightCards,
@@ -758,8 +892,10 @@ export function createAtmosphere({ scene, settings }) {
   function syncAtmosphereVisibility() {
     thenPetals.points.visible = !sealedView;
     nowDust.points.visible = true;
+    nowEmbers.points.visible = !currentIsLow && !sealedView;
     thenShafts.mesh.visible = !currentIsLow && !sealedView;
-    nowShafts.mesh.visible = !currentIsLow && !sealedView;
+    // Keep dusty light cones active on High even in pod-bay/corridor (1 draw call); drop on Low.
+    nowShafts.mesh.visible = !currentIsLow;
     nowSteam.points.visible = !currentIsLow && !sealedView;
     thenLightCards.visible = !sealedView;
     nowLightCards.visible = !sealedView;
@@ -769,10 +905,10 @@ export function createAtmosphere({ scene, settings }) {
     currentIsLow = tier === QUALITY_TIERS.LOW;
     thenPetals.geometry.setDrawRange(0, currentIsLow ? 56 : thenPetals.maxCount);
     nowDust.geometry.setDrawRange(0, currentIsLow ? 64 : nowDust.maxCount);
-    // Volumetric light shafts and vent steam run on High tier only so mobile Low draw calls & fillrate stay crisp.
+    // Volumetric light shafts, glowing embers, and vent steam run on High tier only so mobile Low stays fast.
     syncAtmosphereVisibility();
     // Slightly boost light cards on Low where UnrealBloomPass is off so lamps keep crisp halos.
-    cardMat.uniforms.uIntensityScale.value = currentIsLow ? 1.2 : 0.92;
+    cardMat.uniforms.uIntensityScale.value = currentIsLow ? 1.18 : 0.96;
   }
 
   function setSealedView(sealed) {
@@ -786,6 +922,7 @@ export function createAtmosphere({ scene, settings }) {
     const scale = Math.max(240, height * pixelRatio);
     thenPetals.uniforms.uPixelScale.value = scale;
     nowDust.uniforms.uPixelScale.value = scale;
+    nowEmbers.uniforms.uPixelScale.value = scale;
     nowSteam.uniforms.uPixelScale.value = scale;
   }
 
@@ -794,6 +931,7 @@ export function createAtmosphere({ scene, settings }) {
     sharedTimeUniform.value += dt;
     thenPetals.uniforms.uTime.value = sharedTimeUniform.value;
     nowDust.uniforms.uTime.value = sharedTimeUniform.value;
+    nowEmbers.uniforms.uTime.value = sharedTimeUniform.value;
     nowSteam.uniforms.uTime.value = sharedTimeUniform.value;
   }
 
@@ -802,6 +940,8 @@ export function createAtmosphere({ scene, settings }) {
     thenPetals.material.dispose();
     nowDust.geometry.dispose();
     nowDust.material.dispose();
+    nowEmbers.geometry.dispose();
+    nowEmbers.material.dispose();
     nowSteam.geometry.dispose();
     nowSteam.material.dispose();
     thenShafts.geometry.dispose();
@@ -820,6 +960,7 @@ export function createAtmosphere({ scene, settings }) {
     group,
     thenPetals: thenPetals.points,
     nowDust: nowDust.points,
+    nowEmbers: nowEmbers.points,
     nowSteam: nowSteam.points,
     thenLightCards,
     nowLightCards,
@@ -833,6 +974,7 @@ export function createAtmosphere({ scene, settings }) {
       return {
         thenPetalCount: currentIsLow ? 56 : thenPetals.maxCount,
         nowDustCount: currentIsLow ? 64 : nowDust.maxCount,
+        nowEmberCount: currentIsLow ? 0 : nowEmbers.maxCount,
         thenLightCards: thenCardSpecs.length,
         nowLightCards: nowCardSpecs.length,
         volumetricsEnabled: !currentIsLow,

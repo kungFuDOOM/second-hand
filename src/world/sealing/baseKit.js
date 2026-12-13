@@ -29,25 +29,31 @@ export function loadBaseKit() {
 
 export const getKitAsset = (key) => assets[key];
 
+const sharedKitHigh = { value: 1.0 };
+
+export function setKitQuality(isHigh) {
+  sharedKitHigh.value = isHigh ? 1.0 : 0.0;
+}
+
 /** A fresh material set (same programs), so one user can flash its lamps without touching the other. */
 export function createKitMaterials() {
   const std = (color, roughness, metalness, extra = {}) =>
     new THREE.MeshStandardMaterial({ color, roughness, metalness, vertexColors: true, ...extra });
   const glow = (color, emissive, intensity) =>
-    std(color, 0.5, 0, { emissive: new THREE.Color(emissive), emissiveIntensity: intensity });
+    std(color, 0.45, 0, { emissive: new THREE.Color(emissive), emissiveIntensity: intensity });
   return {
-    under: std('#15191e', 0.85, 0.15),
-    dark: std('#23282e', 0.5, 0.65),
-    paint: std('#4d565c', 0.62, 0.3),
-    steel: std('#6b737a', 0.36, 0.8),
-    floor: std('#333a40', 0.3, 0.65),
-    olive: std('#3f4636', 0.7, 0.3),
-    rust: std('#5a3423', 0.66, 0.5),
-    rubber: std('#0c0d0f', 0.62, 0),
-    hazard: std('#b98a14', 0.55, 0.25),
-    lamp: glow('#200000', '#ff1a10', 3),
-    strip: glow('#0a1416', '#9fd8e8', 1.6),
-    screen: glow('#04181a', '#2fd0c4', 0.9),
+    under: std('#12161b', 0.86, 0.16),
+    dark: std('#1e242b', 0.46, 0.72),
+    paint: std('#454f57', 0.58, 0.34),
+    steel: std('#6e7882', 0.30, 0.86),
+    floor: std('#2c333a', 0.26, 0.70),
+    olive: std('#3a4232', 0.68, 0.32),
+    rust: std('#5e3422', 0.64, 0.54),
+    rubber: std('#0a0c0e', 0.64, 0),
+    hazard: std('#c89516', 0.48, 0.28),
+    lamp: glow('#240000', '#ff2414', 4.2),
+    strip: glow('#0a161a', '#a8e4f6', 2.2),
+    screen: glow('#041c20', '#38e4d8', 1.85),
   };
 }
 
@@ -85,6 +91,7 @@ const SURFACE_SHADER = {
       '#include <common>',
       `#include <common>
 uniform float uLamp;
+uniform float uKitHigh;
 varying vec2 vSurface;
 varying vec4 vGlow;
 varying vec3 vKitWorldPos;
@@ -95,40 +102,98 @@ float kitNoise(vec2 p) {
   f = f * f * (3.0 - 2.0 * f);
   return mix(mix(kitHash(i), kitHash(i + vec2(1.0, 0.0)), f.x), mix(kitHash(i + vec2(0.0, 1.0)), kitHash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
-float kitDetail(vec3 wp, vec3 wn) {
+vec2 kitFaceUv(vec3 wp, vec3 wn) {
   vec3 w = abs(wn);
-  vec2 uv = w.y > 0.65 ? wp.xz : (w.x > w.z ? wp.zy : wp.xy);
+  return w.y > 0.65 ? wp.xz : (w.x > w.z ? wp.zy : wp.xy);
+}
+float kitDetail(vec2 uv) {
   float macro = kitNoise(uv * 2.4);
-  float grain = kitNoise(vec2(uv.x * 26.0, uv.y * 5.5));
-  return macro * 0.65 + grain * 0.35;
+  float grain = kitNoise(vec2(uv.x * 26.0, uv.y * 5.6));
+  return macro * 0.62 + grain * 0.38;
 }`,
     ],
     [
       '#include <color_fragment>',
       `#include <color_fragment>
-float kitD = kitDetail(vKitWorldPos, vKitWorldNormal);
-float floorGrime = 1.0 - 0.16 * (1.0 - smoothstep(0.0, 0.42, vKitWorldPos.y)) * smoothstep(0.25, 0.85, kitD);
-float grimeMod = mix(0.89, 1.08, kitD) * floorGrime;
-diffuseColor.rgb *= grimeMod;`,
+vec2 kitUv = kitFaceUv(vKitWorldPos, vKitWorldNormal);
+float kitD = kitDetail(kitUv);
+float kitEdge = 0.0;
+float kitFloorOil = 0.0;
+float floorGrime = 1.0 - 0.24 * (1.0 - smoothstep(0.0, 0.55, vKitWorldPos.y)) * smoothstep(0.22, 0.85, kitD);
+float grimeMod = mix(0.84, 1.11, kitD) * floorGrime;
+diffuseColor.rgb *= grimeMod;
+if (uKitHigh > 0.5) {
+  // Curvature-based chipped steel edge wear along bulkhead ribs, bevels, and frame seams.
+  vec3 nW = normalize(vKitWorldNormal);
+  float curv = length(fwidth(nW));
+  float edgeNoise = kitNoise(kitUv * 6.8 + vec2(2.1, -3.7));
+  kitEdge = smoothstep(0.038, 0.16, curv) * smoothstep(0.28, 0.78, edgeNoise) * smoothstep(0.18, 0.65, vSurface.y);
+  diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb * 1.45, vec3(0.70, 0.76, 0.82), 0.45), kitEdge * 0.62);
+  // Subtle oily sheen patches on floor deck plating.
+  float upMask = smoothstep(0.78, 0.96, nW.y) * (1.0 - smoothstep(0.05, 0.32, vKitWorldPos.y));
+  kitFloorOil = upMask * smoothstep(0.46, 0.74, kitNoise(vKitWorldPos.xz * 1.65 + vec2(2.3, -4.1)));
+  diffuseColor.rgb *= mix(1.0, 0.74, kitFloorOil);
+}`,
     ],
     [
       '#include <roughnessmap_fragment>',
-      'float roughnessFactor = clamp(vSurface.x + (kitD - 0.5) * mix(0.16, 0.24, vSurface.y), 0.12, 0.96);',
+      `float roughnessFactor = clamp(vSurface.x + (kitD - 0.5) * mix(0.18, 0.28, vSurface.y), 0.10, 0.96);
+if (uKitHigh > 0.5) {
+  roughnessFactor = mix(roughnessFactor, 0.18, kitEdge * 0.72);
+  roughnessFactor = mix(roughnessFactor, 0.14, kitFloorOil * 0.78);
+}`,
     ],
-    ['#include <metalnessmap_fragment>', 'float metalnessFactor = vSurface.y;'],
+    [
+      '#include <metalnessmap_fragment>',
+      'float metalnessFactor = clamp(vSurface.y + kitEdge * 0.22, 0.0, 1.0);',
+    ],
+    [
+      '#include <normal_fragment_maps>',
+      `#include <normal_fragment_maps>
+if (uKitHigh > 0.5) {
+  float kitDistFade = 1.0 - smoothstep(3.0, 14.0, length(vViewPosition));
+  if (kitDistFade > 0.01) {
+    float bumpH = (kitD * 0.65 + kitNoise(kitUv * 16.0 + vec2(5.1, -2.3)) * 0.35) * kitDistFade;
+    vec3 dPosX = dFdx(vViewPosition);
+    vec3 dPosY = dFdy(vViewPosition);
+    float dHdx = dFdx(bumpH);
+    float dHdy = dFdy(bumpH);
+    vec3 r1 = cross(dPosY, normal);
+    vec3 r2 = cross(normal, dPosX);
+    float det = dot(dPosX, r1);
+    if (abs(det) > 1e-5) {
+      float bumpScale = mix(0.014, 0.024, vSurface.y);
+      vec3 surfGrad = sign(det) * (dHdx * r1 + dHdy * r2) / max(abs(det), 1e-3);
+      normal = normalize(normal - clamp(surfGrad, vec3(-0.22), vec3(0.22)) * bumpScale);
+    }
+  }
+}`,
+    ],
+    [
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>
+if (uKitHigh > 0.5) {
+  // Subtle cold-steel grazing Fresnel rim catch in dark sci-fi corridors.
+  vec3 kitV = normalize(vViewPosition);
+  float kitFresnel = pow(1.0 - clamp(dot(normal, kitV), 0.0, 1.0), 3.6);
+  float kitUpBias = 0.45 + 0.55 * clamp(vKitWorldNormal.y * 0.5 + 0.5, 0.0, 1.0);
+  reflectedLight.indirectSpecular += vec3(0.11, 0.19, 0.25) * kitFresnel * (0.28 + 0.72 * vSurface.y) * kitUpBias * (1.0 - roughnessFactor * 0.65);
+}`,
+    ],
     ['#include <emissivemap_fragment>', 'totalEmissiveRadiance = vGlow.rgb * mix( 1.0, uLamp, vGlow.a );'],
   ],
 };
 
 /** One material for any mix of untextured surfaces: colour, roughness, metalness and glow per vertex. */
 function createSurfaceMaterial(lamp) {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 1.15 });
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 1.32 });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uLamp = lamp;
+    shader.uniforms.uKitHigh = sharedKitHigh;
     for (const [from, to] of SURFACE_SHADER.vertex) shader.vertexShader = shader.vertexShader.replace(from, to);
     for (const [from, to] of SURFACE_SHADER.fragment) shader.fragmentShader = shader.fragmentShader.replace(from, to);
   };
-  material.customProgramCacheKey = () => 'kit-surface-v2';
+  material.customProgramCacheKey = () => 'kit-surface-v4';
   return material;
 }
 
@@ -181,5 +246,11 @@ export function mergeSurfaces({ core, detail = [], lampMaterial = null, lamp = {
   const coreCount = core.reduce((n, mesh) => n + mesh.geometry.index.count, 0);
   const mesh = new THREE.Mesh(geometry, createSurfaceMaterial(lamp));
   mesh.receiveShadow = true;
-  return { mesh, setDetail: (high) => geometry.setDrawRange(0, high ? Infinity : coreCount) };
+  return {
+    mesh,
+    setDetail: (high) => {
+      sharedKitHigh.value = high ? 1.0 : 0.0;
+      geometry.setDrawRange(0, high ? Infinity : coreCount);
+    },
+  };
 }

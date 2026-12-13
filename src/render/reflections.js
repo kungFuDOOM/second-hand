@@ -14,22 +14,30 @@ export function zoneOf(x) {
   return x < -19.5 ? 'corridor' : x < 3 ? 'west' : 'east';
 }
 
-/** Makes a standard material sample its envMap as if it sat on the walls of the zone box. */
-export function boxProject(material, zone) {
+/** Makes a standard material sample its envMap as if it sat on the walls of the zone box, with optional puddle ripples or edge wear. */
+export function boxProject(material, zone, { puddles = false, timeUniform = null, edgeWear = 0 } = {}) {
   const z = ZONES[zone];
+  const hasRipples = puddles && Boolean(timeUniform);
+  const hasEdgeWear = edgeWear > 0.001;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.bpPos = { value: new THREE.Vector3(...z.pos) };
     shader.uniforms.bpMin = { value: new THREE.Vector3(...z.min) };
     shader.uniforms.bpMax = { value: new THREE.Vector3(...z.max) };
-    shader.vertexShader = `varying vec3 vBpWorld;\n${shader.vertexShader}`.replace(
+    if (hasRipples) {
+      shader.uniforms.uBpTime = timeUniform;
+    }
+    shader.vertexShader = `varying vec3 vBpWorld;\nvarying vec3 vBpWorldNormal;\n${shader.vertexShader}`.replace(
       '#include <project_vertex>',
       `#include <project_vertex>
       {
         vec4 bpWp = vec4(transformed, 1.0);
+        mat3 bpNm = mat3(modelMatrix);
         #ifdef USE_INSTANCING
           bpWp = instanceMatrix * bpWp;
+          bpNm = bpNm * mat3(instanceMatrix);
         #endif
         vBpWorld = (modelMatrix * bpWp).xyz;
+        vBpWorldNormal = normalize(bpNm * objectNormal);
       }`
     );
     const chunk = THREE.ShaderChunk.envmap_physical_pars_fragment.replace(
@@ -43,12 +51,108 @@ export function boxProject(material, zone) {
         reflectVec = vBpWorld + bpDir * max(min(min(bpT.x, bpT.y), bpT.z), 0.0) - bpPos;
       }`
     );
-    shader.fragmentShader = `varying vec3 vBpWorld;\nuniform vec3 bpPos, bpMin, bpMax;\n${shader.fragmentShader}`.replace(
+    const helpers = hasRipples || hasEdgeWear
+      ? `
+      float bpHash(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+      float bpNoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(bpHash(i), bpHash(i + vec2(1.0, 0.0)), u.x), mix(bpHash(i + vec2(0.0, 1.0)), bpHash(i + vec2(1.0, 1.0)), u.x), u.y);
+      }
+      ${
+        hasRipples
+          ? `
+      float bpRipples(vec2 wp, float t) {
+        float acc = 0.0;
+        for (int k = 0; k < 2; k++) {
+          float sc = k == 0 ? 1.55 : 2.55;
+          vec2 p = wp * sc + vec2(float(k) * 17.3, float(k) * -9.4);
+          vec2 cell = floor(p);
+          vec2 f = fract(p);
+          float rnd = bpHash(cell);
+          float phase = fract(t * (0.95 + rnd * 0.50) + rnd * 6.2831);
+          vec2 ctr = vec2(bpHash(cell + 1.7), bpHash(cell + 8.3)) * 0.52 + 0.24;
+          float d = length(f - ctr);
+          float ring = sin((d - phase * 0.44) * 24.0) * exp(-abs(d - phase * 0.44) * 11.5);
+          float fade = (1.0 - phase) * smoothstep(0.0, 0.08, phase);
+          acc += ring * fade * 0.5;
+        }
+        return acc;
+      }`
+          : ''
+      }
+      `
+      : '';
+
+    let frag = `varying vec3 vBpWorld;\nvarying vec3 vBpWorldNormal;\nuniform vec3 bpPos, bpMin, bpMax;\n${hasRipples ? 'uniform float uBpTime;\n' : ''}${helpers}\n${shader.fragmentShader}`.replace(
       '#include <envmap_physical_pars_fragment>',
       chunk
     );
+
+    if (hasEdgeWear) {
+      frag = frag
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          vec3 bpAbsN = abs(vBpWorldNormal);
+          vec2 bpUv = bpAbsN.y > 0.65 ? vBpWorld.xz : (bpAbsN.x > bpAbsN.z ? vBpWorld.zy : vBpWorld.xy);
+          float bpCurv = length(fwidth(normalize(vBpWorldNormal)));
+          float bpWearN = bpNoise(bpUv * 6.8 + vec2(3.1, -4.2));
+          float bpEdge = smoothstep(0.04, 0.18, bpCurv) * smoothstep(0.28, 0.78, bpWearN) * ${edgeWear.toFixed(3)};
+          diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb * 1.48, vec3(0.76, 0.82, 0.88), 0.48), clamp(bpEdge, 0.0, 0.68));`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+          roughnessFactor = mix(roughnessFactor, 0.16, clamp(bpEdge * 0.8, 0.0, 0.8));`
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+          vec3 bpV = normalize(vViewPosition);
+          float bpFres = pow(1.0 - clamp(dot(normal, bpV), 0.0, 1.0), 3.2);
+          reflectedLight.indirectSpecular += vec3(0.20, 0.34, 0.46) * bpFres * 0.45 * (1.0 - roughnessFactor * 0.6);`
+        );
+    }
+
+    if (hasRipples) {
+      frag = frag
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          {
+            float bpDistFade = 1.0 - smoothstep(3.5, 16.0, length(vViewPosition));
+            if (bpDistFade > 0.01) {
+              float bpEps = 0.025;
+              float rC = bpRipples(vBpWorld.xz, uBpTime);
+              float rX = bpRipples(vBpWorld.xz + vec2(bpEps, 0.0), uBpTime);
+              float rZ = bpRipples(vBpWorld.xz + vec2(0.0, bpEps), uBpTime);
+              float bpAmp = 0.075 * bpDistFade;
+              vec3 ripWorld = vec3((rC - rX) / bpEps * bpAmp, 0.0, (rC - rZ) / bpEps * bpAmp);
+              vec3 ripView = mat3(viewMatrix) * ripWorld;
+              normal = normalize(normal + clamp(ripView, vec3(-0.20), vec3(0.20)));
+            }
+          }`
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+          {
+            vec3 bpV = normalize(vViewPosition);
+            float bpFres = pow(1.0 - clamp(dot(normal, bpV), 0.0, 1.0), 3.0);
+            reflectedLight.indirectSpecular += vec3(0.22, 0.32, 0.42) * bpFres * 0.38;
+          }`
+        );
+    }
+
+    shader.fragmentShader = frag;
   };
-  material.customProgramCacheKey = () => 'sh-box-probe-v2';
+  const variantTag = hasRipples ? 'puddle-ripples' : hasEdgeWear ? 'metal-wear' : 'base';
+  material.customProgramCacheKey = () => `sh-box-probe-v4-${variantTag}`;
   return material;
 }
 

@@ -229,10 +229,10 @@ export function buildRationCorridorSection(ctx) {
   const redStatusMat = registerMaterial(
     'redStatusEmissive',
     new THREE.MeshStandardMaterial({
-      color: '#b81010',
-      emissive: new THREE.Color('#ff1414'),
-      emissiveIntensity: 1.85,
-      roughness: 0.24,
+      color: '#c81212',
+      emissive: new THREE.Color('#ff1c14'),
+      emissiveIntensity: 3.1,
+      roughness: 0.22,
       metalness: 0.08,
     })
   );
@@ -255,8 +255,11 @@ export function buildRationCorridorSection(ctx) {
     'noticeCorridorRation',
     new THREE.MeshStandardMaterial({
       map: corridorNoticeTex,
-      roughness: 0.64,
-      metalness: 0.08,
+      emissive: new THREE.Color('#9ad0e8'),
+      emissiveMap: corridorNoticeTex,
+      emissiveIntensity: 0.48,
+      roughness: 0.42,
+      metalness: 0.12,
     })
   );
 

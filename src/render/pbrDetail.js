@@ -7,6 +7,12 @@ import * as THREE from 'three';
  * tiled repetition and flat surfaces.
  */
 
+const sharedPbrHigh = { value: 1.0 };
+
+export function setWorldPbrQuality(isHigh) {
+  sharedPbrHigh.value = isHigh ? 1.0 : 0.0;
+}
+
 const SHARED_GLSL_HELPERS = /* glsl */ `
 float shHash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -28,11 +34,35 @@ float shValueNoise2D(vec2 p) {
 float shMacroNoise(vec2 p) {
   return shValueNoise2D(p) * 0.65 + shValueNoise2D(p * 2.17 + vec2(13.7, 7.3)) * 0.35;
 }
+
+// Smooth 2-layer animated raindrop ring height for wet asphalt & puddles (High only).
+float shRainRipples(vec2 wp, float t) {
+  float acc = 0.0;
+  for (int layer = 0; layer < 2; layer++) {
+    float scale = layer == 0 ? 1.35 : 2.15;
+    vec2 p = wp * scale + vec2(float(layer) * 19.3, float(layer) * -11.7);
+    vec2 cell = floor(p);
+    vec2 f = fract(p);
+    float rnd = shHash21(cell);
+    float phase = fract(t * (0.80 + rnd * 0.45) + rnd * 6.2831);
+    vec2 center = vec2(shHash21(cell + 1.3), shHash21(cell + 7.9)) * 0.52 + 0.24;
+    float d = length(f - center);
+    float ring = sin((d - phase * 0.46) * 22.0) * exp(-abs(d - phase * 0.46) * 11.0);
+    float fade = (1.0 - phase) * smoothstep(0.0, 0.09, phase);
+    acc += ring * fade * 0.5;
+  }
+  return acc;
+}
 `;
 
 /**
  * Enhances a MeshStandardMaterial in-place with world-space macro breakup,
- * height-based ground-contact grime/AO, and optional wet/damp specular puddle variation.
+ * height-based ground-contact grime/AO, and High-only PBR detail:
+ * - Procedural face-aligned micro-normal grain (zero diagonal wall striping)
+ * - Curvature-based metallic/concrete edge wear & chipped paint
+ * - Vertical rainwater streak staining on NOW facades
+ * - Smooth analytic raindrop ripples & grazing wet Fresnel reflection sheen on puddles
+ * - Subtle architectural grazing rim catch-light
  */
 export function enhanceWorldPbr(
   material,
@@ -47,15 +77,28 @@ export function enhanceWorldPbr(
     puddleStrength = 0.0,
     puddleScale = 0.16,
     puddleThreshold = 0.56,
-    puddleRoughness = 0.16,
-    puddleDarken = 0.72,
+    puddleRoughness = 0.14,
+    puddleDarken = 0.62,
     upwardTint = null,
     upwardStrength = 0.0,
+    edgeWear = 0.0,
+    edgeTint = [0.76, 0.80, 0.84],
+    rainStreaks = 0.0,
+    microBump = 0.0,
+    wetRipples = 0.0,
+    rimStrength = 0.0,
+    rimTint = [0.16, 0.28, 0.38],
+    timeUniform = null,
   } = {}
 ) {
-  const cacheKey = `sh-pbr-${key}`;
+  const cacheKey = `sh-pbr-v3-${key}`;
   material.customProgramCacheKey = () => cacheKey;
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uShHigh = sharedPbrHigh;
+    if (timeUniform) {
+      shader.uniforms.uShTime = timeUniform;
+    }
+
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -82,24 +125,59 @@ export function enhanceWorldPbr(
     const hasGrime = grimeHeight > 0.001 && grimeStrength > 0.001;
     const hasPuddles = puddleStrength > 0.001;
     const hasUpward = upwardTint && upwardStrength > 0.001;
+    const hasEdgeWear = edgeWear > 0.001;
+    const hasRainStreaks = rainStreaks > 0.001;
+    const hasMicroBump = microBump > 0.001;
+    const hasWetRipples = wetRipples > 0.001 && hasPuddles && Boolean(timeUniform);
+    const hasRim = rimStrength > 0.001;
 
     const colorPatch = /* glsl */ `
       #include <color_fragment>
-      vec2 shMacroUv = vShWorldPos.xz * ${macroScale.toFixed(4)} + vec2(vShWorldPos.y * ${(macroScale * 0.75).toFixed(4)});
-      float shMacro = shMacroNoise(shMacroUv);
+      vec3 shAbsN = abs(vShWorldNormal);
+      vec2 shFaceUv = shAbsN.y > 0.65 ? vShWorldPos.xz : (shAbsN.x > shAbsN.z ? vShWorldPos.zy : vShWorldPos.xy);
+      float shMacro = shMacroNoise(shFaceUv * ${macroScale.toFixed(4)});
       float shMacroSigned = (shMacro - 0.5) * 2.0;
-      float shMicro = (shValueNoise2D(vShWorldPos.xz * 7.2 + vec2(vShWorldPos.y * 5.8, -vShWorldPos.z * 3.1)) - 0.5) * 2.0;
-      diffuseColor.rgb *= (1.0 + shMacroSigned * ${macroColorAmp.toFixed(4)} + shMicro * 0.028);
+      vec2 shRotUv = mat2(0.8, -0.6, 0.6, 0.8) * shFaceUv;
+      float shMicro = ((shValueNoise2D(shFaceUv * 5.6) * 0.62 + shValueNoise2D(shRotUv * 12.4 + vec2(3.7, -8.1)) * 0.38) - 0.5) * 2.0;
+      diffuseColor.rgb *= (1.0 + shMacroSigned * ${macroColorAmp.toFixed(4)} + shMicro * 0.032);
+      float shEdgeMask = 0.0;
+      float shStreakMask = 0.0;
       ${
         hasGrime
           ? `
-      float shGrimeNoise = shValueNoise2D(vShWorldPos.xz * 0.65 + vec2(vShWorldPos.y * 0.8));
+      float shGrimeNoise = shValueNoise2D(shFaceUv * 0.72 + vec2(1.9, -3.4));
       float shGrimeH = clamp(1.0 - (vShWorldPos.y - 0.02) / ${grimeHeight.toFixed(3)}, 0.0, 1.0);
       float shGrimeMask = shGrimeH * shGrimeH * (0.68 + 0.52 * shGrimeNoise) * ${grimeStrength.toFixed(4)};
-      // Apply primarily to vertical/sloped architectural faces, softly on horizontal surfaces near walls.
       float shWallWeight = mix(0.28, 1.0, 1.0 - abs(vShWorldNormal.y));
-      float shGrimeFinal = clamp(shGrimeMask * shWallWeight, 0.0, 0.75);
+      float shGrimeFinal = clamp(shGrimeMask * shWallWeight, 0.0, 0.78);
       diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(${grimeTint[0].toFixed(3)}, ${grimeTint[1].toFixed(3)}, ${grimeTint[2].toFixed(3)}), shGrimeFinal);
+      `
+          : ''
+      }
+      ${
+        hasRainStreaks
+          ? `
+      if (uShHigh > 0.5) {
+        float shVertWall = 1.0 - abs(vShWorldNormal.y);
+        float shStreakCoord = (abs(vShWorldNormal.x) > abs(vShWorldNormal.z) ? vShWorldPos.z : vShWorldPos.x);
+        float shColNoise = shValueNoise2D(vec2(shStreakCoord * 3.8, vShWorldPos.y * 0.22));
+        float shColFine = shValueNoise2D(vec2(shStreakCoord * 11.5 + 3.1, vShWorldPos.y * 0.55));
+        shStreakMask = smoothstep(0.56, 0.88, shColNoise * 0.65 + shColFine * 0.35) * shVertWall * ${rainStreaks.toFixed(3)};
+        diffuseColor.rgb *= mix(1.0, 0.62, shStreakMask);
+      }
+      `
+          : ''
+      }
+      ${
+        hasEdgeWear
+          ? `
+      if (uShHigh > 0.5) {
+        vec3 shN = normalize(vShWorldNormal);
+        float shCurv = length(fwidth(shN));
+        float shWearTex = shValueNoise2D(shFaceUv * 6.2 + vec2(4.1, -2.7));
+        shEdgeMask = smoothstep(0.036, 0.16, shCurv) * smoothstep(0.26, 0.80, shWearTex) * ${edgeWear.toFixed(3)};
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb * 1.42, vec3(${edgeTint[0].toFixed(3)}, ${edgeTint[1].toFixed(3)}, ${edgeTint[2].toFixed(3)}), 0.52), clamp(shEdgeMask, 0.0, 0.72));
+      }
       `
           : ''
       }
@@ -118,7 +196,7 @@ export function enhanceWorldPbr(
       float shUpFace = smoothstep(0.72, 0.96, vShWorldNormal.y);
       float shPNoise = shMacroNoise(vShWorldPos.xz * ${puddleScale.toFixed(4)} + vec2(4.2, -9.1));
       float shPDetail = shValueNoise2D(vShWorldPos.xz * ${(puddleScale * 3.1).toFixed(4)});
-      shPuddleMask = smoothstep(${puddleThreshold.toFixed(3)}, ${(puddleThreshold + 0.22).toFixed(3)}, shPNoise * 0.78 + shPDetail * 0.22) * shUpFace * ${puddleStrength.toFixed(4)};
+      shPuddleMask = smoothstep(${puddleThreshold.toFixed(3)}, ${(puddleThreshold + 0.20).toFixed(3)}, shPNoise * 0.76 + shPDetail * 0.24) * shUpFace * ${puddleStrength.toFixed(4)};
       diffuseColor.rgb *= mix(1.0, ${puddleDarken.toFixed(3)}, shPuddleMask);
       `
           : ''
@@ -127,26 +205,110 @@ export function enhanceWorldPbr(
 
     const roughPatch = /* glsl */ `
       #include <roughnessmap_fragment>
-      roughnessFactor = clamp(roughnessFactor + shMacroSigned * ${macroRoughAmp.toFixed(4)} + shMicro * 0.045, 0.07, 1.0);
+      roughnessFactor = clamp(roughnessFactor + shMacroSigned * ${macroRoughAmp.toFixed(4)} + shMicro * 0.052, 0.06, 1.0);
+      ${
+        hasRainStreaks
+          ? `roughnessFactor = mix(roughnessFactor, 0.28, shStreakMask * 0.75);`
+          : ''
+      }
+      ${
+        hasEdgeWear
+          ? `roughnessFactor = mix(roughnessFactor, 0.18, clamp(shEdgeMask * 0.85, 0.0, 0.85));`
+          : ''
+      }
       ${
         hasPuddles
-          ? `
-      roughnessFactor = mix(roughnessFactor, ${puddleRoughness.toFixed(3)}, shPuddleMask);
-      `
+          ? `roughnessFactor = mix(roughnessFactor, ${puddleRoughness.toFixed(3)}, shPuddleMask);`
           : ''
       }
     `;
+
+    const normalPatch =
+      hasMicroBump || hasWetRipples
+        ? /* glsl */ `
+      #include <normal_fragment_maps>
+      if (uShHigh > 0.5) {
+        float shCamDist = length(vViewPosition);
+        float shDistFade = 1.0 - smoothstep(3.5, 16.0, shCamDist);
+        ${
+          hasMicroBump
+            ? `
+        if (shDistFade > 0.01) {
+          float shBumpVal = (shMicro * 0.5 + 0.5) * ${microBump.toFixed(4)} * shDistFade;
+          vec3 shDpx = dFdx(vViewPosition);
+          vec3 shDpy = dFdy(vViewPosition);
+          float shDhx = dFdx(shBumpVal);
+          float shDhy = dFdy(shBumpVal);
+          vec3 shR1 = cross(shDpy, normal);
+          vec3 shR2 = cross(normal, shDpx);
+          float shDet = dot(shDpx, shR1);
+          if (abs(shDet) > 1e-5) {
+            vec3 shGrad = sign(shDet) * (shDhx * shR1 + shDhy * shR2) / max(abs(shDet), 1e-3);
+            normal = normalize(normal - clamp(shGrad, vec3(-0.18), vec3(0.18)));
+          }
+        }`
+            : ''
+        }
+        ${
+          hasWetRipples
+            ? `
+        if (shPuddleMask > 0.05 && shDistFade > 0.01) {
+          // Analytic world-space ripple normal gradient (zero 2x2 pixel-quad specular speckle).
+          float shEps = 0.025;
+          float shRc = shRainRipples(vShWorldPos.xz, uShTime);
+          float shRx = shRainRipples(vShWorldPos.xz + vec2(shEps, 0.0), uShTime);
+          float shRz = shRainRipples(vShWorldPos.xz + vec2(0.0, shEps), uShTime);
+          float shRipAmp = shPuddleMask * shDistFade * ${(wetRipples * 2.2).toFixed(4)};
+          vec3 shRipWorld = vec3((shRc - shRx) / shEps * shRipAmp, 0.0, (shRc - shRz) / shEps * shRipAmp);
+          vec3 shRipView = mat3(viewMatrix) * shRipWorld;
+          normal = normalize(normal + clamp(shRipView, vec3(-0.22), vec3(0.22)));
+        }`
+            : ''
+        }
+      }
+    `
+        : null;
+
+    const rimPatch =
+      hasRim || hasPuddles
+        ? /* glsl */ `
+      #include <lights_fragment_end>
+      if (uShHigh > 0.5) {
+        vec3 shV = normalize(vViewPosition);
+        float shFres = pow(1.0 - clamp(dot(normal, shV), 0.0, 1.0), 3.4);
+        ${
+          hasRim
+            ? `reflectedLight.indirectSpecular += vec3(${rimTint[0].toFixed(3)}, ${rimTint[1].toFixed(3)}, ${rimTint[2].toFixed(3)}) * shFres * ${rimStrength.toFixed(3)} * (1.0 - roughnessFactor * 0.58);`
+            : ''
+        }
+        ${
+          hasPuddles
+            ? `reflectedLight.indirectSpecular += vec3(0.24, 0.34, 0.44) * shFres * shPuddleMask * 0.55;`
+            : ''
+        }
+      }
+    `
+        : null;
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
+        uniform float uShHigh;
+        ${timeUniform ? 'uniform float uShTime;' : ''}
         varying vec3 vShWorldPos;
         varying vec3 vShWorldNormal;
         ${SHARED_GLSL_HELPERS}`
       )
       .replace('#include <color_fragment>', colorPatch)
       .replace('#include <roughnessmap_fragment>', roughPatch);
+
+    if (normalPatch) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', normalPatch);
+    }
+    if (rimPatch) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', rimPatch);
+    }
   };
   material.needsUpdate = true;
 }

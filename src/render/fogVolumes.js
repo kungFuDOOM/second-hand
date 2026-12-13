@@ -56,25 +56,36 @@ const FogShader = {
       float len = min(rawLen, 48.0);
       vec3 rd = delta / rawLen;
 
-      // Exponential height-layered ground mist integrated analytically along the ray.
-      const float K = 0.82;
-      float ky = K * rd.y;
-      float integral = abs(ky) < 1e-3 ? len : (1.0 - exp(-ky * len)) / ky;
-      float od = uDensity * exp(-K * max(ro.y, 0.0)) * integral;
-      // Subtle 2-octave drifting mist modulation so ground haze feels organic and alive.
-      vec3 mid = ro + rd * (len * 0.55);
-      float w1 = sin(mid.x * 0.65 + uTime * 0.42) * sin(mid.z * 0.85 - uTime * 0.30);
-      float w2 = sin(mid.x * 1.45 - uTime * 0.25 + mid.z * 1.15);
-      od *= 0.78 + 0.28 * (0.5 + 0.35 * w1 + 0.15 * w2);
+      // Layer 1: Low-lying rolling ground mist hugging wet asphalt & corridor floors (y < 2.4 m).
+      const float K_LOW = 1.05;
+      float kyLow = K_LOW * rd.y;
+      float intLow = abs(kyLow) < 1e-3 ? len : (1.0 - exp(-kyLow * len)) / kyLow;
+      float odLow = uDensity * 1.15 * exp(-K_LOW * max(ro.y, 0.0)) * intLow;
 
-      // Gentle aerial perspective blend shifting from deep ground mist to lighter upper air.
-      float aerial = 1.0 - exp(-uDensity * 0.22 * len);
-      float f = min(1.0 - exp(-od) + aerial * 0.22, 0.36);
-      float heightBlend = smoothstep(0.0, 6.5, world.y);
-      vec3 fogRgb = mix(uColor, uHorizonTint, heightBlend) * (1.0 + uFlash * 3.6);
+      // Layer 2: Higher mid-air industrial smog/haze bank (y = 2..8 m) catching cold lid light.
+      const float K_MID = 0.24;
+      float kyMid = K_MID * rd.y;
+      float intMid = abs(kyMid) < 1e-3 ? len : (1.0 - exp(-kyMid * len)) / kyMid;
+      float odMid = uDensity * 0.42 * exp(-K_MID * max(ro.y - 1.5, 0.0)) * intMid;
+
+      // 3-octave animated wind drift so ground mist and smog billow organically.
+      vec3 mid = ro + rd * (len * 0.52);
+      float w1 = sin(mid.x * 0.55 + uTime * 0.48) * sin(mid.z * 0.78 - uTime * 0.34);
+      float w2 = sin(mid.x * 1.35 - uTime * 0.32 + mid.z * 1.15);
+      float w3 = cos(mid.x * 0.28 + mid.y * 0.85 + uTime * 0.22);
+      float drift = 0.72 + 0.36 * (0.5 + 0.30 * w1 + 0.14 * w2 + 0.06 * w3);
+
+      float groundFog = (1.0 - exp(-odLow * drift));
+      float midFog = (1.0 - exp(-odMid * (0.85 + 0.15 * w3)));
+      float maxCap = uDensity > 0.03 ? 0.46 : 0.22;
+      float f = min(groundFog * 0.82 + midFog * 0.48, maxCap);
+
+      float heightBlend = smoothstep(0.2, 6.8, world.y);
+      vec3 fogRgb = mix(uColor, uHorizonTint, heightBlend) * (1.0 + uFlash * 1.15);
       vec3 col = mix(base.rgb, fogRgb, f);
 
-      // Soft localized volumetric glow pools around wreck fires and storm roof rifts.
+      // Localized volumetric glow pools around wreck fires (subtle live flicker) and storm roof rifts.
+      float fireFlicker = 0.92 + 0.08 * sin(uTime * 11.3) * cos(uTime * 17.7);
       for (int i = 0; i < ${MAX_VOLUMES}; i++) {
         float r = uSphere[i].w;
         if (r <= 0.0) continue;
@@ -83,8 +94,9 @@ const FogShader = {
         float d = length(oc - rd * t) / r;
         float a = max(0.0, 1.0 - d);
         a = a * a * (3.0 - 2.0 * a) * uTint[i].w;
-        // Screen/additive-biased scatter so fire glow enriches rather than muddying darks.
-        col = mix(col, col + uTint[i].rgb * (1.0 + uFlash * 1.8), a);
+        float warmBoost = uTint[i].r > uTint[i].b ? fireFlicker : (1.0 + uFlash * 1.35);
+        // Additive volumetric scatter so fire & storm light enrich shadows without muddying contrast.
+        col += uTint[i].rgb * warmBoost * a * 1.15;
       }
 
       gl_FragColor = vec4(max(col, 0.0), base.a);
@@ -132,9 +144,9 @@ export function createFogVolumes({
       u.uViewInv.value.copy(camera.matrixWorld);
       u.uFlash.value = flash;
       const now = timeline === 1;
-      u.uDensity.value = now ? 0.052 : 0.014;
-      u.uColor.value.setRGB(now ? 0.048 : 0.42, now ? 0.068 : 0.56, now ? 0.098 : 0.74);
-      u.uHorizonTint.value.setRGB(now ? 0.075 : 0.62, now ? 0.105 : 0.74, now ? 0.145 : 0.88);
+      u.uDensity.value = now ? 0.068 : 0.015;
+      u.uColor.value.setRGB(now ? 0.032 : 0.44, now ? 0.056 : 0.58, now ? 0.088 : 0.78);
+      u.uHorizonTint.value.setRGB(now ? 0.064 : 0.66, now ? 0.098 : 0.76, now ? 0.148 : 0.90);
       for (let i = 0; i < volumes.length && i < MAX_VOLUMES; i++) {
         u.uTint.value[i].w = now ? volumes[i].strength : 0;
       }
