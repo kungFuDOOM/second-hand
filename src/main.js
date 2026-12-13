@@ -35,6 +35,7 @@ import { warmupRenderer } from './render/warmup.js';
 import { createViewmodel } from './viewmodel/viewmodel.js';
 import { createHud } from './ui/hud.js';
 import { createCinematicDirector } from './cinematics/director.js';
+import { CUTSCENES, sceneVoiceIds } from './cinematics/scenes.js';
 import { createIntroStage } from './cinematics/introSet.js';
 import { loadBaseKit } from './world/sealing/baseKit.js';
 import { buildPodBaySection } from './world/sealing/podBay.js';
@@ -816,10 +817,6 @@ createDebugHook({
   },
 });
 
-// Unlock Web Audio on first user interaction in interactive browsers.
-function unlockAudioOnce() {
-  audio.unlock();
-}
 // Music and sound on or off: the round touch button (sh-touch-tap) and the M key.
 function toggleMute() {
   const muted = audio.setMuted(!audio.isMuted());
@@ -832,8 +829,11 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'KeyM' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) toggleMute();
 });
 
-window.addEventListener('pointerdown', unlockAudioOnce, { once: true });
-window.addEventListener('keydown', unlockAudioOnce, { once: true });
+// Every gesture unlocks: iOS can interrupt the context at any time. Capture phase, so overlays
+// that stop propagation do not get in the way.
+for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) {
+  window.addEventListener(type, () => audio.unlock(), { capture: true, passive: true });
+}
 
 // Play overlay wiring: touch starts directly without pointer lock; desktop uses pointer lock.
 let lastOverlayPointerType = null;
@@ -896,6 +896,14 @@ window.addEventListener('resize', () => {
 async function boot() {
   loadingStatus.textContent = 'Loading environments, Merrow block, and arms...';
 
+  // The context exists as soon as preload() is called; decoding works before any gesture.
+  const samplesReady = audio.preload();
+  if (cutscenesEnabled) {
+    // Not awaited: the intro should have its sound ready, without holding up the Play screen.
+    audio.preloadScore();
+    audio.preloadVoices(sceneVoiceIds(CUTSCENES.intro));
+  }
+
   const [loadedLighting, loadedLevel, loadedViewmodel, , soldierAsset] = await Promise.all([
     createLightingRig({ renderer, scene, vmScene, settings }),
     // Extensions build synchronously, so the base kit models load first.
@@ -908,7 +916,7 @@ async function boot() {
       })
     ),
     createViewmodel({ vmScene, vmCamera, renderer, initialTimeline: appState.timeline, quality: settings.quality }),
-    audio.preload(),
+    samplesReady,
     // Animated enemy soldier GLB; resolves null on failure so enemies fall back to primitives.
     loadSoldierModel({ height: ENEMY_TUNING.height, quality: settings.quality }),
   ]);

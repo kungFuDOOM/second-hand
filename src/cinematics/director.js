@@ -192,9 +192,13 @@ export function createCinematicDirector({
   }
   let leaveTimer = 0;
 
-  elSkip.addEventListener('pointerdown', (event) => event.stopPropagation());
+  elSkip.addEventListener('pointerdown', (event) => {
+    event.stopPropagation();
+    audio?.unlock?.();
+  });
   elSkip.addEventListener('click', (event) => {
     event.stopPropagation();
+    audio?.unlock?.();
     requestSkip();
   });
 
@@ -504,6 +508,7 @@ export function createCinematicDirector({
     compileScene(def);
     // A leftover radio line must not talk over the scene.
     audio?.stopVoice?.();
+    audio?.setSceneClock?.(0);
     if (def.music) audio?.setMusicState?.(def.music);
     setTitle(null);
     if (def.stage) stage?.begin();
@@ -546,6 +551,7 @@ export function createCinematicDirector({
     if (!ended) audio?.stopVoice?.();
     if (def.music === 'cutscene') audio?.setMusicState?.('explore', { fade: ended ? 1.5 : 0.8 });
     audio?.setCutscenePaused?.(false);
+    audio?.setSceneClock?.(null);
     const cb = onEnd;
     scene = null;
     sceneId = null;
@@ -643,6 +649,7 @@ export function createCinematicDirector({
     if (!scene) return;
 
     t += dt;
+    audio?.setSceneClock?.(t);
     shakeAmp = Math.max(0, shakeAmp - dt * 0.8);
     runDueCues();
     setTitle(titles.find((c) => t >= c.t && t < c.t + c.dur) || null);
