@@ -33,6 +33,7 @@ export function createDebugHook({
   getMission = null,
   getCinematics = null,
   simulate,
+  onTeleport = null,
   onFire,
   onReload,
   onShift,
@@ -452,10 +453,17 @@ export function createDebugHook({
       const lightRig = getLighting ? getLighting() : null;
       if (lightRig?.setZone) {
         const zone =
-          player.pos.x < -19.5 ? 'ration-corridor' : player.pos.x < -16.2 ? 'then-arcade' : 'merrow';
+          player.pos.x < -45.4
+            ? 'pod-bay'
+            : player.pos.x < -19.5
+              ? 'ration-corridor'
+              : player.pos.x < -16.2
+                ? 'then-arcade'
+                : 'merrow';
         lightRig.setZone(zone);
       }
       if (cameraRig) cameraRig.snap(player);
+      if (onTeleport) onTeleport();
       post.render(1 / 60);
       return getPlayerSnapshot();
     },

@@ -67,27 +67,40 @@ ${NOISE}
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
   if (uKind == 0) {
-    float n = fbm(vUv * vec2(3.2, 2.4) + vec2(vRand * 17.0, -uTime * 2.6));
-    p.x += (n - 0.5) * 0.9 * vUv.y;
-    float shape = 1.0 - length(vec2(p.x * (1.0 + max(p.y, 0.0) * 1.1), p.y));
-    float a = smoothstep(0.0, 0.35, shape + (n - 0.55) * 1.15 - vLife * 0.25);
-    a *= smoothstep(0.0, 0.12, vLife) * (1.0 - smoothstep(0.6, 1.0, vLife));
-    float heat = clamp(shape * 1.6 + (n - 0.5) - vLife * 0.7, 0.0, 1.0);
-    vec3 col = mix(vec3(0.45, 0.025, 0.0), vec3(0.9, 0.22, 0.01), smoothstep(0.05, 0.45, heat));
-    col = mix(col, vec3(1.0, 0.6, 0.16), smoothstep(0.45, 0.95, heat));
-    gl_FragColor = vec4(col, a * 0.62);
+    float n1 = fbm(vUv * vec2(3.4, 2.5) + vec2(vRand * 17.0, -uTime * 2.8));
+    float n2 = vn(vUv * vec2(7.5, 5.5) + vec2(vRand * 43.0 + n1 * 0.6, -uTime * 5.2));
+    float n = n1 * 0.72 + n2 * 0.28;
+    p.x += (n - 0.5) * 0.95 * vUv.y;
+    float shape = 1.0 - length(vec2(p.x * (1.0 + max(p.y, 0.0) * 1.18), p.y));
+    float a = smoothstep(0.0, 0.34, shape + (n - 0.54) * 1.18 - vLife * 0.28);
+    a *= smoothstep(0.0, 0.1, vLife) * (1.0 - smoothstep(0.58, 1.0, vLife));
+    float heat = clamp(shape * 1.65 + (n - 0.48) * 1.15 - vLife * 0.78, 0.0, 1.0);
+    // Linear HDR blackbody ramp so UnrealBloomPass lifts incandescent cores while edges stay fiery crimson.
+    vec3 col = mix(vec3(0.75, 0.035, 0.005), vec3(2.15, 0.42, 0.025), smoothstep(0.06, 0.46, heat));
+    col = mix(col, vec3(4.2, 2.25, 0.68), smoothstep(0.52, 0.96, heat));
+    gl_FragColor = vec4(col, a * 0.64);
   } else if (uKind == 1) {
-    float n = fbm(vUv * 3.4 + vec2(vRand * 29.0, -uTime * 0.35));
-    float a = smoothstep(0.0, 0.7, 1.0 - length(p) + (n - 0.55) * 1.3);
-    a *= smoothstep(0.0, 0.2, vLife) * (1.0 - smoothstep(0.55, 1.0, vLife));
-    vec3 col = mix(vec3(0.11, 0.045, 0.02), vec3(0.028, 0.028, 0.032), smoothstep(0.0, 0.45, vLife)) + (n - 0.5) * 0.02;
-    gl_FragColor = vec4(col, a * 0.85);
+    float n1 = fbm(vUv * 3.2 + vec2(vRand * 29.0, -uTime * 0.38));
+    float n2 = vn(vUv * 7.2 + vec2(vRand * 11.0, -uTime * 0.75));
+    float n = n1 * 0.75 + n2 * 0.25;
+    float radial = length(p);
+    float a = smoothstep(0.0, 0.72, 1.0 - radial + (n - 0.54) * 1.25);
+    a *= smoothstep(0.0, 0.18, vLife) * (1.0 - smoothstep(0.52, 1.0, vLife));
+    // Volumetric dark soot with warm fire underlighting near the base and subtle rim lift above.
+    float underGlow = (1.0 - smoothstep(0.0, 0.48, vLife)) * clamp(1.0 - vUv.y * 1.15, 0.0, 1.0);
+    vec3 soot = vec3(0.022, 0.024, 0.030) * (0.72 + n * 0.65);
+    vec3 rim = vec3(0.042, 0.048, 0.058) * smoothstep(0.25, 0.9, vUv.y) * n1;
+    vec3 fireBounce = vec3(0.42, 0.12, 0.025) * underGlow * (0.65 + n * 0.6);
+    gl_FragColor = vec4(soot + rim + fireBounce, a * 0.82);
   } else {
-    float a = smoothstep(1.0, 0.2, length(p)) * (1.0 - vLife);
-    gl_FragColor = vec4(vec3(1.0, 0.45, 0.1) * 3.0, a);
+    float d = length(p);
+    float core = smoothstep(0.65, 0.0, d);
+    float halo = smoothstep(1.0, 0.15, d);
+    float pulse = 0.75 + 0.25 * sin(uTime * 16.0 + vRand * 41.0);
+    float a = halo * (1.0 - vLife);
+    vec3 col = mix(vec3(2.4, 0.55, 0.06), vec3(5.0, 2.8, 0.9), core) * pulse;
+    gl_FragColor = vec4(col, a);
   }
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
 }`;
 
 const hash = (n) => {

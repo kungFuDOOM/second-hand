@@ -537,7 +537,9 @@ export function createSealingMission({
 
   function syncLightingZoneForPlayer() {
     if (!lighting || !player) return;
-    if (player.pos.x < S1_BOUNDS.zoneCutoffX) {
+    if (player.pos.x < -45.4) {
+      lighting.setZone('pod-bay');
+    } else if (player.pos.x < S1_BOUNDS.zoneCutoffX) {
       lighting.setZone('ration-corridor');
     } else if (player.pos.x < S2_BOUNDS.zoneCutoffX) {
       lighting.setZone('then-arcade');

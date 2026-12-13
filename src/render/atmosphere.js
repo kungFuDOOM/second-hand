@@ -753,17 +753,33 @@ export function createAtmosphere({ scene, settings }) {
   scene.add(group);
 
   let currentIsLow = false;
+  let sealedView = false;
+
+  function syncAtmosphereVisibility() {
+    thenPetals.points.visible = !sealedView;
+    nowDust.points.visible = true;
+    thenShafts.mesh.visible = !currentIsLow && !sealedView;
+    nowShafts.mesh.visible = !currentIsLow && !sealedView;
+    nowSteam.points.visible = !currentIsLow && !sealedView;
+    thenLightCards.visible = !sealedView;
+    nowLightCards.visible = !sealedView;
+  }
 
   function applyQuality(tier) {
     currentIsLow = tier === QUALITY_TIERS.LOW;
     thenPetals.geometry.setDrawRange(0, currentIsLow ? 56 : thenPetals.maxCount);
     nowDust.geometry.setDrawRange(0, currentIsLow ? 64 : nowDust.maxCount);
     // Volumetric light shafts and vent steam run on High tier only so mobile Low draw calls & fillrate stay crisp.
-    thenShafts.mesh.visible = !currentIsLow;
-    nowShafts.mesh.visible = !currentIsLow;
-    nowSteam.points.visible = !currentIsLow;
+    syncAtmosphereVisibility();
     // Slightly boost light cards on Low where UnrealBloomPass is off so lamps keep crisp halos.
     cardMat.uniforms.uIntensityScale.value = currentIsLow ? 1.2 : 0.92;
+  }
+
+  function setSealedView(sealed) {
+    const next = Boolean(sealed);
+    if (next === sealedView) return;
+    sealedView = next;
+    syncAtmosphereVisibility();
   }
 
   function resize(height, pixelRatio = 1) {
@@ -810,6 +826,7 @@ export function createAtmosphere({ scene, settings }) {
     thenShafts: thenShafts.mesh,
     nowShafts: nowShafts.mesh,
     setQuality: applyQuality,
+    setSealedView,
     resize,
     tick,
     getStats() {

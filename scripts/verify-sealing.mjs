@@ -173,7 +173,7 @@ async function main() {
     assertCheck(
       failures,
       initState.hud.bannerVisible &&
-        initState.hud.bannerTitle === 'RATION LINE 17' &&
+        initState.hud.bannerTitle === 'STASIS BAY' &&
         initState.hud.radioLines >= 1 &&
         initState.hud.waypoint?.x > -23 &&
         /WASD/.test(initState.hud.hint),
@@ -744,9 +744,9 @@ async function main() {
     assertCheck(
       failures,
       openCheck.still.dead === false &&
-        openCheck.still.step === 'ration_contact' &&
-        /fire/.test(openCheck.still.hint),
-      'S1 a player who stands still for 5 s after waking survives and is told how to shoot',
+        openCheck.still.step === 'wake' &&
+        /WASD/.test(openCheck.still.hint),
+      'S1 a player who stands still for 5 s after waking survives and stays on the wake beat (the raid starts at the doorway)',
       JSON.stringify(openCheck.still)
     );
     assertCheck(

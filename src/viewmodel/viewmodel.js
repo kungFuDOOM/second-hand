@@ -309,30 +309,30 @@ export const VM_POSES = {
 // so the Sexton-45 and Vaughn's gloved hands remain crisp and readable in both THEN and NOW.
 const VM_LIGHT_PRESETS = Object.freeze({
   0: {
-    // THEN (2411): warm sunlit autumn key, soft sky fill, subtle crisp rim.
+    // THEN (2411): warm sunlit autumn key, crisp sky rim, balanced fill.
     keyColor: '#ffecd0',
-    keyIntensity: 2.35,
+    keyIntensity: 2.5,
     keyPos: [1.4, 2.2, 1.3],
-    rimColor: '#cfe6ff',
-    rimIntensity: 1.55,
+    rimColor: '#cfe8ff',
+    rimIntensity: 1.72,
     rimPos: [-1.8, 1.3, -1.6],
     fillSky: '#b7d6f2',
-    fillGround: '#594e3c',
-    fillIntensity: 0.95,
-    envIntensity: 0.85,
+    fillGround: '#5d503d',
+    fillIntensity: 0.92,
+    envIntensity: 0.96,
   },
   1: {
-    // NOW (2650): cool overhead Authority key, warm sodium edge rim, slate concrete fill.
-    keyColor: '#d2e4f5',
-    keyIntensity: 2.15,
+    // NOW (2650): crisp overhead Authority key, warm sodium edge rim, slate concrete fill.
+    keyColor: '#d0e4f8',
+    keyIntensity: 2.28,
     keyPos: [1.2, 2.4, 1.2],
-    rimColor: '#ffb873',
-    rimIntensity: 1.65,
+    rimColor: '#ffb266',
+    rimIntensity: 1.85,
     rimPos: [-1.8, 1.2, -1.5],
-    fillSky: '#8ca4ba',
-    fillGround: '#2e3842',
-    fillIntensity: 0.85,
-    envIntensity: 0.78,
+    fillSky: '#86a2be',
+    fillGround: '#293440',
+    fillIntensity: 0.84,
+    envIntensity: 0.9,
   },
 });
 
@@ -451,14 +451,14 @@ function polishViewmodelMaterials(root, renderer) {
       // Preserve double-sided only where needed (gun interiors/sights are authored double-sided).
       if (isGun) {
         mat.side = THREE.DoubleSide;
-        mat.envMapIntensity = 1.1;
-        mat.aoMapIntensity = 0.85;
+        mat.envMapIntensity = 1.32;
+        mat.aoMapIntensity = 0.88;
       } else if (isArms) {
         mat.side = THREE.FrontSide;
-        mat.envMapIntensity = 0.65;
-        mat.aoMapIntensity = 0.8;
+        mat.envMapIntensity = 0.78;
+        mat.aoMapIntensity = 0.82;
       } else {
-        mat.envMapIntensity = 0.9;
+        mat.envMapIntensity = 1.02;
       }
 
       mat.needsUpdate = true;

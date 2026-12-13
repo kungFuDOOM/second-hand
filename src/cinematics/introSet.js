@@ -83,12 +83,10 @@ void main() {
   float d = dot(vN, uSun);
   float day = smoothstep(-0.12, 0.35, d);
   float city = step(0.78, n(vP * 90.0)) * smoothstep(0.55, 0.66, fbm(vP * 11.0)) * land * (1.0 - cloud);
-  vec3 lit = col * (0.04 + 1.5 * max(d, 0.0)) + vec3(1.6, 0.85, 0.35) * city * (1.0 - day);
+  vec3 lit = col * (0.045 + 1.65 * max(d, 0.0)) + vec3(2.1, 1.08, 0.42) * city * (1.0 - day);
   float rim = pow(1.0 - max(dot(vN, vView), 0.0), 2.5);
-  lit += vec3(0.16, 0.45, 0.95) * rim * (0.15 + day);
+  lit += vec3(0.20, 0.52, 1.12) * rim * (0.16 + day);
   gl_FragColor = vec4(lit, 1.0);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
 }`;
 
 const ATMO_FRAG = `

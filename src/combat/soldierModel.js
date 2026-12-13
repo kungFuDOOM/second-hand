@@ -133,8 +133,9 @@ export function rebindGeometry(source, reference) {
 function makeCornea(material) {
   material.name = 'soldier-cornea';
   material.color.setScalar(0);
-  material.roughness = 0.04;
+  material.roughness = 0.035;
   material.metalness = 0;
+  material.envMapIntensity = 1.85;
   material.transparent = true;
   material.blending = THREE.AdditiveBlending;
   material.depthWrite = false;
@@ -158,7 +159,12 @@ async function loadTier(loader, reference, boundingSphere, tier) {
       geometry.boundingSphere = boundingSphere.clone();
       const [skin, film] = sources.map((source) => source.material);
       skin.name = `enemy-${variant}-${tier.toLowerCase()}`;
-      skin.map.anisotropy = 4;
+      const aniso = tier === 'Low' ? 4 : 8;
+      if (skin.map) skin.map.anisotropy = aniso;
+      if (skin.normalMap) skin.normalMap.anisotropy = aniso;
+      if (skin.roughnessMap) skin.roughnessMap.anisotropy = aniso;
+      if (skin.metalnessMap) skin.metalnessMap.anisotropy = aniso;
+      skin.envMapIntensity = tier === 'Low' ? 1.0 : 1.16;
       if (film) makeCornea(film);
       const material = film ? [skin, film] : skin;
       return [variant, { geometry, material, triangles: geometry.index.count / 3 }];

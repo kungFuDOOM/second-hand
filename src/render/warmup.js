@@ -7,15 +7,20 @@ import * as THREE from 'three';
 function compileInstancedNormalPass({ renderer, scene, camera, post }) {
   const gtao = post?.passes?.gtaoPass;
   if (!gtao) return;
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
-  const mesh = new THREE.InstancedMesh(geometry, gtao.normalMaterial, 1);
   const target = renderer.getRenderTarget();
   renderer.setRenderTarget(gtao.normalRenderTarget);
-  renderer.compile(mesh, camera, scene);
+  for (const withNormal of [false, true]) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+    if (withNormal) {
+      geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), 3));
+    }
+    const mesh = new THREE.InstancedMesh(geometry, gtao.normalMaterial, 1);
+    renderer.compile(mesh, camera, scene);
+    mesh.dispose();
+    geometry.dispose();
+  }
   renderer.setRenderTarget(target);
-  mesh.dispose();
-  geometry.dispose();
 }
 
 /**

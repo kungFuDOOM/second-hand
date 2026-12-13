@@ -239,6 +239,10 @@ export function createPickups({ scene, player, audio = null, events = null } = {
     items.length = 0;
   }
 
+  function setSealedView(sealed) {
+    root.visible = !sealed;
+  }
+
   addGroup('merrow', MERROW_ARMOR_SPECS);
 
   return {
@@ -249,6 +253,7 @@ export function createPickups({ scene, player, audio = null, events = null } = {
     resetAll,
     tick,
     setWarmupVisible,
+    setSealedView,
     getList,
     dispose,
   };

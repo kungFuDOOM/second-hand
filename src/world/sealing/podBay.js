@@ -107,6 +107,7 @@ export function buildPodBaySection(ctx) {
   let collider = null;
   let time = 0;
   let borrowed = false;
+  let highDetail = true;
 
   function setDoorClosed(next, { immediate = false } = {}) {
     closed = Boolean(next);
@@ -173,10 +174,13 @@ export function buildPodBaySection(ctx) {
     setWarmupVisible(visible) {
       shell.mesh.frustumCulled = !visible;
     },
+    setDepthProxy(enabled) {
+      shell.setDetail(!enabled && highDetail);
+    },
     setQuality(tier) {
-      const high = tier !== 'Low';
-      shell.setDetail(high);
-      fire.setDetail(high);
+      highDetail = tier !== 'Low';
+      shell.setDetail(highDetail);
+      fire.setDetail(highDetail);
     },
   };
 }
