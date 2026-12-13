@@ -235,6 +235,8 @@ export const RELOAD_BEATS = Object.freeze({
 export const VM_FOV = Object.freeze({
   hip: 68,
   ads: 68,
+  // The pistol is small and held far out, so its sights zoom the viewmodel (not the world).
+  pistolAds: 34,
 });
 
 /**
@@ -1090,6 +1092,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     const isPistol = next === 'pistol';
     smgNode.visible = !isPistol;
     pistol.group.visible = isPistol;
+    if (!isPistol) pistol.restoreArms();
     // The FX sprite and ejected brass follow these anchors to whichever gun is out.
     for (const [node, home, onPistol] of [
       [muzzleAnchor, muzzleHome, pistol.muzzleAnchor],
@@ -1512,12 +1515,14 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     sampleLagHistory(LEFT_ARM_LAG_S, handlingDelayed);
   }
 
+  const adsVmFov = () => (weaponId === 'pistol' ? VM_FOV.pistolAds : VM_FOV.ads);
+
   function applyRigTransforms() {
     const adsBlend = feel.adsBlend;
 
     // 0. Viewmodel camera FOV blend between hip and ADS (suspended during macro Escapement inspect).
     if (vmCamera && !inspectState.enabled) {
-      const targetVmFov = lerp(VM_FOV.hip, VM_FOV.ads, feel.adsBlend);
+      const targetVmFov = lerp(VM_FOV.hip, adsVmFov(), feel.adsBlend);
       if (Math.abs(vmCamera.fov - targetVmFov) > 0.001) {
         vmCamera.fov = targetVmFov;
         vmCamera.updateProjectionMatrix();
@@ -1895,7 +1900,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       vmCamera.up.set(0, 1, 0);
       vmCamera.quaternion.identity();
       vmCamera.near = 0.02;
-      vmCamera.fov = lerp(VM_FOV.hip, VM_FOV.ads, feel.adsBlend);
+      vmCamera.fov = lerp(VM_FOV.hip, adsVmFov(), feel.adsBlend);
       vmCamera.updateProjectionMatrix();
       vmCamera.updateMatrixWorld(true);
     }

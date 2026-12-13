@@ -37,11 +37,18 @@ export const PISTOL_RELOAD_BEATS = Object.freeze({
 // `ads` puts the sight line (13.35 cm above the rig origin) on the centre of the screen.
 const CARRY = Object.freeze({
   hip: { x: 11.5, y: 4.5, z: 5, pitch: 0.0, yaw: 0.05, roll: 0.04 },
-  ads: { x: 0, y: 7.62, z: 12, pitch: 0, yaw: 0, roll: 0 },
+  ads: { x: 0, y: 7.62, z: 16, pitch: 0, yaw: 0, roll: 0 },
 });
 const PIVOT = new THREE.Vector3(0, 4, 8); // middle of the grip
-// Aiming drops the elbows so the forearms cover less of the view under the sights.
-const ADS_ELBOW_DROP = 3;
+// Aiming holds both hands lower on the grip and places the arms by direction (rig space, wrist to
+// elbow to shoulder) instead of from the hip shoulders, so the forearms leave the bottom of the
+// screen rather than running back along the line of sight.
+const ADS_HAND_DROP = 2;
+const unit = (x, y, z) => new THREE.Vector3(x, y, z).normalize();
+const ADS_ARMS = Object.freeze({
+  right: { forearm: unit(-0.6, -0.65, -0.45), upper: unit(-0.2, -0.3, -1) },
+  left: { forearm: unit(0.7, -0.65, -0.35), upper: unit(0.2, -0.3, -1) },
+});
 const MAG_AXIS = new THREE.Vector3(0, -1, -0.27).normalize();
 const SLIDE_TRAVEL = 3.4;
 // Support hand: the right hand mirrored, pushed out, down and forward so its fingers wrap over it.
@@ -189,13 +196,25 @@ const _dir = new THREE.Vector3();
 const _bend = new THREE.Vector3();
 const _elbow = new THREE.Vector3();
 const _axis = new THREE.Vector3();
-const _elbowDrop = new THREE.Vector3();
+const _aimed = new THREE.Vector3();
 const _restQuat = new THREE.Quaternion();
 const _freePos = new THREE.Vector3();
 const _freeQuat = new THREE.Quaternion();
 const _magQuat = new THREE.Quaternion();
 const _inverse = new THREE.Quaternion();
 const _centre = new THREE.Vector3();
+const _basis = new THREE.Matrix4();
+
+// Where the free left hand points its fingers and faces its palm while the magazine floats over it
+// (rig space: +X screen left, +Y up, +Z away from the eye).
+const CUP = Object.freeze({ fingers: [-0.75, 0.3, 0.6], palm: [0, 0.75, -0.66] });
+
+/** Rotation whose X axis runs along `fingers` and whose Y axis leans toward `palm`. */
+function handFrame(fingers, palm) {
+  const x = fingers.clone().normalize();
+  const y = palm.clone().addScaledVector(x, -palm.dot(x)).normalize();
+  return new THREE.Quaternion().setFromRotationMatrix(_basis.makeBasis(x, y, x.clone().cross(y)));
+}
 
 /** Everything a frame poses, so an interrupted inspect can ease out of exactly what was on screen. */
 const createRigPose = () => ({
@@ -251,13 +270,22 @@ function createArm(upper, lower, wrist) {
 
   return {
     idle: { pos: idleWrist.add(shoulder), quat: refW },
-    /** `elbow` shifts which way the elbow points (unit-less, added to the idle direction). */
-    solve(target, targetQuat, elbow) {
-      _dir.subVectors(target, shoulder);
+    /** Puts the shoulder back; the clips of the other weapon do not animate it. */
+    reset() {
+      upper.position.copy(shoulder);
+    },
+    /** `aim` (with weight `w`) moves the shoulder so the forearm and upper arm run its way. */
+    solve(target, targetQuat, aim, w) {
+      upper.position.copy(shoulder);
+      if (w > 0) {
+        _aimed.copy(target).addScaledVector(aim.forearm, lenB).addScaledVector(aim.upper, lenA);
+        upper.position.lerp(_aimed, w);
+      }
+      _dir.subVectors(target, upper.position);
       const dist = clamp(_dir.length(), Math.abs(lenA - lenB) + 0.5, lenA + lenB - 0.05);
       _dir.normalize();
       _bend.copy(pole).normalize();
-      if (elbow) _bend.add(elbow);
+      if (w > 0) _bend.lerp(_axis.copy(aim.upper).negate(), w);
       _bend.addScaledVector(_dir, -_bend.dot(_dir)).normalize();
       const cos = clamp((lenA * lenA + dist * dist - lenB * lenB) / (2 * lenA * dist), -1, 1);
       _elbow.copy(_dir).multiplyScalar(cos * lenA).addScaledVector(_bend, Math.sqrt(1 - cos * cos) * lenA);
@@ -269,7 +297,7 @@ function createArm(upper, lower, wrist) {
       // Forearm: carried by the upper arm, then swung onto the wrist target.
       _qe.copy(_qa).multiply(_q2.copy(refA).invert()).multiply(refE);
       _v.copy(axisB).applyQuaternion(_qe);
-      _axis.copy(target).sub(shoulder).sub(_elbow).normalize();
+      _axis.copy(target).sub(upper.position).sub(_elbow).normalize();
       _qe.premultiply(_q.setFromUnitVectors(_v, _axis));
       // Share the wrist twist about the forearm so the cuff does not pinch.
       _qw.copy(_qe).multiply(_q2.copy(refE).invert()).multiply(refW);
@@ -318,6 +346,7 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
   let leftFingers = [];
   const supportPos = new THREE.Vector3();
   const supportQuat = new THREE.Quaternion();
+  const cupQuat = new THREE.Quaternion();
 
   function captureIdle() {
     const chain = (s) => [find(`${s}_arm_`), find(`${s}_elbow_`), find(`${s}_wrist_`)];
@@ -343,6 +372,19 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     const idle = arms.right.idle;
     supportPos.set(-idle.pos.x, idle.pos.y, idle.pos.z).add(SUPPORT_OFFSET);
     supportQuat.copy(mirrorQuat(idle.quat));
+
+    // The support hand's own finger and palm directions: the gripping right hand, mirrored.
+    const space = find('R_arm_').parent;
+    space.updateWorldMatrix(true, true);
+    const at = (bone) => space.worldToLocal(bone.getWorldPosition(new THREE.Vector3()));
+    const knuckle = at(finger('R', 'middle', 1));
+    const fingers = knuckle.clone().sub(at(find('R_wrist_')));
+    const palm = at(finger('R', 'middle', 3)).sub(knuckle); // the fingers curl toward the palm
+    fingers.x *= -1;
+    palm.x *= -1;
+    const rest = handFrame(fingers, palm).invert();
+    cupQuat.copy(handFrame(new THREE.Vector3(...CUP.fingers), new THREE.Vector3(...CUP.palm)));
+    cupQuat.multiply(rest).multiply(supportQuat);
   }
 
   const pose = {};
@@ -396,6 +438,8 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     rig.rightPos.copy(arms.right.idle.pos).applyQuaternion(rig.gunQuat).add(rig.gunPos);
     rig.rightQuat.copy(rig.gunQuat).multiply(arms.right.idle.quat);
     supportGrip(pose.lx, pose.ly, pose.lz, pose.lroll);
+    rig.rightPos.y -= ADS_HAND_DROP * ads;
+    rig.leftPos.y -= ADS_HAND_DROP * ads;
 
     rig.rightOpen.fill(0);
     rig.leftOpen = clamp(WRAP_SPREAD + pose.open, 0, 1);
@@ -443,7 +487,7 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     _freePos.y += p.ly;
     _freePos.z += p.lz;
     _euler.set(-p.lpitch, 0, p.lroll, 'YXZ');
-    _freeQuat.setFromEuler(_euler).multiply(_restQuat).multiply(supportQuat);
+    _freeQuat.setFromEuler(_euler).multiply(_restQuat).multiply(supportQuat).slerp(cupQuat, p.cup);
     supportGrip(p.gx, p.gy, p.gz, 0);
     rig.leftPos.lerp(_freePos, 1 - p.lheld);
     rig.leftQuat.slerp(_freeQuat, 1 - p.lheld);
@@ -490,9 +534,8 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     mag.quaternion.copy(rig.magQuat);
     mag.visible = rig.magShow;
 
-    _elbowDrop.set(0, -ADS_ELBOW_DROP * ads, 0);
-    arms.right.solve(rig.rightPos, rig.rightQuat, _elbowDrop);
-    arms.left.solve(rig.leftPos, rig.leftQuat, _elbowDrop);
+    arms.right.solve(rig.rightPos, rig.rightQuat, ADS_ARMS.right, ads);
+    arms.left.solve(rig.leftPos, rig.leftQuat, ADS_ARMS.left, ads);
 
     for (const f of rightFingers) f.bone.quaternion.copy(f.grip).slerp(f.open, rig.rightOpen[f.digit]);
     for (const f of leftFingers) f.bone.quaternion.copy(f.grip).slerp(f.open, rig.leftOpen);
@@ -516,6 +559,12 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     release = Math.max(0, release - dt / CANCEL_SECONDS);
   }
 
+  /** Call when the pistol is put away. */
+  function restoreArms() {
+    arms.right.reset();
+    arms.left.reset();
+  }
+
   function clearBlend() {
     blend = 0;
     release = 0;
@@ -531,5 +580,5 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     slide: round(rig.slide),
   });
 
-  return { getState, group, muzzleAnchor, ejectAnchor, captureIdle, apply, beginBlend, endInspect, advance, clearBlend };
+  return { getState, group, muzzleAnchor, ejectAnchor, captureIdle, apply, beginBlend, endInspect, advance, clearBlend, restoreArms };
 }
