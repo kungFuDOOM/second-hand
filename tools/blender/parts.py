@@ -724,8 +724,17 @@ def hood_and_goggles(ctx):
         parts.append(disc(p + n * 0.017, n, 0.022, 0.006, 'glow', 'Head', segments=16))
         parts.append(torus(p + n * 0.018, n, 0.025, 0.004, 'brass', 'Head', seg=16, side=6, detail=True))
     parts.append(tube([(-0.012, -0.165, 1.737), (0.012, -0.165, 1.737)], 0.006, 'gunmetal', 'Head', segments=6))
-    parts.append(tube([_ell(c, 0.125, 0.145, 0.15, lerp(0.55, 2 * math.pi - 0.55, i / 24), 0.3)
-                       for i in range(25)], 0.008, 'strap', 'Head', segments=7))
+    # Strap hugs the hood and tucks cleanly behind the hood rim into the goggle mounts.
+    strap_pts = []
+    for i in range(25):
+        t = i / 24
+        a = lerp(0.84, 2 * math.pi - 0.84, t)
+        end_tuck = smoothstep(0.0, 0.12, min(t, 1.0 - t))
+        rx = lerp(0.110, 0.120, end_tuck)
+        ry = lerp(0.128, 0.139, end_tuck)
+        rz = lerp(0.136, 0.143, end_tuck)
+        strap_pts.append(_ell(c, rx, ry, rz, a, 0.3))
+    parts.append(tube(strap_pts, 0.0075, 'strap', 'Head', segments=7))
     # Scarf wound over the chin and neck.
     for i, (z, r) in enumerate(((1.552, 0.092), (1.522, 0.102), (1.494, 0.112))):
         def scarf(u, z=z, r=r, i=i):

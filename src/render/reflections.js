@@ -23,14 +23,23 @@ export function boxProject(material, zone) {
     shader.uniforms.bpMax = { value: new THREE.Vector3(...z.max) };
     shader.vertexShader = `varying vec3 vBpWorld;\n${shader.vertexShader}`.replace(
       '#include <project_vertex>',
-      '#include <project_vertex>\n  vBpWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;'
+      `#include <project_vertex>
+      {
+        vec4 bpWp = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          bpWp = instanceMatrix * bpWp;
+        #endif
+        vBpWorld = (modelMatrix * bpWp).xyz;
+      }`
     );
     const chunk = THREE.ShaderChunk.envmap_physical_pars_fragment.replace(
       /(reflectVec = (?:inverseT|t)ransformDirection\w*\( reflectVec, viewMatrix \);)/,
       `$1
       {
-        vec3 bpDir = normalize(reflectVec);
-        vec3 bpT = max((bpMax - vBpWorld) / bpDir, (bpMin - vBpWorld) / bpDir);
+        vec3 bpDir = normalize(reflectVec + vec3(1e-6));
+        vec3 bpSign = mix(vec3(1.0), vec3(-1.0), lessThan(bpDir, vec3(0.0)));
+        vec3 bpSafe = mix(bpDir, bpSign * 1e-4, lessThan(abs(bpDir), vec3(1e-4)));
+        vec3 bpT = max((bpMax - vBpWorld) / bpSafe, (bpMin - vBpWorld) / bpSafe);
         reflectVec = vBpWorld + bpDir * max(min(min(bpT.x, bpT.y), bpT.z), 0.0) - bpPos;
       }`
     );
@@ -39,7 +48,7 @@ export function boxProject(material, zone) {
       chunk
     );
   };
-  material.customProgramCacheKey = () => 'sh-box-probe';
+  material.customProgramCacheKey = () => 'sh-box-probe-v2';
   return material;
 }
 
@@ -87,5 +96,8 @@ export function puddleMask() {
     g.fillStyle = grad;
     g.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  return new THREE.CanvasTexture(canvas);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.anisotropy = 4;
+  return tex;
 }

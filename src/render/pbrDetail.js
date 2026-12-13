@@ -88,7 +88,8 @@ export function enhanceWorldPbr(
       vec2 shMacroUv = vShWorldPos.xz * ${macroScale.toFixed(4)} + vec2(vShWorldPos.y * ${(macroScale * 0.75).toFixed(4)});
       float shMacro = shMacroNoise(shMacroUv);
       float shMacroSigned = (shMacro - 0.5) * 2.0;
-      diffuseColor.rgb *= (1.0 + shMacroSigned * ${macroColorAmp.toFixed(4)});
+      float shMicro = (shValueNoise2D(vShWorldPos.xz * 7.2 + vec2(vShWorldPos.y * 5.8, -vShWorldPos.z * 3.1)) - 0.5) * 2.0;
+      diffuseColor.rgb *= (1.0 + shMacroSigned * ${macroColorAmp.toFixed(4)} + shMicro * 0.028);
       ${
         hasGrime
           ? `
@@ -126,7 +127,7 @@ export function enhanceWorldPbr(
 
     const roughPatch = /* glsl */ `
       #include <roughnessmap_fragment>
-      roughnessFactor = clamp(roughnessFactor + shMacroSigned * ${macroRoughAmp.toFixed(4)}, 0.08, 1.0);
+      roughnessFactor = clamp(roughnessFactor + shMacroSigned * ${macroRoughAmp.toFixed(4)} + shMicro * 0.045, 0.07, 1.0);
       ${
         hasPuddles
           ? `

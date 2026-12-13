@@ -37,20 +37,20 @@ class HalfResGTAOPass extends GTAOPass {
     super(scene, camera, halfW, halfH);
 
     this.output = GTAOPass.OUTPUT.Default;
-    this.blendIntensity = 0.60;
+    this.blendIntensity = 0.68;
     this.updateGtaoMaterial({
-      radius: 0.50,
-      distanceExponent: 1.5,
-      thickness: 1.15,
-      scale: 1.0,
-      samples: 12,
+      radius: 0.56,
+      distanceExponent: 1.6,
+      thickness: 1.25,
+      scale: 1.05,
+      samples: 14,
       distanceFallOff: 1.0,
       screenSpaceRadius: false,
     });
     this.updatePdMaterial({
       lumaPhi: 10.0,
-      depthPhi: 2.0,
-      normalPhi: 3.0,
+      depthPhi: 2.2,
+      normalPhi: 3.2,
       radius: 4.0,
       radiusExponent: 1.5,
       rings: 2.0,
@@ -222,34 +222,35 @@ const GradeShader = {
         alpha = centerSample.a;
       }
 
-      // Clean per-timeline HDR grade (lifted shadows, split-tone, saturation, moderate contrast).
+      // Clean per-timeline HDR grade (lifted shadows, filmic split-tone, saturation, crisp contrast).
       float isNow = step(0.5, uTimeline);
       float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-      float shadowMask = 1.0 - smoothstep(0.0, 0.18, luma);
-      float hiMask = smoothstep(0.08, 0.85, luma);
+      float shadowMask = 1.0 - smoothstep(0.0, 0.20, luma);
+      float hiMask = smoothstep(0.08, 0.88, luma);
 
-      // Lifted cool shadow floor so tree trunks & shade crevices stay readable without milking midtones.
-      vec3 shadowLift = mix(vec3(0.005, 0.010, 0.017), vec3(0.0025, 0.0055, 0.009), isNow);
+      // Lifted cool shadow floor so crevices stay readable without milking midtones.
+      vec3 shadowLift = mix(vec3(0.004, 0.009, 0.016), vec3(0.002, 0.0048, 0.0085), isNow);
       color += shadowLift * shadowMask;
 
-      // Split tone: THEN cool cerulean shade vs warm golden sunlit accents;
-      // NOW deep steel-teal shadows contrasting cleanly with warm amber sodium pools & crisp LEDs.
-      vec3 thenTint = mix(vec3(0.92, 1.00, 1.09), vec3(1.055, 1.015, 0.935), hiMask);
-      vec3 nowTint = mix(vec3(0.86, 0.96, 1.09), vec3(1.01, 0.995, 1.015), hiMask);
+      // Split tone: THEN cerulean coastal shadows vs warm golden sunlight highlights;
+      // NOW deep cold steel-cyan shadows contrasting with rich copper-amber sodium & fire highlights.
+      vec3 thenTint = mix(vec3(0.91, 0.995, 1.10), vec3(1.065, 1.02, 0.925), hiMask);
+      vec3 nowTint = mix(vec3(0.84, 0.955, 1.11), vec3(1.03, 0.995, 0.99), hiMask);
       color *= mix(thenTint, nowTint, isNow);
 
-      // Moderate crisp contrast keeping midtones bright and clean.
-      float contrastPivot = mix(0.22, 0.19, isNow);
-      float contrastSlope = mix(1.07, 1.10, isNow);
+      // Filmic S-curve contrast around mid-grey pivot with clean highlight rolloff.
+      float contrastPivot = mix(0.21, 0.18, isNow);
+      float contrastSlope = mix(1.09, 1.13, isNow);
       color = max(contrastPivot + (color - contrastPivot) * contrastSlope, 0.0);
 
-      // Per-timeline saturation: THEN vivid saturated midtones (moderated in HDR sky whites),
-      // NOW colder industrial desaturation that preserves warm sodium/LED highlights + low-health desaturation.
+      // Per-timeline saturation: THEN vivid coastal sunlit midtones (moderated in HDR sky whites),
+      // NOW colder industrial desaturation that preserves warm sodium/fire/LED highlights.
       float gradedLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-      float hdrTap = 1.0 - smoothstep(0.88, 2.0, gradedLuma);
-      float thenSat = 1.0 + 0.30 * hdrTap;
-      float nowWarmHighlight = smoothstep(0.32, 1.15, max(color.r - color.b, 0.0));
-      float nowSat = mix(0.80, 1.04, nowWarmHighlight);
+      float hdrTap = 1.0 - smoothstep(0.88, 2.2, gradedLuma);
+      float thenSat = 1.0 + 0.26 * hdrTap;
+      float nowWarmHighlight = smoothstep(0.26, 1.05, max(color.r - color.b, 0.0));
+      float nowCyanAccent = smoothstep(0.18, 0.75, max(color.b - color.r, 0.0) * smoothstep(0.25, 0.85, color.g));
+      float nowSat = mix(0.82, 1.08, max(nowWarmHighlight, nowCyanAccent * 0.8));
       float targetSat = mix(thenSat, nowSat, isNow);
       float lowHealthDesat = clamp(uLowHealth, 0.0, 1.0) * 0.30;
       targetSat = max(0.45, targetSat - lowHealthDesat);
@@ -329,17 +330,17 @@ const GradeShader = {
         color = mix(color, color + uFlashColor * 0.9, edgeTintAlpha);
       }
 
-      // Very subtle corner vignette (keeps frame open and high-key in THEN, slightly deeper in NOW).
-      float activeVignette = mix(uVignette, uVignette + 0.05, isNow);
-      float vig = 1.0 - smoothstep(0.28, 0.84, distSq) * activeVignette;
+      // Subtle corner vignette + fine optical film grain on High (breaks up dark banding cleanly).
+      float activeVignette = mix(uVignette, uVignette + 0.065, isNow);
+      float vig = 1.0 - smoothstep(0.26, 0.84, distSq) * activeVignette;
       color *= vig;
 
       // Death camera drop fade to black (0 during alive gameplay).
       color *= (1.0 - clamp(uDeathFade, 0.0, 1.0));
 
-      // Imperceptible high-frequency anti-banding dither for smooth sky & fog gradients.
-      float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
-      color += dither;
+      float grainHash = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+      float grainAmp = mix(0.0055, 0.0039, uLowQuality);
+      color += grainHash * grainAmp * (0.4 + 0.6 * (1.0 - smoothstep(0.0, 0.45, gradedLuma)));
 
       gl_FragColor = vec4(max(color, 0.0), alpha);
     }
@@ -361,8 +362,10 @@ export function createPostStack({
   width = window.innerWidth,
   height = window.innerHeight,
 }) {
+  const BASE_EXPOSURE = 1.05;
+  let exposureMultiplier = 1.0;
   renderer.toneMapping = THREE.AgXToneMapping;
-  renderer.toneMappingExposure = 1.04;
+  renderer.toneMappingExposure = BASE_EXPOSURE;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const pixelRatio = Math.min(window.devicePixelRatio || 1, settings.getMaxPixelRatio());
@@ -396,12 +399,12 @@ export function createPostStack({
   const viewmodelPass = new ViewmodelPass(vmScene, vmCamera);
   composer.addPass(viewmodelPass);
 
-  // 4. Mild selective HDR bloom (lamps, sun core, muzzle flash, tracers, Escapement ring only; never blooms sunlit foliage/stone)
+  // 4. Half-resolution selective HDR bloom (wider, smoother cinematic glow at 4x lower fillrate cost)
   const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(Math.max(1, width), Math.max(1, height)),
-    0.19, // clean HDR glow strength
-    0.34, // soft optical halo radius
-    1.38 // selective threshold: true HDR emissives, sparks, tracers & sun disc only
+    new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
+    0.22, // smooth HDR optical bloom strength
+    0.46, // cinematic lens halo radius
+    1.42 // selective threshold: HDR fire cores, emissive lamps/LEDs, muzzle flashes & Escapement ring (no sunlit leaf haze)
   );
   composer.addPass(bloomPass);
 
@@ -495,8 +498,18 @@ export function createPostStack({
 
     composer.setPixelRatio(pr);
     composer.setSize(currentWidth, currentHeight);
-    bloomPass.resolution.set(currentWidth, currentHeight);
+    bloomPass.resolution.set(
+      Math.max(1, Math.floor(currentWidth * 0.5)),
+      Math.max(1, Math.floor(currentHeight * 0.5))
+    );
     gradePass.uniforms.uAspect.value = currentWidth / Math.max(1, currentHeight);
+  }
+
+  function setExposureMultiplier(mult = 1.0) {
+    const next = Math.max(0.25, Math.min(3.0, Number(mult) || 1.0));
+    if (next === exposureMultiplier) return;
+    exposureMultiplier = next;
+    renderer.toneMappingExposure = BASE_EXPOSURE * exposureMultiplier;
   }
 
   function setTimeline(timeline) {
@@ -769,6 +782,7 @@ export function createPostStack({
     },
     uniforms: gradePass.uniforms,
     resize,
+    setExposureMultiplier,
     setTimeline,
     setLowHealth,
     setDeathFade,

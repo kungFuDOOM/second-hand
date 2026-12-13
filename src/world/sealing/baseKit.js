@@ -71,12 +71,50 @@ export function instantiateKit(key, materials) {
 
 const SURFACE_SHADER = {
   vertex: [
-    ['#include <common>', '#include <common>\nattribute vec2 aSurface;\nattribute vec4 aGlow;\nvarying vec2 vSurface;\nvarying vec4 vGlow;'],
-    ['#include <begin_vertex>', '#include <begin_vertex>\nvSurface = aSurface;\nvGlow = aGlow;'],
+    [
+      '#include <common>',
+      '#include <common>\nattribute vec2 aSurface;\nattribute vec4 aGlow;\nvarying vec2 vSurface;\nvarying vec4 vGlow;\nvarying vec3 vKitWorldPos;\nvarying vec3 vKitWorldNormal;',
+    ],
+    [
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\nvSurface = aSurface;\nvGlow = aGlow;\nvKitWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvKitWorldNormal = normalize(mat3(modelMatrix) * objectNormal);',
+    ],
   ],
   fragment: [
-    ['#include <common>', '#include <common>\nuniform float uLamp;\nvarying vec2 vSurface;\nvarying vec4 vGlow;'],
-    ['#include <roughnessmap_fragment>', 'float roughnessFactor = vSurface.x;'],
+    [
+      '#include <common>',
+      `#include <common>
+uniform float uLamp;
+varying vec2 vSurface;
+varying vec4 vGlow;
+varying vec3 vKitWorldPos;
+varying vec3 vKitWorldNormal;
+float kitHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float kitNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(kitHash(i), kitHash(i + vec2(1.0, 0.0)), f.x), mix(kitHash(i + vec2(0.0, 1.0)), kitHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float kitDetail(vec3 wp, vec3 wn) {
+  vec3 w = abs(wn);
+  vec2 uv = w.y > 0.65 ? wp.xz : (w.x > w.z ? wp.zy : wp.xy);
+  float macro = kitNoise(uv * 2.4);
+  float grain = kitNoise(vec2(uv.x * 26.0, uv.y * 5.5));
+  return macro * 0.65 + grain * 0.35;
+}`,
+    ],
+    [
+      '#include <color_fragment>',
+      `#include <color_fragment>
+float kitD = kitDetail(vKitWorldPos, vKitWorldNormal);
+float floorGrime = 1.0 - 0.16 * (1.0 - smoothstep(0.0, 0.42, vKitWorldPos.y)) * smoothstep(0.25, 0.85, kitD);
+float grimeMod = mix(0.89, 1.08, kitD) * floorGrime;
+diffuseColor.rgb *= grimeMod;`,
+    ],
+    [
+      '#include <roughnessmap_fragment>',
+      'float roughnessFactor = clamp(vSurface.x + (kitD - 0.5) * mix(0.16, 0.24, vSurface.y), 0.12, 0.96);',
+    ],
     ['#include <metalnessmap_fragment>', 'float metalnessFactor = vSurface.y;'],
     ['#include <emissivemap_fragment>', 'totalEmissiveRadiance = vGlow.rgb * mix( 1.0, uLamp, vGlow.a );'],
   ],
@@ -84,13 +122,13 @@ const SURFACE_SHADER = {
 
 /** One material for any mix of untextured surfaces: colour, roughness, metalness and glow per vertex. */
 function createSurfaceMaterial(lamp) {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true });
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 1.15 });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uLamp = lamp;
     for (const [from, to] of SURFACE_SHADER.vertex) shader.vertexShader = shader.vertexShader.replace(from, to);
     for (const [from, to] of SURFACE_SHADER.fragment) shader.fragmentShader = shader.fragmentShader.replace(from, to);
   };
-  material.customProgramCacheKey = () => 'kit-surface';
+  material.customProgramCacheKey = () => 'kit-surface-v2';
   return material;
 }
 

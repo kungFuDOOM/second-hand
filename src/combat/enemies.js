@@ -520,8 +520,14 @@ export function createEnemies({
   // Gameplay soldiers seen from far away (the pod room view) use the decimated Low geometry. It is
   // the same UV layout, so materials, shadows and hit detection stay as they are.
   let farDetail = false;
+  let depthProxy = false;
   if (soldierAsset && !lowTier) {
-    soldierAsset.loadTier('Low').catch((error) => console.warn('[enemies] far soldier meshes failed to load', error));
+    soldierAsset
+      .loadTier('Low')
+      .then(() => {
+        for (const rig of rigs) rig.applyDetail();
+      })
+      .catch((error) => console.warn('[enemies] far soldier meshes failed to load', error));
   }
 
   /**
@@ -545,6 +551,7 @@ export function createEnemies({
       mount: model.getObjectByName('enemy-weapon-mount'),
       variant: null,
       material: null,
+      distFar: false,
       setVariant(next) {
         rig.variant = factionKey(next);
         const look = variantAsset(rig.variant);
@@ -556,7 +563,7 @@ export function createEnemies({
       /** Picks near or far geometry. Cutscene actors and the Holt look always stay near. */
       applyDetail() {
         if (!rig.gameplay || rig.variant === 'holt') return;
-        const far = farDetail && !lowTier && soldierAsset.tiers.Low;
+        const far = (farDetail || rig.distFar || depthProxy) && !lowTier && soldierAsset.tiers.Low;
         const geometry = (far ? soldierAsset.tiers.Low[rig.variant] : variantAsset(rig.variant)).geometry;
         // Low meshes have no cornea surface; one group keeps a [skin, cornea] material drawing the skin.
         if (far && geometry.groups.length === 0) geometry.addGroup(0, geometry.index.count, 0);
@@ -575,6 +582,14 @@ export function createEnemies({
   function setFarDetail(far) {
     farDetail = far;
     if (!soldierAsset) return;
+    for (const rig of rigs) rig.applyDetail();
+  }
+
+  function setDepthProxy(enabled) {
+    const next = Boolean(enabled);
+    if (next === depthProxy) return;
+    depthProxy = next;
+    if (!soldierAsset || lowTier || !soldierAsset.tiers.Low) return;
     for (const rig of rigs) rig.applyDetail();
   }
 
@@ -804,6 +819,7 @@ export function createEnemies({
     return {
       kind: 'skinned',
       root: model,
+      rig,
       weaponParent: mount,
       muzzleAnchor,
       fadeMat,
@@ -2030,6 +2046,8 @@ export function createEnemies({
       timeline: spec.timeline,
       layer,
       group,
+      visualRoot: visual.root,
+      rig: visual.rig || null,
       pos,
       glintSprite,
       glintMat,
@@ -2378,6 +2396,42 @@ export function createEnemies({
     enemies.length = 0;
   }
 
+  /**
+   * Per-frame visual LOD and sealed bulkhead occlusion culling (purely visual; zero AI/hitbox change).
+   * Live enemies beyond 11.5 m (and dead bodies beyond 6.5 m) drop to their decimated Low mesh
+   * (85% fewer triangles, identical UVs/materials), and enemies behind the sealed ration bulkhead
+   * (x > -20) are hidden while west of the bulkhead in NOW.
+   */
+  const LOD_FAR_SQ = 11.5 * 11.5;
+  const LOD_NEAR_SQ = 9.5 * 9.5;
+  const DEAD_LOD_SQ = 6.5 * 6.5;
+  function updateViewLod(cameraPos, sealedWest = false, inPodRoom = sealedWest) {
+    const nextFar = Boolean(inPodRoom);
+    if (nextFar !== farDetail) setFarDetail(nextFar);
+    const hideMerrow = Boolean(sealedWest);
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (e.visualRoot) {
+        e.visualRoot.visible = !(hideMerrow && e.pos.x > -20.0);
+      }
+      if (!e.rig || lowTier || !soldierAsset?.tiers?.Low || !cameraPos) continue;
+      const dx = e.pos.x - cameraPos.x;
+      const dy = e.pos.y - cameraPos.y;
+      const dz = e.pos.z - cameraPos.z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      const wantFar =
+        e.state === 'DEAD'
+          ? dSq > DEAD_LOD_SQ
+          : e.rig.distFar
+            ? dSq > LOD_NEAR_SQ
+            : dSq > LOD_FAR_SQ;
+      if (wantFar !== e.rig.distFar) {
+        e.rig.distFar = wantFar;
+        e.rig.applyDetail();
+      }
+    }
+  }
+
   return {
     root,
     enemies,
@@ -2395,6 +2449,8 @@ export function createEnemies({
     releaseActor,
     setQuality,
     setFarDetail,
+    setDepthProxy,
+    updateViewLod,
     setCutsceneHidden,
     get hasActors() {
       return Boolean(soldierAsset);

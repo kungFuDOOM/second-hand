@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, damp } from '../core/math.js';
 
 /**
@@ -1916,6 +1917,54 @@ export function createEscapement({ wristBone, renderer = null, initialTimeline =
     armourRing.position.copy(tmpPt);
     armourRing.quaternion.setFromUnitVectors(upAxis, tmpTan);
     cableGroup.add(armourRing);
+  }
+
+  // Batch all static opaque sub-meshes inside deviceGroup by material (~95 -> 16 draw calls).
+  // Keeps animated sweepHandPivot, unique display faces, and transparent statusRing/crystal intact.
+  const dynamicRoots = new Set([sweepHandPivot, statusRing, crystalMesh, dialFace, stencilTop]);
+  const isDynamicMesh = (obj) => {
+    let cur = obj;
+    while (cur && cur !== deviceGroup) {
+      if (dynamicRoots.has(cur)) return true;
+      cur = cur.parent;
+    }
+    return false;
+  };
+  deviceGroup.updateMatrixWorld(true);
+  const invDevice = new THREE.Matrix4().copy(deviceGroup.matrixWorld).invert();
+  const relMatrix = new THREE.Matrix4();
+  const staticByMat = new Map();
+  const toRemove = [];
+  const origGeos = new Set();
+  deviceGroup.traverse((obj) => {
+    if (!obj.isMesh || isDynamicMesh(obj)) return;
+    toRemove.push(obj);
+    origGeos.add(obj.geometry);
+    const nonIdx = obj.geometry.index ? obj.geometry.toNonIndexed() : obj.geometry.clone();
+    // Normalize attribute set to position/normal/uv so mixed primitives merge cleanly.
+    for (const attrName of Object.keys(nonIdx.attributes)) {
+      if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+        nonIdx.deleteAttribute(attrName);
+      }
+    }
+    if (!nonIdx.attributes.normal) nonIdx.computeVertexNormals();
+    if (!nonIdx.attributes.uv) {
+      nonIdx.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(nonIdx.attributes.position.count * 2), 2));
+    }
+    relMatrix.multiplyMatrices(invDevice, obj.matrixWorld);
+    nonIdx.applyMatrix4(relMatrix);
+    if (!staticByMat.has(obj.material)) staticByMat.set(obj.material, []);
+    staticByMat.get(obj.material).push(nonIdx);
+  });
+  for (const mesh of toRemove) mesh.parent?.remove(mesh);
+  for (const g of origGeos) g.dispose();
+  for (const [mat, geos] of staticByMat) {
+    const merged = mergeGeometries(geos, false);
+    for (const g of geos) g.dispose();
+    if (!merged) continue;
+    const batched = new THREE.Mesh(merged, mat);
+    batched.name = `esc-batched-${mat.name || 'part'}`;
+    deviceGroup.add(batched);
   }
 
   // Prevent frustum culling on every Escapement mesh (parented to animated skeleton).

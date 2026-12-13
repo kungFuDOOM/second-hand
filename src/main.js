@@ -481,10 +481,7 @@ function tickPresentationStage(dt, cmd) {
     cine.applyCamera();
   }
   // The pod room only looks down the sealed ration corridor, so drop what it cannot see.
-  const inPodRoom = level?.extensions?.['sealing-pod']?.updateView(camera) ?? false;
-  level?.setSealedView(inPodRoom);
-  enemies?.setFarDetail(inPodRoom);
-  targets?.setVisible(!inPodRoom);
+  syncSealedView();
   // Same fade uniform for dying, waking up at the start of the mission, and cutscene dips to black.
   post.setDeathFade(
     player.dead ? player.deathProgress : Math.max(mission?.wakeFade ?? 0, cine?.fade ?? 0)
@@ -657,6 +654,24 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60, options = {}) {
   };
 }
 
+function syncSealedView() {
+  const inPodRoom = level?.extensions?.['sealing-pod']?.updateView(camera) ?? false;
+  const inSealedWest =
+    inPodRoom ||
+    (appState.timeline === 1 && camera.position.x < -20.5 && Math.abs(camera.position.z) < 6.5);
+  level?.setSealedView(inSealedWest);
+  dressing?.setSealedView?.(inSealedWest, { inPodRoom });
+  atmosphere?.setSealedView?.(inSealedWest);
+  pickups?.setSealedView?.(inSealedWest);
+  if (enemies?.updateViewLod) {
+    enemies.updateViewLod(camera.position, inSealedWest, inPodRoom);
+  } else {
+    enemies?.setFarDetail?.(inPodRoom);
+  }
+  targets?.setVisible(!inPodRoom);
+  return inPodRoom;
+}
+
 // Expose window.__sh debug and verification hook.
 createDebugHook({
   renderer,
@@ -685,6 +700,11 @@ createDebugHook({
   getMission: () => mission,
   getCinematics: () => cine,
   simulate,
+  onTeleport() {
+    syncSealedView();
+    level?.extensions?.['sealing-pod']?.updateLights?.(lighting, player);
+    dressing?.tick?.(0, { timeline: appState.timeline });
+  },
   onFire(n = 1, options = {}) {
     const count = Math.max(1, Math.floor(Number(n) || 1));
     const hitsBefore = weapon.getState().hits;
@@ -870,7 +890,23 @@ async function boot() {
   activeCollision = level.collision.then;
 
   // Blender prop dressing, storm, fire, fog and reflections (before warmup so shaders compile once).
-  dressing = await createLevelDressing({ renderer, scene, camera, level, post, audio, settings });
+  dressing = await createLevelDressing({
+    renderer,
+    scene,
+    camera,
+    level,
+    post,
+    audio,
+    settings,
+    onBeforeDepthExtra: () => {
+      enemies?.setDepthProxy?.(true);
+      level?.extensions?.['sealing-pod']?.setDepthProxy?.(true);
+    },
+    onAfterDepthExtra: () => {
+      enemies?.setDepthProxy?.(false);
+      level?.extensions?.['sealing-pod']?.setDepthProxy?.(false);
+    },
+  });
 
   // Build lightweight per-timeline atmosphere (THEN drifting petals, NOW dust motes, lamp light cards).
   atmosphere = createAtmosphere({ scene, settings });

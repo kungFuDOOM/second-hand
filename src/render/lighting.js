@@ -20,31 +20,31 @@ const TIMELINE_PRESETS = Object.freeze({
   // warm limestone/foliage bounce fill, cool cerulean shadows, and clean coastal aerial haze.
   0: {
     key: {
-      color: '#ffefd0',
-      intensity: 2.85,
+      color: '#ffedd0',
+      intensity: 2.65,
       position: [-13, 21, -11],
       target: [1, 0, 0],
-      shadowRadius: 2.6,
+      shadowRadius: 2.2,
       shadowBounds: [-24, 24, 18, -18],
     },
     hemi: {
-      skyColor: '#72beff',
-      groundColor: '#b5a176',
-      intensity: 1.04,
+      skyColor: '#6ab8ff',
+      groundColor: '#bfa476',
+      intensity: 0.94,
     },
     points: [
       // Under North arcade (west) - warm cafe lantern
-      { position: [-9.5, 2.85, -7.8], color: '#ffc259', intensity: 10.5, distance: 14, decay: 2 },
+      { position: [-9.5, 2.85, -7.8], color: '#ffc054', intensity: 11.5, distance: 14, decay: 2 },
       // Under North arcade (east) - warm shop lantern
-      { position: [8.5, 2.85, -7.8], color: '#ffc259', intensity: 10.5, distance: 14, decay: 2 },
+      { position: [8.5, 2.85, -7.8], color: '#ffc054', intensity: 11.5, distance: 14, decay: 2 },
       // Tram stop canopy warm overhead lamp
-      { position: [0.0, 2.95, 4.1], color: '#ffce6e', intensity: 6.5, distance: 12, decay: 2 },
+      { position: [0.0, 2.95, 4.1], color: '#ffce6e', intensity: 7.0, distance: 12, decay: 2 },
       // East plaza lamp post warm fill (also muzzle-flash borrow slot)
-      { position: [12.0, 4.0, -2.5], color: '#ffc462', intensity: 8.5, distance: 14, decay: 2 },
+      { position: [12.0, 4.0, -2.5], color: '#ffc25e', intensity: 9.0, distance: 14, decay: 2 },
     ],
-    fogColor: '#86c8f5',
-    fogDensity: 0.0056,
-    envIntensity: 0.72,
+    fogColor: '#88ccf8',
+    fogDensity: 0.0052,
+    envIntensity: 0.78,
     envRotY: Math.PI * 0.22,
     fallbackBg: '#62b4f2',
   },
@@ -53,33 +53,33 @@ const TIMELINE_PRESETS = Object.freeze({
   // carved by high-contrast amber sodium pools and icy Authority LED strips.
   1: {
     key: {
-      color: '#9ec4e4',
-      intensity: 1.55,
+      color: '#9cc4e8',
+      intensity: 1.65,
       position: [4, 24, 3],
       target: [0, 0, 0],
-      shadowRadius: 3.2,
+      shadowRadius: 2.8,
       shadowBounds: [-24, 24, 18, -18],
     },
     hemi: {
-      skyColor: '#6082a0',
-      groundColor: '#2a3846',
-      intensity: 0.76,
+      skyColor: '#567a9a',
+      groundColor: '#22303e',
+      intensity: 0.70,
     },
     points: [
       // West avenue sodium overhead fixture (warm orange industrial pool)
-      { position: [-7.8, 4.9, -1.2], color: '#ff8d2e', intensity: 54.0, distance: 25, decay: 2, flicker: 0.045 },
+      { position: [-7.8, 4.9, -1.2], color: '#ff8a24', intensity: 58.0, distance: 26, decay: 2, flicker: 0.045 },
       // Central Ration Block 17 bulkhead + bronze plaque cold Authority LED
-      { position: [3.2, 3.2, -3.2], color: '#9ee4ff', intensity: 38.0, distance: 21, decay: 2, flicker: 0.012 },
+      { position: [3.2, 3.2, -3.2], color: '#92e2ff', intensity: 40.0, distance: 22, decay: 2, flicker: 0.012 },
       // South security checkpoint / converted tram stop sodium lamp
-      { position: [0.2, 3.1, 3.6], color: '#ff8d2e', intensity: 48.0, distance: 21, decay: 2, flicker: 0.038 },
+      { position: [0.2, 3.1, 3.6], color: '#ff8a24', intensity: 52.0, distance: 22, decay: 2, flicker: 0.038 },
       // East containment bulkhead cold Authority LED (also muzzle-flash borrow slot)
-      { position: [13.5, 4.8, 0.2], color: '#9adfff', intensity: 42.0, distance: 23, decay: 2, flicker: 0.015 },
+      { position: [13.5, 4.8, 0.2], color: '#8edeff', intensity: 44.0, distance: 24, decay: 2, flicker: 0.015 },
     ],
-    fogColor: '#233443',
-    fogDensity: 0.0205,
-    envIntensity: 0.70,
+    fogColor: '#1e2e3d',
+    fogDensity: 0.020,
+    envIntensity: 0.72,
     envRotY: 0,
-    fallbackBg: '#1a2733',
+    fallbackBg: '#16222e',
   },
 });
 
@@ -88,23 +88,38 @@ const TIMELINE_PRESETS = Object.freeze({
 const NOW_ZONE_OVERRIDES = Object.freeze({
   merrow: null,
   'then-arcade': null,
+  'pod-bay': Object.freeze({
+    keyIntensity: 0.28,
+    hemiIntensity: 0.34,
+    envIntensity: 0.44,
+    fogColor: '#16222e',
+    fogDensity: 0.026,
+    shadowTarget: Object.freeze([-50, 0, 0]),
+    shadowBounds: Object.freeze([-9, 9, 8, -8]),
+    points: Object.freeze([
+      Object.freeze({ position: [-47.4, 1.1, 3.15], color: '#ff7824', intensity: 14.0, distance: 11, decay: 2, flicker: 0.06 }),
+      Object.freeze({ position: [-49.4, 2.85, -0.8], color: '#a2d6ff', intensity: 18.0, distance: 12, decay: 2, flicker: 0.012 }),
+      Object.freeze({ position: [-51.9, 0.9, 0.9], color: '#32e2e2', intensity: 9.0, distance: 8, decay: 2, flicker: 0.015 }),
+      Object.freeze({ position: [-46.2, 2.5, 0.0], color: '#8fd8ff', intensity: 12.0, distance: 11, decay: 2, flicker: 0.01 }),
+    ]),
+  }),
   'ration-corridor': Object.freeze({
     keyIntensity: 0.22,
     hemiIntensity: 0.30,
-    envIntensity: 0.38,
-    fogColor: '#1d2b38',
-    fogDensity: 0.034,
+    envIntensity: 0.40,
+    fogColor: '#1b2936',
+    fogDensity: 0.032,
     shadowTarget: Object.freeze([-32, 0, 0]),
     shadowBounds: Object.freeze([-18, 18, 14, -14]),
     points: Object.freeze([
       // 0: Single warm sodium pool at mid-corridor junction / side door
-      Object.freeze({ position: [-29.6, 2.72, 0.0], color: '#ff8e2c', intensity: 34.0, distance: 16, decay: 2, flicker: 0.055 }),
+      Object.freeze({ position: [-29.6, 2.72, 0.0], color: '#ff8a24', intensity: 38.0, distance: 16, decay: 2, flicker: 0.055 }),
       // 1: Entrance / queue station cold Authority LED strip
-      Object.freeze({ position: [-41.8, 2.75, 0.0], color: '#94dcff', intensity: 19.0, distance: 14, decay: 2, flicker: 0.015 }),
+      Object.freeze({ position: [-41.8, 2.75, 0.0], color: '#90dcff', intensity: 21.0, distance: 14, decay: 2, flicker: 0.015 }),
       // 2: Bulkhead approach cold LED + crisp red status contrast
-      Object.freeze({ position: [-22.6, 2.70, 0.0], color: '#8ad4ff', intensity: 21.0, distance: 13, decay: 2, flicker: 0.015 }),
+      Object.freeze({ position: [-22.6, 2.70, 0.0], color: '#86d4ff', intensity: 23.0, distance: 13, decay: 2, flicker: 0.015 }),
       // 3: Mid-range target lane cold LED (also muzzle-flash borrow slot)
-      Object.freeze({ position: [-35.6, 2.75, 0.0], color: '#92daff', intensity: 16.0, distance: 12, decay: 2, flicker: 0.012 }),
+      Object.freeze({ position: [-35.6, 2.75, 0.0], color: '#8edaff', intensity: 18.0, distance: 12, decay: 2, flicker: 0.012 }),
     ]),
   }),
 });
@@ -348,24 +363,23 @@ function createThenSkyDome(sunDir) {
 
       void main() {
         vec2 uv = vec2(fract(vUv.x + uCloudOffset), vUv.y);
-        vec3 srgb = texture2D(tSky, uv).rgb;
-        // Accurate sRGB-to-linear curve so sky & clouds sit cleanly in HDR before AgX.
-        vec3 sky = pow(max(srgb, vec3(0.0)), vec3(2.2));
+        // Texture is uploaded as SRGB8_ALPHA8 (hardware-linearized by WebGL2); no extra pow(2.2).
+        vec3 sky = texture2D(tSky, uv).rgb * 0.92;
 
         vec3 dir = normalize(vDir + vec3(1e-5));
         float sunDot = clamp(dot(dir, uSunDir), 0.0, 1.0);
-        float horizonBand = pow(clamp(1.0 - abs(dir.y), 0.0, 1.0), 4.5);
+        float horizonBand = pow(clamp(1.0 - abs(dir.y), 0.0, 1.0), 4.2);
 
         // Broad atmospheric Mie scattering around the solar hemisphere + warm coastal horizon bounce.
         float s2 = sunDot * sunDot;
         float s4 = s2 * s2;
         float s8 = s4 * s4;
-        float mieWide = s2 * 0.09 + s4 * 0.14;
-        float sunHalo = s8 * 0.34;
-        float sunCorona = pow(max(0.0001, sunDot), 72.0) * 0.65;
-        float sunCore = smoothstep(0.9986, 0.9996, sunDot) * 2.4;
+        float mieWide = s2 * 0.075 + s4 * 0.13;
+        float sunHalo = s8 * 0.36;
+        float sunCorona = pow(max(0.0001, sunDot), 76.0) * 0.72;
+        float sunCore = smoothstep(0.9985, 0.9996, sunDot) * 2.8;
 
-        sky += uHorizonWarm * horizonBand * (0.28 + 0.72 * s2);
+        sky += uHorizonWarm * horizonBand * (0.24 + 0.76 * s2);
         sky += uSunColor * (mieWide + sunHalo + sunCorona + sunCore);
 
         gl_FragColor = vec4(max(sky, 0.0), 1.0);
@@ -407,8 +421,8 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   keyLight.shadow.camera.right = 24;
   keyLight.shadow.camera.top = 18;
   keyLight.shadow.camera.bottom = -18;
-  keyLight.shadow.bias = -0.00028;
-  keyLight.shadow.normalBias = 0.022;
+  keyLight.shadow.bias = -0.00022;
+  keyLight.shadow.normalBias = 0.018;
   keyLight.shadow.radius = TIMELINE_PRESETS[0].key.shadowRadius;
   lightGroup.add(keyLight);
   lightGroup.add(keyLight.target);
@@ -522,13 +536,18 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   function applyShadowFrustum(preset, override) {
     const target = override?.shadowTarget ?? preset.key.target;
     const bounds = override?.shadowBounds ?? preset.key.shadowBounds;
-    // Keep directional light direction identical while shifting anchor to active zone center.
+    // Keep directional light direction identical while snapping anchor to shadow texel grid.
     const dx = preset.key.position[0] - preset.key.target[0];
     const dy = preset.key.position[1] - preset.key.target[1];
     const dz = preset.key.position[2] - preset.key.target[2];
+    const texelX = (bounds[1] - bounds[0]) / Math.max(1, keyLight.shadow.mapSize.x);
+    const texelZ = (bounds[2] - bounds[3]) / Math.max(1, keyLight.shadow.mapSize.y);
+    const tx = Math.round(target[0] / texelX) * texelX;
+    const ty = target[1];
+    const tz = Math.round(target[2] / texelZ) * texelZ;
 
-    keyLight.target.position.set(target[0], target[1], target[2]);
-    keyLight.position.set(target[0] + dx, target[1] + dy, target[2] + dz);
+    keyLight.target.position.set(tx, ty, tz);
+    keyLight.position.set(tx + dx, ty + dy, tz + dz);
     keyLight.target.updateMatrixWorld();
 
     const sc = keyLight.shadow.camera;
