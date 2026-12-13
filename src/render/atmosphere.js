@@ -2,6 +2,76 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { QUALITY_TIERS } from '../core/settings.js';
 import { LAYER_NOW, LAYER_THEN } from '../world/levelMerrow.js';
+import { stormFlash } from './fogVolumes.js';
+
+/**
+ * Aerial perspective and layered height fog for every fogged material, on all tiers, with no extra pass.
+ * Replaces three's fog chunks at import time (before any program compiles). The timeline is read from
+ * fogColor (NOW presets are near black, THEN is bright blue). NOW haze is floored to a readable slate
+ * blue with warm pools near the wreck fires, so distance lifts surfaces and never pulls them to black.
+ * Outside the block (|camera z| >= 20, cutscene sets) the stock FogExp2 result is kept.
+ */
+THREE.ShaderChunk.fog_pars_vertex = /* glsl */ `
+#ifdef USE_FOG
+  varying float vFogDepth;
+  varying vec3 vFogWorld;
+#endif
+`;
+THREE.ShaderChunk.fog_vertex = /* glsl */ `
+#ifdef USE_FOG
+  vFogDepth = - mvPosition.z;
+  vFogWorld = (mvPosition.xyz - viewMatrix[3].xyz) * mat3(viewMatrix);
+#endif
+`;
+THREE.ShaderChunk.fog_pars_fragment = /* glsl */ `
+#ifdef USE_FOG
+  uniform vec3 fogColor;
+  varying float vFogDepth;
+  varying vec3 vFogWorld;
+  #ifdef FOG_EXP2
+    uniform float fogDensity;
+  #else
+    uniform float fogNear;
+    uniform float fogFar;
+  #endif
+#endif
+`;
+THREE.ShaderChunk.fog_fragment = /* glsl */ `
+#ifdef USE_FOG
+  #ifdef FOG_EXP2
+    float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+  #else
+    float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+  #endif
+  vec3 shHaze = fogColor;
+  if (abs(cameraPosition.z) < 20.0) {
+    vec3 shRay = vFogWorld - cameraPosition;
+    float shDist = length(shRay);
+    vec3 shDir = shRay / max(shDist, 1e-3);
+    float shRun = max(shDist - 4.0, 0.0);
+    float shLow = exp(-0.55 * max(mix(cameraPosition.y, vFogWorld.y, 0.65), 0.0));
+    if (fogColor.g < 0.2) {
+      float shOut = smoothstep(-22.0, -17.0, vFogWorld.x);
+      float shOd = shRun * (0.0026 + 0.0085 * shLow) * (0.6 + 0.4 * shOut);
+      fogFactor = min(1.0 - (1.0 - fogFactor) * exp(-shOd), 0.46);
+      vec3 shCool = mix(vec3(0.022, 0.046, 0.082), vec3(0.052, 0.092, 0.160), smoothstep(1.0, 11.0, vFogWorld.y));
+      float shFire = max(
+        max(1.0 - length(vFogWorld.xz - vec2(-14.5, 6.0)) / 15.0, 1.0 - length(vFogWorld.xz - vec2(15.6, 7.0)) / 14.0),
+        max(1.0 - length(vFogWorld.xz - vec2(-17.0, -4.6)) / 11.0, 1.0 - length(vFogWorld.xz - vec2(-8.0, -1.2)) / 9.0)
+      );
+      shFire = max(shFire, 0.0) * exp(-0.22 * max(vFogWorld.y, 0.0)) * shOut;
+      shHaze = max(fogColor, mix(shCool, vec3(0.30, 0.115, 0.032), min(shFire * 1.25, 1.0)));
+    } else {
+      // Golden in-scatter toward the sun (matches the THEN key direction), cool blue depth away from it.
+      float shSun = pow(max(dot(shDir, vec3(-0.589, 0.700, -0.405)) * 0.5 + 0.5, 0.0), 3.0);
+      float shOd = max(shDist - 7.0, 0.0) * (0.0022 + 0.0062 * shLow);
+      fogFactor = min(1.0 - (1.0 - fogFactor) * exp(-shOd), 0.62);
+      shHaze = mix(vec3(0.20, 0.42, 0.80), vec3(1.05, 0.70, 0.38), smoothstep(0.08, 0.62, shSun));
+    }
+  }
+  gl_FragColor.rgb = mix( gl_FragColor.rgb, shHaze, fogFactor );
+#endif
+`;
 
 /**
  * Deterministic PRNG so drifting petals, dust motes, and steam wisps start in repeatable layouts.
@@ -20,7 +90,7 @@ function mulberry32(seed) {
  * Creates GPU-animated drifting petals / autumn leaves for THEN (2411) in 1 draw call.
  * Covers both the Stone Arcade and Merrow harbour market street; count scales via setDrawRange.
  */
-function createThenPetals(maxCount = 148) {
+function createThenPetals(maxCount = 340, petalCount = 200) {
   const rand = mulberry32(24110926);
   const positions = new Float32Array(maxCount * 3);
   const seeds = new Float32Array(maxCount * 4);
@@ -56,6 +126,13 @@ function createThenPetals(maxCount = 148) {
     colors[i * 3] = Math.min(1, c.r * lift);
     colors[i * 3 + 1] = Math.min(1, c.g * lift);
     colors[i * 3 + 2] = Math.min(1, c.b * lift);
+
+    // Indices past petalCount are sunlit pollen motes (negative size flags them in the shader).
+    if (i >= petalCount) {
+      seeds[i * 4 + 1] *= 0.35;
+      seeds[i * 4 + 2] = -(0.026 + rand() * 0.032);
+      colors.set([1.35, 1.08, 0.62], i * 3);
+    }
   }
 
   const geometry = new THREE.BufferGeometry();
@@ -87,6 +164,7 @@ function createThenPetals(maxCount = 148) {
       varying float vAngle;
       varying float vTumble;
       varying float vAlpha;
+      varying float vPollen;
 
       void main() {
         vec3 volMin = vec3(-26.0, 0.35, -7.6);
@@ -115,7 +193,9 @@ function createThenPetals(maxCount = 148) {
         vAngle = phase + uTime * aSeed.w;
         vTumble = phase * 1.7 + uTime * abs(aSeed.w) * 1.35;
 
-        gl_PointSize = clamp((aSeed.z * uPixelScale) / dist, 2.2, 13.5);
+        vPollen = step(aSeed.z, 0.0);
+        if (vPollen > 0.5) vAlpha *= 0.55 + 0.45 * sin(uTime * 2.1 + phase * 5.0);
+        gl_PointSize = clamp((abs(aSeed.z) * uPixelScale) / dist, mix(2.2, 1.6, vPollen), 13.5);
         gl_Position = projectionMatrix * mvPosition;
       }
     `,
@@ -124,9 +204,15 @@ function createThenPetals(maxCount = 148) {
       varying float vAngle;
       varying float vTumble;
       varying float vAlpha;
+      varying float vPollen;
 
       void main() {
         vec2 p = gl_PointCoord - 0.5;
+        if (vPollen > 0.5) {
+          float g = max(0.0, 1.0 - dot(p, p) * 4.0);
+          gl_FragColor = vec4(vColor, g * g * vAlpha);
+          return;
+        }
         float c = cos(vAngle);
         float s = sin(vAngle);
         vec2 rp = vec2(p.x * c - p.y * s, p.x * s + p.y * c);
@@ -158,7 +244,7 @@ function createThenPetals(maxCount = 148) {
  * Creates GPU-animated floating industrial dust motes for NOW (2650) in 1 draw call.
  * Spans Ration Corridor (-45.5..-20), Merrow Street (-18..18), and Scrubber Vestibule (19..25).
  */
-function createNowDustMotes(maxCount = 240) {
+function createNowDustMotes(maxCount = 420) {
   const rand = mulberry32(26501015);
   const positions = new Float32Array(maxCount * 3);
   const seeds = new Float32Array(maxCount * 4);
@@ -184,12 +270,13 @@ function createNowDustMotes(maxCount = 240) {
     let x;
     let y;
     let z;
-    if (i < maxCount * 0.14) {
+    const zonePick = (i * 0.618034) % 1;
+    if (zonePick < 0.14) {
       // Pod-bay stasis chamber motes catching teal pod glow and firelight.
       x = -52.2 + rand() * 5.8;
       y = 0.4 + rand() * 2.7;
       z = -3.4 + rand() * 6.8;
-    } else if (i < maxCount * 0.38) {
+    } else if (zonePick < 0.38) {
       // Narrow Ration Corridor volume: keep motes inside corridor bounds.
       x = -45.2 + rand() * 24.4;
       y = 0.45 + rand() * 2.45;
@@ -269,7 +356,7 @@ function createNowDustMotes(maxCount = 240) {
         float shimmer = 0.68 + 0.32 * sin(uTime * 1.65 + phase * 3.0);
         float nearFade = smoothstep(0.65, 1.75, dist);
         float farFade = 1.0 - smoothstep(18.0, 36.0, dist);
-        vAlpha = aSeed.w * shimmer * nearFade * farFade * 0.56;
+        vAlpha = aSeed.w * shimmer * nearFade * farFade * 0.72;
         vColor = aColor;
 
         gl_PointSize = clamp((aSeed.z * uPixelScale) / dist, 1.8, 10.2);
@@ -304,7 +391,7 @@ function createNowDustMotes(maxCount = 240) {
  * Rising & wind-blown glowing fire embers for NOW (2650) in 1 GPU Points draw call (High tier only).
  * Spawns around the burning street wrecks and drifts across Merrow avenue with warm HDR spark glow.
  */
-function createNowEmbers(maxCount = 128) {
+function createNowEmbers(maxCount = 260) {
   const rand = mulberry32(26509941);
   const sources = [
     { x: -11.5, y: 0.6, z: -2.6, spread: 4.5 },
@@ -330,8 +417,8 @@ function createNowEmbers(maxCount = 128) {
 
     seeds[i * 4] = rand();                      // cycle offset [0..1]
     seeds[i * 4 + 1] = 0.16 + rand() * 0.22;    // cycle speed
-    seeds[i * 4 + 2] = 3.2 + rand() * 4.8;      // rise height
-    seeds[i * 4 + 3] = 0.042 + rand() * 0.046;  // world spark size
+    seeds[i * 4 + 2] = 3.2 + rand() * 6.8;      // rise height
+    seeds[i * 4 + 3] = 0.038 + rand() * 0.062;  // world spark size
 
     const c = emberPalette[Math.floor(rand() * emberPalette.length)];
     colors[i * 3] = c.r;
@@ -386,10 +473,10 @@ function createNowEmbers(maxCount = 128) {
         float flicker = 0.65 + 0.35 * sin(uTime * 14.0 + phase * 41.0);
         float nearFade = smoothstep(0.8, 2.0, dist);
         float farFade = 1.0 - smoothstep(22.0, 38.0, dist);
-        vAlpha = env * flicker * nearFade * farFade * 0.92;
-        vColor = aColor * (1.15 - cycle * 0.45);
+        vAlpha = env * flicker * nearFade * farFade;
+        vColor = aColor * (1.45 - cycle * 0.55);
 
-        gl_PointSize = clamp((aSeed.w * uPixelScale) / dist, 1.8, 8.2);
+        gl_PointSize = clamp((aSeed.w * uPixelScale) / dist, 2.0, 11.0);
         gl_Position = projectionMatrix * mvPosition;
       }
     `,
@@ -544,9 +631,10 @@ function createNowVentSteam() {
 /**
  * Merges multiple volumetric light shafts / lamp cones into a SINGLE draw call per timeline.
  * Uses view-angle grazing attenuation (soft edges with zero hard cylinder silhouettes),
- * top-to-bottom falloff, and gentle drifting dust striations (High tier only).
+ * top-to-bottom falloff, drifting ray bands and dust, plus soft light pools where a shaft lands
+ * (specs with `pool`). High tier only.
  */
-function createVolumetricShaftsMesh(name, layer, specs, sharedTimeUniform) {
+function createVolumetricShaftsMesh(name, layer, specs, sharedTimeUniform, flashUniform) {
   const parts = [];
   const mat4 = new THREE.Matrix4();
   const pos = new THREE.Vector3();
@@ -572,18 +660,37 @@ function createVolumetricShaftsMesh(name, layer, specs, sharedTimeUniform) {
     nonIdx.applyMatrix4(mat4);
 
     col.set(s.color);
-    const count = nonIdx.attributes.position.count;
-    const colArr = new Float32Array(count * 3);
-    const alphaArr = new Float32Array(count);
-    for (let i = 0; i < count; i++) {
-      colArr[i * 3] = col.r;
-      colArr[i * 3 + 1] = col.g;
-      colArr[i * 3 + 2] = col.b;
-      alphaArr[i] = s.opacity;
-    }
-    nonIdx.setAttribute('aShaftColor', new THREE.BufferAttribute(colArr, 3));
-    nonIdx.setAttribute('aShaftOpacity', new THREE.BufferAttribute(alphaArr, 1));
+    tag(nonIdx, col, s.opacity, 0);
     parts.push(nonIdx);
+
+    if (s.pool !== undefined) {
+      // Where the axis meets the floor, stretched along the slant of the ray.
+      const t = (s.origin[1] - s.pool) / -dir.y;
+      const disc = new THREE.CircleGeometry(s.botR * 0.95, 20).toNonIndexed();
+      disc.rotateX(-Math.PI / 2);
+      const slant = Math.hypot(dir.x, dir.z);
+      if (slant > 0.05) {
+        const a = Math.atan2(-dir.z, dir.x);
+        disc.rotateY(-a);
+        disc.scale(1 / Math.max(0.6, -dir.y), 1, 1);
+        disc.rotateY(a);
+      }
+      disc.translate(s.origin[0] + dir.x * t, s.pool + 0.035, s.origin[2] + dir.z * t);
+      tag(disc, col, s.opacity, 1);
+      parts.push(disc);
+    }
+  }
+
+  function tag(geom, color, opacity, pool) {
+    const count = geom.attributes.position.count;
+    const colArr = new Float32Array(count * 3);
+    const alphaArr = new Float32Array(count * 2);
+    for (let i = 0; i < count; i++) {
+      colArr.set([color.r, color.g, color.b], i * 3);
+      alphaArr.set([opacity, pool], i * 2);
+    }
+    geom.setAttribute('aShaftColor', new THREE.BufferAttribute(colArr, 3));
+    geom.setAttribute('aShaftOpacity', new THREE.BufferAttribute(alphaArr, 2));
   }
 
   const merged = mergeGeometries(parts, false);
@@ -595,24 +702,30 @@ function createVolumetricShaftsMesh(name, layer, specs, sharedTimeUniform) {
     depthWrite: false,
     depthTest: true,
     side: THREE.DoubleSide,
+    forceSinglePass: true,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
     blending: THREE.AdditiveBlending,
     uniforms: {
       uTime: sharedTimeUniform,
+      uFlash: flashUniform,
     },
     vertexShader: /* glsl */ `
       attribute vec3 aShaftColor;
-      attribute float aShaftOpacity;
+      attribute vec2 aShaftOpacity;
 
       varying vec2 vUv;
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
       varying vec3 vColor;
       varying float vOpacity;
+      varying float vPool;
 
       void main() {
         vUv = uv;
         vColor = aShaftColor;
-        vOpacity = aShaftOpacity;
+        vOpacity = aShaftOpacity.x;
+        vPool = aShaftOpacity.y;
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
@@ -621,20 +734,33 @@ function createVolumetricShaftsMesh(name, layer, specs, sharedTimeUniform) {
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
+      uniform float uFlash;
 
       varying vec2 vUv;
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
       varying vec3 vColor;
       varying float vOpacity;
+      varying float vPool;
 
       void main() {
         vec3 V = normalize(cameraPosition - vWorldPos);
         float dist = length(cameraPosition - vWorldPos);
 
+        vec3 lit = vColor * (1.0 + uFlash * 1.6);
+        if (vPool > 0.5) {
+          vec2 q = vUv * 2.0 - 1.0;
+          float r2 = dot(q, q);
+          float dapple = 0.82 + 0.18 * sin(vWorldPos.x * 3.1 + uTime * 0.3) * sin(vWorldPos.z * 3.7 - uTime * 0.22);
+          float a = max(0.0, 1.0 - r2);
+          a *= a * dapple * vOpacity * 0.85 * smoothstep(0.6, 2.2, dist);
+          gl_FragColor = vec4(lit * a * 0.32, 1.0);
+          return;
+        }
+
         // Soft grazing fade so cylinder edges vanish cleanly into air.
         float ndv = abs(dot(normalize(vWorldNormal), V));
-        float edgeSoft = pow(clamp(ndv, 0.0, 1.0), 1.75);
+        float edgeSoft = pow(clamp(ndv, 0.0, 1.0), 1.35);
 
         // vUv.y = 1 at light source top, 0 at ground bottom.
         float topFade = smoothstep(1.0, 0.84, vUv.y);
@@ -642,13 +768,15 @@ function createVolumetricShaftsMesh(name, layer, specs, sharedTimeUniform) {
         float axial = topFade * bottomFade * (0.45 + 0.55 * vUv.y);
 
         // Subtle drifting dusty striations inside the light volume.
-        float striation = 0.84 + 0.16 * sin(vUv.x * 18.84955 + uTime * 0.25) * sin(vUv.y * 9.0 - uTime * 0.35);
+        float bands = sin(vUv.x * 31.41593 + uTime * 0.11) * sin(vUv.x * 18.84955 - uTime * 0.07);
+        float striation = 0.62 + 0.9 * max(bands, 0.0) + 0.1 * sin(vUv.y * 9.0 - uTime * 0.35);
 
         float nearFade = smoothstep(1.4, 3.8, dist);
         float farFade = 1.0 - smoothstep(32.0, 56.0, dist);
 
         float alpha = edgeSoft * axial * striation * nearFade * farFade * vOpacity;
-        gl_FragColor = vec4(vColor * alpha, alpha);
+        // Alpha stays 1: additive blending would otherwise square the shaft strength.
+        gl_FragColor = vec4(lit * alpha * 0.32, 1.0);
       }
     `,
   });
@@ -771,9 +899,9 @@ export function createAtmosphere({ scene, settings }) {
   group.name = 'merrow-atmosphere';
 
   const sharedTimeUniform = { value: 0 };
-  const thenPetals = createThenPetals(148);
-  const nowDust = createNowDustMotes(240);
-  const nowEmbers = createNowEmbers(128);
+  const thenPetals = createThenPetals();
+  const nowDust = createNowDustMotes();
+  const nowEmbers = createNowEmbers();
   const nowSteam = createNowVentSteam();
 
   const cardGeom = new THREE.PlaneGeometry(1, 1);
@@ -835,15 +963,21 @@ export function createAtmosphere({ scene, settings }) {
     LAYER_THEN,
     [
       // Golden shafts filtering through Stone Arcade pergola onto cobbles
-      { origin: [-23.4, 5.6, -2.4], dir: sunShaftDir, topR: 0.55, botR: 1.65, length: 7.2, color: '#ffe29c', opacity: 0.13 },
-      { origin: [-19.4, 5.8, -2.2], dir: sunShaftDir, topR: 0.65, botR: 1.85, length: 7.4, color: '#ffe4a2', opacity: 0.125 },
+      { origin: [-23.4, 5.6, -2.4], dir: sunShaftDir, topR: 0.55, botR: 1.65, length: 7.2, color: '#ffe29c', opacity: 0.315, pool: 0 },
+      { origin: [-19.4, 5.8, -2.2], dir: sunShaftDir, topR: 0.65, botR: 1.85, length: 7.4, color: '#ffe4a2', opacity: 0.302, pool: 0 },
       // Broad harbour sunbeams slanting across Merrow Market Street
-      { origin: [-11.5, 9.4, -4.8], dir: sunShaftDir, topR: 1.45, botR: 3.3, length: 12.2, color: '#ffe8a6', opacity: 0.105 },
-      { origin: [-2.2, 9.6, -4.5], dir: sunShaftDir, topR: 1.6, botR: 3.6, length: 12.5, color: '#ffe8aa', opacity: 0.10 },
-      { origin: [7.8, 9.2, -4.4], dir: sunShaftDir, topR: 1.5, botR: 3.4, length: 12.0, color: '#ffe6a2', opacity: 0.105 },
-      { origin: [14.4, 8.6, -3.2], dir: sunShaftDir, topR: 1.4, botR: 3.1, length: 11.0, color: '#ffe8b0', opacity: 0.095 },
+      { origin: [-11.5, 9.4, -4.8], dir: sunShaftDir, topR: 1.45, botR: 3.3, length: 12.2, color: '#ffe8a6', opacity: 0.254, pool: 0 },
+      { origin: [-2.2, 9.6, -4.5], dir: sunShaftDir, topR: 1.6, botR: 3.6, length: 12.5, color: '#ffe8aa', opacity: 0.242, pool: 0 },
+      { origin: [7.8, 9.2, -4.4], dir: sunShaftDir, topR: 1.5, botR: 3.4, length: 12.0, color: '#ffe6a2', opacity: 0.254, pool: 0 },
+      { origin: [14.4, 8.6, -3.2], dir: sunShaftDir, topR: 1.4, botR: 3.1, length: 11.0, color: '#ffe8b0', opacity: 0.229, pool: 0 },
+      // Thin crepuscular rays between the canopy bunting and rooflines.
+      ...[[-7.2, -2.0], [-4.9, 1.6], [1.4, -1.2], [4.6, 2.2], [10.2, -0.6], [-14.2, 0.8]].map(([x, z], i) => ({
+        origin: [x, 9.0 + (i % 3) * 0.5, z - 2.6], dir: sunShaftDir, topR: 0.14, botR: 0.55 + (i % 2) * 0.3,
+        length: 11.6, color: '#ffdf94', opacity: 0.143, pool: 0,
+      })),
     ],
-    sharedTimeUniform
+    sharedTimeUniform,
+    { value: 0 }
   );
 
   // Dusty volumetric light cones under NOW sodium, Authority LEDs, storm rifts & pod-bay overhead (1 draw call, High only).
@@ -852,26 +986,40 @@ export function createAtmosphere({ scene, settings }) {
     LAYER_NOW,
     [
       // Pod-bay overhead strip & doorway light cones
-      { origin: [-49.1, 3.05, 0.0], dir: [0.06, -1, 0], topR: 0.42, botR: 1.75, length: 3.0, color: '#78d8ee', opacity: 0.125 },
-      { origin: [-46.2, 2.95, 0.0], dir: [-0.25, -0.96, 0], topR: 0.36, botR: 1.55, length: 2.95, color: '#8ad4f4', opacity: 0.115 },
+      { origin: [-49.1, 3.05, 0.0], dir: [0.06, -1, 0], topR: 0.42, botR: 1.75, length: 3.0, color: '#78d8ee', opacity: 0.156, pool: 0 },
+      { origin: [-46.2, 2.95, 0.0], dir: [-0.25, -0.96, 0], topR: 0.36, botR: 1.55, length: 2.95, color: '#8ad4f4', opacity: 0.144, pool: 0 },
       // Ration corridor sodium pool & cold LED cones
-      { origin: [-42.2, 3.0, 0.0], dir: [0, -1, 0], topR: 0.38, botR: 1.7, length: 2.95, color: '#82d6ff', opacity: 0.14 },
-      { origin: [-35.8, 3.0, 0.0], dir: [0, -1, 0], topR: 0.36, botR: 1.65, length: 2.95, color: '#82d6ff', opacity: 0.125 },
-      { origin: [-29.6, 2.9, 0.0], dir: [0, -1, 0], topR: 0.46, botR: 2.15, length: 2.85, color: '#ff9024', opacity: 0.21 },
-      { origin: [-24.6, 3.0, 0.0], dir: [0, -1, 0], topR: 0.38, botR: 1.7, length: 2.95, color: '#82d6ff', opacity: 0.14 },
+      { origin: [-42.2, 3.0, 0.0], dir: [0, -1, 0], topR: 0.38, botR: 1.7, length: 2.95, color: '#82d6ff', opacity: 0.175, pool: 0 },
+      { origin: [-35.8, 3.0, 0.0], dir: [0, -1, 0], topR: 0.36, botR: 1.65, length: 2.95, color: '#82d6ff', opacity: 0.156, pool: 0 },
+      { origin: [-29.6, 2.9, 0.0], dir: [0, -1, 0], topR: 0.46, botR: 2.15, length: 2.85, color: '#ff9024', opacity: 0.263, pool: 0 },
+      { origin: [-24.6, 3.0, 0.0], dir: [0, -1, 0], topR: 0.38, botR: 1.7, length: 2.95, color: '#82d6ff', opacity: 0.175, pool: 0 },
       // Merrow avenue sodium pools & cold LED pools
-      { origin: [-8.0, 5.42, -1.2], dir: [0, -1, 0], topR: 0.6, botR: 3.5, length: 5.35, color: '#ff8e24', opacity: 0.185 },
-      { origin: [3.82, 3.31, -3.2], dir: [0, -1, 0], topR: 0.48, botR: 2.4, length: 3.25, color: '#82d8ff', opacity: 0.145 },
-      { origin: [0.2, 3.1, 3.6], dir: [0, -1, 0], topR: 0.46, botR: 2.5, length: 3.05, color: '#ff9228', opacity: 0.175 },
-      { origin: [16.95, 5.42, 0.4], dir: [0, -1, 0], topR: 0.65, botR: 3.6, length: 5.35, color: '#80d4ff', opacity: 0.16 },
+      { origin: [-8.0, 5.42, -1.2], dir: [0, -1, 0], topR: 0.6, botR: 3.5, length: 5.35, color: '#ff8e24', opacity: 0.231, pool: 0 },
+      { origin: [3.82, 3.31, -3.2], dir: [0, -1, 0], topR: 0.48, botR: 2.4, length: 3.25, color: '#82d8ff', opacity: 0.181, pool: 0 },
+      { origin: [0.2, 3.1, 3.6], dir: [0, -1, 0], topR: 0.46, botR: 2.5, length: 3.05, color: '#ff9228', opacity: 0.219, pool: 0 },
+      { origin: [16.95, 5.42, 0.4], dir: [0, -1, 0], topR: 0.65, botR: 3.6, length: 5.35, color: '#80d4ff', opacity: 0.200, pool: 0 },
       // Slanted icy-blue storm-sky shafts pouring down through broken lid ceiling rifts
-      { origin: [-10.0, 12.8, -1.6], dir: [0.22, -0.96, 0.16], topR: 1.1, botR: 3.4, length: 11.8, color: '#70b4dc', opacity: 0.125 },
-      { origin: [2.2, 12.8, 0.5], dir: [0.22, -0.96, 0.16], topR: 1.25, botR: 3.8, length: 11.8, color: '#6cb0da', opacity: 0.12 },
-      { origin: [12.5, 12.6, -1.0], dir: [0.22, -0.96, 0.16], topR: 1.15, botR: 3.5, length: 11.5, color: '#72b6de', opacity: 0.12 },
+      { origin: [-10.0, 12.8, -1.6], dir: [0.22, -0.96, 0.16], topR: 1.1, botR: 3.4, length: 11.8, color: '#70b4dc', opacity: 0.360, pool: 0 },
+      { origin: [2.2, 12.8, 0.5], dir: [0.22, -0.96, 0.16], topR: 1.25, botR: 3.8, length: 11.8, color: '#6cb0da', opacity: 0.347, pool: 0 },
+      { origin: [12.5, 12.6, -1.0], dir: [0.22, -0.96, 0.16], topR: 1.15, botR: 3.5, length: 11.5, color: '#72b6de', opacity: 0.347, pool: 0 },
       // Scrubber vestibule cold LED shaft
-      { origin: [21.8, 4.18, 0.4], dir: [0, -1, 0], topR: 0.58, botR: 2.7, length: 4.1, color: '#80d8ff', opacity: 0.15 },
+      { origin: [21.8, 4.18, 0.4], dir: [0, -1, 0], topR: 0.58, botR: 2.7, length: 4.1, color: '#80d8ff', opacity: 0.188, pool: 0 },
+      // Bright rays inside each roof rift shaft.
+      ...[[-7.0, 1.0], [6.0, 4.4], [12.6, -2.6]].flatMap(([x, z]) =>
+        [[-0.9, -0.5], [0.7, 0.3], [0.1, 1.0]].map(([dx, dz], i) => ({
+          origin: [x + dx, 13.6, z + dz], dir: [0.2 + i * 0.02, -0.96, 0.12], topR: 0.1, botR: 0.5 + i * 0.16,
+          length: 13.8, color: '#9fd2f4', opacity: 0.420, pool: 0,
+        }))
+      ),
+      // Storm light and fire glow raking in through the two barred corridor windows.
+      { origin: [-39.0, 2.6, 2.15], dir: [-0.2, -0.72, -0.66], topR: 0.42, botR: 1.1, length: 3.5, color: '#ffa050', opacity: 0.450, pool: 0 },
+      { origin: [-33.8, 2.6, -2.15], dir: [0.2, -0.72, 0.66], topR: 0.42, botR: 1.1, length: 3.5, color: '#8cc8ff', opacity: 0.450, pool: 0 },
+      // Corridor ceiling rifts.
+      { origin: [-40.4, 3.15, 0.1], dir: [0.12, -1, 0.05], topR: 0.72, botR: 1.2, length: 3.15, color: '#90c8f0', opacity: 0.24, pool: 0 },
+      { origin: [-30.6, 3.15, -0.2], dir: [0.12, -1, 0.05], topR: 0.68, botR: 1.15, length: 3.15, color: '#90c8f0', opacity: 0.22, pool: 0 },
     ],
-    sharedTimeUniform
+    sharedTimeUniform,
+    stormFlash
   );
 
   group.add(

@@ -30,7 +30,7 @@ const TIMELINE_PRESETS = Object.freeze({
     hemi: {
       skyColor: '#58afff',
       groundColor: '#b59462',
-      intensity: 0.84,
+      intensity: 0.92,
     },
     points: [
       // Under North arcade (west) - warm cafe lantern
@@ -44,7 +44,7 @@ const TIMELINE_PRESETS = Object.freeze({
     ],
     fogColor: '#82c8f8',
     fogDensity: 0.0048,
-    envIntensity: 0.76,
+    envIntensity: 0.82,
     envRotY: Math.PI * 0.22,
     fallbackBg: '#5aaef0',
   },
@@ -61,9 +61,9 @@ const TIMELINE_PRESETS = Object.freeze({
       shadowBounds: [-24, 24, 18, -18],
     },
     hemi: {
-      skyColor: '#3f698f',
-      groundColor: '#131c26',
-      intensity: 0.44,
+      skyColor: '#4a749a',
+      groundColor: '#2a3442',
+      intensity: 0.62,
     },
     points: [
       // West avenue sodium overhead fixture (molten amber industrial pool)
@@ -77,7 +77,7 @@ const TIMELINE_PRESETS = Object.freeze({
     ],
     fogColor: '#101c28',
     fogDensity: 0.022,
-    envIntensity: 0.56,
+    envIntensity: 0.68,
     envRotY: 0,
     fallbackBg: '#0b141e',
   },
@@ -90,8 +90,8 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
   'then-arcade': null,
   'pod-bay': Object.freeze({
     keyIntensity: 0.18,
-    hemiIntensity: 0.22,
-    envIntensity: 0.36,
+    hemiIntensity: 0.36,
+    envIntensity: 0.48,
     fogColor: '#0c151f',
     fogDensity: 0.024,
     shadowTarget: Object.freeze([-50, 0, 0]),
@@ -105,8 +105,8 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
   }),
   'ration-corridor': Object.freeze({
     keyIntensity: 0.14,
-    hemiIntensity: 0.20,
-    envIntensity: 0.32,
+    hemiIntensity: 0.34,
+    envIntensity: 0.46,
     fogColor: '#0d1722',
     fogDensity: 0.024,
     shadowTarget: Object.freeze([-32, 0, 0]),
@@ -150,13 +150,146 @@ const THEN_ZONE_OVERRIDES = Object.freeze({
 });
 
 /**
+ * Paints the upper half of the equirectangular sky with fbm clouds. Directions match
+ * THREE.SphereGeometry UVs, so the deck is seamless in U and the lit sides agree with the sun disc.
+ */
+function paintThenClouds(ctx, w, h, sunDir) {
+  const rows = h >> 1;
+  const img = ctx.getImageData(0, 0, w, rows);
+  const px = img.data;
+
+  const hash = (x, y) => {
+    let n = (Math.imul(x, 374761393) + Math.imul(y, 668265263)) | 0;
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  };
+  const noise = (x, y) => {
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    let fx = x - xi;
+    let fy = y - yi;
+    fx *= fx * (3 - 2 * fx);
+    fy *= fy * (3 - 2 * fy);
+    const a = hash(xi, yi);
+    const b = hash(xi, yi + 1);
+    const top = a + (hash(xi + 1, yi) - a) * fx;
+    return top + (b + (hash(xi + 1, yi + 1) - b) * fx - top) * fy;
+  };
+  const fbm = (x, y, octaves) => {
+    let sum = 0;
+    let amp = 0.5;
+    for (let o = 0; o < octaves; o++) {
+      sum += noise(x, y) * amp;
+      x = x * 2.03 + 17.1;
+      y = y * 2.03 + 9.2;
+      amp *= 0.5;
+    }
+    return sum / (1 - amp * 2);
+  };
+  const step = (a, b, v) => {
+    const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  const col = [0, 0, 0];
+  const blend = (r, g, b, t) => {
+    col[0] += (r - col[0]) * t;
+    col[1] += (g - col[1]) * t;
+    col[2] += (b - col[2]) * t;
+  };
+
+  const sunLen = Math.hypot(sunDir.x, sunDir.z) || 1;
+  const sx = sunDir.x / sunLen;
+  const sz = sunDir.z / sunLen;
+
+  for (let y = 0; y < rows; y++) {
+    const theta = ((y + 0.5) / h) * Math.PI;
+    const dy = Math.cos(theta);
+    const flat = Math.sin(theta);
+    for (let x = 0; x < w; x++) {
+      const phi = ((x + 0.5) / w) * Math.PI * 2;
+      const dx = -Math.cos(phi) * flat;
+      const dz = Math.sin(phi) * flat;
+      const i = (y * w + x) * 4;
+      col[0] = px[i];
+      col[1] = px[i + 1];
+      col[2] = px[i + 2];
+
+      // 1 toward the sun azimuth, 0 away: golden on one side of the sky, cool blue on the other.
+      const toward = Math.pow(Math.max(0, ((dx * sx + dz * sz) / (flat || 1)) * 0.5 + 0.5), 2.4);
+      const low = 1 - step(0.02, 0.3, dy);
+      blend(255, 196, 132, low * toward * 0.7);
+
+      const inv = 1 / (dy + 0.17);
+      const cu = dx * inv;
+      const cv = dz * inv;
+
+      if (dy > 0.16) {
+        const streak = fbm((cu * 0.8 + cv * 0.6) * 0.9 + 40, (cv * 0.8 - cu * 0.6) * 5.5, 4);
+        blend(228, 238, 255, step(0.5, 0.85, streak) * step(0.16, 0.42, dy) * 0.5);
+      }
+
+      const p = cu * 1.55;
+      const q = cv * 1.55;
+      const n = fbm(p, q, 5);
+      const cover = step(0.5, 0.66, n) * step(0.03, 0.14, dy);
+      if (cover > 0.002) {
+        const nSun = fbm(p + sx * 0.2, q + sz * 0.2, 5);
+        const lit = Math.min(1, Math.max(0, 0.48 + (n - nSun) * 4.6));
+        const core = step(0.6, 0.78, n);
+        const rim = cover * (1 - cover) * 4;
+        const bright = Math.min(1, lit + rim * toward * 0.7);
+        const r0 = col[0];
+        const g0 = col[1];
+        const b0 = col[2];
+        col[0] = 74 + (255 - 74) * bright;
+        col[1] = 104 + (240 - 104) * bright;
+        col[2] = 158 + (214 - 158) * bright;
+        blend(96, 122, 176, core * (1 - lit) * 0.6);
+        blend(196, 218, 244, low * 0.45);
+        const t = cover * 0.95;
+        col[0] = r0 + (col[0] - r0) * t;
+        col[1] = g0 + (col[1] - g0) * t;
+        col[2] = b0 + (col[2] - b0) * t;
+      }
+
+      // Cumulus towers standing on the sea horizon.
+      if (dy < 0.3) {
+        const tower = 0.015 + 0.34 * Math.max(0, fbm(dx * 3.1 + 5, dz * 3.1 - 2, 4) - 0.34);
+        const edge = tower - dy + (fbm(dx * 15 + dy * 13, dz * 15 - dy * 17, 4) - 0.5) * 0.09;
+        if (edge > 0) {
+          const crown = 1 - step(0.008, 0.07, edge);
+          const puff = fbm(dx * 24 - dy * 31, dz * 24 + dy * 29, 3);
+          const t = step(0, 0.022, edge) * 0.92;
+          const lift = Math.min(1, crown * 0.75 + step(0.45, 0.72, puff) * 0.5);
+          const r0 = col[0];
+          const g0 = col[1];
+          const b0 = col[2];
+          col[0] = 122 + (255 - 122) * lift;
+          col[1] = 152 + (228 - 152) * lift;
+          col[2] = 196 + (204 - 196) * lift;
+          blend(255, 190, 138, toward * 0.35);
+          col[0] = r0 + (col[0] - r0) * t;
+          col[1] = g0 + (col[1] - g0) * t;
+          col[2] = b0 + (col[2] - b0) * t;
+        }
+      }
+
+      px[i] = col[0];
+      px[i + 1] = col[1];
+      px[i + 2] = col[2];
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+/**
  * Generates a high-detail 1536x768 equirectangular coastal sky texture once at boot:
  * deep sapphire zenith -> rich cerulean -> luminous turquoise mid-sky -> warm coastal
  * horizon haze, with delicate high-altitude cirrus wisps and 3-tone painterly sunlit
  * cumulus cloud banks (cool sky-slate bases, pearl mid-bodies, warm cream-gold crowns).
  * Single texture tap per pixel keeps mobile & SwiftShader rendering blazing fast.
  */
-function createBakedThenSkyTexture() {
+function createBakedThenSkyTexture(sunDir) {
   const w = 1536;
   const h = 768;
   const canvas = document.createElement('canvas');
@@ -166,139 +299,20 @@ function createBakedThenSkyTexture() {
 
   // 1. Multi-stop coastal Mediterranean sky gradient (y = 0 zenith -> y = h/2 horizon -> y = h nadir).
   const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0.0, '#0a338c');   // deep atmospheric sapphire zenith
-  grad.addColorStop(0.16, '#1458c4');  // crisp cobalt upper sky
-  grad.addColorStop(0.31, '#2b86e8');  // rich cerulean mid-sky
-  grad.addColorStop(0.425, '#62bdf8'); // luminous coastal turquoise
-  grad.addColorStop(0.482, '#c8eaff'); // bright aerial-haze horizon
-  grad.addColorStop(0.504, '#f0e9d8'); // warm sunlit coastal mist band
-  grad.addColorStop(0.56, '#8cc8ec');  // below-horizon coastal reflection haze
+  grad.addColorStop(0.0, '#06206a');   // deep atmospheric sapphire zenith
+  grad.addColorStop(0.16, '#0a3ea6');  // crisp cobalt upper sky
+  grad.addColorStop(0.31, '#1868d2');  // rich cerulean mid-sky
+  grad.addColorStop(0.425, '#3fa0e6'); // luminous coastal turquoise
+  grad.addColorStop(0.482, '#a8d4f2'); // bright aerial-haze horizon
+  grad.addColorStop(0.504, '#e6d4b8'); // warm sunlit coastal mist band
+  grad.addColorStop(0.56, '#7fb8e0');  // below-horizon coastal reflection haze
   grad.addColorStop(1.0, '#4f92c8');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // 2. Deterministic PRNG for seamless U-wrapping clouds and cirrus wisps.
-  let seed = 24110926;
-  const rand = () => {
-    seed = (seed + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-
-  function drawPuff(cx, cy, rx, ry, colorStops, angle = 0) {
-    for (const offsetX of [-w, 0, w]) {
-      const px = cx + offsetX;
-      if (px + rx * 1.2 < 0 || px - rx * 1.2 > w) continue;
-      ctx.save();
-      ctx.translate(px, cy);
-      if (angle !== 0) ctx.rotate(angle);
-      ctx.scale(1, ry / rx);
-      const rg = ctx.createRadialGradient(-rx * 0.1, -rx * 0.18, rx * 0.05, 0, 0, rx);
-      for (const [stop, col] of colorStops) rg.addColorStop(stop, col);
-      ctx.fillStyle = rg;
-      ctx.beginPath();
-      ctx.arc(0, 0, rx, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-  }
-
-  // High-altitude silky cirrus streaks sweeping across the upper cobalt vault (y = 75..190).
-  for (let i = 0; i < 42; i++) {
-    const cx = rand() * w;
-    const cy = 76 + rand() * 112;
-    const rx = 105 + rand() * 165;
-    const ry = 6 + rand() * 12;
-    const ang = (rand() - 0.5) * 0.22;
-    drawPuff(
-      cx,
-      cy,
-      rx,
-      ry,
-      [
-        [0.0, 'rgba(255, 250, 240, 0.30)'],
-        [0.45, 'rgba(232, 245, 255, 0.14)'],
-        [1.0, 'rgba(200, 232, 255, 0.0)'],
-      ],
-      ang
-    );
-  }
-
-  // Soft distant coastal stratocumulus layer near horizon (y = 285..358).
-  for (let i = 0; i < 48; i++) {
-    const cx = rand() * w;
-    const cy = 284 + rand() * 72;
-    const rx = 80 + rand() * 140;
-    const ry = 13 + rand() * 20;
-    drawPuff(cx, cy, rx, ry, [
-      [0.0, 'rgba(255, 248, 236, 0.62)'],
-      [0.52, 'rgba(226, 240, 255, 0.30)'],
-      [1.0, 'rgba(182, 224, 255, 0.0)'],
-    ]);
-  }
-
-  // Hero multi-lit cumulus cloud clusters at mid-elevation with sculpted cool bases and golden rims.
-  const clusters = [
-    { x: 0.02, y: 262, sc: 1.28 },
-    { x: 0.13, y: 232, sc: 1.08 },
-    { x: 0.25, y: 274, sc: 0.96 },
-    { x: 0.36, y: 248, sc: 0.92 },
-    { x: 0.44, y: 236, sc: 1.22 },
-    { x: 0.56, y: 268, sc: 1.02 },
-    { x: 0.67, y: 224, sc: 1.32 },
-    { x: 0.78, y: 270, sc: 1.00 },
-    { x: 0.90, y: 244, sc: 1.16 },
-  ];
-
-  for (const cl of clusters) {
-    const baseX = cl.x * w;
-    const baseY = cl.y;
-    const puffs = 8;
-
-    // 1. Deeper cerulean-indigo cloud shadow belly for stronger sunlit volume.
-    for (let k = 0; k < puffs; k++) {
-      const dx = (k - (puffs - 1) * 0.5) * 34 * cl.sc + (rand() - 0.5) * 18;
-      const dy = 16 * cl.sc + (rand() - 0.5) * 10;
-      const rx = (52 + rand() * 34) * cl.sc;
-      const ry = (22 + rand() * 12) * cl.sc;
-      drawPuff(baseX + dx, baseY + dy, rx, ry, [
-        [0.0, 'rgba(104, 158, 212, 0.72)'],
-        [0.6, 'rgba(122, 178, 228, 0.32)'],
-        [1.0, 'rgba(136, 194, 240, 0.0)'],
-      ]);
-    }
-
-    // 2. Soft pearl-blue cloud mid-body volume.
-    for (let k = 0; k < puffs + 2; k++) {
-      const t = k / (puffs + 1) - 0.5;
-      const dx = t * 176 * cl.sc + (rand() - 0.5) * 24;
-      const arch = (1.0 - Math.min(1, Math.abs(t) * 2.0)) * 24 * cl.sc;
-      const dy = -arch * 0.55 + (rand() - 0.5) * 11;
-      const rx = (45 + (1.0 - Math.abs(t)) * 38 + rand() * 18) * cl.sc;
-      const ry = (25 + (1.0 - Math.abs(t)) * 16 + rand() * 10) * cl.sc;
-      drawPuff(baseX + dx, baseY + dy, rx, ry, [
-        [0.0, 'rgba(232, 244, 255, 0.84)'],
-        [0.58, 'rgba(202, 230, 252, 0.48)'],
-        [1.0, 'rgba(180, 218, 250, 0.0)'],
-      ]);
-    }
-
-    // 3. Sunlit warm cream-gold cumulus crowns catching coastal sun.
-    for (let k = 0; k < puffs + 4; k++) {
-      const t = k / (puffs + 3) - 0.5;
-      const dx = t * 166 * cl.sc + (rand() - 0.5) * 20;
-      const arch = (1.0 - Math.min(1, Math.abs(t) * 2.05)) * 34 * cl.sc;
-      const dy = -arch - 5 * cl.sc + (rand() - 0.5) * 10;
-      const rx = (34 + (1.0 - Math.abs(t)) * 36 + rand() * 16) * cl.sc;
-      const ry = (20 + (1.0 - Math.abs(t)) * 17 + rand() * 9) * cl.sc;
-      drawPuff(baseX + dx, baseY + dy, rx, ry, [
-        [0.0, 'rgba(255, 249, 232, 0.96)'],
-        [0.46, 'rgba(255, 246, 228, 0.64)'],
-        [1.0, 'rgba(224, 242, 255, 0.0)'],
-      ]);
-    }
-  }
+  // 2. Cirrus, a cumulus deck and horizon cloud towers, lit from the sun direction. Baked once,
+  // so both tiers keep a single texture tap per sky pixel.
+  paintThenClouds(ctx, w, h, sunDir);
 
   // Subtle warm-tinted mist veil across horizon seam so fog merges seamlessly.
   const hazeGrad = ctx.createLinearGradient(0, h * 0.42, 0, h * 0.56);
@@ -326,7 +340,7 @@ function createBakedThenSkyTexture() {
  * solar crepuscular rays, and a crisp HDR sun disc/corona.
  */
 function createThenSkyDome(sunDir) {
-  const skyTex = createBakedThenSkyTexture();
+  const skyTex = createBakedThenSkyTexture(sunDir.clone().normalize());
   const uniforms = {
     tSky: { value: skyTex },
     uCloudOffset: { value: 0 },
@@ -364,7 +378,10 @@ function createThenSkyDome(sunDir) {
       void main() {
         vec2 uv = vec2(fract(vUv.x + uCloudOffset), vUv.y);
         // Texture is uploaded as SRGB8_ALPHA8 (hardware-linearized by WebGL2); no extra pow(2.2).
-        vec3 sky = texture2D(tSky, uv).rgb * 0.90;
+        vec3 sky = texture2D(tSky, uv).rgb * 0.86;
+        // Keep the blues rich through AgX and let the sunlit cloud crowns push into HDR.
+        float skyLum = dot(sky, vec3(0.2126, 0.7152, 0.0722));
+        sky = max(mix(vec3(skyLum), sky, 1.2), 0.0) * (1.0 + smoothstep(0.42, 0.8, skyLum) * 0.75);
 
         vec3 dir = normalize(vDir + vec3(1e-5));
         float sunDot = clamp(dot(dir, uSunDir), 0.0, 1.0);
@@ -374,9 +391,9 @@ function createThenSkyDome(sunDir) {
         float s2 = sunDot * sunDot;
         float s4 = s2 * s2;
         float s8 = s4 * s4;
-        float mieWide = s2 * 0.095 + s4 * 0.16;
-        float sunHalo = s8 * 0.44;
-        float sunCorona = pow(max(0.0001, sunDot), 64.0) * 0.85;
+        float mieWide = s2 * 0.025 + s4 * 0.07;
+        float sunHalo = s8 * 0.24;
+        float sunCorona = pow(max(0.0001, sunDot), 64.0) * 0.7;
         float sunCore = smoothstep(0.9984, 0.9996, sunDot) * 3.1;
 
         // Subtle radial sunbeams fanning softly from the solar azimuth near the horizon.
@@ -384,9 +401,9 @@ function createThenSkyDome(sunDir) {
         vec3 upS = cross(side, uSunDir);
         float ang = atan(dot(dir, upS), dot(dir, side));
         float rayWave = 0.5 + 0.5 * sin(ang * 9.0 + uCloudOffset * 18.0) * sin(ang * 5.0 - 1.1);
-        float rays = pow(sunDot, 4.5) * (1.0 - smoothstep(0.985, 0.999, sunDot)) * rayWave * 0.16;
+        float rays = pow(sunDot, 4.5) * (1.0 - smoothstep(0.985, 0.999, sunDot)) * rayWave * rayWave * 0.34;
 
-        sky += uHorizonWarm * horizonBand * (0.28 + 0.85 * s2);
+        sky += uHorizonWarm * horizonBand * (0.06 + 0.9 * s2);
         sky += uSunColor * (mieWide + sunHalo + sunCorona + sunCore + rays);
 
         gl_FragColor = vec4(max(sky, 0.0), 1.0);

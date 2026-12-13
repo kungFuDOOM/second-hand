@@ -222,38 +222,53 @@ const GradeShader = {
         alpha = centerSample.a;
       }
 
-      // Cinematic gritty sci-fi HDR color grade (filmic S-curve, warm-vs-cold split-tone, saturation).
       float isNow = step(0.5, uTimeline);
       float isHigh = 1.0 - step(0.5, uLowQuality);
-      float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-      float shadowMask = 1.0 - smoothstep(0.0, 0.22, luma);
-      float hiMask = smoothstep(0.07, 0.85, luma);
+      const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
-      // Subtle cool toe lift so deep crevices stay legible without washing out blacks.
-      vec3 shadowLift = mix(vec3(0.003, 0.008, 0.015), vec3(0.001, 0.0038, 0.0072), isNow);
-      color += shadowLift * shadowMask;
+      // High only: 4-tap clarity (unsharp mask on the luma ratio, clamped so emissives don't halo).
+      if (isHigh > 0.5) {
+        vec2 px = 1.6 / vec2(textureSize(tDiffuse, 0));
+        float around = 0.25 * (
+          dot(texture2D(tDiffuse, vUv + px).rgb, LUMA) +
+          dot(texture2D(tDiffuse, vUv - px).rgb, LUMA) +
+          dot(texture2D(tDiffuse, vUv + vec2(px.x, -px.y)).rgb, LUMA) +
+          dot(texture2D(tDiffuse, vUv + vec2(-px.x, px.y)).rgb, LUMA));
+        float ratio = clamp((dot(color, LUMA) + 0.012) / (around + 0.012), 0.72, 1.32);
+        color *= 1.0 + (ratio - 1.0) * 0.38;
+      }
 
-      // Split tone: THEN crisp cobalt shadows vs golden Mediterranean highlights;
-      // NOW deep petrol-teal shadows contrasting with rich copper-amber sodium, fire & emissive highlights.
-      vec3 thenTint = mix(vec3(0.89, 0.985, 1.12), vec3(1.09, 1.025, 0.90), hiMask);
-      vec3 nowTintHigh = mix(vec3(0.77, 0.94, 1.16), vec3(1.09, 1.01, 0.91), hiMask);
-      vec3 nowTintLow = mix(vec3(0.83, 0.955, 1.12), vec3(1.04, 1.00, 0.97), hiMask);
-      vec3 nowTint = mix(nowTintLow, nowTintHigh, isHigh);
-      color *= mix(thenTint, nowTint, isNow);
+      // Split tone (luma-neutral): cool shadows against warm highlights.
+      // THEN cobalt / Mediterranean gold, NOW petrol teal / sodium amber.
+      float luma = dot(color, LUMA);
+      float shadowMask = 1.0 - smoothstep(0.01, 0.30, luma);
+      // Warmth of the incoming pixel (-1 cold .. 1 warm). Cold highlights (fog, LEDs) skip most of the
+      // warm highlight tint so they don't wash out to grey.
+      float warmth = clamp((color.r - color.b) / (luma + 0.02), -1.0, 1.0);
+      float hiMask = smoothstep(0.20, 0.90, luma) * mix(0.3, 1.0, smoothstep(-0.25, 0.10, warmth));
+      vec3 shadowTint = mix(vec3(0.88, 0.98, 1.17), vec3(0.80, 0.98, 1.20), isNow);
+      vec3 hiTint = mix(vec3(1.13, 1.02, 0.84), vec3(1.17, 1.00, 0.80), isNow);
+      vec3 split = mix(vec3(1.0), shadowTint, shadowMask) * mix(vec3(1.0), hiTint, hiMask);
+      color *= split / mix(1.0, dot(split, LUMA), 0.85);
+      // Warm/cold separation: push each pixel further toward the side it already leans to.
+      float sep = warmth * mix(0.07, 0.11, isNow);
+      color *= vec3(1.0 + sep, 1.0, 1.0 - sep);
 
-      // Filmic S-curve contrast around mid-grey pivot with crisp highlight rolloff.
-      float contrastPivot = mix(0.20, 0.175, isNow);
-      float contrastSlope = mix(mix(1.09, 1.13, isHigh), mix(1.13, 1.22, isHigh), isNow);
-      color = max(contrastPivot + (color - contrastPivot) * contrastSlope, 0.0);
+      // Filmic S-curve in stops around mid-grey: deepens low-mids harder than it lifts highlights.
+      // The boost fades out away from the pivot, so unlike a linear contrast it can never clip to zero.
+      float lumaIn = max(dot(color, LUMA), 1e-5);
+      float contrastAmt = mix(mix(0.42, 0.62, isHigh), mix(0.46, 0.78, isHigh), isNow);
+      float stops = log2(lumaIn / 0.21);
+      color *= exp2(stops * contrastAmt * mix(1.0, 0.55, step(0.0, stops)) * exp(-stops * stops * 0.08));
 
       // Per-timeline saturation: THEN vivid coastal sunlit midtones;
       // NOW gritty desaturated steel/concrete that pops warm amber fires/sodium and cyan Authority screens.
       float gradedLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
       float hdrTap = 1.0 - smoothstep(0.88, 2.2, gradedLuma);
-      float thenSat = 1.0 + 0.28 * hdrTap;
+      float thenSat = 1.0 + 0.34 * hdrTap;
       float nowWarmHighlight = smoothstep(0.18, 0.88, max(color.r - color.b, 0.0));
       float nowCyanAccent = smoothstep(0.14, 0.65, max(color.b - color.r, 0.0) * smoothstep(0.20, 0.80, color.g));
-      float nowSat = mix(mix(0.82, 0.76, isHigh), mix(1.08, 1.18, isHigh), max(nowWarmHighlight, nowCyanAccent * 0.88));
+      float nowSat = mix(mix(0.92, 0.97, isHigh), mix(1.10, 1.24, isHigh), max(nowWarmHighlight, nowCyanAccent * 0.88));
       float targetSat = mix(thenSat, nowSat, isNow);
       float lowHealthDesat = clamp(uLowHealth, 0.0, 1.0) * 0.30;
       targetSat = max(0.45, targetSat - lowHealthDesat);
@@ -333,19 +348,27 @@ const GradeShader = {
         color = mix(color, color + uFlashColor * 0.9, edgeTintAlpha);
       }
 
-      // Cinematic vignette + subtle shadow-weighted film grain on High (breaks up dark banding cleanly).
+      // Cinematic vignette.
       float baseVig = mix(0.06, uVignette, isHigh);
       float nowVigBoost = mix(0.06, 0.145, isHigh);
       float activeVignette = mix(baseVig, baseVig + nowVigBoost, isNow);
       float vig = 1.0 - smoothstep(0.18, 0.76, distSq) * activeVignette;
       color *= vig;
 
+      // Shadow floor (both tiers, after the vignette so corners keep detail): gain deep shadows to
+      // recover texture, plus a small tinted toe so nothing lands on pure black. Fades out by mid-grey.
+      float floorLuma = dot(color, LUMA);
+      float toeW = 0.012 / (0.012 + floorLuma);
+      vec3 toe = mix(vec3(0.0032, 0.0034, 0.0042), vec3(0.0025, 0.0039, 0.0054), isNow);
+      color += toe * toeW;
+
       // Death camera drop fade to black (0 during alive gameplay).
       color *= (1.0 - clamp(uDeathFade, 0.0, 1.0));
 
+      // Film grain, scaled with brightness so it textures mids without sparkling in the lifted shadows.
       float grainHash = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-      float grainAmp = mix(0.0085, 0.0038, uLowQuality);
-      color += grainHash * grainAmp * (0.35 + 0.65 * (1.0 - smoothstep(0.0, 0.42, gradedLuma)));
+      float grainAmp = mix(1.0, 0.45, uLowQuality);
+      color += grainHash * grainAmp * (0.0016 + 0.09 * min(dot(color, LUMA), 0.09)) * (1.0 - clamp(uDeathFade, 0.0, 1.0));
 
       gl_FragColor = vec4(max(color, 0.0), alpha);
     }
@@ -367,7 +390,7 @@ export function createPostStack({
   width = window.innerWidth,
   height = window.innerHeight,
 }) {
-  const BASE_EXPOSURE = 1.05;
+  const BASE_EXPOSURE = 1.14;
   let exposureMultiplier = 1.0;
   renderer.toneMapping = THREE.AgXToneMapping;
   renderer.toneMappingExposure = BASE_EXPOSURE;
@@ -527,11 +550,11 @@ export function createPostStack({
     // THEN keeps sunlit coastal stonework & foliage sharp with only sun corona & specular highlights blooming.
     if (t >= 0.5) {
       bloomPass.strength = 0.28;
-      bloomPass.radius = 0.54;
-      bloomPass.threshold = 1.16;
+      bloomPass.radius = 0.52;
+      bloomPass.threshold = 1.22;
     } else {
       bloomPass.strength = 0.18;
-      bloomPass.radius = 0.44;
+      bloomPass.radius = 0.5;
       bloomPass.threshold = 1.58;
     }
   }

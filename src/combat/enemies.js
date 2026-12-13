@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinnedHierarchy } from 'three/addons/utils/SkeletonUtils.js';
 import { clamp, damp, lerp } from '../core/math.js';
 import { ENEMY_FIRE_TUNING, enemyHitChance } from './enemyAccuracy.js';
-import { createSoldierCrouch, findSoldierMesh, SOLDIER_VARIANTS } from './soldierModel.js';
+import { createSoldierCrouch, findSoldierMesh, SOLDIER_VARIANTS, addCharacterFill } from './soldierModel.js';
 import { PLAYER_TUNING } from '../player/player.js';
 import { LAYER_NOW, LAYER_SHARED, LAYER_THEN } from '../world/levelMerrow.js';
 
@@ -515,6 +515,7 @@ export function createEnemies({
     // The death fade keeps each soldier's own texture, so the prototype needs a map to share its program.
     fadePrototypeMat.color.set('#ffffff');
     fadePrototypeMat.map = variantAsset('asf').material.map;
+    addCharacterFill(fadePrototypeMat, true);
   }
 
   // Gameplay soldiers seen from far away (the pod room view) use the decimated Low geometry. It is
@@ -636,6 +637,7 @@ export function createEnemies({
 
     const fadeMat = fadePrototypeMat.clone();
     fadeMat.map = [rig.material].flat()[0].map; // first: the textured surface
+    addCharacterFill(fadeMat, true); // faces must not drop to black as the body fades
     ownedMaterials.push(fadeMat);
 
     // Procedural cover crouch (no crouch clip ships with the model).

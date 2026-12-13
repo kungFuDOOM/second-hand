@@ -21,46 +21,57 @@ const SKY_FRAG = /* glsl */ `
   }
 
   void main() {
-    vec2 baseCoord = vec2(vW.x + vW.z * 0.35, mix(vW.z, vW.y * 2.1, uFire));
-    vec2 p = baseCoord * 0.72 + vec2(uTime * 0.38, uTime * 0.09);
+    // Project the view ray onto a distant cloud deck so the openings read as deep sky with parallax.
+    vec3 ray = normalize(vW - cameraPosition);
+    vec2 deck = mix(
+      cameraPosition.xz + ray.xz / max(ray.y, 0.22) * 26.0,
+      vec2((vW.x + vW.z) * 2.6 + ray.x * 5.0, vW.y * 5.5 - ray.y * 5.0),
+      uFire
+    );
+    vec2 p = deck * 0.13 + vec2(uTime * 0.14, uTime * 0.04);
 
-    // High tier adds domain-warped billowing storm thunderheads & sheet-lightning arcs; Low stays 2-octave cheap.
     float n1 = vnoise(p);
     float n2 = vnoise(p * 2.15 + vec2(4.2, -2.7));
-    float cloud = n1 * 0.62 + n2 * 0.38;
-    float billow = cloud;
+    float billow = n1 * 0.62 + n2 * 0.38;
     float rim = 0.0;
     float bolt = 0.0;
 
     if (uHigh > 0.5) {
-      vec2 warp = vec2(n1 - 0.5, n2 - 0.5) * 1.45;
-      float n3 = vnoise((p + warp) * 3.4 - vec2(uTime * 0.22, uTime * 0.06));
-      float n4 = vnoise((p - warp * 0.6) * 7.2 + vec2(uTime * 0.31, -uTime * 0.12));
-      billow = cloud * 0.50 + n3 * 0.34 + n4 * 0.16;
-      // Silver-blue backlit cloud rims peeking through dark bruised storm bellies.
-      rim = smoothstep(0.56, 0.88, billow) * (1.0 - smoothstep(0.84, 0.98, billow));
-      // Jagged sheet-lightning vein crackling across cloud fissures during lightning flash.
-      float ridge = 1.0 - abs(vnoise(baseCoord * 1.6 + vec2(uTime * 0.15, floor(uTime * 1.3) * 3.7)) * 2.0 - 1.0);
-      bolt = pow(clamp(ridge, 0.0, 1.0), 14.0) * smoothstep(0.18, 0.9, uFlash);
+      // Domain-warped thunderheads, silver rims and a forked bolt during the flash.
+      vec2 warp = vec2(n1 - 0.5, n2 - 0.5) * 1.3;
+      float n3 = vnoise((p + warp) * 3.4 - vec2(uTime * 0.09, uTime * 0.03));
+      float n4 = vnoise((p - warp * 0.6) * 8.2 + vec2(uTime * 0.16, -uTime * 0.07));
+      billow = billow * 0.52 + n3 * 0.32 + n4 * 0.16;
+      rim = smoothstep(0.34, 0.52, billow) * (1.0 - smoothstep(0.52, 0.82, billow)) * (0.35 + n4);
+      if (uFlash > 0.01) {
+        float seed = floor(uTime * 1.3) * 3.7;
+        float ridge = 1.0 - abs(vnoise(p * 2.6 + warp * 1.6 + seed) * 2.0 - 1.0);
+        bolt = pow(clamp(ridge, 0.0, 1.0), 22.0) * smoothstep(0.12, 0.8, uFlash);
+      }
     }
 
-    vec3 belly = vec3(0.008, 0.014, 0.028);
-    vec3 slate = vec3(0.065, 0.105, 0.165);
-    vec3 silver = vec3(0.22, 0.34, 0.48);
-    vec3 c = mix(belly, slate, smoothstep(0.22, 0.76, billow));
-    c += silver * rim * 0.72;
+    // Breaks in the deck glow with cold moonlight; the bellies stay slate blue, never black.
+    float gap = 1.0 - smoothstep(0.36, 0.52, billow);
+    float moon = pow(max(dot(ray, vec3(-0.487, 0.83, -0.27)), 0.0), 3.0);
+    vec3 c = mix(vec3(0.012, 0.032, 0.085), vec3(0.04, 0.085, 0.19), smoothstep(0.38, 0.72, billow));
+    c = mix(c, vec3(0.07, 0.23, 0.55) + vec3(0.45, 0.62, 0.85) * moon, gap);
+    c += vec3(0.2, 0.4, 0.75) * rim * (0.45 + 0.6 * moon);
+    c += vec3(0.75, 1.05, 1.65) * uFlash * (0.4 + billow * 1.3);
+    c += vec3(3.2, 3.9, 5.0) * bolt * 2.4;
 
-    // Electric ice-blue lightning scatter illuminating cloud undersides + crisp arc vein.
-    c += vec3(0.75, 1.05, 1.65) * uFlash * (0.28 + billow * 1.15);
-    c += vec3(2.2, 2.8, 3.8) * bolt * 2.2;
-
-    // Distant burning city skyline glow & rolling smoke silhouettes through corridor windows.
+    // Burning city outside the barred windows: fire glow, smoke, and a skyline with a few lit windows.
     if (uFire > 0.5) {
       float smoke = vnoise(vec2(vUv.x * 6.5 + uTime * 0.28, vUv.y * 4.5 - uTime * 0.95));
-      float flicker = 0.68 + 0.32 * vnoise(vec2(vUv.x * 11.0, uTime * 5.5 - vUv.y * 5.0));
-      float horizonFire = smoothstep(0.82, 0.02, vUv.y) * flicker;
-      vec3 emberCol = mix(vec3(2.1, 0.48, 0.06), vec3(1.1, 0.22, 0.03), vUv.y);
-      c += emberCol * horizonFire * (0.45 + 0.75 * (1.0 - smoke * 0.55));
+      float flicker = 0.72 + 0.28 * vnoise(vec2(vUv.x * 11.0, uTime * 5.5 - vUv.y * 5.0));
+      float horizonFire = smoothstep(0.92, 0.05, vUv.y) * flicker;
+      vec3 emberCol = mix(vec3(2.3, 0.62, 0.08), vec3(1.0, 0.22, 0.04), vUv.y);
+      c = mix(c, c * 0.6 + emberCol * flicker, horizonFire * (0.9 - smoke * 0.4));
+      float col = floor(vUv.x * 13.0 + vW.x);
+      float roof = 0.14 + 0.38 * hash(vec2(col, 3.0)) * hash(vec2(col, 9.0) + 1.3);
+      if (vUv.y < roof) {
+        float lit = step(0.86, hash(floor(vec2(vUv.x * 52.0 + vW.x * 4.0, vUv.y * 24.0))));
+        c = vec3(0.07, 0.035, 0.04) + vec3(1.6, 0.7, 0.18) * lit;
+      }
     }
     gl_FragColor = vec4(c, 1.0);
   }
@@ -84,7 +95,7 @@ const RAIN_VERT = /* glsl */ `
     vec3 toCam = p - cameraPosition;
     float dist = max(0.5, length(toCam));
     vec3 side = normalize(cross(dir, toCam));
-    p += side * position.x * 0.0085 + dir * position.y * 0.44;
+    p += side * position.x * 0.011 + dir * position.y * 0.56;
     float distFade = smoothstep(0.9, 2.2, dist) * (1.0 - smoothstep(24.0, 42.0, dist));
     vA = (position.y + 0.5) * distFade;
     vGlint = fract(aDrop.w * 19.37);
@@ -220,9 +231,9 @@ export function createStorm({ rifts, windows, audio, floorAt = () => 0 }) {
         varying float vA;
         varying float vGlint;
         void main() {
-          vec3 col = mix(vec3(0.46, 0.64, 0.86), vec3(0.95, 0.72, 0.45), step(0.84, vGlint) * 0.55);
+          vec3 col = mix(vec3(0.62, 0.82, 1.08), vec3(1.25, 0.86, 0.46), step(0.82, vGlint) * 0.7);
           col *= (1.0 + uFlash * 3.4);
-          gl_FragColor = vec4(col, vA * 0.34);
+          gl_FragColor = vec4(col, vA * 0.46);
         }
       `,
       transparent: true,
