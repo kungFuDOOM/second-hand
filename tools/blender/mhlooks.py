@@ -12,6 +12,7 @@ LOOKS = {
     'voss': dict(
         skin='old_caucasian_male', iris='grey', brows='eyebrow009', age=0.55, race={'caucasian': 1.0},
         weight=-0.45, muscle=0.2, tint=(0.95, 0.94, 0.96), hair=(150, 146, 140), hair_cover=0.85,
+        shaved_temples=True,
         stubble=0.28, wrinkles=0.8, brow_color=(122, 112, 100), lids=0.12, scowl=0.3,
         shape={
             'head/head-scale-horiz-decr': 0.35, 'head/head-scale-vert-incr': 0.2, 'head/head-rectangular': 0.25,

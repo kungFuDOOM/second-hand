@@ -270,6 +270,11 @@ def paint(look, base, pos, hit, mouth_z, nose_z):
 
     # Buzz cut: short dense hairs above the hairline, thinning into the skin at the edge.
     line = hairline(azimuth) + 0.0025 * value_noise(pos, 180, 12)
+    if look.get('shaved_temples'):
+        # Keep hair strictly above the peaked-cap lower band (c.z = 1.712 -> +0.026 above EYE_Z,
+        # plus generous margin) so no grey hair peeks out at the temples or sides.
+        cap_line = 0.044 + 0.010 * np.cos(np.radians(azimuth))
+        line = np.maximum(line, cap_line)
     scalp = np.clip((z - line) / 0.010 + 0.5, 0, 1)
     ear = _bell(ax - 0.084, 0.016) * _bell(z + 0.015, 0.032) * _bell(y + 0.035, 0.026)
     scalp *= 1 - np.clip(ear * 2.2 - 0.2, 0, 1)

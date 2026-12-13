@@ -17,69 +17,69 @@ function assetUrl(relativePath) {
  */
 const TIMELINE_PRESETS = Object.freeze({
   // THEN (2411): luminous late-morning coastal sun with golden architectural highlights,
-  // warm limestone/foliage bounce fill, cool cerulean shadows, and clean coastal aerial haze.
+  // warm limestone/foliage bounce fill, deeper cerulean shadows, and crisp coastal aerial haze.
   0: {
     key: {
-      color: '#ffedd0',
-      intensity: 2.65,
-      position: [-13, 21, -11],
+      color: '#ffe5bc',
+      intensity: 2.82,
+      position: [-16, 19, -11],
       target: [1, 0, 0],
       shadowRadius: 2.2,
       shadowBounds: [-24, 24, 18, -18],
     },
     hemi: {
-      skyColor: '#6ab8ff',
-      groundColor: '#bfa476',
-      intensity: 0.94,
+      skyColor: '#58afff',
+      groundColor: '#b59462',
+      intensity: 0.84,
     },
     points: [
       // Under North arcade (west) - warm cafe lantern
-      { position: [-9.5, 2.85, -7.8], color: '#ffc054', intensity: 11.5, distance: 14, decay: 2 },
+      { position: [-9.5, 2.85, -7.8], color: '#ffba48', intensity: 14.5, distance: 15, decay: 2 },
       // Under North arcade (east) - warm shop lantern
-      { position: [8.5, 2.85, -7.8], color: '#ffc054', intensity: 11.5, distance: 14, decay: 2 },
+      { position: [8.5, 2.85, -7.8], color: '#ffba48', intensity: 14.5, distance: 15, decay: 2 },
       // Tram stop canopy warm overhead lamp
-      { position: [0.0, 2.95, 4.1], color: '#ffce6e', intensity: 7.0, distance: 12, decay: 2 },
+      { position: [0.0, 2.95, 4.1], color: '#ffc964', intensity: 8.5, distance: 12, decay: 2 },
       // East plaza lamp post warm fill (also muzzle-flash borrow slot)
-      { position: [12.0, 4.0, -2.5], color: '#ffc25e', intensity: 9.0, distance: 14, decay: 2 },
+      { position: [12.0, 4.0, -2.5], color: '#ffbc52', intensity: 11.0, distance: 14, decay: 2 },
     ],
-    fogColor: '#88ccf8',
-    fogDensity: 0.0052,
-    envIntensity: 0.78,
+    fogColor: '#82c8f8',
+    fogDensity: 0.0048,
+    envIntensity: 0.76,
     envRotY: Math.PI * 0.22,
-    fallbackBg: '#62b4f2',
+    fallbackBg: '#5aaef0',
   },
 
-  // NOW (2650): moody enclosed industrial lid atmosphere — deeper steel-slate shadows
-  // carved by high-contrast amber sodium pools and icy Authority LED strips.
+  // NOW (2650): gritty cinematic sci-fi storm & enclosed industrial lid — deep slate-navy shadows
+  // carved by strong raking moonlight/storm key, fiery sodium amber pools, and razor-cold cyan Authority LEDs.
   1: {
     key: {
-      color: '#9cc4e8',
-      intensity: 1.65,
-      position: [4, 24, 3],
+      color: '#a8d4fa',
+      intensity: 2.35,
+      position: [-12, 20, -7],
       target: [0, 0, 0],
-      shadowRadius: 2.8,
+      shadowRadius: 2.6,
       shadowBounds: [-24, 24, 18, -18],
     },
     hemi: {
-      skyColor: '#567a9a',
-      groundColor: '#22303e',
-      intensity: 0.70,
+      skyColor: '#3f698f',
+      groundColor: '#131c26',
+      intensity: 0.44,
     },
     points: [
-      // West avenue sodium overhead fixture (warm orange industrial pool)
-      { position: [-7.8, 4.9, -1.2], color: '#ff8a24', intensity: 58.0, distance: 26, decay: 2, flicker: 0.045 },
-      // Central Ration Block 17 bulkhead + bronze plaque cold Authority LED
-      { position: [3.2, 3.2, -3.2], color: '#92e2ff', intensity: 40.0, distance: 22, decay: 2, flicker: 0.012 },
+      // West avenue sodium overhead fixture (molten amber industrial pool)
+      { position: [-7.8, 4.9, -1.2], color: '#ff7a16', intensity: 88.0, distance: 28, decay: 2, flicker: 0.06 },
+      // Central Ration Block 17 bulkhead + bronze plaque razor-cold Authority LED
+      { position: [3.2, 3.2, -3.2], color: '#68dcff', intensity: 60.0, distance: 24, decay: 2, flicker: 0.015 },
       // South security checkpoint / converted tram stop sodium lamp
-      { position: [0.2, 3.1, 3.6], color: '#ff8a24', intensity: 52.0, distance: 22, decay: 2, flicker: 0.038 },
+      { position: [0.2, 3.1, 3.6], color: '#ff7814', intensity: 78.0, distance: 24, decay: 2, flicker: 0.05 },
       // East containment bulkhead cold Authority LED (also muzzle-flash borrow slot)
-      { position: [13.5, 4.8, 0.2], color: '#8edeff', intensity: 44.0, distance: 24, decay: 2, flicker: 0.015 },
+      { position: [13.5, 4.8, 0.2], color: '#64d6ff', intensity: 66.0, distance: 26, decay: 2, flicker: 0.018 },
     ],
-    fogColor: '#1e2e3d',
-    fogDensity: 0.020,
-    envIntensity: 0.72,
+    fogColor: '#101c28',
+    fogDensity: 0.022,
+    envIntensity: 0.56,
     envRotY: 0,
-    fallbackBg: '#16222e',
+    fallbackBg: '#0b141e',
   },
 });
 
@@ -89,37 +89,37 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
   merrow: null,
   'then-arcade': null,
   'pod-bay': Object.freeze({
-    keyIntensity: 0.28,
-    hemiIntensity: 0.34,
-    envIntensity: 0.44,
-    fogColor: '#16222e',
-    fogDensity: 0.026,
+    keyIntensity: 0.18,
+    hemiIntensity: 0.22,
+    envIntensity: 0.36,
+    fogColor: '#0c151f',
+    fogDensity: 0.024,
     shadowTarget: Object.freeze([-50, 0, 0]),
     shadowBounds: Object.freeze([-9, 9, 8, -8]),
     points: Object.freeze([
-      Object.freeze({ position: [-47.4, 1.1, 3.15], color: '#ff7824', intensity: 14.0, distance: 11, decay: 2, flicker: 0.06 }),
-      Object.freeze({ position: [-49.4, 2.85, -0.8], color: '#a2d6ff', intensity: 18.0, distance: 12, decay: 2, flicker: 0.012 }),
-      Object.freeze({ position: [-51.9, 0.9, 0.9], color: '#32e2e2', intensity: 9.0, distance: 8, decay: 2, flicker: 0.015 }),
-      Object.freeze({ position: [-46.2, 2.5, 0.0], color: '#8fd8ff', intensity: 12.0, distance: 11, decay: 2, flicker: 0.01 }),
+      Object.freeze({ position: [-47.4, 1.1, 3.15], color: '#ff6414', intensity: 22.0, distance: 12, decay: 2, flicker: 0.075 }),
+      Object.freeze({ position: [-49.4, 2.85, -0.8], color: '#8cd4ff', intensity: 24.0, distance: 13, decay: 2, flicker: 0.015 }),
+      Object.freeze({ position: [-51.9, 0.9, 0.9], color: '#1ef2e8', intensity: 16.0, distance: 9, decay: 2, flicker: 0.018 }),
+      Object.freeze({ position: [-46.2, 2.5, 0.0], color: '#6acaff', intensity: 15.0, distance: 11, decay: 2, flicker: 0.012 }),
     ]),
   }),
   'ration-corridor': Object.freeze({
-    keyIntensity: 0.22,
-    hemiIntensity: 0.30,
-    envIntensity: 0.40,
-    fogColor: '#1b2936',
-    fogDensity: 0.032,
+    keyIntensity: 0.14,
+    hemiIntensity: 0.20,
+    envIntensity: 0.32,
+    fogColor: '#0d1722',
+    fogDensity: 0.024,
     shadowTarget: Object.freeze([-32, 0, 0]),
     shadowBounds: Object.freeze([-18, 18, 14, -14]),
     points: Object.freeze([
-      // 0: Single warm sodium pool at mid-corridor junction / side door
-      Object.freeze({ position: [-29.6, 2.72, 0.0], color: '#ff8a24', intensity: 38.0, distance: 16, decay: 2, flicker: 0.055 }),
+      // 0: High-contrast warm sodium pool at mid-corridor junction / side door
+      Object.freeze({ position: [-29.6, 2.72, 0.0], color: '#ff7816', intensity: 54.0, distance: 18, decay: 2, flicker: 0.065 }),
       // 1: Entrance / queue station cold Authority LED strip
-      Object.freeze({ position: [-41.8, 2.75, 0.0], color: '#90dcff', intensity: 21.0, distance: 14, decay: 2, flicker: 0.015 }),
+      Object.freeze({ position: [-41.8, 2.75, 0.0], color: '#6ad8ff', intensity: 29.0, distance: 15, decay: 2, flicker: 0.016 }),
       // 2: Bulkhead approach cold LED + crisp red status contrast
-      Object.freeze({ position: [-22.6, 2.70, 0.0], color: '#86d4ff', intensity: 23.0, distance: 13, decay: 2, flicker: 0.015 }),
+      Object.freeze({ position: [-22.6, 2.70, 0.0], color: '#64d0ff', intensity: 30.0, distance: 14, decay: 2, flicker: 0.016 }),
       // 3: Mid-range target lane cold LED (also muzzle-flash borrow slot)
-      Object.freeze({ position: [-35.6, 2.75, 0.0], color: '#8edaff', intensity: 18.0, distance: 12, decay: 2, flicker: 0.012 }),
+      Object.freeze({ position: [-35.6, 2.75, 0.0], color: '#6ed4ff', intensity: 25.0, distance: 13, decay: 2, flicker: 0.014 }),
     ]),
   }),
 });
@@ -166,14 +166,14 @@ function createBakedThenSkyTexture() {
 
   // 1. Multi-stop coastal Mediterranean sky gradient (y = 0 zenith -> y = h/2 horizon -> y = h nadir).
   const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0.0, '#0f47b0');   // deep sapphire zenith
-  grad.addColorStop(0.18, '#1b6ed6');  // crisp cobalt upper sky
-  grad.addColorStop(0.32, '#3498f0');  // rich cerulean mid-sky
-  grad.addColorStop(0.43, '#6ac4fa');  // bright coastal turquoise
-  grad.addColorStop(0.485, '#bfe9ff'); // luminous aerial-haze horizon
-  grad.addColorStop(0.505, '#d8f1ff'); // warm-tinted horizon mist band
-  grad.addColorStop(0.56, '#92cef2');  // below-horizon coastal reflection haze
-  grad.addColorStop(1.0, '#5a9ed1');
+  grad.addColorStop(0.0, '#0a338c');   // deep atmospheric sapphire zenith
+  grad.addColorStop(0.16, '#1458c4');  // crisp cobalt upper sky
+  grad.addColorStop(0.31, '#2b86e8');  // rich cerulean mid-sky
+  grad.addColorStop(0.425, '#62bdf8'); // luminous coastal turquoise
+  grad.addColorStop(0.482, '#c8eaff'); // bright aerial-haze horizon
+  grad.addColorStop(0.504, '#f0e9d8'); // warm sunlit coastal mist band
+  grad.addColorStop(0.56, '#8cc8ec');  // below-horizon coastal reflection haze
+  grad.addColorStop(1.0, '#4f92c8');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
@@ -194,7 +194,7 @@ function createBakedThenSkyTexture() {
       ctx.translate(px, cy);
       if (angle !== 0) ctx.rotate(angle);
       ctx.scale(1, ry / rx);
-      const rg = ctx.createRadialGradient(-rx * 0.08, -rx * 0.16, rx * 0.06, 0, 0, rx);
+      const rg = ctx.createRadialGradient(-rx * 0.1, -rx * 0.18, rx * 0.05, 0, 0, rx);
       for (const [stop, col] of colorStops) rg.addColorStop(stop, col);
       ctx.fillStyle = rg;
       ctx.beginPath();
@@ -204,21 +204,21 @@ function createBakedThenSkyTexture() {
     }
   }
 
-  // High-altitude silky cirrus streaks (y = 85..185).
-  for (let i = 0; i < 34; i++) {
+  // High-altitude silky cirrus streaks sweeping across the upper cobalt vault (y = 75..190).
+  for (let i = 0; i < 42; i++) {
     const cx = rand() * w;
-    const cy = 88 + rand() * 98;
-    const rx = 95 + rand() * 145;
-    const ry = 7 + rand() * 11;
-    const ang = (rand() - 0.5) * 0.16;
+    const cy = 76 + rand() * 112;
+    const rx = 105 + rand() * 165;
+    const ry = 6 + rand() * 12;
+    const ang = (rand() - 0.5) * 0.22;
     drawPuff(
       cx,
       cy,
       rx,
       ry,
       [
-        [0.0, 'rgba(255, 253, 248, 0.24)'],
-        [0.45, 'rgba(232, 246, 255, 0.12)'],
+        [0.0, 'rgba(255, 250, 240, 0.30)'],
+        [0.45, 'rgba(232, 245, 255, 0.14)'],
         [1.0, 'rgba(200, 232, 255, 0.0)'],
       ],
       ang
@@ -226,85 +226,85 @@ function createBakedThenSkyTexture() {
   }
 
   // Soft distant coastal stratocumulus layer near horizon (y = 285..358).
-  for (let i = 0; i < 42; i++) {
+  for (let i = 0; i < 48; i++) {
     const cx = rand() * w;
-    const cy = 286 + rand() * 68;
-    const rx = 75 + rand() * 130;
-    const ry = 13 + rand() * 19;
+    const cy = 284 + rand() * 72;
+    const rx = 80 + rand() * 140;
+    const ry = 13 + rand() * 20;
     drawPuff(cx, cy, rx, ry, [
-      [0.0, 'rgba(255, 252, 246, 0.56)'],
-      [0.52, 'rgba(226, 244, 255, 0.28)'],
-      [1.0, 'rgba(182, 226, 255, 0.0)'],
+      [0.0, 'rgba(255, 248, 236, 0.62)'],
+      [0.52, 'rgba(226, 240, 255, 0.30)'],
+      [1.0, 'rgba(182, 224, 255, 0.0)'],
     ]);
   }
 
-  // Hero multi-lit cumulus cloud clusters at mid-elevation (y = 188..320).
+  // Hero multi-lit cumulus cloud clusters at mid-elevation with sculpted cool bases and golden rims.
   const clusters = [
-    { x: 0.02, y: 266, sc: 1.22 },
-    { x: 0.13, y: 236, sc: 1.04 },
-    { x: 0.25, y: 278, sc: 0.94 },
-    { x: 0.36, y: 252, sc: 0.88 },
-    { x: 0.44, y: 242, sc: 1.16 },
-    { x: 0.56, y: 272, sc: 0.98 },
-    { x: 0.67, y: 230, sc: 1.26 },
-    { x: 0.78, y: 274, sc: 0.96 },
-    { x: 0.90, y: 248, sc: 1.10 },
+    { x: 0.02, y: 262, sc: 1.28 },
+    { x: 0.13, y: 232, sc: 1.08 },
+    { x: 0.25, y: 274, sc: 0.96 },
+    { x: 0.36, y: 248, sc: 0.92 },
+    { x: 0.44, y: 236, sc: 1.22 },
+    { x: 0.56, y: 268, sc: 1.02 },
+    { x: 0.67, y: 224, sc: 1.32 },
+    { x: 0.78, y: 270, sc: 1.00 },
+    { x: 0.90, y: 244, sc: 1.16 },
   ];
 
   for (const cl of clusters) {
     const baseX = cl.x * w;
     const baseY = cl.y;
-    const puffs = 7;
+    const puffs = 8;
 
-    // 1. Cool cerulean-slate cloud shadow base.
+    // 1. Deeper cerulean-indigo cloud shadow belly for stronger sunlit volume.
     for (let k = 0; k < puffs; k++) {
       const dx = (k - (puffs - 1) * 0.5) * 34 * cl.sc + (rand() - 0.5) * 18;
-      const dy = 14 * cl.sc + (rand() - 0.5) * 10;
-      const rx = (50 + rand() * 34) * cl.sc;
-      const ry = (21 + rand() * 12) * cl.sc;
+      const dy = 16 * cl.sc + (rand() - 0.5) * 10;
+      const rx = (52 + rand() * 34) * cl.sc;
+      const ry = (22 + rand() * 12) * cl.sc;
       drawPuff(baseX + dx, baseY + dy, rx, ry, [
-        [0.0, 'rgba(130, 186, 232, 0.60)'],
-        [0.62, 'rgba(138, 194, 240, 0.26)'],
-        [1.0, 'rgba(142, 200, 244, 0.0)'],
+        [0.0, 'rgba(104, 158, 212, 0.72)'],
+        [0.6, 'rgba(122, 178, 228, 0.32)'],
+        [1.0, 'rgba(136, 194, 240, 0.0)'],
       ]);
     }
 
     // 2. Soft pearl-blue cloud mid-body volume.
     for (let k = 0; k < puffs + 2; k++) {
       const t = k / (puffs + 1) - 0.5;
-      const dx = t * 172 * cl.sc + (rand() - 0.5) * 24;
-      const arch = (1.0 - Math.min(1, Math.abs(t) * 2.0)) * 22 * cl.sc;
+      const dx = t * 176 * cl.sc + (rand() - 0.5) * 24;
+      const arch = (1.0 - Math.min(1, Math.abs(t) * 2.0)) * 24 * cl.sc;
       const dy = -arch * 0.55 + (rand() - 0.5) * 11;
-      const rx = (44 + (1.0 - Math.abs(t)) * 38 + rand() * 18) * cl.sc;
-      const ry = (24 + (1.0 - Math.abs(t)) * 16 + rand() * 10) * cl.sc;
+      const rx = (45 + (1.0 - Math.abs(t)) * 38 + rand() * 18) * cl.sc;
+      const ry = (25 + (1.0 - Math.abs(t)) * 16 + rand() * 10) * cl.sc;
       drawPuff(baseX + dx, baseY + dy, rx, ry, [
-        [0.0, 'rgba(235, 247, 255, 0.78)'],
-        [0.58, 'rgba(210, 236, 255, 0.44)'],
-        [1.0, 'rgba(186, 224, 252, 0.0)'],
+        [0.0, 'rgba(232, 244, 255, 0.84)'],
+        [0.58, 'rgba(202, 230, 252, 0.48)'],
+        [1.0, 'rgba(180, 218, 250, 0.0)'],
       ]);
     }
 
-    // 3. Sunlit warm cream-white cumulus crowns catching late-morning sun.
-    for (let k = 0; k < puffs + 3; k++) {
-      const t = k / (puffs + 2) - 0.5;
-      const dx = t * 162 * cl.sc + (rand() - 0.5) * 20;
-      const arch = (1.0 - Math.min(1, Math.abs(t) * 2.1)) * 30 * cl.sc;
-      const dy = -arch - 4 * cl.sc + (rand() - 0.5) * 10;
-      const rx = (34 + (1.0 - Math.abs(t)) * 34 + rand() * 16) * cl.sc;
-      const ry = (20 + (1.0 - Math.abs(t)) * 16 + rand() * 9) * cl.sc;
+    // 3. Sunlit warm cream-gold cumulus crowns catching coastal sun.
+    for (let k = 0; k < puffs + 4; k++) {
+      const t = k / (puffs + 3) - 0.5;
+      const dx = t * 166 * cl.sc + (rand() - 0.5) * 20;
+      const arch = (1.0 - Math.min(1, Math.abs(t) * 2.05)) * 34 * cl.sc;
+      const dy = -arch - 5 * cl.sc + (rand() - 0.5) * 10;
+      const rx = (34 + (1.0 - Math.abs(t)) * 36 + rand() * 16) * cl.sc;
+      const ry = (20 + (1.0 - Math.abs(t)) * 17 + rand() * 9) * cl.sc;
       drawPuff(baseX + dx, baseY + dy, rx, ry, [
-        [0.0, 'rgba(255, 252, 242, 0.92)'],
-        [0.48, 'rgba(252, 252, 250, 0.58)'],
-        [1.0, 'rgba(224, 244, 255, 0.0)'],
+        [0.0, 'rgba(255, 249, 232, 0.96)'],
+        [0.46, 'rgba(255, 246, 228, 0.64)'],
+        [1.0, 'rgba(224, 242, 255, 0.0)'],
       ]);
     }
   }
 
-  // Subtle soft mist veil right across horizon seam so fog merges seamlessly.
+  // Subtle warm-tinted mist veil across horizon seam so fog merges seamlessly.
   const hazeGrad = ctx.createLinearGradient(0, h * 0.42, 0, h * 0.56);
-  hazeGrad.addColorStop(0.0, 'rgba(182, 228, 255, 0.0)');
-  hazeGrad.addColorStop(0.55, 'rgba(212, 238, 255, 0.32)');
-  hazeGrad.addColorStop(1.0, 'rgba(155, 212, 245, 0.0)');
+  hazeGrad.addColorStop(0.0, 'rgba(182, 226, 255, 0.0)');
+  hazeGrad.addColorStop(0.55, 'rgba(234, 236, 228, 0.36)');
+  hazeGrad.addColorStop(1.0, 'rgba(155, 210, 242, 0.0)');
   ctx.fillStyle = hazeGrad;
   ctx.fillRect(0, h * 0.42, w, h * 0.14);
 
@@ -322,8 +322,8 @@ function createBakedThenSkyTexture() {
 /**
  * Builds a single-draw-call stylized HDR sky dome for THEN (2411):
  * samples the prebaked gradient + multi-lit cloud texture (1 texture tap per pixel)
- * plus physically inspired Mie forward solar scatter, golden horizon warmth, and
- * a crisp HDR sun disc/corona. Rendered after opaque geometry for Early-Z culling.
+ * plus physically inspired Mie forward solar scatter, golden horizon warmth, subtle
+ * solar crepuscular rays, and a crisp HDR sun disc/corona.
  */
 function createThenSkyDome(sunDir) {
   const skyTex = createBakedThenSkyTexture();
@@ -331,8 +331,8 @@ function createThenSkyDome(sunDir) {
     tSky: { value: skyTex },
     uCloudOffset: { value: 0 },
     uSunDir: { value: sunDir.clone().normalize() },
-    uSunColor: { value: new THREE.Color(2.15, 1.88, 1.42) },
-    uHorizonWarm: { value: new THREE.Color(0.28, 0.21, 0.12) },
+    uSunColor: { value: new THREE.Color(2.45, 1.98, 1.36) },
+    uHorizonWarm: { value: new THREE.Color(0.42, 0.27, 0.14) },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -364,23 +364,30 @@ function createThenSkyDome(sunDir) {
       void main() {
         vec2 uv = vec2(fract(vUv.x + uCloudOffset), vUv.y);
         // Texture is uploaded as SRGB8_ALPHA8 (hardware-linearized by WebGL2); no extra pow(2.2).
-        vec3 sky = texture2D(tSky, uv).rgb * 0.92;
+        vec3 sky = texture2D(tSky, uv).rgb * 0.90;
 
         vec3 dir = normalize(vDir + vec3(1e-5));
         float sunDot = clamp(dot(dir, uSunDir), 0.0, 1.0);
-        float horizonBand = pow(clamp(1.0 - abs(dir.y), 0.0, 1.0), 4.2);
+        float horizonBand = pow(clamp(1.0 - abs(dir.y), 0.0, 1.0), 3.6);
 
-        // Broad atmospheric Mie scattering around the solar hemisphere + warm coastal horizon bounce.
+        // Broad atmospheric Mie scattering + warm sunlit horizon glow + delicate solar rays.
         float s2 = sunDot * sunDot;
         float s4 = s2 * s2;
         float s8 = s4 * s4;
-        float mieWide = s2 * 0.075 + s4 * 0.13;
-        float sunHalo = s8 * 0.36;
-        float sunCorona = pow(max(0.0001, sunDot), 76.0) * 0.72;
-        float sunCore = smoothstep(0.9985, 0.9996, sunDot) * 2.8;
+        float mieWide = s2 * 0.095 + s4 * 0.16;
+        float sunHalo = s8 * 0.44;
+        float sunCorona = pow(max(0.0001, sunDot), 64.0) * 0.85;
+        float sunCore = smoothstep(0.9984, 0.9996, sunDot) * 3.1;
 
-        sky += uHorizonWarm * horizonBand * (0.24 + 0.76 * s2);
-        sky += uSunColor * (mieWide + sunHalo + sunCorona + sunCore);
+        // Subtle radial sunbeams fanning softly from the solar azimuth near the horizon.
+        vec3 side = normalize(cross(uSunDir, vec3(0.0, 1.0, 0.0)));
+        vec3 upS = cross(side, uSunDir);
+        float ang = atan(dot(dir, upS), dot(dir, side));
+        float rayWave = 0.5 + 0.5 * sin(ang * 9.0 + uCloudOffset * 18.0) * sin(ang * 5.0 - 1.1);
+        float rays = pow(sunDot, 4.5) * (1.0 - smoothstep(0.985, 0.999, sunDot)) * rayWave * 0.16;
+
+        sky += uHorizonWarm * horizonBand * (0.28 + 0.85 * s2);
+        sky += uSunColor * (mieWide + sunHalo + sunCorona + sunCore + rays);
 
         gl_FragColor = vec4(max(sky, 0.0), 1.0);
       }
@@ -421,8 +428,8 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   keyLight.shadow.camera.right = 24;
   keyLight.shadow.camera.top = 18;
   keyLight.shadow.camera.bottom = -18;
-  keyLight.shadow.bias = -0.00022;
-  keyLight.shadow.normalBias = 0.018;
+  keyLight.shadow.bias = -0.0005;
+  keyLight.shadow.normalBias = 0.036;
   keyLight.shadow.radius = TIMELINE_PRESETS[0].key.shadowRadius;
   lightGroup.add(keyLight);
   lightGroup.add(keyLight.target);

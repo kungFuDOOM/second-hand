@@ -134,7 +134,7 @@ export function buildPodBaySection(ctx) {
       lift = THREE.MathUtils.clamp(lift + (closed ? -dt : dt) * 2.2, 0, 1);
       door.position.y = 1.26 + DOOR_UP * lift;
       if (room.visible) fire.update(time);
-      lamp.value = Math.sin(time * 6) > 0 ? 3.2 : 0.5;
+      lamp.value = Math.sin(time * 6) > 0 ? 4.4 : 0.45;
     },
     /**
      * Called every frame with the world camera. The room is not drawn from beyond the bulkhead, or
@@ -166,9 +166,9 @@ export function buildPodBaySection(ctx) {
         l.distance = distance;
         l.decay = 2;
       };
-      set(1, -49.4, 2.85, -0.8, '#a9d8ff', 17, 12);
-      set(2, -51.9, 0.9, 0.9, '#35e0e0', 8, 8);
-      set(0, FIRE.x - 0.4, 1.1, FIRE.z - 0.5, '#ff7a26', 13 * fire.flicker(time), 10);
+      set(1, -49.4, 2.85, -0.8, '#8cd4ff', 24, 13);
+      set(2, -51.9, 0.9, 0.9, '#1ef2e8', 16, 9);
+      set(0, FIRE.x - 0.4, 1.1, FIRE.z - 0.5, '#ff6414', 22 * fire.flicker(time), 12);
     },
     /** Boot warmup: the single room mesh is behind the camera, so force it to draw once. */
     setWarmupVisible(visible) {

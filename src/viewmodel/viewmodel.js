@@ -311,28 +311,28 @@ const VM_LIGHT_PRESETS = Object.freeze({
   0: {
     // THEN (2411): warm sunlit autumn key, crisp sky rim, balanced fill.
     keyColor: '#ffecd0',
-    keyIntensity: 2.5,
+    keyIntensity: 2.65,
     keyPos: [1.4, 2.2, 1.3],
-    rimColor: '#cfe8ff',
-    rimIntensity: 1.72,
+    rimColor: '#c4e4ff',
+    rimIntensity: 1.9,
     rimPos: [-1.8, 1.3, -1.6],
-    fillSky: '#b7d6f2',
-    fillGround: '#5d503d',
-    fillIntensity: 0.92,
-    envIntensity: 0.96,
+    fillSky: '#a8cef0',
+    fillGround: '#594b38',
+    fillIntensity: 0.82,
+    envIntensity: 1.02,
   },
   1: {
-    // NOW (2650): crisp overhead Authority key, warm sodium edge rim, slate concrete fill.
-    keyColor: '#d0e4f8',
-    keyIntensity: 2.28,
-    keyPos: [1.2, 2.4, 1.2],
-    rimColor: '#ffb266',
-    rimIntensity: 1.85,
-    rimPos: [-1.8, 1.2, -1.5],
-    fillSky: '#86a2be',
-    fillGround: '#293440',
-    fillIntensity: 0.84,
-    envIntensity: 0.9,
+    // NOW (2650): razor-cold overhead Authority key vs molten sodium rim light for gritty sci-fi contrast.
+    keyColor: '#bce0ff',
+    keyIntensity: 2.55,
+    keyPos: [1.2, 2.5, 1.1],
+    rimColor: '#ff9a3c',
+    rimIntensity: 2.45,
+    rimPos: [-1.9, 1.15, -1.45],
+    fillSky: '#6888a8',
+    fillGround: '#1a232e',
+    fillIntensity: 0.62,
+    envIntensity: 1.05,
   },
 });
 
@@ -445,20 +445,20 @@ function polishViewmodelMaterials(root, renderer) {
 
       if (mat.normalMap) {
         mat.normalMapType = THREE.TangentSpaceNormalMap;
-        mat.normalScale.set(1.0, 1.0);
+        mat.normalScale.set(isGun ? 1.14 : 1.08, isGun ? 1.14 : 1.08);
       }
 
       // Preserve double-sided only where needed (gun interiors/sights are authored double-sided).
       if (isGun) {
         mat.side = THREE.DoubleSide;
-        mat.envMapIntensity = 1.32;
-        mat.aoMapIntensity = 0.88;
+        mat.envMapIntensity = 1.54;
+        mat.aoMapIntensity = 0.92;
       } else if (isArms) {
         mat.side = THREE.FrontSide;
-        mat.envMapIntensity = 0.78;
-        mat.aoMapIntensity = 0.82;
+        mat.envMapIntensity = 0.86;
+        mat.aoMapIntensity = 0.88;
       } else {
-        mat.envMapIntensity = 1.02;
+        mat.envMapIntensity = 1.12;
       }
 
       mat.needsUpdate = true;

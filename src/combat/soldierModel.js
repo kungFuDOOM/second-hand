@@ -164,7 +164,27 @@ async function loadTier(loader, reference, boundingSphere, tier) {
       if (skin.normalMap) skin.normalMap.anisotropy = aniso;
       if (skin.roughnessMap) skin.roughnessMap.anisotropy = aniso;
       if (skin.metalnessMap) skin.metalnessMap.anisotropy = aniso;
-      skin.envMapIntensity = tier === 'Low' ? 1.0 : 1.16;
+      skin.envMapIntensity = tier === 'Low' ? 1.0 : 1.28;
+      if (tier !== 'Low') {
+        if (skin.normalMap) skin.normalScale.set(1.12, 1.12);
+        skin.customProgramCacheKey = () => 'sh-soldier-rim-v1';
+        skin.onBeforeCompile = (shader) => {
+          shader.fragmentShader = shader.fragmentShader.replace(
+            '#include <lights_fragment_end>',
+            `#include <lights_fragment_end>
+            {
+              // Crisp cinematic rim light separating soldier silhouettes from moody sci-fi corridors.
+              vec3 rimV = normalize(vViewPosition);
+              float rimNdv = clamp(dot(normal, rimV), 0.0, 1.0);
+              float rimFres = pow(1.0 - rimNdv, 3.1);
+              float rimUp = smoothstep(-0.25, 0.85, normal.y);
+              vec3 rimTint = mix(vec3(0.42, 0.24, 0.12), vec3(0.26, 0.44, 0.56), rimUp);
+              float rimSpecMask = mix(0.45, 1.15, clamp(metalnessFactor + (1.0 - roughnessFactor) * 0.5, 0.0, 1.0));
+              reflectedLight.indirectSpecular += rimTint * rimFres * rimSpecMask * 0.58;
+            }`
+          );
+        };
+      }
       if (film) makeCornea(film);
       const material = film ? [skin, film] : skin;
       return [variant, { geometry, material, triangles: geometry.index.count / 3 }];
