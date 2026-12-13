@@ -144,7 +144,10 @@ export function boxProject(material, zone, { puddles = false, timeUniform = null
           {
             vec3 bpV = normalize(vViewPosition);
             float bpFres = pow(1.0 - clamp(dot(normal, bpV), 0.0, 1.0), 3.0);
-            reflectedLight.indirectSpecular += vec3(0.22, 0.32, 0.42) * bpFres * 0.38;
+            // Cold sky sheen with a warm break near the wreck fires: wet ground reads bright, not black.
+            float bpWarm = max(1.0 - length(vBpWorld.xz - vec2(-14.5, 6.0)) / 12.0, 1.0 - length(vBpWorld.xz - vec2(15.6, 7.0)) / 11.0);
+            vec3 bpSheen = mix(vec3(0.24, 0.40, 0.62), vec3(0.85, 0.38, 0.10), clamp(bpWarm * 1.5, 0.0, 1.0));
+            reflectedLight.indirectSpecular += bpSheen * bpFres * 0.7;
           }`
         );
     }
@@ -152,7 +155,7 @@ export function boxProject(material, zone, { puddles = false, timeUniform = null
     shader.fragmentShader = frag;
   };
   const variantTag = hasRipples ? 'puddle-ripples' : hasEdgeWear ? 'metal-wear' : 'base';
-  material.customProgramCacheKey = () => `sh-box-probe-v4-${variantTag}`;
+  material.customProgramCacheKey = () => `sh-box-probe-v5-${variantTag}`;
   return material;
 }
 

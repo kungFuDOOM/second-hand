@@ -129,6 +129,88 @@ export function rebindGeometry(source, reference) {
   return geometry;
 }
 
+/**
+ * Character readability, in the shader so it costs no lights, passes or draws. Lit colour is
+ * soft-maxed against a fraction of the surface albedo (a "beauty light" from just above the
+ * camera), so faces and eyes under a cap brim never fall to black, while brightly lit surfaces
+ * are almost unchanged. Values are linear, before exposure and tone mapping.
+ */
+export const CHARACTER_FILL = Object.freeze({
+  skin: 0.25, // head surfaces: face, ears, hair
+  eye: 0.42,
+  body: 0.055, // suits, armour, weapon
+  skinAo: 0.65, // how much of the baked occlusion is cancelled on the head
+  eyeAo: 0.9,
+});
+
+const glsl = (v) => v.toFixed(3);
+// View-space direction of the fill: slightly left of and above the camera.
+const FILL_DIR = 'normalize(vec3(-0.3, 0.42, 0.86))';
+
+/**
+ * Head variants use a 2:1 atlas with the head in the right half; both eyeballs map to one disc
+ * near its top left (tools/blender/mhhead.py). High and Medium add the rim light; Low does not.
+ */
+export function addCharacterFill(material, low) {
+  const image = material.map?.image;
+  const hasHead = { value: image && image.width > image.height * 1.5 ? 1 : 0 };
+  material.customProgramCacheKey = () => `sh-soldier-fill-v2-${low ? 'low' : 'high'}`;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.shHasHead = hasHead;
+    let fragment = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float shHasHead;')
+      // The bake darkens eye sockets twice (albedo and occlusion map); give most of the second back.
+      .replace(
+        '#include <aomap_fragment>',
+        `float shHead = 0.0;
+        float shEye = 0.0;
+        #ifdef USE_MAP
+          shHead = shHasHead * step(0.5, vMapUv.x);
+          shEye = shHead * step(distance(vec2(vMapUv.x * 2.0 - 1.0, vMapUv.y), vec2(0.18, 0.21)), 0.18);
+        #endif
+        ${THREE.ShaderChunk.aomap_fragment.replace(
+          'reflectedLight.indirectDiffuse *= ambientOcclusion;',
+          `ambientOcclusion = mix(ambientOcclusion, 1.0, max(shHead * ${glsl(CHARACTER_FILL.skinAo)}, shEye * ${glsl(CHARACTER_FILL.eyeAo)}));
+          reflectedLight.indirectDiffuse *= ambientOcclusion;`
+        )}`
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `{
+          float shShape = 0.45 + 0.55 * clamp(dot(normal, ${FILL_DIR}), 0.0, 1.0);
+          float shK = mix(mix(${glsl(CHARACTER_FILL.body)}, ${glsl(CHARACTER_FILL.skin)}, shHead), ${glsl(CHARACTER_FILL.eye)}, shEye);
+          vec3 shFloor = diffuseColor.rgb * vec3(1.06, 1.0, 0.95) * shK * mix(shShape, 1.0, shEye);
+          outgoingLight = sqrt(outgoingLight * outgoingLight + shFloor * shFloor);
+          ${
+            low
+              ? ''
+              : `// Soft cool edge on heads, to lift the profile off a dark wall.
+          float shEdge = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0);
+          outgoingLight += vec3(0.035, 0.055, 0.08) * shEdge * shHead * (1.0 - shEye);`
+          }
+        }
+        #include <opaque_fragment>`
+      );
+    if (!low) {
+      fragment = fragment.replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        {
+          // Crisp cinematic rim light separating soldier silhouettes from moody sci-fi corridors.
+          vec3 rimV = normalize(vViewPosition);
+          float rimNdv = clamp(dot(normal, rimV), 0.0, 1.0);
+          float rimFres = pow(1.0 - rimNdv, 3.1);
+          float rimUp = smoothstep(-0.25, 0.85, normal.y);
+          vec3 rimTint = mix(vec3(0.42, 0.24, 0.12), vec3(0.26, 0.44, 0.56), rimUp);
+          float rimSpecMask = mix(0.45, 1.15, clamp(metalnessFactor + (1.0 - roughnessFactor) * 0.5, 0.0, 1.0));
+          reflectedLight.indirectSpecular += rimTint * rimFres * rimSpecMask * 0.62;
+        }`
+      );
+    }
+    shader.fragmentShader = fragment;
+  };
+}
+
 /** A wet film over the eye: black and additive, so only its reflections are drawn. */
 function makeCornea(material) {
   material.name = 'soldier-cornea';
@@ -139,6 +221,15 @@ function makeCornea(material) {
   material.transparent = true;
   material.blending = THREE.AdditiveBlending;
   material.depthWrite = false;
+  // A small fixed catchlight, so eyes stay alive where the dim environment gives no reflection.
+  material.customProgramCacheKey = () => 'sh-soldier-cornea-v1';
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `outgoingLight += vec3(0.5) * pow(clamp(dot(reflect(-normalize(vViewPosition), normal), ${FILL_DIR}), 0.0, 1.0), 300.0);
+      #include <opaque_fragment>`
+    );
+  };
 }
 
 async function loadTier(loader, reference, boundingSphere, tier) {
@@ -165,26 +256,8 @@ async function loadTier(loader, reference, boundingSphere, tier) {
       if (skin.roughnessMap) skin.roughnessMap.anisotropy = aniso;
       if (skin.metalnessMap) skin.metalnessMap.anisotropy = aniso;
       skin.envMapIntensity = tier === 'Low' ? 1.0 : 1.28;
-      if (tier !== 'Low') {
-        if (skin.normalMap) skin.normalScale.set(1.12, 1.12);
-        skin.customProgramCacheKey = () => 'sh-soldier-rim-v1';
-        skin.onBeforeCompile = (shader) => {
-          shader.fragmentShader = shader.fragmentShader.replace(
-            '#include <lights_fragment_end>',
-            `#include <lights_fragment_end>
-            {
-              // Crisp cinematic rim light separating soldier silhouettes from moody sci-fi corridors.
-              vec3 rimV = normalize(vViewPosition);
-              float rimNdv = clamp(dot(normal, rimV), 0.0, 1.0);
-              float rimFres = pow(1.0 - rimNdv, 3.1);
-              float rimUp = smoothstep(-0.25, 0.85, normal.y);
-              vec3 rimTint = mix(vec3(0.42, 0.24, 0.12), vec3(0.26, 0.44, 0.56), rimUp);
-              float rimSpecMask = mix(0.45, 1.15, clamp(metalnessFactor + (1.0 - roughnessFactor) * 0.5, 0.0, 1.0));
-              reflectedLight.indirectSpecular += rimTint * rimFres * rimSpecMask * 0.58;
-            }`
-          );
-        };
-      }
+      if (tier !== 'Low' && skin.normalMap) skin.normalScale.set(1.12, 1.12);
+      addCharacterFill(skin, tier === 'Low');
       if (film) makeCornea(film);
       const material = film ? [skin, film] : skin;
       return [variant, { geometry, material, triangles: geometry.index.count / 3 }];

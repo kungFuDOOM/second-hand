@@ -8,6 +8,9 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
  */
 const MAX_VOLUMES = 8;
 
+/** Current outdoor lightning level (already gated by reducedFlash), shared with the light shafts. */
+export const stormFlash = { value: 0 };
+
 const FogShader = {
   uniforms: {
     tDiffuse: { value: null },
@@ -21,6 +24,8 @@ const FogShader = {
     uSphere: { value: Array.from({ length: MAX_VOLUMES }, () => new THREE.Vector4()) },
     uTint: { value: Array.from({ length: MAX_VOLUMES }, () => new THREE.Vector4()) },
     uFlash: { value: 0 },
+    uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+    uSunTint: { value: new THREE.Color() },
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: /* glsl */ `
@@ -31,6 +36,8 @@ const FogShader = {
     uniform float uTime, uDensity, uFlash;
     uniform vec3 uColor;
     uniform vec3 uHorizonTint;
+    uniform vec3 uSunDir;
+    uniform vec3 uSunTint;
     uniform vec4 uSphere[${MAX_VOLUMES}];
     uniform vec4 uTint[${MAX_VOLUMES}];
     varying vec2 vUv;
@@ -77,12 +84,16 @@ const FogShader = {
 
       float groundFog = (1.0 - exp(-odLow * drift));
       float midFog = (1.0 - exp(-odMid * (0.85 + 0.15 * w3)));
-      float maxCap = uDensity > 0.03 ? 0.46 : 0.22;
+      float maxCap = uDensity > 0.03 ? 0.4 : 0.2;
       float f = min(groundFog * 0.82 + midFog * 0.48, maxCap);
 
       float heightBlend = smoothstep(0.2, 6.8, world.y);
       vec3 fogRgb = mix(uColor, uHorizonTint, heightBlend) * (1.0 + uFlash * 1.15);
       vec3 col = mix(base.rgb, fogRgb, f);
+
+      // Forward scatter toward the key light: additive, so it only ever brightens the haze.
+      float sunAmt = pow(max(dot(rd, uSunDir), 0.0), 6.0);
+      col += uSunTint * sunAmt * (1.0 - exp(-len * 0.055)) * (1.0 + uFlash * 2.0);
 
       // Localized volumetric glow pools around wreck fires (subtle live flicker) and storm roof rifts.
       float fireFlicker = 0.92 + 0.08 * sin(uTime * 11.3) * cos(uTime * 17.7);
@@ -96,7 +107,7 @@ const FogShader = {
         a = a * a * (3.0 - 2.0 * a) * uTint[i].w;
         float warmBoost = uTint[i].r > uTint[i].b ? fireFlicker : (1.0 + uFlash * 1.35);
         // Additive volumetric scatter so fire & storm light enrich shadows without muddying contrast.
-        col += uTint[i].rgb * warmBoost * a * 1.15;
+        col += uTint[i].rgb * warmBoost * a * 1.05;
       }
 
       gl_FragColor = vec4(max(col, 0.0), base.a);
@@ -143,10 +154,14 @@ export function createFogVolumes({
       u.uProjInv.value.copy(camera.projectionMatrixInverse);
       u.uViewInv.value.copy(camera.matrixWorld);
       u.uFlash.value = flash;
+      stormFlash.value = flash;
       const now = timeline === 1;
-      u.uDensity.value = now ? 0.068 : 0.015;
-      u.uColor.value.setRGB(now ? 0.032 : 0.44, now ? 0.056 : 0.58, now ? 0.088 : 0.78);
-      u.uHorizonTint.value.setRGB(now ? 0.064 : 0.66, now ? 0.098 : 0.76, now ? 0.148 : 0.90);
+      u.uDensity.value = now ? 0.055 : 0.014;
+      // NOW ground mist is warm-leaning and the upper bank cold; both stay above the scene's shadow level.
+      u.uColor.value.setRGB(now ? 0.048 : 0.66, now ? 0.052 : 0.64, now ? 0.074 : 0.66);
+      u.uHorizonTint.value.setRGB(now ? 0.052 : 0.46, now ? 0.098 : 0.66, now ? 0.17 : 0.94);
+      u.uSunDir.value.set(now ? -0.487 : -0.589, now ? 0.6 : 0.5, now ? -0.284 : -0.405).normalize();
+      u.uSunTint.value.setRGB(now ? 0.022 : 0.2, now ? 0.045 : 0.13, now ? 0.08 : 0.06);
       for (let i = 0; i < volumes.length && i < MAX_VOLUMES; i++) {
         u.uTint.value[i].w = now ? volumes[i].strength : 0;
       }

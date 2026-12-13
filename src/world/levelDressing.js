@@ -126,13 +126,13 @@ export async function createLevelDressing({
 
   const matte = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.86,
-    metalness: 0.05,
+    roughness: 0.9,
+    metalness: 0.02,
     normalMap: stoneN,
     roughnessMap: stoneR,
     envMapIntensity: 0.92,
   });
-  matte.normalScale.set(0.95, 0.95);
+  matte.normalScale.set(1.3, 1.3);
 
   const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
 
@@ -142,13 +142,13 @@ export async function createLevelDressing({
     if (!metals[key]) {
       const m = new THREE.MeshStandardMaterial({
         vertexColors: true,
-        roughness: era ? 0.44 : 0.50,
-        metalness: era ? 0.72 : 0.62,
+        roughness: era ? 0.36 : 0.44,
+        metalness: era ? 0.74 : 0.62,
         normalMap: metalN,
         roughnessMap: metalR,
         envMapIntensity: era ? 1.65 : 0.95,
       });
-      m.normalScale.set(0.76, 0.76);
+      m.normalScale.set(1.0, 1.0);
       metals[key] = era ? boxProject(m, zone, { edgeWear: 0.78 }) : m;
     }
     return metals[key];
@@ -510,7 +510,7 @@ export async function createLevelDressing({
     for (const [zone, mat] of Object.entries(metals)) {
       if (!probes[zone]) continue;
       mat.envMap = probes[zone];
-      mat.envMapIntensity = 1.75;
+      mat.envMapIntensity = 2.05;
       mat.needsUpdate = true;
     }
   }

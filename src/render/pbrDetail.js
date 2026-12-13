@@ -88,10 +88,13 @@ export function enhanceWorldPbr(
     wetRipples = 0.0,
     rimStrength = 0.0,
     rimTint = [0.16, 0.28, 0.38],
+    scratches = 0.0,
+    stains = 0.0,
+    wetness = 0.0,
     timeUniform = null,
   } = {}
 ) {
-  const cacheKey = `sh-pbr-v3-${key}`;
+  const cacheKey = `sh-pbr-v4-${key}`;
   material.customProgramCacheKey = () => cacheKey;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uShHigh = sharedPbrHigh;
@@ -130,6 +133,9 @@ export function enhanceWorldPbr(
     const hasMicroBump = microBump > 0.001;
     const hasWetRipples = wetRipples > 0.001 && hasPuddles && Boolean(timeUniform);
     const hasRim = rimStrength > 0.001;
+    const hasScratches = scratches > 0.001;
+    const hasStains = stains > 0.001;
+    const hasWetness = wetness > 0.001;
 
     const colorPatch = /* glsl */ `
       #include <color_fragment>
@@ -142,6 +148,31 @@ export function enhanceWorldPbr(
       diffuseColor.rgb *= (1.0 + shMacroSigned * ${macroColorAmp.toFixed(4)} + shMicro * 0.032);
       float shEdgeMask = 0.0;
       float shStreakMask = 0.0;
+      float shStain = 0.0;
+      float shScratch = 0.0;
+      float shWet = 0.0;
+      ${
+        hasStains
+          ? `
+      if (uShHigh > 0.5) {
+        // Blotchy oil / soot stains: darker and slicker than the surface around them.
+        float shStainN = shValueNoise2D(shFaceUv * 1.35 + vec2(7.1, 2.3)) * 0.68 + shValueNoise2D(shRotUv * 4.7) * 0.32;
+        shStain = smoothstep(0.54, 0.78, shStainN) * ${stains.toFixed(3)};
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.66, 0.63, 0.58), shStain);
+      }`
+          : ''
+      }
+      ${
+        hasWetness
+          ? `
+      if (uShHigh > 0.5) {
+        // Damp patches: mostly on up-facing surfaces, partly clinging to walls.
+        shWet = smoothstep(0.36, 0.66, shMacroNoise(shFaceUv * 0.62 + vec2(-5.3, 8.9))) *
+          mix(0.45, 1.0, smoothstep(0.4, 0.95, vShWorldNormal.y)) * ${wetness.toFixed(3)};
+        diffuseColor.rgb *= 1.0 - 0.2 * shWet;
+      }`
+          : ''
+      }
       ${
         hasGrime
           ? `
@@ -182,6 +213,20 @@ export function enhanceWorldPbr(
           : ''
       }
       ${
+        hasScratches
+          ? `
+      if (uShHigh > 0.5) {
+        // Fine scuffs in two directions; faded by pixel footprint so they never shimmer at range.
+        float shScFade = 1.0 - smoothstep(0.005, 0.018, length(fwidth(shFaceUv)));
+        float shSc = max(
+          shValueNoise2D(vec2(shRotUv.x * 3.0, shRotUv.y * 58.0)),
+          shValueNoise2D(vec2(shFaceUv.x * 47.0 + 9.0, shFaceUv.y * 2.4)) - 0.05);
+        shScratch = smoothstep(0.72, 0.92, shSc) * shScFade * ${scratches.toFixed(3)};
+        diffuseColor.rgb *= 1.0 + 0.55 * shScratch;
+      }`
+          : ''
+      }
+      ${
         hasUpward
           ? `
       float shUpMask = smoothstep(0.55, 0.96, vShWorldNormal.y) * (0.65 + 0.35 * shMacro) * ${upwardStrength.toFixed(4)};
@@ -206,9 +251,12 @@ export function enhanceWorldPbr(
     const roughPatch = /* glsl */ `
       #include <roughnessmap_fragment>
       roughnessFactor = clamp(roughnessFactor + shMacroSigned * ${macroRoughAmp.toFixed(4)} + shMicro * 0.052, 0.06, 1.0);
+      ${hasStains ? `roughnessFactor = mix(roughnessFactor, 0.30, shStain * 0.7);` : ''}
+      ${hasWetness ? `roughnessFactor = mix(roughnessFactor, 0.14, shWet * 0.82);` : ''}
+      ${hasScratches ? `roughnessFactor = mix(roughnessFactor, 0.15, shScratch * 0.85);` : ''}
       ${
         hasRainStreaks
-          ? `roughnessFactor = mix(roughnessFactor, 0.28, shStreakMask * 0.75);`
+          ? `roughnessFactor = mix(roughnessFactor, 0.2, shStreakMask * 0.8);`
           : ''
       }
       ${
@@ -244,7 +292,7 @@ export function enhanceWorldPbr(
           float shDet = dot(shDpx, shR1);
           if (abs(shDet) > 1e-5) {
             vec3 shGrad = sign(shDet) * (shDhx * shR1 + shDhy * shR2) / max(abs(shDet), 1e-3);
-            normal = normalize(normal - clamp(shGrad, vec3(-0.18), vec3(0.18)));
+            normal = normalize(normal - clamp(shGrad, vec3(-0.26), vec3(0.26)));
           }
         }`
             : ''
