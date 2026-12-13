@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, lerp } from '../core/math.js';
+import { samplePistolInspect } from './pistolInspect.js';
 
 /**
  * The Verger-9 sidearm in first person. The gun (tools/blender/pistol_vm.py) sits beside the SMG in
@@ -46,6 +47,10 @@ const SLIDE_TRAVEL = 3.4;
 // Support hand: the right hand mirrored, pushed out, down and forward so its fingers wrap over it.
 const SUPPORT_OFFSET = new THREE.Vector3(0.9, -1.3, 1.7);
 const WRAP_SPREAD = 0.06; // how far the support fingers stay open around the other hand
+const COM = new THREE.Vector3(0, 9, 10); // the gun flips about this point
+const MAG_CENTRE = new THREE.Vector3(0, 1.8, 5.8);
+const CANCEL_SECONDS = 0.08; // a cancelled inspect is home within 0.1 s
+const FINGER_LAG = 0.022; // each finger closes a little after the one before it
 
 const CHANNELS = ['gx', 'gy', 'gz', 'pitch', 'yaw', 'roll', 'lx', 'ly', 'lz', 'lroll', 'open', 'mag', 'magx', 'slide', 'trigger'];
 
@@ -169,6 +174,8 @@ function dressMaterials(root, renderer) {
   });
 }
 
+const FINGERS = ['thumb', 'point', 'middle', 'ring', 'pink'];
+
 const mirrorQuat = (q) => new THREE.Quaternion(q.x, -q.y, -q.z, q.w);
 
 const _q = new THREE.Quaternion();
@@ -183,6 +190,47 @@ const _bend = new THREE.Vector3();
 const _elbow = new THREE.Vector3();
 const _axis = new THREE.Vector3();
 const _elbowDrop = new THREE.Vector3();
+const _restQuat = new THREE.Quaternion();
+const _freePos = new THREE.Vector3();
+const _freeQuat = new THREE.Quaternion();
+const _magQuat = new THREE.Quaternion();
+const _inverse = new THREE.Quaternion();
+const _centre = new THREE.Vector3();
+
+/** Everything a frame poses, so an interrupted inspect can ease out of exactly what was on screen. */
+const createRigPose = () => ({
+  gunPos: new THREE.Vector3(),
+  gunQuat: new THREE.Quaternion(),
+  rightPos: new THREE.Vector3(),
+  rightQuat: new THREE.Quaternion(),
+  leftPos: new THREE.Vector3(),
+  leftQuat: new THREE.Quaternion(),
+  magPos: new THREE.Vector3(), // gun space
+  magQuat: new THREE.Quaternion(), // gun space
+  magShow: true,
+  slide: 0,
+  trigger: 0,
+  rightOpen: FINGERS.map(() => 0),
+  leftOpen: 0,
+});
+
+function blendRigPose(out, from, w) {
+  for (const key in out) {
+    const value = out[key];
+    if (value?.isVector3) value.lerp(from[key], w);
+    else if (value?.isQuaternion) value.slerp(from[key], w);
+    else if (Array.isArray(value)) value.forEach((v, i) => (value[i] = lerp(v, from[key][i], w)));
+    else if (typeof value === 'number') out[key] = lerp(value, from[key], w);
+  }
+  out.magShow = out.magShow || from.magShow;
+}
+
+function copyRigPose(out, from) {
+  for (const key in from) {
+    if (from[key]?.isVector3 || from[key]?.isQuaternion) out[key].copy(from[key]);
+    else out[key] = Array.isArray(from[key]) ? [...from[key]] : from[key];
+  }
+}
 
 /**
  * Two-bone arm solver in the space of the upper arm's parent. The idle pose supplies bone twist and
@@ -265,7 +313,6 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
   const ejectAnchor = anchor(-1.7, 11.6, 12);
 
   const find = (prefix) => bones.find((b) => b.name.startsWith(prefix));
-  const FINGERS = ['thumb', 'point', 'middle', 'ring', 'pink'];
   let arms = null;
   let rightFingers = [];
   let leftFingers = [];
@@ -282,7 +329,7 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
       for (let j = 1; j <= 3; j++) {
         const right = finger('R', name, j);
         const left = finger('L', name, j);
-        rightFingers.push({ bone: right, grip: right.quaternion.clone() });
+        rightFingers.push({ bone: right, grip: right.quaternion.clone(), open: bindPose.get(right.name), digit: FINGERS.indexOf(name) });
         // The support index wraps like a middle finger instead of reaching for the trigger.
         const source = name === 'point' ? finger('R', 'middle', j) : right;
         leftFingers.push({ bone: left, grip: mirrorQuat(source.quaternion), open: bindPose.get(left.name) });
@@ -290,7 +337,7 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     }
     const rightPalm = find('R_palm_');
     const leftPalm = find('L_palm_');
-    rightFingers.push({ bone: rightPalm, grip: rightPalm.quaternion.clone() });
+    rightFingers.push({ bone: rightPalm, grip: rightPalm.quaternion.clone(), open: bindPose.get(rightPalm.name), digit: 2 });
     leftFingers.push({ bone: leftPalm, grip: mirrorQuat(rightPalm.quaternion), open: bindPose.get(leftPalm.name) });
 
     const idle = arms.right.idle;
@@ -301,20 +348,26 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
   const pose = {};
   const from = {};
   let blend = 0; // weight of the pose an interrupted move is easing out of
-  const gunPos = new THREE.Vector3();
-  const gunQuat = new THREE.Quaternion();
-  const handPos = new THREE.Vector3();
-  const handQuat = new THREE.Quaternion();
+  const rig = createRigPose(); // what is on screen
+  const held = createRigPose(); // snapshot taken when an inspect is cancelled
+  let release = 0; // weight of that snapshot
+  const inspect = {};
+  const curl = {};
   const carry = {};
 
-  /**
-   * Poses the gun and both arms.
-   * @param clip    name of a PISTOL_CLIPS entry
-   * @param time    seconds into the clip
-   * @param ads     hip -> ADS blend
-   * @param locked  slide held back on an empty magazine
-   */
-  function apply({ clip = 'idle', time = 0, ads = 0, locked = false }) {
+  /** Left hand on its support grip, offset by (x, y, z) and rolled, all in gun space. */
+  function supportGrip(x, y, z, roll) {
+    rig.leftPos.copy(supportPos);
+    rig.leftPos.x += x;
+    rig.leftPos.y += y;
+    rig.leftPos.z += z;
+    rig.leftPos.applyQuaternion(rig.gunQuat).add(rig.gunPos);
+    _euler.set(0, 0, roll, 'YXZ');
+    rig.leftQuat.copy(rig.gunQuat).multiply(_q.setFromEuler(_euler)).multiply(supportQuat);
+  }
+
+  /** Clip pose: the gun moves first and both hands stay on it. */
+  function poseClip(clip, time, ads, locked) {
     const track = TRACKS[clip];
     if (track) sampleTrack(track, time, pose);
     else for (const c of CHANNELS) pose[c] = 0;
@@ -325,42 +378,124 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
 
     for (const k in CARRY.hip) carry[k] = lerp(CARRY.hip[k], CARRY.ads[k], ads);
     _euler.set(-(carry.pitch + pose.pitch), carry.yaw + pose.yaw, carry.roll + pose.roll, 'YXZ');
-    gunQuat.setFromEuler(_euler);
+    rig.gunQuat.setFromEuler(_euler);
     // Turn about the grip, then carry it into place.
-    gunPos.copy(PIVOT).applyQuaternion(gunQuat).multiplyScalar(-1).add(PIVOT);
-    gunPos.x += carry.x + pose.gx;
-    gunPos.y += carry.y + pose.gy;
-    gunPos.z += carry.z + pose.gz;
-    group.position.copy(gunPos);
-    group.quaternion.copy(gunQuat);
+    rig.gunPos.copy(PIVOT).applyQuaternion(rig.gunQuat).multiplyScalar(-1).add(PIVOT);
+    rig.gunPos.x += carry.x + pose.gx;
+    rig.gunPos.y += carry.y + pose.gy;
+    rig.gunPos.z += carry.z + pose.gz;
 
-    let back = pose.slide;
-    if (locked && clip !== 'reload_empty') back = SLIDE_TRAVEL;
-    slide.position.z = -back;
-    trigger.position.z = -pose.trigger;
-    mag.position.copy(MAG_AXIS).multiplyScalar(pose.mag);
-    mag.position.x += pose.magx;
-    mag.visible = pose.mag < 25;
+    rig.slide = locked && clip !== 'reload_empty' ? SLIDE_TRAVEL : pose.slide;
+    rig.trigger = pose.trigger;
+    rig.magPos.copy(MAG_AXIS).multiplyScalar(pose.mag);
+    rig.magPos.x += pose.magx;
+    rig.magQuat.identity();
+    rig.magShow = pose.mag < 25;
 
     // Right hand: rigid on the grip.
-    handPos.copy(arms.right.idle.pos).applyQuaternion(gunQuat).add(gunPos);
-    handQuat.copy(gunQuat).multiply(arms.right.idle.quat);
+    rig.rightPos.copy(arms.right.idle.pos).applyQuaternion(rig.gunQuat).add(rig.gunPos);
+    rig.rightQuat.copy(rig.gunQuat).multiply(arms.right.idle.quat);
+    supportGrip(pose.lx, pose.ly, pose.lz, pose.lroll);
+
+    rig.rightOpen.fill(0);
+    rig.leftOpen = clamp(WRAP_SPREAD + pose.open, 0, 1);
+  }
+
+  /** Trick inspect (pistolInspect.js): gun, hands and magazine each move on their own. */
+  function poseInspect(time, locked) {
+    samplePistolInspect(time, inspect);
+    const p = inspect;
+    for (const c of CHANNELS) pose[c] = 0;
+    const hip = CARRY.hip;
+    _euler.set(-hip.pitch, hip.yaw, hip.roll, 'YXZ');
+    _restQuat.setFromEuler(_euler);
+    _euler.set(-(hip.pitch + p.pitch), hip.yaw + p.yaw, hip.roll + p.roll, 'YXZ');
+    rig.gunQuat.setFromEuler(_euler);
+    // The offset places the centre of mass, so the flip turns about it.
+    rig.gunPos.copy(PIVOT).applyQuaternion(_restQuat).multiplyScalar(-1).add(PIVOT);
+    rig.gunPos.add(_v.copy(COM).applyQuaternion(_restQuat));
+    rig.gunPos.x += hip.x + p.cx;
+    rig.gunPos.y += hip.y + p.cy;
+    rig.gunPos.z += hip.z + p.cz;
+    rig.gunPos.sub(_v.copy(COM).applyQuaternion(rig.gunQuat));
+
+    // An empty gun ends with its slide held back again.
+    const relock = locked ? SLIDE_TRAVEL * (time < 1.2 ? 1 : clamp((time - 7.3) / 0.3, 0, 1)) : 0;
+    rig.slide = Math.max(p.slide, relock);
+    rig.trigger = 0;
+
+    // Right hand: on the grip, or free beneath the spinning gun.
+    _freePos.copy(arms.right.idle.pos).applyQuaternion(_restQuat);
+    _freePos.x += hip.x + PIVOT.x;
+    _freePos.y += hip.y + PIVOT.y + p.ry;
+    _freePos.z += hip.z + PIVOT.z + p.rz;
+    _freePos.sub(_v.copy(PIVOT).applyQuaternion(_restQuat));
+    _euler.set(-p.rpitch, 0, 0, 'YXZ');
+    _freeQuat.setFromEuler(_euler).multiply(_restQuat).multiply(arms.right.idle.quat);
+    rig.rightPos.copy(arms.right.idle.pos).applyQuaternion(rig.gunQuat).add(rig.gunPos);
+    rig.rightPos.lerp(_freePos, 1 - p.held);
+    rig.rightQuat.copy(rig.gunQuat).multiply(arms.right.idle.quat).slerp(_freeQuat, 1 - p.held);
+
+    // Left hand: on the gun, or out on its own with the magazine.
+    _freePos.copy(supportPos).applyQuaternion(_restQuat).add(_v.set(hip.x, hip.y, hip.z));
+    _freePos.add(_v.copy(PIVOT).applyQuaternion(_restQuat).multiplyScalar(-1).add(PIVOT));
+    _freePos.x += p.lx;
+    _freePos.y += p.ly;
+    _freePos.z += p.lz;
+    _euler.set(-p.lpitch, 0, p.lroll, 'YXZ');
+    _freeQuat.setFromEuler(_euler).multiply(_restQuat).multiply(supportQuat);
+    supportGrip(p.gx, p.gy, p.gz, 0);
+    rig.leftPos.lerp(_freePos, 1 - p.lheld);
+    rig.leftQuat.slerp(_freeQuat, 1 - p.lheld);
+
+    // Magazine: in (or falling from) the gun, or floating over the left hand. Blend its centre.
+    _centre.copy(MAG_AXIS).multiplyScalar(p.mag).add(MAG_CENTRE).applyQuaternion(rig.gunQuat).add(rig.gunPos);
+    _centre.y -= p.drop;
+    _v.set(rig.leftPos.x + p.fx, rig.leftPos.y + p.fy, rig.leftPos.z + p.fz);
+    _centre.lerp(_v, p.float);
+    _euler.set(-p.mpitch, p.myaw, p.mroll, 'YXZ');
+    _magQuat.copy(rig.gunQuat).slerp(_q.setFromEuler(_euler), p.float);
+    _inverse.copy(rig.gunQuat).invert();
+    rig.magQuat.copy(_inverse).multiply(_magQuat);
+    rig.magPos.copy(_centre).sub(_v.copy(MAG_CENTRE).applyQuaternion(_magQuat)).sub(rig.gunPos);
+    rig.magPos.applyQuaternion(_inverse);
+    rig.magShow = p.magShow > 0.5;
+
+    for (let i = 0; i < FINGERS.length; i++) {
+      // The thumb closes last, over the other four.
+      const order = i === 0 ? FINGERS.length : i;
+      rig.rightOpen[i] = samplePistolInspect(time - order * FINGER_LAG, curl).ropen;
+    }
+    rig.leftOpen = clamp(WRAP_SPREAD + p.lopen, 0, 1);
+  }
+
+  /**
+   * Poses the gun and both arms.
+   * @param clip       name of a PISTOL_CLIPS entry
+   * @param time       seconds into the clip
+   * @param ads        hip -> ADS blend
+   * @param locked     slide held back on an empty magazine
+   * @param inspecting seconds into the trick inspect, or null
+   */
+  function apply({ clip = 'idle', time = 0, ads = 0, locked = false, inspecting = null }) {
+    if (inspecting === null) poseClip(clip, time, ads, locked);
+    else poseInspect(inspecting, locked);
+    if (release > 0) blendRigPose(rig, held, release * release * (3 - 2 * release));
+
+    group.position.copy(rig.gunPos);
+    group.quaternion.copy(rig.gunQuat);
+    slide.position.z = -rig.slide;
+    trigger.position.z = -rig.trigger;
+    mag.position.copy(rig.magPos);
+    mag.quaternion.copy(rig.magQuat);
+    mag.visible = rig.magShow;
+
     _elbowDrop.set(0, -ADS_ELBOW_DROP * ads, 0);
-    arms.right.solve(handPos, handQuat, _elbowDrop);
+    arms.right.solve(rig.rightPos, rig.rightQuat, _elbowDrop);
+    arms.left.solve(rig.leftPos, rig.leftQuat, _elbowDrop);
 
-    // Left hand: the support grip plus the track's offset, in gun space.
-    handPos.copy(supportPos);
-    handPos.x += pose.lx;
-    handPos.y += pose.ly;
-    handPos.z += pose.lz;
-    handPos.applyQuaternion(gunQuat).add(gunPos);
-    _euler.set(0, 0, pose.lroll, 'YXZ');
-    handQuat.copy(gunQuat).multiply(_q.setFromEuler(_euler)).multiply(supportQuat);
-    arms.left.solve(handPos, handQuat, _elbowDrop);
-
-    for (const f of rightFingers) f.bone.quaternion.copy(f.grip);
-    const open = clamp(WRAP_SPREAD + pose.open, 0, 1);
-    for (const f of leftFingers) f.bone.quaternion.copy(f.grip).slerp(f.open, open);
+    for (const f of rightFingers) f.bone.quaternion.copy(f.grip).slerp(f.open, rig.rightOpen[f.digit]);
+    for (const f of leftFingers) f.bone.quaternion.copy(f.grip).slerp(f.open, rig.leftOpen);
   }
 
   /** Call when a reload or melee is cut short: the next 0.12 s ease out of the current pose. */
@@ -369,13 +504,32 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     blend = 1;
   }
 
+  /** Call when the inspect is cut short: gun, hands, magazine and slide ease home from where they are. */
+  function endInspect() {
+    copyRigPose(held, rig);
+    release = 1;
+    blend = 0;
+  }
+
   function advance(dt) {
     blend = Math.max(0, blend - dt / 0.12);
+    release = Math.max(0, release - dt / CANCEL_SECONDS);
   }
 
   function clearBlend() {
     blend = 0;
+    release = 0;
   }
 
-  return { group, muzzleAnchor, ejectAnchor, captureIdle, apply, beginBlend, advance, clearBlend };
+  const round = (v) => Number(v.toFixed(3));
+  const getState = () => ({
+    gun: rig.gunPos.toArray().map(round),
+    rightHand: rig.rightPos.toArray().map(round),
+    leftHand: rig.leftPos.toArray().map(round),
+    mag: rig.magPos.toArray().map(round),
+    magShow: rig.magShow,
+    slide: round(rig.slide),
+  });
+
+  return { getState, group, muzzleAnchor, ejectAnchor, captureIdle, apply, beginBlend, endInspect, advance, clearBlend };
 }

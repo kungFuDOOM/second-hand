@@ -194,6 +194,7 @@ function createEmptyCommand() {
     inspectPressed: false,
     pausePressed: false,
     shiftReleased: false,
+    interrupt: false, // any key, button or touch went down this frame
   };
 }
 
@@ -223,6 +224,7 @@ export function normalizeCommand(partial = {}, out = createEmptyCommand()) {
   out.aim = out.ads;
   out.aimPressed = out.adsPressed;
   out.shiftReleased = Boolean(partial.shiftReleased);
+  out.interrupt = Boolean(partial.interrupt);
   return out;
 }
 
@@ -253,6 +255,7 @@ export function createInput({
   let lastWheelTime = -Infinity;
   let padYHoldTimer = 0;
   let padYInspectFired = false;
+  let latchedInterrupt = false;
 
   const keysDown = new Set();
   const mouseDown = new Set();
@@ -313,6 +316,7 @@ export function createInput({
     accumMouseY = 0;
     padYHoldTimer = 0;
     padYInspectFired = false;
+    latchedInterrupt = false;
     for (const action of ACTIONS) {
       padHeld[action] = false;
       prevPadHeld[action] = false;
@@ -339,6 +343,7 @@ export function createInput({
     target.aim = false;
     target.aimPressed = false;
     target.shiftReleased = false;
+    target.interrupt = false;
     return target;
   }
 
@@ -365,6 +370,7 @@ export function createInput({
       const wasDown = mouseDown.has(btnIndex);
       if (isDown && !wasDown) {
         mouseDown.add(btnIndex);
+        latchedInterrupt = true;
         if (action) latchedPress[action] = true;
       } else if (!isDown && wasDown) {
         mouseDown.delete(btnIndex);
@@ -403,6 +409,7 @@ export function createInput({
       lastTouchEventTime = performance.now();
       setActiveDevice('touch');
       if (!gameplayActive || isOverlayTarget(event.target)) return;
+      latchedInterrupt = true;
       touchControls.handlePointerDown(event);
       return;
     }
@@ -414,6 +421,7 @@ export function createInput({
 
     const canUseMouse = pointerLocked || (isTestMode && gameplayActive);
     if (!canUseMouse || isOverlayTarget(event.target)) return;
+    latchedInterrupt = true;
 
     if (event.button === 2 || event.button === 3) {
       event.preventDefault();
@@ -497,6 +505,7 @@ export function createInput({
       event.preventDefault();
     }
     keysDown.add(code);
+    if (!event.repeat) latchedInterrupt = true;
     // Latch on every real (non auto-repeat) press, even if a stale held entry survived a lost
     // keyup (alt-tab, OS shortcuts), so a jump press can never be silently swallowed.
     if (action && !event.repeat) {
@@ -519,6 +528,7 @@ export function createInput({
     if (!gameplayActive || (!pointerLocked && !isTestMode) || isOverlayTarget(event.target)) return;
     if (!event.deltaY) return;
     setActiveDevice('kbm');
+    latchedInterrupt = true;
     const now = performance.now();
     if (now - lastWheelTime < WHEEL_COOLDOWN_MS) return;
     lastWheelTime = now;
@@ -602,6 +612,7 @@ export function createInput({
           anyActivity = true;
           if (!prevRawPadButtons[i]) {
             anyButtonPressedEdge = true;
+            latchedInterrupt = true;
           }
         }
         prevRawPadButtons[i] = pressed;
@@ -875,6 +886,7 @@ export function createInput({
         accumMouseX = 0;
         accumMouseY = 0;
         touchControls.consumeLookDelta();
+        latchedInterrupt = false;
         for (let i = 0; i < ACTIONS.length; i++) {
           latchedPress[ACTIONS[i]] = false;
           latchedRelease[ACTIONS[i]] = false;
@@ -921,6 +933,8 @@ export function createInput({
       cmd.aim = cmd.ads;
       cmd.aimPressed = cmd.adsPressed;
       cmd.shiftReleased = latchedRelease.shift;
+      cmd.interrupt = latchedInterrupt;
+      latchedInterrupt = false;
 
       for (let i = 0; i < ACTIONS.length; i++) {
         latchedRelease[ACTIONS[i]] = false;

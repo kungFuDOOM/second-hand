@@ -499,10 +499,15 @@ function tickPresentationStage(dt, cmd) {
     if (!player.dead && !cineActive && cmd?.meleePressed) {
       viewmodel.playMelee();
     }
+    if (cineActive) viewmodel.cancelInspect('cinematic');
     viewmodel.tick(dt, player, player.dead || cineActive ? null : cmd, {
       hitstopFrozen: time.isHitstop,
       bobPhase: cameraRig.bobPhase,
     });
+    // The inspect's camera follow and kicks; they land on the next camera tick.
+    cameraRig.setViewTilt(viewmodel.viewTilt);
+    const kick = viewmodel.takeViewKick();
+    if (kick) cameraRig.addViewPunch(kick.pitch, kick.roll);
   }
   if (fx) {
     fx.tick(worldDt, dt);
@@ -624,6 +629,7 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60, options = {}) {
         scratchCmd.shiftPressed = false;
         scratchCmd.meleePressed = false;
         scratchCmd.inspectPressed = false;
+        scratchCmd.interrupt = false;
         scratchCmd.shiftReleased = false;
       }
     }

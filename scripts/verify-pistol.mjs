@@ -10,6 +10,8 @@ import { chromium } from 'playwright-core';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = '/workspace/second-hand-shots/pistol';
 mkdirSync(SHOTS, { recursive: true });
+const INSPECT_SHOTS = '/workspace/second-hand-shots/pistol-inspect';
+mkdirSync(INSPECT_SHOTS, { recursive: true });
 
 const port = await new Promise((resolve) => {
   const server = net.createServer();
@@ -194,6 +196,109 @@ try {
   await sim({ reload: true }, 1 / 60);
   await sim({}, 0.2);
   check((await weapon()).reloading, 'reload pressed late in the draw is buffered');
+
+  // Trick inspect on F. Each run stays inside one task so the live loop cannot move its clock.
+  await page.evaluate(() => window.__sh.resetCombat());
+  await sim({ weapon2: true }, 0.8);
+  await sim({}, 1);
+  const run = await page.evaluate(async (frames) => {
+    const sh = window.__sh;
+    const state = () => sh.vm.getState();
+    const snap = () => ({ ...state().pistol, tilt: sh.player.viewTilt, punch: sh.player.punchPitch });
+    const out = { rest: snap(), ammo: [sh.weapon.ammo, sh.weapon.reserve], shots: [], samples: [] };
+    sh.simulate({ inspect: true }, 1 / 60);
+    out.started = state().inspect;
+    let t = 1 / 60;
+    const stepTo = (to) => {
+      while (t < to - 1e-6) {
+        sh.simulate({ lookX: 0.0005 }, 1 / 60, 1 / 60, { renderNow: false });
+        t += 1 / 60;
+        out.samples.push({ t, ...snap() });
+      }
+    };
+    for (const at of frames) {
+      stepTo(at - 1 / 60);
+      sh.simulate({}, 1 / 60);
+      t += 1 / 60;
+      out.shots.push([at, document.querySelector('canvas').toDataURL('image/png').split(',')[1]]);
+    }
+    stepTo(7.95);
+    out.late = state().inspect.active;
+    stepTo(8.1);
+    out.done = state().inspect;
+    out.end = snap();
+    out.ammoAfter = [sh.weapon.ammo, sh.weapon.reserve];
+    return out;
+  }, [0.8, 1.55, 2.5, 3.05, 4.14, 5.4, 5.98, 6.8]);
+  for (const [at, png] of run.shots) writeFileSync(path.join(INSPECT_SHOTS, `t${at.toFixed(2)}.png`), Buffer.from(png, 'base64'));
+  const at = (time) => run.samples.find((s) => s.t >= time);
+  const far = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+  check(run.started.active && run.started.duration === 8, 'F starts the pistol inspect', JSON.stringify(run.started));
+  check(run.late && !run.done.active && run.done.lastCancelReason === null, 'inspect runs 8 s through mouse look', JSON.stringify(run.done));
+  check(at(1.3).slide > 3 && at(6.3).slide > 3 && at(6.7).slide === 0, 'slide locks back, then snaps forward on the seat');
+  check(at(2.1).magShow === false || far(at(2.0).mag, run.rest.mag) > 20, 'magazine is ejected downward');
+  check(far(at(3.0).gun, at(3.0).rightHand) > far(run.rest.gun, run.rest.rightHand) + 8, 'gun leaves the hand on the toss');
+  check(Math.abs(far(at(4.3).gun, at(4.3).rightHand) - far(run.rest.gun, run.rest.rightHand)) < 0.5, 'gun is caught');
+  check(at(3.0).tilt > 0.08 && run.end.tilt === 0, 'camera follows the toss and comes back', `${at(3.0).tilt} ${run.end.tilt}`);
+  check([1.55, 4.05, 6.0].every((s) => Math.abs(at(s).punch) > 0.001), 'view kicks on eject, catch and seat');
+  check(far(run.end.gun, run.rest.gun) < 0.01 && far(run.end.leftHand, run.rest.leftHand) < 0.01, 'inspect ends on the idle pose');
+  check(run.ammo.join() === run.ammoAfter.join(), 'inspect leaves ammo alone', `${run.ammo} -> ${run.ammoAfter}`);
+
+  for (const [label, cmd] of [
+    ['jump', { jump: true }],
+    ['movement', { moveZ: 1 }],
+    ['any other key or touch', { interrupt: true }],
+    ['F again', { inspect: true }],
+    ['aim', { ads: true }],
+    ['reload', { reload: true }],
+    ['weapon switch', { weapon1: true }],
+  ]) {
+    await page.evaluate(() => window.__sh.resetCombat());
+    await sim({ weapon2: true }, 0.8);
+    await sim({}, 1);
+    const r = await page.evaluate((c) => {
+      const sh = window.__sh;
+      sh.simulate({ inspect: true }, 3, 1 / 60, { renderNow: false });
+      const mid = sh.vm.getState().inspect.active;
+      const ammo = sh.weapon.ammo;
+      sh.simulate(c, 0.1, 1 / 60, { renderNow: false });
+      const s = sh.vm.getState();
+      return { mid, ammo, after: sh.weapon.ammo, active: s.inspect.active, slide: s.pistol?.slide, tilt: sh.player.viewTilt, gun: s.pistol?.gun };
+    }, cmd);
+    // Aim and switching move the gun elsewhere, so only the others are compared with the hip pose.
+    const home = cmd.ads || cmd.weapon1 || cmd.reload || cmd.moveZ || cmd.jump || far(r.gun, run.rest.gun) < 0.5;
+    check(r.mid && !r.active && r.tilt < 0.001 && r.ammo === r.after && home, `${label} cancels within 0.1 s`, JSON.stringify(r));
+  }
+
+  // Real DOM events: an unbound key, the mouse button and a touch each cancel.
+  for (const [label, act] of [
+    ['unbound key', () => page.keyboard.press('KeyT')],
+    ['mouse button', () => page.mouse.click(640, 360, { button: 'middle' })],
+    ['touch', () => page.evaluate(() => {
+      for (const type of ['pointerdown', 'pointerup']) {
+        document.querySelector('canvas').dispatchEvent(new PointerEvent(type, { pointerType: 'touch', pointerId: 9, clientX: 900, clientY: 200, bubbles: true }));
+      }
+    })],
+  ]) {
+    await page.evaluate(() => window.__sh.resetCombat());
+    await sim({ weapon2: true }, 0.8);
+    await sim({}, 1);
+    await page.keyboard.press('KeyF');
+    await page.waitForFunction(() => window.__sh.vm.getState().inspect.active, null, { timeout: 60000 }).catch(() => {});
+    const before = await vm();
+    await act();
+    await page.waitForFunction(() => !window.__sh.vm.getState().inspect.active, null, { timeout: 60000 }).catch(() => {});
+    const after = await vm();
+    check(before.inspect.active && !after.inspect.active && after.inspect.lastCancelReason === 'input', `real ${label} cancels`, JSON.stringify(after.inspect));
+  }
+
+  await page.evaluate(() => window.__sh.resetCombat());
+  await sim({}, 1);
+  await sim({ inspect: true }, 0.2);
+  const smgInspect = (await vm()).inspect;
+  check(smgInspect.active && smgInspect.duration === 7.2, 'SMG inspect on F is unchanged', JSON.stringify(smgInspect));
+  await sim({ interrupt: true, jump: true }, 0.1);
+  check((await vm()).inspect.active, 'SMG inspect still ignores other keys');
 
   await page.evaluate(() => window.__sh.resetCombat());
   await sim({}, 0.5);
