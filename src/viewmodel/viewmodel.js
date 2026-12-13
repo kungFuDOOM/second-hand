@@ -7,6 +7,7 @@ import { createEscapement } from './escapement.js';
 import { createArmSkin } from './armSkin.js';
 import { createViewmodelFeel, SecondOrderSpring } from './feel.js';
 import { createPistol, PISTOL_CLIPS, PISTOL_RELOAD_BEATS } from './pistol.js';
+import { PISTOL_INSPECT_SECONDS, PISTOL_INSPECT_KICKS, pistolInspectTilt } from './pistolInspect.js';
 import { FEEL } from './feelConfig.js';
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
@@ -893,6 +894,9 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     duration: INSPECT_DURATION_S,
     lastCancelReason: null,
     lastCancelDuration: 0,
+    viewTilt: 0, // camera pitch the pistol inspect asks for (view only)
+    pendingKick: null,
+    wasMoving: false,
   };
 
   // Continuous subtle breathing sway clock (idle feel tuned to reference).
@@ -918,11 +922,11 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   }
 
   function startInspect() {
-    if (weaponId === 'pistol') return { started: false, reason: 'no_pistol_inspect' };
     if (reloadState.active || frozen) {
       return { started: false, reason: reloadState.active ? 'reloading' : 'frozen' };
     }
-    if (currentClipName === 'melee' || currentClipName === 'holster') {
+    const busy = weaponId === 'pistol' ? ['melee', 'holster', 'draw'] : ['melee', 'holster'];
+    if (busy.includes(currentClipName)) {
       return { started: false, reason: 'busy' };
     }
     if (currentClipName !== 'idle') {
@@ -931,6 +935,9 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     cancelBlend.active = false;
     weaponInspect.active = true;
     weaponInspect.elapsed = 0;
+    weaponInspect.duration = weaponId === 'pistol' ? PISTOL_INSPECT_SECONDS : INSPECT_DURATION_S;
+    weaponInspect.pendingKick = null;
+    if (weaponId === 'pistol') pistol.clearBlend();
     weaponInspect.lastCancelReason = null;
     weaponInspect.lastCancelDuration = 0;
     return { started: true, duration: weaponInspect.duration };
@@ -945,6 +952,10 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     weaponInspect.lastCancelReason = reason;
     weaponInspect.lastCancelDuration = INSPECT_CANCEL_BLEND_S;
     beginCancelBlend(INSPECT_CANCEL_BLEND_S, `inspect_${reason}`);
+    if (weaponId === 'pistol') pistol.endInspect();
+    weaponInspect.pendingKick = null;
+    // A shot must leave from where the crosshair is drawn, so firing drops the tilt at once.
+    if (reason === 'fire') weaponInspect.viewTilt = 0;
     return { cancelled: true, reason, blendSeconds: INSPECT_CANCEL_BLEND_S };
   }
 
@@ -1267,6 +1278,8 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     denyJoltPhase = 0;
     weaponInspect.active = false;
     weaponInspect.elapsed = 0;
+    weaponInspect.viewTilt = 0;
+    weaponInspect.pendingKick = null;
     resetHandlingState();
   }
 
@@ -1363,12 +1376,31 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       time: pistolClock.time,
       ads: feel.adsBlend,
       locked: slideLocked,
+      inspecting: weaponInspect.active ? weaponInspect.elapsed : null,
     });
+  }
+
+  /** Runs the pistol inspect's clock, camera tilt and camera kicks. The pose itself is in pistol.js. */
+  function stepPistolInspect(dt) {
+    const before = weaponInspect.elapsed;
+    weaponInspect.elapsed += dt;
+    if (weaponInspect.elapsed >= weaponInspect.duration) {
+      weaponInspect.active = false;
+      weaponInspect.elapsed = 0;
+      weaponInspect.viewTilt = 0;
+      return;
+    }
+    weaponInspect.viewTilt = pistolInspectTilt(weaponInspect.elapsed);
+    for (const kick of PISTOL_INSPECT_KICKS) {
+      if (before < kick.time && weaponInspect.elapsed >= kick.time) weaponInspect.pendingKick = kick;
+    }
   }
 
   function stepHandlingLayer(dt) {
     if (dt <= 0) return;
     handlingClock += dt;
+    if (weaponInspect.active && weaponId === 'pistol') stepPistolInspect(dt);
+    else weaponInspect.viewTilt = Math.max(0, weaponInspect.viewTilt - dt * 2.5);
 
     if (cancelBlend.active) {
       cancelBlend.elapsed += dt;
@@ -1412,7 +1444,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       sampleHandlingTrack(track, currentAction.time, handlingTarget);
       springOmega = 18;
       springZeta = 0.72;
-    } else if (weaponInspect.active) {
+    } else if (weaponInspect.active && weaponId !== 'pistol') {
       weaponInspect.elapsed += dt;
       if (weaponInspect.elapsed >= weaponInspect.duration) {
         weaponInspect.active = false;
@@ -1583,6 +1615,15 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     }
   }
 
+  function anyPress(cmd) {
+    if (!cmd) return false;
+    if (cmd.interrupt) return true;
+    for (const key in cmd) {
+      if (cmd[key] === true && key.endsWith('Pressed')) return true;
+    }
+    return false;
+  }
+
   function tick(dt, player, cmd, options = null) {
     // Handle sprint-cancel during reload if player begins sprinting live.
     if (!frozen && !poseOverride && reloadState.active && player?.sprinting) {
@@ -1590,6 +1631,10 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     }
 
     // Inspect start / instant cancel on any combat or shift input (within 0.1 s).
+    // The pistol inspect also yields to any other key, button or touch, and to starting to move.
+    const moving = Boolean(cmd && (cmd.moveX || cmd.moveZ));
+    const startedMoving = moving && !weaponInspect.wasMoving;
+    weaponInspect.wasMoving = moving;
     if (!frozen && !poseOverride) {
       if (weaponInspect.active) {
         let cancelReason = null;
@@ -1600,6 +1645,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
         else if (cmd?.reload || cmd?.reloadPressed || reloadState.active) cancelReason = 'reload';
         else if (cmd?.shift || cmd?.shiftPressed) cancelReason = 'shift';
         else if (cmd?.melee || cmd?.meleePressed) cancelReason = 'melee';
+        else if (weaponId === 'pistol' && (startedMoving || anyPress(cmd))) cancelReason = 'input';
         if (cancelReason) {
           cancelInspect(cancelReason);
         }
@@ -1761,6 +1807,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     // Keep pose clean (hip) unless ADS/sprint was explicitly requested; reset reload suppression cleanly.
     weaponInspect.active = false;
     weaponInspect.elapsed = 0;
+    weaponInspect.viewTilt = 0;
     cancelBlend.active = false;
     if (name === 'reload_tac' || name === 'reload_empty') {
       resetReloadState();
@@ -1795,6 +1842,8 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     frozen = true;
     resetReloadState();
     resetHandlingState();
+    weaponInspect.active = false;
+    weaponInspect.viewTilt = 0;
     const time = clamp(Number(seconds) || 0, 0, PISTOL_CLIPS[name]);
     transitionTo(name, 0, { startTime: time });
     if (name === 'reload_tac' || name === 'reload_empty') {
@@ -1879,6 +1928,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     return {
       weapon: weaponId,
       slideLocked,
+      pistol: weaponId === 'pistol' ? pistol.getState() : null,
       clip: currentClipName,
       time: Number((currentAction ? currentAction.time : pistolClock.time).toFixed(4)),
       duration: Number((currentAction ? currentAction.getClip().duration : PISTOL_CLIPS[currentClipName]).toFixed(4)),
@@ -1998,6 +2048,16 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     cancelReloadForFire,
     startInspect,
     cancelInspect,
+    /** Camera pitch (rad, up positive) the inspect wants on top of the view. Never moves the aim. */
+    get viewTilt() {
+      return weaponInspect.viewTilt;
+    },
+    /** The inspect's latest camera kick (`{ pitch, roll }`), handed out once. */
+    takeViewKick() {
+      const kick = weaponInspect.pendingKick;
+      weaponInspect.pendingKick = null;
+      return kick;
+    },
     setQuality: armSkin.setQuality,
     setPose,
     seek,

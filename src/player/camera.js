@@ -126,6 +126,7 @@ export function createCameraRig({ camera, settings }) {
   let fireShake = 0;
   let fireShakeRoll = 0;
   let fireShakePos = 0;
+  let viewTilt = 0; // weapon inspect follow, view only
 
   function getShakeScale() {
     if (!settings?.state) return 1.0;
@@ -211,6 +212,7 @@ export function createCameraRig({ camera, settings }) {
         lastShakePitch +
         punchPitch.value +
         firePitch.value +
+        viewTilt +
         deathPitchOffset,
       -PLAYER_TUNING.maxPitch,
       PLAYER_TUNING.maxPitch
@@ -260,6 +262,7 @@ export function createCameraRig({ camera, settings }) {
     firePitch.reset(0);
     fireRoll.reset(0);
     fireShake = 0;
+    viewTilt = 0;
     applyTransform(player);
   }
 
@@ -442,6 +445,14 @@ export function createCameraRig({ camera, settings }) {
   }
 
   /**
+   * Holds the rendered view tilted (up positive) without moving the aim ray. Softened like the
+   * other view-only motion by the Screen shake setting.
+   */
+  function setViewTilt(radians = 0) {
+    viewTilt = radians * (0.35 + 0.65 * getShakeScale());
+  }
+
+  /**
    * One shot's view kick and shake. `scale` shrinks both in ADS; `rollDir` (-1..1) leans the roll.
    * The punch is softened by the Screen shake setting, and the shake is off when that is zero.
    */
@@ -510,6 +521,7 @@ export function createCameraRig({ camera, settings }) {
       roll: Number(roll.toFixed(4)),
       punchPitch: Number(punchPitch.value.toFixed(5)),
       firePunchPitch: Number(firePitch.value.toFixed(5)),
+      viewTilt: Number(viewTilt.toFixed(5)),
     };
   }
 
@@ -523,6 +535,7 @@ export function createCameraRig({ camera, settings }) {
     addPitchBump,
     addRecoilKick,
     addViewPunch,
+    setViewTilt,
     addFireKick,
     addDamageKick,
     getAimRay,
