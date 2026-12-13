@@ -688,7 +688,7 @@ function syncSealedView() {
   const inPodRoom = level?.extensions?.['sealing-pod']?.updateView(camera) ?? false;
   const inSealedWest =
     inPodRoom ||
-    (appState.timeline === 1 && camera.position.x < -20.5 && Math.abs(camera.position.z) < 6.5);
+    (appState.timeline === 1 && camera.position.x < -20.5 && Math.abs(camera.position.z) < 14);
   level?.setSealedView(inSealedWest);
   dressing?.setSealedView?.(inSealedWest, { inPodRoom });
   atmosphere?.setSealedView?.(inSealedWest);

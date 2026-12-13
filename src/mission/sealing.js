@@ -845,7 +845,7 @@ export function createSealingMission({
   // First contact is over once both troopers are down or the player has run past them.
   function checkContactBroken() {
     const { x, z } = player.pos;
-    const passed = x >= S1_TRIGGERS.contactPassX && x <= S1_BOUNDS.maxX && Math.abs(z) <= S1_BOUNDS.maxZ;
+    const passed = x >= S1_TRIGGERS.contactPassX && x <= S1_BOUNDS.maxX && z >= S1_BOUNDS.minZ && z <= S1_BOUNDS.maxZ;
     if (passed || countAlive(S1_CONTACT_GROUP) === 0) {
       advanceStep();
     } else {
@@ -889,7 +889,8 @@ export function createSealingMission({
     }
 
     const step = getStepDef(stepIndex);
-    const inCorridor = player.pos.x <= S1_BOUNDS.zoneCutoffX && Math.abs(player.pos.z) <= S1_BOUNDS.maxZ + 0.4;
+    const { x: px, z: pz } = player.pos;
+    const inCorridor = px <= S1_BOUNDS.zoneCutoffX && pz >= S1_BOUNDS.minZ - 0.4 && pz <= S1_BOUNDS.maxZ + 0.4;
     if (dt > 0 && step.id === 'wake' && !wakeStarted) {
       // INTRO plays on the first live frame, before the wake-up beat. It runs once per run.
       if (introPending) return;

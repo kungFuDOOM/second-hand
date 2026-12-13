@@ -907,6 +907,8 @@ export function buildThenMarketSection(ctx) {
     batcher.addBox(LAYER_THEN, 'sandstoneTrim', 18.4, 4.2, gz, 1.44, 0.24, 1.3, { bevel: 0.04 });
     batcher.addBox(LAYER_THEN, 'thenLampGlow', 18.4, 4.48, gz, 0.34, 0.34, 0.34, { castShadow: false });
   }
+  // Warm lamp bar under the arch header: the gate is the goal, so it reads lit from across the plaza.
+  batcher.addBox(LAYER_THEN, 'thenLampGlow', 17.82, 3.74, 0.4, 0.1, 0.1, 4.2, { castShadow: false });
   // Ornate locked iron pickets, crossbars, and stone arch header on the West face (x = 17.85) so it reads unmistakably as a closed gate.
   batcher.addBox(LAYER_THEN, 'sandstoneTrim', 18.4, 4.02, 0.4, 1.05, 0.46, 5.5, { bevel: 0.04 });
   for (let pz = -1.6; pz <= 2.45; pz += 0.45) {

@@ -109,17 +109,17 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
     envIntensity: 0.46,
     fogColor: '#0d1722',
     fogDensity: 0.024,
-    shadowTarget: Object.freeze([-32, 0, 0]),
+    shadowTarget: Object.freeze([-34, 0, -1]),
     shadowBounds: Object.freeze([-18, 18, 14, -14]),
     points: Object.freeze([
-      // 0: High-contrast warm sodium pool at mid-corridor junction / side door
-      Object.freeze({ position: [-29.6, 2.72, 0.0], color: '#ff7816', intensity: 54.0, distance: 18, decay: 2, flicker: 0.065 }),
-      // 1: Entrance / queue station cold Authority LED strip
-      Object.freeze({ position: [-41.8, 2.75, 0.0], color: '#6ad8ff', intensity: 29.0, distance: 15, decay: 2, flicker: 0.016 }),
+      // 0: Warm sodium pendant over the middle of the atrium
+      Object.freeze({ position: [-34, 4.5, 0.0], color: '#ff8a30', intensity: 68.0, distance: 22, decay: 2, flicker: 0.05 }),
+      // 1: Cold LED pendant on the arrival side, reaching the stair and the South pallets
+      Object.freeze({ position: [-40.5, 4.4, 2.0], color: '#6ad8ff', intensity: 60.0, distance: 20, decay: 2, flicker: 0.016 }),
       // 2: Bulkhead approach cold LED + crisp red status contrast
-      Object.freeze({ position: [-22.6, 2.70, 0.0], color: '#64d0ff', intensity: 30.0, distance: 14, decay: 2, flicker: 0.016 }),
-      // 3: Mid-range target lane cold LED (also muzzle-flash borrow slot)
-      Object.freeze({ position: [-35.6, 2.75, 0.0], color: '#6ed4ff', intensity: 25.0, distance: 13, decay: 2, flicker: 0.014 }),
+      Object.freeze({ position: [-22.6, 2.70, 0.0], color: '#64d0ff', intensity: 34.0, distance: 14, decay: 2, flicker: 0.016 }),
+      // 3: Amber lamp that marks the atrium exit (also muzzle-flash borrow slot)
+      Object.freeze({ position: [-29.9, 3.6, 0.0], color: '#ff8c2c', intensity: 34.0, distance: 13, decay: 2, flicker: 0.03 }),
     ]),
   }),
 });
