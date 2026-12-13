@@ -6,6 +6,7 @@ import { PLAYER_TUNING } from '../player/player.js';
 import { createEscapement } from './escapement.js';
 import { createArmSkin } from './armSkin.js';
 import { createViewmodelFeel, SecondOrderSpring } from './feel.js';
+import { createPistol, PISTOL_CLIPS, PISTOL_RELOAD_BEATS } from './pistol.js';
 import { FEEL } from './feelConfig.js';
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
@@ -264,6 +265,10 @@ export const VM_POSES = {
   sprintOffset: {
     pos: new THREE.Vector3(...FEEL.sprint.pos),
     rot: new THREE.Euler(...FEEL.sprint.rot, 'YXZ'),
+  },
+  pistolSprintOffset: {
+    pos: new THREE.Vector3(...FEEL.sprint.pistol.pos),
+    rot: new THREE.Euler(...FEEL.sprint.pistol.rot, 'YXZ'),
   },
 };
 
@@ -576,6 +581,8 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   ejectAnchor.name = 'vm-eject-anchor';
   ejectAnchor.position.set(-2.2, 8.31, 13.76);
   baseNode.add(ejectAnchor);
+  const muzzleHome = muzzleAnchor.position.clone();
+  const ejectHome = ejectAnchor.position.clone();
 
   // Left-arm bones for subtle 100 ms follow-lag additive offsets (restored from mixer pose every frame).
   const leftArmBone = nodesByName.get('L_arm_01') || null;
@@ -613,7 +620,38 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     throw new Error('Viewmodel GLB is missing animation clip `allanims`.');
   }
 
+  // The Verger-9 sits beside the SMG and poses both arms itself while it is out. Record the open
+  // hand before any clip runs.
+  const smgNode = nodesByName.get('smg45');
+  const armBones = [];
+  for (const name of ['L_arm_01', 'R_arm_024']) nodesByName.get(name)?.traverse((o) => armBones.push(o));
+  const bindPose = new Map(armBones.map((bone) => [bone.name, bone.quaternion.clone()]));
+  const pistol = await createPistol({
+    parent: smgNode.parent,
+    bones: armBones,
+    bindPose,
+    loader,
+    renderer,
+    url: assetUrl,
+  });
+  let weaponId = 'smg';
+  let slideLocked = false;
+  const pistolClock = { name: 'idle', time: 0, timeScale: 1 };
+
   const mixer = new THREE.AnimationMixer(assetRoot);
+
+  // The mixer only rewrites a bone when its animated value changes, so anything posed on top of it
+  // has to be undone before the next update.
+  const mixerPose = armBones.map((bone) => ({ bone, quat: bone.quaternion.clone() }));
+  function restoreMixerPose() {
+    for (const entry of mixerPose) entry.bone.quaternion.copy(entry.quat);
+  }
+  function stepMixer(dt) {
+    restoreMixerPose();
+    mixer.update(dt);
+    for (const entry of mixerPose) entry.quat.copy(entry.bone.quaternion);
+  }
+
   const clips = {};
   const actions = {};
 
@@ -860,6 +898,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   // Continuous subtle breathing sway clock (idle feel tuned to reference).
   let breathTime = 0;
 
+  /** The mag seat and bolt pull jolts live in the feel layer (`triggerReloadJolt`), not here. */
   function applyReloadBeatImpulse(eventName, clipName) {
     if (eventName === 'mag_release') {
       handlingSprings.rz.impulse(-0.24);
@@ -869,17 +908,6 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       handlingSprings.py.impulse(0.14);
       handlingSprings.rz.impulse(-0.34);
       handlingSprings.ry.impulse(0.22);
-    } else if (eventName === 'mag_in') {
-      // Crisp downward dip + upward counter-roll jolt as fresh magazine seats home.
-      handlingSprings.py.impulse(-0.42);
-      handlingSprings.pz.impulse(0.16);
-      handlingSprings.rx.impulse(-0.92);
-      handlingSprings.rz.impulse(0.9);
-    } else if (eventName === 'bolt_pull' && clipName === 'reload_empty') {
-      // Sharper rearward tug and roll-back when pulling the charging handle.
-      handlingSprings.pz.impulse(0.32);
-      handlingSprings.rz.impulse(-0.95);
-      handlingSprings.rx.impulse(0.68);
     } else if (eventName === 'bolt_release' && clipName === 'reload_empty') {
       // Snappy forward slap and counter-roll when releasing the bolt.
       handlingSprings.pz.impulse(-0.26);
@@ -890,6 +918,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   }
 
   function startInspect() {
+    if (weaponId === 'pistol') return { started: false, reason: 'no_pistol_inspect' };
     if (reloadState.active || frozen) {
       return { started: false, reason: reloadState.active ? 'reloading' : 'frozen' };
     }
@@ -942,7 +971,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   });
 
   function evaluateReloadBeats(clipName, clipTime) {
-    const beats = RELOAD_BEATS[clipName];
+    const beats = (weaponId === 'pistol' ? PISTOL_RELOAD_BEATS : RELOAD_BEATS)[clipName];
     if (!beats) return;
     for (let i = 0; i < beats.length; i++) {
       if (reloadState.firedBeatIndices.has(i)) continue;
@@ -951,7 +980,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
         if (beats[i].commit) {
           reloadState.committed = true;
         }
-        if (!frozen) {
+        if (!frozen && weaponId !== 'pistol') {
           applyReloadBeatImpulse(beats[i].event, clipName);
         }
         emitBeat({
@@ -966,6 +995,18 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   }
 
   function transitionTo(name, fadeSeconds = 0.1, { timeScale = 1.0, startTime = 0 } = {}) {
+    if (weaponId === 'pistol') {
+      if (!(name in PISTOL_CLIPS)) throw new Error(`Unknown pistol clip: ${name}`);
+      const cutShort =
+        /^(reload|melee)/.test(pistolClock.name) && pistolClock.time < PISTOL_CLIPS[pistolClock.name] - 0.02;
+      if (cutShort && !frozen) pistol.beginBlend();
+      pistolClock.name = name;
+      pistolClock.time = clamp(startTime, 0, PISTOL_CLIPS[name]);
+      pistolClock.timeScale = timeScale;
+      currentClipName = name;
+      currentAction = null;
+      return null;
+    }
     const nextAction = actions[name];
     if (!nextAction) {
       throw new Error(`Unknown viewmodel clip: ${name}`);
@@ -994,6 +1035,67 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     return nextAction;
   }
 
+  /** Advances the pistol's procedural clip, its reload beats and the return to idle. */
+  function stepPistolClip(dt) {
+    pistol.advance(dt);
+    const duration = PISTOL_CLIPS[pistolClock.name];
+    pistolClock.time += dt * pistolClock.timeScale;
+    if (reloadState.active && pistolClock.name === reloadState.type) {
+      evaluateReloadBeats(reloadState.type, Math.min(pistolClock.time, duration));
+    }
+    if (pistolClock.name === 'idle') {
+      pistolClock.time %= duration;
+    } else if (pistolClock.time >= duration) {
+      pistolClock.time = duration;
+      if (pistolClock.name === 'holster') return;
+      if (reloadState.active && pistolClock.name === reloadState.type) {
+        const clip = reloadState.type;
+        const committed = reloadState.committed;
+        resetReloadState();
+        emitReloadEvent({ type: 'complete', clip, committed });
+      }
+      transitionTo('idle');
+    }
+  }
+
+  /** Shows the other gun. Call between `playHolster` and `playDraw`. */
+  function setWeapon(id) {
+    const next = id === 'pistol' ? 'pistol' : 'smg';
+    if (next === weaponId) return;
+    if (weaponInspect.active) cancelInspect('switch');
+    resetReloadState();
+    frozen = false;
+    if (next === 'pistol') {
+      transitionTo('idle', 0);
+      stepMixer(0);
+      weaponId = next;
+      transitionTo('idle');
+    } else {
+      weaponId = next;
+      restoreMixerPose();
+      currentClipName = 'idle';
+      currentAction = actions.idle;
+    }
+    const isPistol = next === 'pistol';
+    smgNode.visible = !isPistol;
+    pistol.group.visible = isPistol;
+    // The FX sprite and ejected brass follow these anchors to whichever gun is out.
+    for (const [node, home, onPistol] of [
+      [muzzleAnchor, muzzleHome, pistol.muzzleAnchor],
+      [ejectAnchor, ejectHome, pistol.ejectAnchor],
+    ]) {
+      (isPistol ? onPistol : baseNode).add(node);
+      if (isPistol) node.position.set(0, 0, 0);
+      else node.position.copy(home);
+    }
+    muzzleAnchor.scale.setScalar(isPistol ? 0.7 : 1);
+  }
+
+  function playHolster(duration = 0.2) {
+    const length = weaponId === 'pistol' ? PISTOL_CLIPS.holster : clips.holster.duration;
+    return play('holster', { fade: 0.04, timeScale: length / duration });
+  }
+
   function play(name, options = {}) {
     const { fade = 0.08, timeScale = 1.0, startTime = 0 } = options;
     frozen = false;
@@ -1015,9 +1117,9 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     }
 
     transitionTo(name, fade, { timeScale, startTime });
-    mixer.update(0);
+    stepMixer(0);
     captureLeftArmBaseQuats();
-    applyLeftArmFollowLag();
+    applyArmPose();
     updateHierarchyMatrices();
     return getState();
   }
@@ -1076,11 +1178,12 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     return result;
   }
 
-  function playDraw() {
+  function playDraw(duration = null) {
     if (weaponInspect.active) {
       cancelInspect('draw');
     }
-    return play('draw', { fade: 0.0, timeScale: 1.0 });
+    const length = weaponId === 'pistol' ? PISTOL_CLIPS.draw : clips.draw.duration;
+    return play('draw', { fade: 0.0, timeScale: duration ? length / duration : 1.0 });
   }
 
   function playFire() {
@@ -1091,7 +1194,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     }
     if (reloadState.active) return;
     frozen = false;
-    transitionTo('fire', 0.02, { timeScale: 1.6 });
+    transitionTo('fire', 0.02, { timeScale: weaponId === 'pistol' ? 1 : 1.6 });
   }
 
   function playMelee() {
@@ -1119,7 +1222,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   let denyJoltAmp = 0;
 
   function triggerRecoil(shot) {
-    feel.kick(shot);
+    feel.kick(shot, weaponId);
   }
 
   /** Extra gun jolt when the magazine seats ('mag_in') or the bolt is pulled ('bolt_pull'). */
@@ -1155,6 +1258,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
 
   function resetProceduralOffsets() {
     feel.reset();
+    pistol.clearBlend();
     strafeTilt = 0;
     landDipSpring.reset(0, 0);
     shiftKickSpring.reset(0, 0);
@@ -1245,6 +1349,21 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     }
 
     leftArmAdditiveDeg = Math.hypot(armZ + elbowZ + wristZ, armX + elbowX + wristX) * RAD2DEG;
+  }
+
+  /** Final arm pose for the frame: the pistol's IK, or the left-arm follow lag on the SMG clips. */
+  function applyArmPose() {
+    if (weaponId !== 'pistol') {
+      applyLeftArmFollowLag();
+      return;
+    }
+    leftArmAdditiveDeg = 0;
+    pistol.apply({
+      clip: pistolClock.name,
+      time: pistolClock.time,
+      ads: feel.adsBlend,
+      locked: slideLocked,
+    });
   }
 
   function stepHandlingLayer(dt) {
@@ -1386,15 +1505,12 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     // drop it at once on frozen debug frames).
     const handlingSuppress = frozen && (reloadState.active || weaponInspect.active) ? 0.0 : 1.0;
     const effSprint = feel.sprintBlend * (1 - adsBlend) * handlingSuppress;
-    sprintPose.position.set(
-      VM_POSES.sprintOffset.pos.x * effSprint,
-      VM_POSES.sprintOffset.pos.y * effSprint,
-      VM_POSES.sprintOffset.pos.z * effSprint
-    );
+    const carryOffset = weaponId === 'pistol' ? VM_POSES.pistolSprintOffset : VM_POSES.sprintOffset;
+    sprintPose.position.copy(carryOffset.pos).multiplyScalar(effSprint);
     sprintPose.rotation.set(
-      VM_POSES.sprintOffset.rot.x * effSprint,
-      VM_POSES.sprintOffset.rot.y * effSprint,
-      VM_POSES.sprintOffset.rot.z * effSprint,
+      carryOffset.rot.x * effSprint,
+      carryOffset.rot.y * effSprint,
+      carryOffset.rot.z * effSprint,
       'YXZ'
     );
 
@@ -1507,9 +1623,11 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     // (reload action.time never pauses across shift per PLAN.md section 3).
     const hitstopPause = Boolean(options?.hitstopFrozen) && !reloadState.active;
     if (!frozen && !hitstopPause && dt > 0) {
-      mixer.update(dt);
+      stepMixer(dt);
       captureLeftArmBaseQuats();
-      if (reloadState.active && currentAction && currentClipName === reloadState.type) {
+      if (weaponId === 'pistol') {
+        stepPistolClip(dt);
+      } else if (reloadState.active && currentAction && currentClipName === reloadState.type) {
         evaluateReloadBeats(reloadState.type, currentAction.time);
       }
     }
@@ -1574,7 +1692,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
 
     escapement.tick(dt);
     applyRigTransforms();
-    applyLeftArmFollowLag();
+    applyArmPose();
     updateHierarchyMatrices();
   }
 
@@ -1597,12 +1715,12 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     // Ensure idle clip is active if we aren't seeking another clip.
     if (!frozen && currentClipName !== 'idle') {
       transitionTo('idle', 0);
-      mixer.update(0);
+      stepMixer(0);
       captureLeftArmBaseQuats();
     }
 
     applyRigTransforms();
-    applyLeftArmFollowLag();
+    applyArmPose();
     updateHierarchyMatrices();
     return getState();
   }
@@ -1613,6 +1731,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
    * and updates world matrices so screenshots capture exact animation frames.
    */
   function seek(name, seconds = 0) {
+    if (weaponId === 'pistol') return seekPistol(name, seconds);
     const action = actions[name];
     if (!action) {
       throw new Error(`Unknown viewmodel clip: ${name}`);
@@ -1662,11 +1781,31 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       resetHandlingState();
     }
 
-    mixer.update(0);
+    stepMixer(0);
     captureLeftArmBaseQuats();
     feel.reset(); // after the beats above, so a seeked frame carries no kick or jolt
     applyRigTransforms();
-    applyLeftArmFollowLag();
+    applyArmPose();
+    updateHierarchyMatrices();
+    return getState();
+  }
+
+  function seekPistol(name, seconds) {
+    if (!(name in PISTOL_CLIPS)) throw new Error(`Unknown pistol clip: ${name}`);
+    frozen = true;
+    resetReloadState();
+    resetHandlingState();
+    const time = clamp(Number(seconds) || 0, 0, PISTOL_CLIPS[name]);
+    transitionTo(name, 0, { startTime: time });
+    if (name === 'reload_tac' || name === 'reload_empty') {
+      reloadState.active = true;
+      reloadState.type = name;
+      evaluateReloadBeats(name, time);
+    }
+    feel.reset();
+    pistol.clearBlend();
+    applyRigTransforms();
+    applyArmPose();
     updateHierarchyMatrices();
     return getState();
   }
@@ -1738,9 +1877,11 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
 
   function getState() {
     return {
+      weapon: weaponId,
+      slideLocked,
       clip: currentClipName,
-      time: currentAction ? Number(currentAction.time.toFixed(4)) : 0,
-      duration: currentAction ? Number(currentAction.getClip().duration.toFixed(4)) : 0,
+      time: Number((currentAction ? currentAction.time : pistolClock.time).toFixed(4)),
+      duration: Number((currentAction ? currentAction.getClip().duration : PISTOL_CLIPS[currentClipName]).toFixed(4)),
       frozen,
       poseOverride,
       adsBlend: Number(feel.adsBlend.toFixed(3)),
@@ -1812,11 +1953,12 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
 
   // Initialize cleanly into idle pose so warmup compiles skinned shaders cleanly.
   transitionTo('idle', 0);
-  mixer.update(0);
+  stepMixer(0);
   captureLeftArmBaseQuats();
+  pistol.captureIdle();
   resetLagHistory(handlingCurrent);
   applyRigTransforms();
-  applyLeftArmFollowLag();
+  applyArmPose();
   updateHierarchyMatrices();
 
   return {
@@ -1840,6 +1982,15 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
 
     play,
     playDraw,
+    playHolster,
+    setWeapon,
+    setSlideLocked(locked) {
+      slideLocked = Boolean(locked);
+    },
+    /** Shows the pistol while shaders compile so its program exists before first use. */
+    setWarmupVisible(visible) {
+      pistol.group.visible = Boolean(visible) || weaponId === 'pistol';
+    },
     playFire,
     playMelee,
     startReload,

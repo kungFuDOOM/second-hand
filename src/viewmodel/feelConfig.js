@@ -36,12 +36,15 @@ export const FEEL = Object.freeze({
     pos: [-0.17, -0.035, 0.035],
     rot: [0.04, 0.68, 0.34], // pitch, yaw, roll
     blend: { omega: 13, zeta: 0.82 },
+    // The pistol is brought up to a compact ready, muzzle high.
+    pistol: { pos: [-0.03, -0.045, 0.03], rot: [0.42, 0.3, 0.22] },
   },
 
   // Hip <-> ADS. Critically damped; reaches 95% in about 0.16 s.
   ads: { omega: 30, zeta: 1 },
 
-  // Per-shot kick. `camPunch` moves the view only, never the aim.
+  // Per-shot kick. `camPunch`, `camRoll` and the shake move the view only, never the aim, so they stay
+  // tiny and short: a bigger or slower punch reads as the crosshair drifting off target.
   kick: {
     smg: {
       back: 0.024,
@@ -52,8 +55,23 @@ export const FEEL = Object.freeze({
       omega: 30,
       zeta: 0.6,
       adsScale: 0.55,
-      camPunch: 0.0045,
-      camRoll: 0.0035,
+      camPunch: 0.0018, // about 1.5 px at 720p
+      camRoll: 0.0025,
+      shakeRoll: 0.0035,
+      shakePos: 0.003, // m
+    },
+    // Uses the SMG's spring stiffness; only the sizes differ. More muzzle flip, one heavy hit.
+    pistol: {
+      back: 0.03,
+      pitch: 0.11,
+      lift: 0.004,
+      yaw: 0.01,
+      roll: 0.02,
+      adsScale: 0.5,
+      camPunch: 0.0034,
+      camRoll: 0.002,
+      shakeRoll: 0.0045,
+      shakePos: 0.004,
     },
   },
 
@@ -72,6 +90,15 @@ export const FEEL = Object.freeze({
     },
   },
 
-  // Visual-only camera spring driven by the punches above.
+  // Visual-only camera springs. `camera` carries the reload dip; `fireCamera` smooths the shot punch
+  // and is back on the aim within about 80 ms. The fire shake fades out over `fireShakeSeconds`.
   camera: { omega: 30, zeta: 0.68 },
+  fireCamera: { omega: 75, zeta: 0.85 },
+  fireShakeSeconds: 0.08,
+
+  // A reload or weapon-use press that lands while the hands are busy is kept this long.
+  inputBufferSeconds: 0.12,
+
+  // Rendered frames held on a headshot kill. The simulation keeps running underneath.
+  headshotHitStopFrames: 2,
 });

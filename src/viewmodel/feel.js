@@ -147,8 +147,8 @@ export function createViewmodelFeel() {
   }
 
   /** One shot. `yawNorm` (-1..1) picks the sideways lean from the recoil pattern. */
-  function kick({ yawNorm = 0, kickZ, pitch, yaw, roll } = {}) {
-    const k = FEEL.kick.smg;
+  function kick({ yawNorm = 0, kickZ, pitch, yaw, roll } = {}, weapon = 'smg') {
+    const k = FEEL.kick[weapon];
     const scale = lerp(1, k.adsScale, adsBlend);
     kickSprings.z.punch((kickZ ?? k.back) * scale);
     kickSprings.y.punch(k.lift * scale);

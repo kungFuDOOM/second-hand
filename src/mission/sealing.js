@@ -511,7 +511,8 @@ export function createSealingMission({
     if (movedSinceWake() >= HINT_MOVED_METERS) hintsDone.add('move');
 
     const hostiles = countAlive(S1_CONTACT_GROUP) + countAlive(S1_PUSH_GROUP);
-    const canReload = w && !w.reloading && w.reserve > 0;
+    // The low-magazine hint counts SMG rounds; the pistol's small magazine would trip it at once.
+    const canReload = w && w.active !== 'pistol' && !w.reloading && w.reserve > 0;
     if (canReload && w.ammo <= LOW_MAG) return 'reload';
     if (step.id === 'ration_contact' && !hintsDone.has('shoot')) return 'shoot';
     if (hostiles > 0 && !hintsDone.has('cover')) {

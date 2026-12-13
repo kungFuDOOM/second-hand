@@ -117,9 +117,15 @@ export function createCameraRig({ camera, settings }) {
   let damagePitch = 0;
   let damageRoll = 0;
   let roll = 0;
-  // Visual-only punch (fire kick, reload dip). Never read by getAimRay, so aim is unchanged.
+  // Visual-only punches (fire kick, reload dip). Never read by getAimRay, so aim is unchanged.
   const punchPitch = new SecondOrderSpring(FEEL.camera);
   const punchRoll = new SecondOrderSpring(FEEL.camera);
+  const firePitch = new SecondOrderSpring(FEEL.fireCamera);
+  const fireRoll = new SecondOrderSpring(FEEL.fireCamera);
+  // Fire shake: roll and a few millimetres of travel, never pitch or yaw.
+  let fireShake = 0;
+  let fireShakeRoll = 0;
+  let fireShakePos = 0;
 
   function getShakeScale() {
     if (!settings?.state) return 1.0;
@@ -170,6 +176,15 @@ export function createCameraRig({ camera, settings }) {
       }
     }
 
+    let fireShakeAngle = 0;
+    if (fireShake > 0) {
+      const intensity = fireShake * fireShake * getShakeScale();
+      const freq = shakeTime * SHAKE_NOISE_FREQ;
+      shakePosX += fireShakePos * intensity * pseudoNoise(freq, 6.0);
+      shakePosY += fireShakePos * intensity * pseudoNoise(freq, 7.0);
+      fireShakeAngle = fireShakeRoll * intensity * pseudoNoise(freq, 8.0);
+    }
+
     // Slow camera drop and side collapse roll during the 1.2 s death sequence.
     const deathP = player.dead ? clamp(player.deathProgress || 0, 0, 1) : 0;
     const deathEase = deathP * deathP * (3 - 2 * deathP);
@@ -195,6 +210,7 @@ export function createCameraRig({ camera, settings }) {
         damagePitch +
         lastShakePitch +
         punchPitch.value +
+        firePitch.value +
         deathPitchOffset,
       -PLAYER_TUNING.maxPitch,
       PLAYER_TUNING.maxPitch
@@ -202,7 +218,13 @@ export function createCameraRig({ camera, settings }) {
     camera.rotation.set(
       finalPitch,
       player.yaw + recoilYawView + lastShakeYaw,
-      roll + damageRoll + lastShakeRoll + punchRoll.value + deathRollOffset
+      roll +
+        damageRoll +
+        lastShakeRoll +
+        punchRoll.value +
+        fireRoll.value +
+        fireShakeAngle +
+        deathRollOffset
     );
   }
 
@@ -235,6 +257,9 @@ export function createCameraRig({ camera, settings }) {
     roll = 0;
     punchPitch.reset(0);
     punchRoll.reset(0);
+    firePitch.reset(0);
+    fireRoll.reset(0);
+    fireShake = 0;
     applyTransform(player);
   }
 
@@ -345,6 +370,9 @@ export function createCameraRig({ camera, settings }) {
     roll = damp(roll, targetRoll, ROLL_RATE, dt);
     punchPitch.step(0, dt);
     punchRoll.step(0, dt);
+    firePitch.step(0, dt);
+    fireRoll.step(0, dt);
+    fireShake = Math.max(0, fireShake - dt / FEEL.fireShakeSeconds);
 
     applyTransform(player);
   }
@@ -414,6 +442,19 @@ export function createCameraRig({ camera, settings }) {
   }
 
   /**
+   * One shot's view kick and shake. `scale` shrinks both in ADS; `rollDir` (-1..1) leans the roll.
+   * The punch is softened by the Screen shake setting, and the shake is off when that is zero.
+   */
+  function addFireKick({ camPunch, camRoll, shakeRoll, shakePos }, scale = 1, rollDir = 0) {
+    const soften = (0.35 + 0.65 * getShakeScale()) * scale;
+    firePitch.punch(camPunch * soften);
+    fireRoll.punch(camRoll * rollDir * soften);
+    fireShake = 1;
+    fireShakeRoll = shakeRoll * scale;
+    fireShakePos = shakePos * scale;
+  }
+
+  /**
    * Adds a brief directional damage flinch punch (distinct from shift, which never shakes).
    */
   function addDamageKick(pitchRad = -0.018, rollRad = 0.025) {
@@ -468,6 +509,7 @@ export function createCameraRig({ camera, settings }) {
       recoilYaw: Number(recoilYawView.toFixed(5)),
       roll: Number(roll.toFixed(4)),
       punchPitch: Number(punchPitch.value.toFixed(5)),
+      firePunchPitch: Number(firePitch.value.toFixed(5)),
     };
   }
 
@@ -481,6 +523,7 @@ export function createCameraRig({ camera, settings }) {
     addPitchBump,
     addRecoilKick,
     addViewPunch,
+    addFireKick,
     addDamageKick,
     getAimRay,
     getState,

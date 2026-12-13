@@ -891,7 +891,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
    * - Slight random playbackRate in [0.97, 1.03], voice cap 6
    * - Subtle low sub-thump reinforcement only when clean (keeps sample crisp and un-muddied)
    */
-  function playGunshot({ timeline = activeTimeline } = {}) {
+  function playGunshot({ timeline = activeTimeline, rate = 1 } = {}) {
     shotSoundCount += 1;
     if (!unlock() || !ctx) return;
 
@@ -903,7 +903,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
       const src = ctx.createBufferSource();
       src.buffer = gunBuffer;
-      src.playbackRate.setValueAtTime(0.97 + Math.random() * 0.06, now);
+      // The pistol reuses the SMG sample pitched up.
+      src.playbackRate.setValueAtTime(rate * (0.97 + Math.random() * 0.06), now);
 
       const voiceGain = ctx.createGain();
       voiceGain.gain.setValueAtTime(1.15, now);
@@ -1379,7 +1380,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
    * - `bolt_pull` -> `reload-bolt.mp3` (empty reloads only)
    * Quiet and close on the dry player `sfxBus` with subtle deterministic pitch variance.
    */
-  function playReloadBeat(eventName, clipName = null) {
+  function playReloadBeat(eventName, clipName = null, { rate = 1 } = {}) {
     reloadBeatSoundCount += 1;
 
     let sampleKey = null;
@@ -1410,7 +1411,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
-    src.playbackRate.setValueAtTime(0.985 + nextFoleyRand() * 0.03, now);
+    src.playbackRate.setValueAtTime(rate * (0.985 + nextFoleyRand() * 0.03), now);
 
     const voiceGain = ctx.createGain();
     voiceGain.gain.setValueAtTime(voiceGainLevel, now);
