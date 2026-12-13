@@ -498,7 +498,10 @@ function tickPresentationStage(dt, cmd) {
     if (!player.dead && !cineActive && cmd?.meleePressed) {
       viewmodel.playMelee();
     }
-    viewmodel.tick(dt, player, player.dead || cineActive ? null : cmd, { hitstopFrozen: time.isHitstop });
+    viewmodel.tick(dt, player, player.dead || cineActive ? null : cmd, {
+      hitstopFrozen: time.isHitstop,
+      bobPhase: cameraRig.bobPhase,
+    });
   }
   if (fx) {
     fx.tick(worldDt, dt);
@@ -733,7 +736,7 @@ createDebugHook({
       targets?.tick(stepDt);
       enemies?.tick(stepDt, appState.timeline);
       cameraRig.tick(stepDt, player);
-      viewmodel?.tick(stepDt, player, null);
+      viewmodel?.tick(stepDt, player, null, { bobPhase: cameraRig.bobPhase });
       fx?.tick(stepDt);
     }
 
