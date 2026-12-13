@@ -14,6 +14,17 @@ const DUCK_ATTACK = 0.15;
 const DUCK_RELEASE = 0.6;
 const CROSSFADE = 1.5;
 const RAMP_STEPS = 8;
+// The intro score follows scene time, which runs slow below 20 fps (main.js clamps dt).
+const SYNC_INTERVAL = 0.2;
+const SYNC_DRIFT = 0.3; // seconds off before the score is restarted in place
+const SYNC_GAIN = 0.8;
+const SYNC_MIN_RATE = 0.25;
+const SYNC_MAX_RATE = 1.25;
+const RESYNC_GAP = 0.5;
+const RESYNC_FADE = 0.08;
+const RETRY_GAP = 2;
+const HELD_LINE_LIMIT = 1.5; // a line held for a stopped context is skipped once this stale
+const EXPLORE_FALLBACK_MS = 20000;
 
 const TRACKS = Object.freeze({
   cutscene: { file: 'assets/audio/music/intro.mp3', loop: false },
@@ -43,13 +54,18 @@ export function createMusicMixer({ assetUrl, settings = null }) {
   const buffers = new Map(); // url -> Promise<AudioBuffer | null>
 
   let desired = 'off';
-  let current = null; // { name, src, gain }
-  let cineAnchor = 0; // context time matching scene time 0
-  let cinePausedAt = null;
+  let current = null; // { name, src, gain, pos, rate, at, startedAt }
+  let scene = null; // { time, mark, markAt, speed } while a cutscene runs
+  let cinePaused = false;
+  let retriedAt = -Infinity;
+  let scoreReady = null;
+  let exploreTimer = 0;
 
   const voices = new Set(); // { id, buffer, volume, offset, startedAt, src, gain }
   let voiceEpoch = 0;
   let lastVoiceId = null;
+  let held = []; // lines waiting for the context to run
+  const started = new Set();
   const requested = new Set();
   const loaded = new Set();
 
@@ -79,6 +95,7 @@ export function createMusicMixer({ assetUrl, settings = null }) {
           })
           .then((bytes) => ctx.decodeAudioData(bytes))
           .catch((error) => {
+            buffers.delete(url); // so a later request retries
             if (!disposed) console.warn(`Audio unavailable: ${url} (${error?.message || error})`);
             return null;
           })
@@ -106,12 +123,14 @@ export function createMusicMixer({ assetUrl, settings = null }) {
   function startTrack(name, buffer, fade) {
     const now = ctx.currentTime;
     // The intro score stays on the scene clock, even if it loaded or unpaused late.
-    const offset = name === 'cutscene' ? Math.max(0, now - cineAnchor) : 0;
+    const offset = name === 'cutscene' ? (scene?.time ?? 0) : 0;
+    const rate = name === 'cutscene' ? clampRate(scene?.speed ?? 1) : 1;
     if (offset >= buffer.duration) return;
     stopCurrent(fade);
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.loop = TRACKS[name].loop;
+    src.playbackRate.value = rate;
     const gain = ctx.createGain();
     if (name === 'cutscene' && offset < 0.1) {
       gain.gain.value = 1;
@@ -126,7 +145,57 @@ export function createMusicMixer({ assetUrl, settings = null }) {
       if (current?.src === src) current = null;
     };
     src.start(0, offset);
-    current = { name, src, gain };
+    current = { name, src, gain, pos: offset, rate, at: now, startedAt: now };
+  }
+
+  const clampRate = (rate) => Math.min(SYNC_MAX_RATE, Math.max(SYNC_MIN_RATE, rate));
+  /** Source offset of the playing track, in seconds. */
+  const position = (track) => track.pos + (ctx.currentTime - track.at) * track.rate;
+
+  function setRate(track, rate) {
+    if (rate === track.rate) return;
+    track.pos = position(track);
+    track.at = ctx.currentTime;
+    track.rate = rate;
+    track.src.playbackRate.setValueAtTime(rate, track.at);
+  }
+
+  function followScene() {
+    if (!scene || cinePaused || !running()) return;
+    const now = ctx.currentTime;
+    const elapsed = now - scene.markAt;
+    if (elapsed < SYNC_INTERVAL) return;
+    const speed = Math.min(SYNC_MAX_RATE, Math.max(0, (scene.time - scene.mark) / elapsed));
+    scene.speed += (speed - scene.speed) * 0.5;
+    scene.mark = scene.time;
+    scene.markAt = now;
+    if (desired !== 'cutscene') return;
+    if (current?.name !== 'cutscene') {
+      if (now - retriedAt >= RETRY_GAP) {
+        retriedAt = now;
+        apply();
+      }
+      return;
+    }
+    const drift = scene.time - position(current);
+    if (Math.abs(drift) > SYNC_DRIFT) {
+      if (now - current.startedAt >= RESYNC_GAP) startTrack('cutscene', current.src.buffer, RESYNC_FADE);
+      return;
+    }
+    const steady = Math.abs(scene.speed - 1) < 0.08 && Math.abs(drift) < 0.1;
+    setRate(current, steady ? 1 : clampRate(scene.speed + drift * SYNC_GAIN));
+  }
+
+  /** Scene seconds from the director each live tick; null when the scene ends. */
+  function setSceneClock(seconds) {
+    if (seconds === null) {
+      scene = null;
+      return;
+    }
+    scene ??= { time: seconds, mark: seconds, markAt: ctx?.currentTime ?? 0, speed: 1 };
+    scene.time = seconds;
+    flushHeld();
+    followScene();
   }
 
   function apply(fade = CROSSFADE) {
@@ -139,7 +208,7 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     if (current?.name === name) return;
     loadTrack(name).then((buffer) => {
       if (desired !== name || current?.name === name || !running()) return;
-      if (name === 'cutscene' && cinePausedAt !== null) return;
+      if (name === 'cutscene' && cinePaused) return;
       if (buffer) startTrack(name, buffer, fade);
       else stopCurrent(fade);
     });
@@ -151,8 +220,8 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     if (state === desired && state !== 'cutscene') return;
     desired = state;
     if (state === 'cutscene') {
-      cineAnchor = ctx ? ctx.currentTime : 0;
-      cinePausedAt = null;
+      cinePaused = false;
+      retriedAt = -Infinity;
       if (running()) stopCurrent(0.05);
     }
     apply(fade);
@@ -184,6 +253,7 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     voice.gain = gain;
     voice.startedAt = ctx.currentTime;
     src.start(0, voice.offset);
+    started.add(voice.id);
     duck(true);
   }
 
@@ -197,24 +267,48 @@ export function createMusicMixer({ assetUrl, settings = null }) {
 
   function stopVoice() {
     voiceEpoch += 1;
+    held = [];
     if (voices.size === 0) return;
     for (const voice of voices) silenceVoice(voice);
     voices.clear();
     duck(false);
   }
 
+  function addVoice(voice) {
+    voices.add(voice);
+    if (!cinePaused) startVoice(voice);
+  }
+
+  /** Too late to play: the scene (or, outside one, the wall clock) has moved on. */
+  function stale(line) {
+    const late =
+      line.sceneTime !== null && scene ? scene.time - line.sceneTime : (performance.now() - line.wallTime) / 1000;
+    return late > HELD_LINE_LIMIT;
+  }
+
+  function flushHeld() {
+    if (!held.length || !running()) return;
+    const lines = held;
+    held = [];
+    for (const line of lines) if (!stale(line)) addVoice(line.voice);
+  }
+
   /** One line at a time, unless `overlap` layers it over the current one. */
   function playVoice(id, { volume: level = 1, overlap = false } = {}) {
     if (!overlap) stopVoice();
     const epoch = voiceEpoch;
+    const request = { sceneTime: scene?.time ?? null, wallTime: performance.now() };
+    const waited = !running();
     requested.add(id);
     lastVoiceId = id;
     return load(voiceUrl(id)).then((buffer) => {
       if (buffer) loaded.add(id);
-      if (!buffer || epoch !== voiceEpoch || !running()) return false;
+      if (!buffer || disposed || epoch !== voiceEpoch) return false;
       const voice = { id, buffer, volume: level, offset: 0, startedAt: 0, src: null };
-      voices.add(voice);
-      if (cinePausedAt === null) startVoice(voice);
+      const line = { voice, ...request };
+      if (!running()) held.push(line);
+      else if (waited && stale(line)) return false;
+      else addVoice(voice);
       return true;
     });
   }
@@ -229,10 +323,10 @@ export function createMusicMixer({ assetUrl, settings = null }) {
 
   /** Holds the intro score and any line while the scene clock is stopped (pause, hidden tab). */
   function setCutscenePaused(paused) {
-    if (!ctx || disposed || paused === (cinePausedAt !== null)) return;
+    if (!ctx || disposed || paused === cinePaused) return;
     const now = ctx.currentTime;
+    cinePaused = paused;
     if (paused) {
-      cinePausedAt = now;
       if (desired === 'cutscene') stopCurrent(0.05);
       for (const voice of voices) {
         if (voice.src) voice.offset += now - voice.startedAt;
@@ -241,8 +335,7 @@ export function createMusicMixer({ assetUrl, settings = null }) {
       if (voices.size) duck(false);
       return;
     }
-    cineAnchor += now - cinePausedAt;
-    cinePausedAt = null;
+    if (scene) Object.assign(scene, { mark: scene.time, markAt: now });
     for (const voice of voices) {
       if (voice.offset < voice.buffer.duration) startVoice(voice);
       else voices.delete(voice);
@@ -262,14 +355,37 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     duckGain.connect(musicBus);
     musicBus.connect(master);
     voiceBus.connect(master);
-    ctx.addEventListener('statechange', () => apply());
+    ctx.addEventListener('statechange', () => {
+      apply();
+      flushHeld();
+    });
+  }
+
+  // Called on every gesture and SFX, so a track that keeps failing to load is not refetched each time.
+  function unlock() {
+    flushHeld();
+    if (!running() || ctx.currentTime - retriedAt < RETRY_GAP) return;
+    if (desired !== 'off' && current?.name !== desired) retriedAt = ctx.currentTime;
+    apply();
+  }
+
+  function preloadScore() {
+    scoreReady = loadTrack('cutscene');
+    return scoreReady;
   }
 
   const INPUT_EVENTS = ['pointerdown', 'keydown', 'touchend'];
   function preloadExplore() {
     if (!ctx) return;
     for (const type of INPUT_EVENTS) window.removeEventListener(type, preloadExplore, true);
-    loadTrack('explore');
+    const go = () => {
+      clearTimeout(exploreTimer);
+      loadTrack('explore');
+    };
+    // Not in competition with the intro score for bandwidth.
+    if (!scoreReady) return go();
+    exploreTimer = setTimeout(go, EXPLORE_FALLBACK_MS);
+    scoreReady.then(go);
   }
   for (const type of INPUT_EVENTS) window.addEventListener(type, preloadExplore, true);
 
@@ -284,8 +400,10 @@ export function createMusicMixer({ assetUrl, settings = null }) {
 
   return {
     attach,
-    unlock: () => apply(),
+    unlock,
     setMusicState,
+    setSceneClock,
+    preloadScore,
     playVoice,
     stopVoice,
     preloadVoices,
@@ -298,11 +416,16 @@ export function createMusicMixer({ assetUrl, settings = null }) {
       voiceRequested: Array.from(requested),
       voiceLoaded: Array.from(loaded),
       lastVoiceId,
+      voiceStarted: Array.from(started),
+      sceneTime: scene?.time ?? null,
+      scorePos: current?.name === 'cutscene' ? position(current) : null,
+      scoreRate: current?.name === 'cutscene' ? current.rate : null,
     }),
     dispose() {
       stopVoice();
       if (ctx) stopCurrent(0);
       disposed = true;
+      clearTimeout(exploreTimer);
       unsubscribe?.();
       for (const type of INPUT_EVENTS) window.removeEventListener(type, preloadExplore, true);
       document.removeEventListener('visibilitychange', onVisibility);

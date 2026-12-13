@@ -251,4 +251,7 @@ const OUTRO = {
 };
 
 export const CUTSCENES = Object.freeze({ intro: INTRO, spotted: SPOTTED, outro: OUTRO });
+/** Voice line ids a scene plays, for preloading. */
+export const sceneVoiceIds = ({ subtitles = [], voices = [] }) =>
+  [...subtitles, ...voices].map((line) => line.voice).filter(Boolean);
 export const CUTSCENE_IDS = Object.freeze(Object.keys(CUTSCENES));

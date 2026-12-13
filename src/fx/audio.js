@@ -43,6 +43,44 @@ const RELOAD_MAG_IN_URL = assetUrl('assets/audio/reload-mag-in.mp3');
 const RELOAD_BOLT_URL = assetUrl('assets/audio/reload-bolt.mp3');
 
 /**
+ * Older iOS (no navigator.audioSession): a looping silent media element, started from a gesture,
+ * moves the page to the playback session so the ringer switch does not mute Web Audio.
+ * Null everywhere else.
+ */
+function createSilentLoop() {
+  if (typeof navigator === 'undefined' || navigator.audioSession) return null;
+  const ua = navigator.userAgent || '';
+  if (!/iPhone|iPad|iPod/.test(ua) && !(/Macintosh/.test(ua) && 'ontouchend' in window)) return null;
+
+  // Half a second of 8 kHz 8-bit mono silence.
+  const samples = 4000;
+  const header = new DataView(new ArrayBuffer(44));
+  const text = (at, s) => [...s].forEach((c, i) => header.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF');
+  header.setUint32(4, 36 + samples, true);
+  text(8, 'WAVEfmt ');
+  header.setUint32(16, 16, true);
+  header.setUint16(20, 1, true);
+  header.setUint16(22, 1, true);
+  header.setUint32(24, 8000, true);
+  header.setUint32(28, 8000, true);
+  header.setUint16(32, 1, true);
+  header.setUint16(34, 8, true);
+  text(36, 'data');
+  header.setUint32(40, samples, true);
+  const bytes = String.fromCharCode(...new Uint8Array(header.buffer)) + '\x80'.repeat(samples);
+
+  const el = new Audio(`data:audio/wav;base64,${btoa(bytes)}`);
+  el.loop = true;
+  el.setAttribute('playsinline', '');
+  return {
+    // Rejected outside a gesture; the next one tries again.
+    play: () => el.paused && el.play()?.catch(() => {}),
+    stop: () => el.pause(),
+  };
+}
+
+/**
  * Generates a white-noise AudioBuffer used for transients, clicks, and vents.
  */
 function createWhiteNoiseBuffer(ctx, durationSec = 2.0) {
@@ -96,6 +134,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let masterGain = null;
   let muted = false;
   const mixer = createMusicMixer({ assetUrl, settings });
+  const silentLoop = createSilentLoop();
   let limiter = null;
   let shiftBus = null;
   let sfxBus = null;
@@ -294,6 +333,13 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return false;
 
+    // iOS 16.4+: play even with the ringer switch on silent.
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    } catch {
+      // Not settable here; keep the default session.
+    }
+
     try {
       ctx = new AudioCtx({ latencyHint: 'interactive' });
     } catch {
@@ -375,9 +421,11 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   function unlock() {
     if (disposed) return false;
     if (!initialized && !initGraph()) return false;
-    if (ctx && ctx.state === 'suspended') {
+    // Covers 'suspended' and iOS 'interrupted'.
+    if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') {
       ctx.resume().catch(() => {});
     }
+    silentLoop?.play();
     startAmbienceLoopIfReady('then');
     startAmbienceLoopIfReady('now');
     mixer.unlock();
@@ -1552,6 +1600,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   }
 
   function dispose() {
+    silentLoop?.stop();
     mixer.dispose();
     disposed = true;
     while (activeShiftVoices.length > 0) {
@@ -1644,6 +1693,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     playVoice: mixer.playVoice,
     stopVoice: mixer.stopVoice,
     preloadVoices: mixer.preloadVoices,
+    preloadScore: mixer.preloadScore,
+    setSceneClock: mixer.setSceneClock,
     setCutscenePaused: mixer.setCutscenePaused,
     getDebug: mixer.getDebug,
     dispose,

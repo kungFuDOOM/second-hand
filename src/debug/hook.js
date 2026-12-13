@@ -309,9 +309,9 @@ export function createDebugHook({
         actor.update(time);
         return true;
       },
-      advance(seconds = 1) {
+      advance(seconds = 1, options = {}) {
         if (!simulate) return null;
-        simulate({}, seconds, 1 / 30);
+        simulate({}, seconds, 1 / 30, options);
         const c = getCinematics ? getCinematics() : null;
         return c ? c.getState() : null;
       },
