@@ -37,13 +37,13 @@ export const PISTOL_RELOAD_BEATS = Object.freeze({
 // `ads` puts the sight line (13.35 cm above the rig origin) on the centre of the screen.
 const CARRY = Object.freeze({
   hip: { x: 11.5, y: 4.5, z: 5, pitch: 0.0, yaw: 0.05, roll: 0.04 },
-  ads: { x: 0, y: 7.62, z: 16, pitch: 0, yaw: 0, roll: 0 },
+  ads: { x: 0, y: 7.62, z: 9, pitch: 0, yaw: 0, roll: 0 },
 });
 const PIVOT = new THREE.Vector3(0, 4, 8); // middle of the grip
 // Aiming holds both hands lower on the grip and places the arms by direction (rig space, wrist to
 // elbow to shoulder) instead of from the hip shoulders, so the forearms leave the bottom of the
 // screen rather than running back along the line of sight.
-const ADS_HAND_DROP = 2;
+const ADS_HAND_DROP = 1.2;
 const unit = (x, y, z) => new THREE.Vector3(x, y, z).normalize();
 const ADS_ARMS = Object.freeze({
   right: { forearm: unit(-0.6, -0.65, -0.45), upper: unit(-0.2, -0.3, -1) },
@@ -56,6 +56,7 @@ const SUPPORT_OFFSET = new THREE.Vector3(0.9, -1.3, 1.7);
 const WRAP_SPREAD = 0.06; // how far the support fingers stay open around the other hand
 const COM = new THREE.Vector3(0, 9, 10); // the gun flips about this point
 const MAG_CENTRE = new THREE.Vector3(0, 1.8, 5.8);
+const FLOAT_MAG_GROW = 0.35; // the inspect's free magazine reads larger over the left palm
 const CANCEL_SECONDS = 0.08; // a cancelled inspect is home within 0.1 s
 const FINGER_LAG = 0.022; // each finger closes a little after the one before it
 
@@ -227,6 +228,7 @@ const createRigPose = () => ({
   magPos: new THREE.Vector3(), // gun space
   magQuat: new THREE.Quaternion(), // gun space
   magShow: true,
+  magScale: 1,
   slide: 0,
   trigger: 0,
   rightOpen: FINGERS.map(() => 0),
@@ -433,6 +435,7 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     rig.magPos.x += pose.magx;
     rig.magQuat.identity();
     rig.magShow = pose.mag < 25;
+    rig.magScale = 1;
 
     // Right hand: rigid on the grip.
     rig.rightPos.copy(arms.right.idle.pos).applyQuaternion(rig.gunQuat).add(rig.gunPos);
@@ -501,7 +504,8 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     _magQuat.copy(rig.gunQuat).slerp(_q.setFromEuler(_euler), p.float);
     _inverse.copy(rig.gunQuat).invert();
     rig.magQuat.copy(_inverse).multiply(_magQuat);
-    rig.magPos.copy(_centre).sub(_v.copy(MAG_CENTRE).applyQuaternion(_magQuat)).sub(rig.gunPos);
+    rig.magScale = 1 + FLOAT_MAG_GROW * p.float;
+    rig.magPos.copy(_centre).sub(_v.copy(MAG_CENTRE).multiplyScalar(rig.magScale).applyQuaternion(_magQuat)).sub(rig.gunPos);
     rig.magPos.applyQuaternion(_inverse);
     rig.magShow = p.magShow > 0.5;
 
@@ -533,6 +537,7 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     mag.position.copy(rig.magPos);
     mag.quaternion.copy(rig.magQuat);
     mag.visible = rig.magShow;
+    mag.scale.setScalar(rig.magScale);
 
     arms.right.solve(rig.rightPos, rig.rightQuat, ADS_ARMS.right, ads);
     arms.left.solve(rig.leftPos, rig.leftQuat, ADS_ARMS.left, ads);
