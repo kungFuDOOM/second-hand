@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp } from '../core/math.js';
 import { PLAYER_TUNING } from './player.js';
+import { SecondOrderSpring } from '../viewmodel/feel.js';
+import { FEEL } from '../viewmodel/feelConfig.js';
 
 const REF_ASPECT_16_9 = 16 / 9;
 
@@ -115,6 +117,9 @@ export function createCameraRig({ camera, settings }) {
   let damagePitch = 0;
   let damageRoll = 0;
   let roll = 0;
+  // Visual-only punch (fire kick, reload dip). Never read by getAimRay, so aim is unchanged.
+  const punchPitch = new SecondOrderSpring(FEEL.camera);
+  const punchRoll = new SecondOrderSpring(FEEL.camera);
 
   function getShakeScale() {
     if (!settings?.state) return 1.0;
@@ -189,6 +194,7 @@ export function createCameraRig({ camera, settings }) {
         recoilPitchView +
         damagePitch +
         lastShakePitch +
+        punchPitch.value +
         deathPitchOffset,
       -PLAYER_TUNING.maxPitch,
       PLAYER_TUNING.maxPitch
@@ -196,7 +202,7 @@ export function createCameraRig({ camera, settings }) {
     camera.rotation.set(
       finalPitch,
       player.yaw + recoilYawView + lastShakeYaw,
-      roll + damageRoll + lastShakeRoll + deathRollOffset
+      roll + damageRoll + lastShakeRoll + punchRoll.value + deathRollOffset
     );
   }
 
@@ -227,6 +233,8 @@ export function createCameraRig({ camera, settings }) {
     damagePitch = 0;
     damageRoll = 0;
     roll = 0;
+    punchPitch.reset(0);
+    punchRoll.reset(0);
     applyTransform(player);
   }
 
@@ -335,6 +343,8 @@ export function createCameraRig({ camera, settings }) {
     const strafeRoll = -player.strafeInput * 0.014 * (1 - player.adsBlend);
     const targetRoll = player.sliding ? -0.042 : strafeRoll;
     roll = damp(roll, targetRoll, ROLL_RATE, dt);
+    punchPitch.step(0, dt);
+    punchRoll.step(0, dt);
 
     applyTransform(player);
   }
@@ -394,6 +404,16 @@ export function createCameraRig({ camera, settings }) {
   }
 
   /**
+   * Springy view-only kick: tilts the rendered camera without moving the aim ray.
+   * Softened by the Screen shake setting, like the shift kick.
+   */
+  function addViewPunch(pitchRad = 0, rollRad = 0) {
+    const scale = 0.35 + 0.65 * getShakeScale();
+    punchPitch.punch(pitchRad * scale);
+    punchRoll.punch(rollRad * scale);
+  }
+
+  /**
    * Adds a brief directional damage flinch punch (distinct from shift, which never shakes).
    */
   function addDamageKick(pitchRad = -0.018, rollRad = 0.025) {
@@ -447,6 +467,7 @@ export function createCameraRig({ camera, settings }) {
       recoilPitch: Number(recoilPitchView.toFixed(5)),
       recoilYaw: Number(recoilYawView.toFixed(5)),
       roll: Number(roll.toFixed(4)),
+      punchPitch: Number(punchPitch.value.toFixed(5)),
     };
   }
 
@@ -459,8 +480,13 @@ export function createCameraRig({ camera, settings }) {
     triggerShiftSurge,
     addPitchBump,
     addRecoilKick,
+    addViewPunch,
     addDamageKick,
     getAimRay,
     getState,
+    /** Footstep clock shared with the viewmodel bob. */
+    get bobPhase() {
+      return bobPhase;
+    },
   };
 }

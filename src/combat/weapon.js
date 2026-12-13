@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp } from '../core/math.js';
 import { PLAYER_TUNING } from '../player/player.js';
+import { FEEL } from '../viewmodel/feelConfig.js';
 
 /**
  * Explicit weapon state machine states (modeled after GASShooter state separation).
@@ -46,15 +47,11 @@ export const WEAPON_TUNING = Object.freeze({
   postPatternPitchMax: 0.0135,
   postPatternYawHalfCone: 0.0042,
 
-  // Legacy-compatible reference magnitudes for hip/ADS & viewmodel recoil springs.
+  // Legacy-compatible reference magnitudes for hip/ADS camera recoil.
   camKickPitchHip: 0.012,
   camKickPitchAds: 0.0065,
   camKickYawHip: 0.0045,
   camKickYawAds: 0.0022,
-  vmKickZ: 0.026,
-  vmKickPitch: 0.038,
-  vmKickYaw: 0.012,
-  vmKickRoll: 0.024,
 });
 
 /**
@@ -154,6 +151,7 @@ export function createWeapon({
 
     unsubBeat = vm.onBeat((beat) => {
       audio?.playReloadBeat?.(beat.event, beat.clip);
+      if (reloading) feelReloadBeat(beat.event);
       if (reloading && beat.commit && !reloadCommitted) {
         commitReloadAmmo();
       }
@@ -184,6 +182,15 @@ export function createWeapon({
         }
       }
     });
+  }
+
+  /** Camera dip and gun jolt as the magazine seats and the bolt is pulled. */
+  function feelReloadBeat(event) {
+    const beat =
+      event === 'mag_in' ? FEEL.reload.magIn : event === 'bolt_pull' ? FEEL.reload.boltPull : null;
+    if (!beat) return;
+    getViewmodel?.()?.triggerReloadJolt?.(event);
+    cameraRig.addViewPunch(beat.camPitch, beat.camRoll);
   }
 
   function commitReloadAmmo() {
@@ -561,15 +568,13 @@ export function createWeapon({
 
     if (vm) {
       vm.playFire();
-      vm.triggerRecoil({
-        kickZ: WEAPON_TUNING.vmKickZ,
-        pitch: WEAPON_TUNING.vmKickPitch,
-        yaw: WEAPON_TUNING.vmKickYaw * vmYawNorm,
-        roll: WEAPON_TUNING.vmKickRoll * vmYawNorm,
-      });
+      vm.triggerRecoil({ yawNorm: vmYawNorm });
     }
 
     cameraRig.addRecoilKick(recoil.pitch, recoil.yaw);
+    const { camPunch, camRoll, adsScale } = FEEL.kick.smg;
+    const punchScale = lerp(1, adsScale, adsBlend);
+    cameraRig.addViewPunch(camPunch * punchScale, camRoll * vmYawNorm * punchScale);
 
     // 6. Add per-shot spread bloom up to maxBloom.
     const bloomAdd = lerp(WEAPON_TUNING.bloomPerShotHip, WEAPON_TUNING.bloomPerShotAds, adsBlend);

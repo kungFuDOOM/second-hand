@@ -5,6 +5,8 @@ import { clamp, damp, lerp, TwoStageSpring } from '../core/math.js';
 import { PLAYER_TUNING } from '../player/player.js';
 import { createEscapement } from './escapement.js';
 import { createArmSkin } from './armSkin.js';
+import { createViewmodelFeel, SecondOrderSpring } from './feel.js';
+import { FEEL } from './feelConfig.js';
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
 
@@ -26,46 +28,6 @@ function easeInOutCubic(t) {
 
 function easeOutCubic(t) {
   return 1 - Math.pow(1 - t, 3);
-}
-
-/**
- * Second-order spring (underdamped for overshoot & settle; critically damped when zeta >= 1).
- * Sub-stepped internally for unconditional stability across 30..240 Hz frame rates.
- */
-class SecondOrderSpring {
-  constructor({ omega = 18, zeta = 0.72, value = 0 } = {}) {
-    this.omega = omega;
-    this.zeta = zeta;
-    this.value = value;
-    this.velocity = 0;
-  }
-
-  step(target, dt, omega = this.omega, zeta = this.zeta) {
-    if (dt <= 0) return this.value;
-    const substeps = dt > 0.01 ? Math.ceil(dt / 0.008) : 1;
-    const h = dt / substeps;
-    const w2 = omega * omega;
-    const c = 2 * zeta * omega;
-    let x = this.value;
-    let v = this.velocity;
-    for (let i = 0; i < substeps; i++) {
-      const acc = (target - x) * w2 - v * c;
-      v += acc * h;
-      x += v * h;
-    }
-    this.value = x;
-    this.velocity = v;
-    return x;
-  }
-
-  impulse(dv) {
-    this.velocity += dv;
-  }
-
-  reset(value = 0) {
-    this.value = value;
-    this.velocity = 0;
-  }
 }
 
 /**
@@ -298,10 +260,10 @@ export const VM_POSES = {
     pos: new THREE.Vector3(0.0, -0.2096, -0.155),
     rot: new THREE.Euler(0.0, 0.0, 0.0, 'YXZ'),
   },
-  // Tactical low-ready sprint offset layered on top of hip pose (lowered + canted inward).
+  // Diagonal carry across the chest, layered on top of the hip pose (see feelConfig.js).
   sprintOffset: {
-    pos: new THREE.Vector3(-0.115, -0.052, 0.025),
-    rot: new THREE.Euler(-0.095, 0.36, 0.2, 'YXZ'),
+    pos: new THREE.Vector3(...FEEL.sprint.pos),
+    rot: new THREE.Euler(...FEEL.sprint.rot, 'YXZ'),
   },
 };
 
@@ -538,7 +500,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   vmLights.applyTimeline(initialTimeline);
 
   // Strict parent procedural rig hierarchy (PLAN.md section 3 + U12 handling layer):
-  // vmAnchor -> adsOffset -> sprintPose -> handlingPose -> swayBob -> recoilShiftKick -> modelRoot
+  // vmAnchor -> adsOffset -> sprintPose -> handlingPose -> swayBob -> feelPose -> recoilShiftKick -> modelRoot
   // Authored GLB clips remain the base; procedural handling layers smoothly on top.
   const vmAnchor = new THREE.Group();
   vmAnchor.name = 'vmAnchor';
@@ -559,6 +521,10 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   swayBob.name = 'swayBob';
   swayBob.rotation.order = 'YXZ';
 
+  const feelPose = new THREE.Group();
+  feelPose.name = 'feelPose';
+  feelPose.rotation.order = 'YXZ';
+
   const recoilShiftKick = new THREE.Group();
   recoilShiftKick.name = 'recoilShiftKick';
   recoilShiftKick.rotation.order = 'YXZ';
@@ -572,7 +538,8 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   adsOffset.add(sprintPose);
   sprintPose.add(handlingPose);
   handlingPose.add(swayBob);
-  swayBob.add(recoilShiftKick);
+  swayBob.add(feelPose);
+  feelPose.add(recoilShiftKick);
   recoilShiftKick.add(modelRoot);
   vmScene.add(vmAnchor);
 
@@ -1139,26 +1106,11 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   }
 
   // Procedural rig state (all damped, applied strictly to parent groups).
-  let adsBlend = 0;
-  let sprintBlend = 0;
-  let bobPhase = 0;
-  let bobWeight = 0;
+  const feel = createViewmodelFeel();
   let strafeTilt = 0;
-
-  let swayX = 0;
-  let swayY = 0;
-  let swayYaw = 0;
-  let swayPitch = 0;
-  let swayRoll = 0;
 
   // Damped landing dip spring.
   const landDipSpring = new TwoStageSpring({ attackDecay: 24, settleRate: 11 });
-
-  // Recoil springs (kickback Z, pitch climb, subtle roll/yaw).
-  const recoilZ = new TwoStageSpring({ attackDecay: 34, settleRate: 15 });
-  const recoilPitch = new TwoStageSpring({ attackDecay: 32, settleRate: 14 });
-  const recoilYaw = new TwoStageSpring({ attackDecay: 28, settleRate: 14 });
-  const recoilRoll = new TwoStageSpring({ attackDecay: 26, settleRate: 13 });
 
   // Shift kick (PLAN/campaign: +0.4 impulse, decay 18) and deny lateral jolt.
   const shiftKickSpring = new TwoStageSpring({ attackDecay: 36, settleRate: 18 });
@@ -1166,12 +1118,13 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   let denyJoltPhase = 0;
   let denyJoltAmp = 0;
 
-  function triggerRecoil({ kickZ = 0.026, pitch = 0.042, yaw = 0, roll = 0 } = {}) {
-    const adsScale = lerp(1.0, 0.55, adsBlend);
-    recoilZ.kick(kickZ * adsScale);
-    recoilPitch.kick(pitch * adsScale);
-    recoilYaw.kick(yaw * adsScale);
-    recoilRoll.kick(roll * adsScale);
+  function triggerRecoil(shot) {
+    feel.kick(shot);
+  }
+
+  /** Extra gun jolt when the magazine seats ('mag_in') or the bolt is pulled ('bolt_pull'). */
+  function triggerReloadJolt(event) {
+    feel.jolt(event === 'mag_in' ? 'magIn' : event === 'bolt_pull' ? 'boltPull' : null);
   }
 
   function triggerShiftKick(payload = {}) {
@@ -1201,18 +1154,9 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   }
 
   function resetProceduralOffsets() {
-    bobWeight = 0;
+    feel.reset();
     strafeTilt = 0;
-    swayX = 0;
-    swayY = 0;
-    swayYaw = 0;
-    swayPitch = 0;
-    swayRoll = 0;
     landDipSpring.reset(0, 0);
-    recoilZ.reset(0, 0);
-    recoilPitch.reset(0, 0);
-    recoilYaw.reset(0, 0);
-    recoilRoll.reset(0, 0);
     shiftKickSpring.reset(0, 0);
     denyJoltSpring.reset(0, 0);
     denyJoltAmp = 0;
@@ -1418,9 +1362,11 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   }
 
   function applyRigTransforms() {
+    const adsBlend = feel.adsBlend;
+
     // 0. Viewmodel camera FOV blend between hip and ADS (suspended during macro Escapement inspect).
     if (vmCamera && !inspectState.enabled) {
-      const targetVmFov = lerp(VM_FOV.hip, VM_FOV.ads, adsBlend);
+      const targetVmFov = lerp(VM_FOV.hip, VM_FOV.ads, feel.adsBlend);
       if (Math.abs(vmCamera.fov - targetVmFov) > 0.001) {
         vmCamera.fov = targetVmFov;
         vmCamera.updateProjectionMatrix();
@@ -1436,9 +1382,10 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       'YXZ'
     );
 
-    // 2. Sprint lower + cant on sprintPose (suppressed during ADS, reload, and inspect).
-    const handlingSuppress = reloadState.active || weaponInspect.active ? 0.0 : 1.0;
-    const effSprint = sprintBlend * (1 - adsBlend) * handlingSuppress;
+    // 2. Sprint carry on sprintPose (suppressed during ADS; reload and inspect spring it out, or
+    // drop it at once on frozen debug frames).
+    const handlingSuppress = frozen && (reloadState.active || weaponInspect.active) ? 0.0 : 1.0;
+    const effSprint = feel.sprintBlend * (1 - adsBlend) * handlingSuppress;
     sprintPose.position.set(
       VM_POSES.sprintOffset.pos.x * effSprint,
       VM_POSES.sprintOffset.pos.y * effSprint,
@@ -1475,25 +1422,20 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       'YXZ'
     );
 
-    // 3. Mouse sway + walk/sprint figure-8 bob + landing dip + strafe tilt on swayBob.
+    // 3. Landing dip + strafe tilt on swayBob.
     const adsAtten = lerp(1.0, 0.2, adsBlend);
-    const sprintBobBoost = lerp(1.0, 1.55, effSprint);
-    const bobX = Math.cos(bobPhase) * 0.0085 * bobWeight * sprintBobBoost * adsAtten;
-    const bobY = -Math.abs(Math.sin(bobPhase)) * 0.0095 * bobWeight * sprintBobBoost * adsAtten;
-    const bobRoll = Math.cos(bobPhase) * 0.016 * bobWeight * sprintBobBoost * adsAtten;
-
     const landY = -landDipSpring.value * 0.032 * adsAtten;
     const landPitch = -landDipSpring.value * 0.05 * adsAtten;
 
-    swayBob.position.set(swayX + bobX, swayY + bobY + landY, 0);
-    swayBob.rotation.set(
-      swayPitch + landPitch,
-      swayYaw,
-      swayRoll + bobRoll + strafeTilt * adsAtten,
-      'YXZ'
-    );
+    swayBob.position.set(0, landY, 0);
+    swayBob.rotation.set(landPitch, 0, strafeTilt * adsAtten, 'YXZ');
 
-    // 4. Recoil spring + shift kick + deny jolt on recoilShiftKick.
+    // 3b. Turn inertia, footstep bob, fire kick and reload jolts on feelPose.
+    const f = feel.sample(effSprint);
+    feelPose.position.set(f.x, f.y, f.z);
+    feelPose.rotation.set(f.pitch, f.yaw, f.roll, 'YXZ');
+
+    // 4. Shift kick + deny jolt on recoilShiftKick.
     const shiftVal = shiftKickSpring.value;
     const denySide =
       Math.sin(denyJoltPhase) * 0.018 * denyJoltAmp + denyJoltSpring.value * 0.022;
@@ -1501,13 +1443,13 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
 
     recoilShiftKick.position.set(
       denySide,
-      -shiftVal * 0.012 + recoilPitch.value * 0.04,
-      recoilZ.value + shiftVal * 0.034
+      -shiftVal * 0.012,
+      shiftVal * 0.034
     );
     recoilShiftKick.rotation.set(
-      recoilPitch.value + shiftVal * 0.035,
-      recoilYaw.value,
-      recoilRoll.value + denyRoll + shiftVal * 0.04,
+      shiftVal * 0.035,
+      0,
+      denyRoll + shiftVal * 0.04,
       'YXZ'
     );
   }
@@ -1596,35 +1538,17 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     }
 
     if (dt > 0) {
-      adsBlend = damp(adsBlend, targetAds, 15, dt);
-      sprintBlend = damp(sprintBlend, targetSprint, 11, dt);
-
-      // Mouse sway with lag (suppressed when poseOverride is active for clean static shots).
-      const adsSwayScale = lerp(1.0, 0.2, adsBlend);
-      const lookX = !poseOverride && cmd ? clamp(cmd.lookX || 0, -0.25, 0.25) : 0;
-      const lookY = !poseOverride && cmd ? clamp(cmd.lookY || 0, -0.25, 0.25) : 0;
-      const targetSwayX = clamp(-lookX * 0.14, -0.028, 0.028) * adsSwayScale;
-      const targetSwayY = clamp(lookY * 0.12, -0.024, 0.024) * adsSwayScale;
-      const targetSwayYaw = clamp(-lookX * 0.35, -0.08, 0.08) * adsSwayScale;
-      const targetSwayPitch = clamp(-lookY * 0.28, -0.06, 0.06) * adsSwayScale;
-      const targetSwayRoll = clamp(lookX * 0.45, -0.09, 0.09) * adsSwayScale;
-
-      swayX = damp(swayX, targetSwayX, 12, dt);
-      swayY = damp(swayY, targetSwayY, 12, dt);
-      swayYaw = damp(swayYaw, targetSwayYaw, 12, dt);
-      swayPitch = damp(swayPitch, targetSwayPitch, 12, dt);
-      swayRoll = damp(swayRoll, targetSwayRoll, 10, dt);
-
-      // Walk & sprint figure-8 bob.
-      if (!poseOverride && player && player.grounded && !player.sliding && player.horizSpeed > 0.25) {
-        const speedNorm = clamp(player.horizSpeed / PLAYER_TUNING.walkSpeed, 0.35, 1.7);
-        const freq = player.sprinting ? 10.6 : 7.8;
-        bobPhase = (bobPhase + dt * freq * speedNorm) % (Math.PI * 2);
-        const targetWeight = clamp(player.horizSpeed / PLAYER_TUNING.walkSpeed, 0, 1.35);
-        bobWeight = damp(bobWeight, targetWeight, 10, dt);
-      } else {
-        bobWeight = damp(bobWeight, 0, 10, dt);
-      }
+      // Turn inertia and footstep bob rest while a debug pose override holds the gun still.
+      const live = !poseOverride;
+      const stepping = live && player && player.grounded && !player.sliding && player.horizSpeed > 0.25;
+      feel.step(dt, {
+        targetAds,
+        targetSprint: weaponInspect.active ? 0 : targetSprint,
+        lookX: live && cmd ? cmd.lookX || 0 : 0,
+        lookY: live && cmd ? cmd.lookY || 0 : 0,
+        speed: stepping ? clamp(player.horizSpeed / PLAYER_TUNING.walkSpeed, 0, 1.35) : 0,
+        phase: options?.bobPhase ?? 0,
+      });
 
       // Strafe roll tilt.
       const targetStrafeTilt = !poseOverride && player ? -player.strafeInput * 0.032 : 0;
@@ -1636,11 +1560,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       }
       landDipSpring.step(dt);
 
-      // Recoil, shift kick, and deny jolt springs.
-      recoilZ.step(dt);
-      recoilPitch.step(dt);
-      recoilYaw.step(dt);
-      recoilRoll.step(dt);
+      // Shift kick and deny jolt springs.
       shiftKickSpring.step(dt);
       denyJoltSpring.step(dt);
 
@@ -1671,8 +1591,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       throw new Error(`Invalid viewmodel pose: ${pose}. Use 'idle', 'ads', 'sprint', or 'live'.`);
     }
     poseOverride = pose;
-    adsBlend = pose === 'ads' ? 1 : 0;
-    sprintBlend = pose === 'sprint' ? 1 : 0;
+    feel.snapBlends(pose === 'ads' ? 1 : 0, pose === 'sprint' ? 1 : 0);
     resetProceduralOffsets();
 
     // Ensure idle clip is active if we aren't seeking another clip.
@@ -1745,6 +1664,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
 
     mixer.update(0);
     captureLeftArmBaseQuats();
+    feel.reset(); // after the beats above, so a seeked frame carries no kick or jolt
     applyRigTransforms();
     applyLeftArmFollowLag();
     updateHierarchyMatrices();
@@ -1787,7 +1707,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       vmCamera.up.set(0, 1, 0);
       vmCamera.quaternion.identity();
       vmCamera.near = 0.02;
-      vmCamera.fov = lerp(VM_FOV.hip, VM_FOV.ads, adsBlend);
+      vmCamera.fov = lerp(VM_FOV.hip, VM_FOV.ads, feel.adsBlend);
       vmCamera.updateProjectionMatrix();
       vmCamera.updateMatrixWorld(true);
     }
@@ -1823,15 +1743,15 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       duration: currentAction ? Number(currentAction.getClip().duration.toFixed(4)) : 0,
       frozen,
       poseOverride,
-      adsBlend: Number(adsBlend.toFixed(3)),
-      sprintBlend: Number(sprintBlend.toFixed(3)),
+      adsBlend: Number(feel.adsBlend.toFixed(3)),
+      sprintBlend: Number(feel.sprintBlend.toFixed(3)),
       reloading: reloadState.active,
       reloadType: reloadState.type,
       reloadCommitted: reloadState.committed,
       lastCancelResult: reloadState.lastCancelResult,
       shiftKick: Number(shiftKickSpring.value.toFixed(4)),
       denyJolt: Number(denyJoltSpring.value.toFixed(4)),
-      recoilZ: Number(recoilZ.value.toFixed(4)),
+      recoilZ: Number(feel.kickBack.toFixed(4)),
       vmFov: vmCamera ? vmCamera.fov : 54,
       anchorPos: {
         x: Number(adsOffset.position.x.toFixed(4)),
@@ -1905,6 +1825,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     sprintPose,
     handlingPose,
     swayBob,
+    feelPose,
     recoilShiftKick,
     modelRoot,
     assetRoot,
@@ -1933,6 +1854,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     setTimeline,
     inspectEscapement,
     triggerRecoil,
+    triggerReloadJolt,
     triggerShiftKick,
     triggerDenyJolt,
     tick,
