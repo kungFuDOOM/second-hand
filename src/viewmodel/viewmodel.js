@@ -236,7 +236,7 @@ export const VM_FOV = Object.freeze({
   hip: 68,
   ads: 68,
   // The pistol is small and held far out, so its sights zoom the viewmodel (not the world).
-  pistolAds: 34,
+  pistolAds: 24,
 });
 
 /**
@@ -2053,6 +2053,9 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     cancelReloadForFire,
     startInspect,
     cancelInspect,
+    get weaponId() {
+      return weaponId;
+    },
     /** Camera pitch (rad, up positive) the inspect wants on top of the view. Never moves the aim. */
     get viewTilt() {
       return weaponInspect.viewTilt;

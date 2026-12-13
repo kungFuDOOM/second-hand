@@ -439,7 +439,7 @@ function createTimelineFxBank(layer, shared) {
  * - Per-timeline pooled HDR tapered tracers, bouncing ember sparks, HDR impact flashes, dust puffs, and bullet decals
  * - Pre-warmable before frame 0 so the very first shot never compiles shaders or hitches
  */
-export function createCombatFx({ scene, vmScene, camera, lighting, viewmodel }) {
+export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, viewmodel }) {
   const root = new THREE.Group();
   root.name = 'combat-fx-root';
   scene.add(root);
@@ -539,12 +539,18 @@ export function createCombatFx({ scene, vmScene, camera, lighting, viewmodel }) 
 
   /**
    * Computes an accurate world-space muzzle origin by projecting `viewmodel.muzzleAnchor`
-   * from `vmCamera` local space into world `camera` space.
+   * from `vmCamera` local space into world `camera` space. The two passes use different FOVs, so
+   * the pistol's point is widened or narrowed to land on the same screen pixel in the world pass.
    */
   function getWorldMuzzlePosition(out = _worldMuzzle) {
     if (viewmodel?.muzzleAnchor && camera) {
       viewmodel.muzzleAnchor.updateWorldMatrix(true, false);
       viewmodel.muzzleAnchor.getWorldPosition(_vmLocal);
+      if (vmCamera && viewmodel.weaponId === 'pistol') {
+        const k = Math.tan((camera.fov * Math.PI) / 360) / Math.tan((vmCamera.fov * Math.PI) / 360);
+        _vmLocal.x *= k;
+        _vmLocal.y *= k;
+      }
       camera.updateMatrixWorld(true);
       out.copy(_vmLocal).applyMatrix4(camera.matrixWorld);
       return out;

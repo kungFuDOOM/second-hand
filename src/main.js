@@ -954,7 +954,7 @@ async function boot() {
 
   // Build reactive range targets, pooled combat FX, and 6 salvage-crew enemies (4 NOW, 2 THEN).
   targets = createTargets({ scene });
-  fx = createCombatFx({ scene, vmScene, camera, lighting, viewmodel });
+  fx = createCombatFx({ scene, vmScene, camera, vmCamera, lighting, viewmodel });
   enemies = createEnemies({
     scene,
     getLevel: () => level,
