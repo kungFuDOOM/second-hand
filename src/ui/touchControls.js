@@ -9,7 +9,7 @@ const AMMO_INSPECT_MOVE_TOLERANCE_PX = 20;
 const SPRINT_ON_THRESHOLD = 0.93;
 const SPRINT_OFF_THRESHOLD = 0.78;
 
-const HOLD_ACTIONS = ['fire', 'shift', 'jump', 'reload', 'pause'];
+const HOLD_ACTIONS = ['fire', 'shift', 'jump', 'reload', 'weaponNext', 'pause'];
 const TOGGLE_ACTIONS = ['ads', 'crouch'];
 // Tap buttons that act on release and never reach the input command (music on/off).
 const TAP_ACTIONS = ['mute'];
@@ -24,6 +24,9 @@ const ICONS = {
   ),
   jump: svg(line('M5 12l7-7 7 7M5 19l7-7 7 7', 2.4)),
   crouch: svg(line('M5 5l7 7 7-7M5 12l7 7 7-7', 2.4)),
+  swap: svg(
+    line('M4 8h11l3 3M15 5l3 3-3 3', 2.2) + line('M20 16H9l-3-3M9 19l-3-3 3-3', 2.2)
+  ),
   reload: svg(
     line('M19 10a7.3 7.3 0 0 0-13.2-2M5 14a7.3 7.3 0 0 0 13.2 2M5.4 3.5v4.8h4.8M18.6 20.5v-4.8h-4.8', 2.2)
   ),
@@ -38,6 +41,7 @@ const BUTTON_SPECS = [
   { action: 'jump', label: 'JUMP', className: 'touch-btn touch-btn-jump', icon: ICONS.jump, ariaLabel: 'Jump' },
   { action: 'crouch', label: 'CROUCH', className: 'touch-btn touch-btn-crouch', icon: ICONS.crouch, ariaLabel: 'Crouch' },
   { action: 'reload', label: 'RLD', className: 'touch-btn touch-btn-reload', icon: ICONS.reload, ariaLabel: 'Reload' },
+  { action: 'weaponNext', label: 'SWAP', className: 'touch-btn touch-btn-swap', icon: ICONS.swap, ariaLabel: 'Swap weapon' },
   { action: 'mute', label: '\u266a', className: 'touch-btn touch-btn-small touch-btn-mute', ariaLabel: 'Music on or off' },
   { action: 'pause', label: 'II', className: 'touch-btn touch-btn-small touch-btn-pause', ariaLabel: 'Pause' },
 ];

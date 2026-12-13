@@ -24,7 +24,8 @@ import { createTargets } from './combat/targets.js';
 import { createEnemies, ENEMY_TUNING } from './combat/enemies.js';
 import { loadSoldierModel } from './combat/soldierModel.js';
 import { createPickups } from './combat/pickups.js';
-import { createWeapon, WEAPON_TUNING } from './combat/weapon.js';
+import { createWeapon } from './combat/weapon.js';
+import { FEEL } from './viewmodel/feelConfig.js';
 import { createPlayer } from './player/player.js';
 import { createCameraRig, horizontalToVerticalFov } from './player/camera.js';
 import { createLightingRig } from './render/lighting.js';
@@ -527,6 +528,12 @@ function tickPresentationStage(dt, cmd) {
   time.advance(dt);
 }
 
+let heldFrames = 0;
+let pendingHeldFrames = 0;
+events.on('kill', (ev) => {
+  if (ev.isHead) pendingHeldFrames = FEEL.headshotHitStopFrames;
+});
+
 // Fixed-order rAF loop (PLAN.md section 2).
 loop = createLoop({
   sampleInput(dt) {
@@ -541,7 +548,14 @@ loop = createLoop({
   tickCombat: tickCombatStage,
   tickPresentation: tickPresentationStage,
   render(dt) {
+    // Headshot hit stop: leave the last picture up. Only drawing pauses, never the simulation.
+    if (heldFrames > 0) {
+      heldFrames -= 1;
+      return;
+    }
     post.render(dt);
+    heldFrames = pendingHeldFrames; // the frame just drawn shows the hit
+    pendingHeldFrames = 0;
   },
   onFrameSample(frameDeltaMs) {
     if (appState.ready) {
@@ -594,7 +608,13 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60, options = {}) {
         if (raw.melee && raw.meleePressed !== false) scratchCmd.meleePressed = true;
         if (raw.inspect && raw.inspectPressed !== false) scratchCmd.inspectPressed = true;
         if (raw.fire && raw.firePressed !== false) scratchCmd.firePressed = true;
+        if (raw.weapon1 && raw.weapon1Pressed !== false) scratchCmd.weapon1Pressed = true;
+        if (raw.weapon2 && raw.weapon2Pressed !== false) scratchCmd.weapon2Pressed = true;
+        if (raw.weaponNext && raw.weaponNextPressed !== false) scratchCmd.weaponNextPressed = true;
       } else {
+        scratchCmd.weapon1Pressed = false;
+        scratchCmd.weapon2Pressed = false;
+        scratchCmd.weaponNextPressed = false;
         scratchCmd.jumpPressed = false;
         scratchCmd.crouchPressed = false;
         scratchCmd.sprintPressed = false;
@@ -732,7 +752,7 @@ createDebugHook({
       if (!lastShot.fired) break;
       fired += 1;
 
-      const stepDt = count > 1 ? WEAPON_TUNING.fireInterval : 1 / 60;
+      const stepDt = count > 1 ? weapon.tuning.fireInterval : 1 / 60;
       targets?.tick(stepDt);
       enemies?.tick(stepDt, appState.timeline);
       cameraRig.tick(stepDt, player);
@@ -1002,6 +1022,7 @@ async function boot() {
     lighting,
     beforeWarmup() {
       shift.setWarmupVisible(true, camera);
+      viewmodel?.setWarmupVisible(true);
       fx?.setWarmupVisible(true, camera);
       enemies?.setWarmupVisible(true, camera);
       pickups?.setWarmupVisible(true, camera);
@@ -1021,6 +1042,7 @@ async function boot() {
     },
     afterWarmup() {
       shift.setWarmupVisible(false, camera);
+      viewmodel?.setWarmupVisible(false);
       fx?.setWarmupVisible(false, camera);
       enemies?.setWarmupVisible(false, camera);
       pickups?.setWarmupVisible(false);

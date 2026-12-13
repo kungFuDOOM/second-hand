@@ -27,6 +27,9 @@ export const ACTIONS = Object.freeze([
   'melee',
   'inspect',
   'pause',
+  'weapon1',
+  'weapon2',
+  'weaponNext',
 ]);
 
 const KEY_TO_ACTION = {
@@ -40,6 +43,8 @@ const KEY_TO_ACTION = {
   KeyQ: 'shift',
   KeyV: 'melee',
   KeyF: 'inspect',
+  Digit1: 'weapon1',
+  Digit2: 'weapon2',
   Escape: 'pause',
 };
 
@@ -70,7 +75,11 @@ const PAD_BUTTON_TO_ACTION = {
   10: 'sprint',  // L3
   11: 'melee',   // R3
   13: 'inspect', // D-pad Down
+  15: 'weaponNext', // D-pad Right
 };
+
+// One weapon swap per wheel flick: trackpads and free wheels send long bursts of events.
+const WHEEL_COOLDOWN_MS = 220;
 
 const PAD_Y_INSPECT_HOLD_S = 0.4;
 
@@ -90,7 +99,7 @@ const DEVICE_PROMPTS = Object.freeze({
     cta: 'CLICK TO PLAY',
     status: 'Pointer lock required for first-person look',
     controls:
-      'WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | F Inspect | Space Jump | Shift Sprint | C Crouch | V Melee | Esc Pause',
+      'WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | 1/2 or Wheel Swap Gun | F Inspect | Space Jump | Shift Sprint | C Crouch | V Melee | Esc Pause',
     shiftPrompt: 'SHIFT: Q',
     hints: Object.freeze({
       move: 'WASD to move, mouse to look',
@@ -104,7 +113,7 @@ const DEVICE_PROMPTS = Object.freeze({
     cta: 'PRESS ANY BUTTON TO PLAY',
     status: 'Controller active',
     controls:
-      'L-Stick Move | R-Stick Look | RT Fire | LT Aim | Y / LB Shift | X Reload | D-Pad Down / Hold Y Inspect | A Jump | L3 Sprint | R3 / B Melee | Start Pause',
+      'L-Stick Move | R-Stick Look | RT Fire | LT Aim | Y / LB Shift | X Reload | D-Pad Right Swap Gun | D-Pad Down / Hold Y Inspect | A Jump | L3 Sprint | R3 / B Melee | Start Pause',
     shiftPrompt: 'SHIFT: Y',
     hints: Object.freeze({
       move: 'Left stick to move, right stick to look',
@@ -118,7 +127,7 @@ const DEVICE_PROMPTS = Object.freeze({
     cta: 'TAP TO PLAY',
     status: 'Touch controls ready',
     controls:
-      'Left Stick Move | Drag Right to Look | On-screen Fire, Aim, Shift, Reload, Jump, Sprint | Hold Ammo Inspect',
+      'Left Stick Move | Drag Right to Look | On-screen Fire, Aim, Shift, Reload, Swap, Jump, Sprint | Hold Ammo Inspect',
     shiftPrompt: 'SHIFT: TOUCH BUTTON',
     hints: Object.freeze({
       move: 'Left thumb moves, drag right to look',
@@ -241,6 +250,7 @@ export function createInput({
   let accumMouseX = 0;
   let accumMouseY = 0;
   let lastTouchEventTime = -Infinity;
+  let lastWheelTime = -Infinity;
   let padYHoldTimer = 0;
   let padYInspectFired = false;
 
@@ -505,6 +515,16 @@ export function createInput({
     }
   }
 
+  function onWheel(event) {
+    if (!gameplayActive || (!pointerLocked && !isTestMode) || isOverlayTarget(event.target)) return;
+    if (!event.deltaY) return;
+    setActiveDevice('kbm');
+    const now = performance.now();
+    if (now - lastWheelTime < WHEEL_COOLDOWN_MS) return;
+    lastWheelTime = now;
+    latchedPress.weaponNext = true;
+  }
+
   function onWindowBlur() {
     clearHeldInputs();
   }
@@ -675,6 +695,7 @@ export function createInput({
   window.addEventListener('pointerup', onPointerUpOrCancel);
   window.addEventListener('pointercancel', onPointerUpOrCancel);
   window.addEventListener('contextmenu', onContextMenu);
+  window.addEventListener('wheel', onWheel, { passive: true });
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onWindowBlur);

@@ -22,7 +22,10 @@ const MAX_DAMAGE_NUMBERS = 18;
 const FEED_LIFE_MS = 4200;
 const MAX_FEED_ENTRIES = 4;
 const POPUP_LIFE_MS = 1300;
-const RELOAD_SECONDS = Object.freeze({ tac: 1.6, empty: 2.4 });
+const RELOAD_SECONDS = Object.freeze({
+  smg: { tac: 1.6, empty: 2.4 },
+  pistol: { tac: 1.2, empty: 1.6 },
+});
 const ENEMY_NAMES = Object.freeze({ asf: 'ASF TROOPER', salvage: 'SALVAGE CREW' });
 const RIFLE_ICON =
   '<svg class="feed-gun" viewBox="0 0 40 14" aria-hidden="true"><path d="M0 5h9l2-2h8V1h5v2h7v2h9v2h-9v1h-6l1 5h-4l-2-5h-3l-2 4h-4l1-4H9L2 11H0z"/></svg>';
@@ -264,7 +267,7 @@ export function createHud({
     <div id="hud-ammo" class="hud-panel hud-ammo">
       <div id="hud-reload-prompt" class="hud-reload-prompt" hidden>RELOAD [R]</div>
       <div class="hud-ammo-top">
-        <span class="hud-label">SEXTON-45</span>
+        <span id="hud-weapon-name" class="hud-label">SEXTON-45</span>
         <span id="hud-weapon-state" class="hud-weapon-state" hidden>RELOADING</span>
       </div>
       <div id="hud-reload-bar" class="hud-reload-bar" hidden><i id="hud-reload-bar-fill"></i></div>
@@ -345,6 +348,7 @@ export function createHud({
   const elPopups = root.querySelector('#hud-popups');
   const elFeed = root.querySelector('#hud-feed');
   const elWeaponState = root.querySelector('#hud-weapon-state');
+  const elWeaponName = root.querySelector('#hud-weapon-name');
   const elAmmoMag = root.querySelector('#hud-ammo-mag');
   const elAmmoReserve = root.querySelector('#hud-ammo-reserve');
 
@@ -1303,6 +1307,8 @@ export function createHud({
     const reserve = wState ? wState.reserve : WEAPON_TUNING.maxReserve;
     const magSize = wState ? wState.magSize : WEAPON_TUNING.magSize;
     const weaponFsm = wState ? wState.state : WEAPON_STATES.IDLE;
+    const weaponName = (wState?.name ?? WEAPON_TUNING.name).toUpperCase();
+    if (elWeaponName.textContent !== weaponName) elWeaponName.textContent = weaponName;
     const isReloading = weaponFsm === WEAPON_STATES.RELOADING || Boolean(wState?.reloading);
 
     if (mag !== lastAmmoMag) {
@@ -1314,7 +1320,7 @@ export function createHud({
       elAmmoReserve.textContent = String(reserve);
     }
 
-    const lowThreshold = Math.max(6, Math.round(magSize * 0.27));
+    const lowThreshold = Math.max(3, Math.round(magSize * 0.27));
     elAmmo.classList.toggle('is-low', mag > 0 && mag <= lowThreshold);
     elAmmo.classList.toggle('is-empty', mag === 0);
     elAmmo.classList.toggle('is-reloading', isReloading);
@@ -1323,7 +1329,8 @@ export function createHud({
     wasReloading = isReloading;
     elReloadBar.hidden = !isReloading;
     if (isReloading) {
-      const total = reloadWasEmpty ? RELOAD_SECONDS.empty : RELOAD_SECONDS.tac;
+      const times = RELOAD_SECONDS[wState?.active] || RELOAD_SECONDS.smg;
+      const total = reloadWasEmpty ? times.empty : times.tac;
       elReloadBarFill.style.transform = `scaleX(${clamp(reloadElapsed / total, 0, 1).toFixed(3)})`;
     } else {
       reloadElapsed = 0;
