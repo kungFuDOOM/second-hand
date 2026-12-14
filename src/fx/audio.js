@@ -9,6 +9,7 @@ const XFADE_OUT_GAIN = [1.0, 0.9239, 0.7071, 0.3827, 0.0];
 
 // Bus mix levels routed into unity master -> gentle master limiter (no clipping).
 const MASTER_GAIN = 1.0;
+const RETURN_FADE_TC = 0.03; // master fade-up time constant when the page is shown again
 const SHIFT_BUS_GAIN = 0.5; // ~ -6 dB under full scale (dry & full, bypasses world slow-mo filter)
 const SFX_GAIN = 0.36; // player dry SFX (gunshots, reload foley, denial buzz)
 const WORLD_SFX_GAIN = 0.36; // world SFX routed through worldBus (enemy shots, impacts, hurt)
@@ -77,6 +78,7 @@ function createSilentLoop() {
     // Rejected outside a gesture; the next one tries again.
     play: () => el.paused && el.play()?.catch(() => {}),
     stop: () => el.pause(),
+    isPaused: () => el.paused,
   };
 }
 
@@ -134,6 +136,10 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let masterGain = null;
   let muted = false;
   const mixer = createMusicMixer({ assetUrl, settings });
+  const ambienceLevel = () => AMBIENCE_BUS_GAIN * (settings?.state?.ambienceVolume ?? 1);
+  const unsubscribeAmbience = settings?.onChange?.((_state, key) => {
+    if (key === 'ambienceVolume' && ctx) ambienceBus.gain.setTargetAtTime(ambienceLevel(), ctx.currentTime, 0.02);
+  });
   const silentLoop = createSilentLoop();
   let limiter = null;
   let shiftBus = null;
@@ -181,6 +187,11 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let activeTimeline = initialTimeline === 1 ? 1 : 0;
   let initialized = false;
   let disposed = false;
+
+  // True from the page being hidden until it is shown again; nothing may sound in between.
+  let away = document.hidden;
+  let hasRun = false; // the context has been running, so it may resume without a new gesture
+  let loopWasPlaying = false;
 
   // World bus time-slow modulation state.
   let worldLowpassHz = WORLD_LP_NORMAL_HZ;
@@ -329,23 +340,67 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     return preloadPromise;
   }
 
+  // iOS 16.4+: 'playback' plays even with the ringer switch on silent, but also in the background.
+  function setSession(type) {
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = type;
+    } catch {
+      // Not settable here; keep the default session.
+    }
+  }
+
+  function leave() {
+    if (away || disposed) return;
+    away = true;
+    loopWasPlaying = Boolean(silentLoop && !silentLoop.isPaused());
+    silentLoop?.stop();
+    // Suspended at once, with no fade first: iOS may freeze the page before a timer fires.
+    if (ctx) {
+      hasRun ||= ctx.state === 'running';
+      ctx.suspend().catch(() => {});
+    }
+    setSession('auto');
+  }
+
+  function comeBack() {
+    if (!away || disposed || document.hidden) return;
+    away = false;
+    if (!ctx) return;
+    setSession('playback');
+    if (loopWasPlaying) silentLoop.play();
+    const now = ctx.currentTime;
+    masterGain.gain.cancelScheduledValues(now);
+    masterGain.gain.setValueAtTime(0, now);
+    masterGain.gain.setTargetAtTime(muted ? 0 : MASTER_GAIN, now, RETURN_FADE_TC);
+    setTimelineImmediate(activeTimeline);
+    // Whatever ctx.state says: the suspend from leave() may still be pending.
+    if (hasRun) ctx.resume().catch(() => {});
+  }
+
+  const onVisibility = () => (document.hidden ? leave() : comeBack());
+  // Gestures are a fallback for a missed return event. These run before main.js's unlock listeners.
+  const RETURN_EVENTS = ['pageshow', 'focus', 'pointerdown', 'touchend', 'keydown'];
+  document.addEventListener('visibilitychange', onVisibility);
+  document.addEventListener('freeze', leave);
+  window.addEventListener('pagehide', leave);
+  for (const type of RETURN_EVENTS) window.addEventListener(type, comeBack, true);
+
   function initGraph() {
     if (initialized || disposed) return Boolean(ctx);
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return false;
 
-    // iOS 16.4+: play even with the ringer switch on silent.
-    try {
-      if (navigator.audioSession) navigator.audioSession.type = 'playback';
-    } catch {
-      // Not settable here; keep the default session.
-    }
+    if (!away) setSession('playback');
 
     try {
       ctx = new AudioCtx({ latencyHint: 'interactive' });
     } catch {
       return false;
     }
+    ctx.addEventListener('statechange', () => {
+      hasRun ||= ctx?.state === 'running';
+    });
+    if (away) ctx.suspend().catch(() => {});
 
     whiteNoiseBuffer = createWhiteNoiseBuffer(ctx, 2.0);
 
@@ -390,7 +445,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     worldSfxBus.connect(worldBus);
 
     ambienceBus = ctx.createGain();
-    ambienceBus.gain.value = AMBIENCE_BUS_GAIN;
+    ambienceBus.gain.value = ambienceLevel();
     ambienceBus.connect(worldBus);
 
     // Dual crossfaded bed gain nodes for `amb-then.mp3` and `amb-now.mp3`.
@@ -418,9 +473,10 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
   /**
    * Unlocks / resumes the Web Audio context on user gesture or autoplay-enabled boot.
+   * Every sound effect calls this too, so it refuses (and the effect is dropped) while hidden.
    */
   function unlock() {
-    if (disposed) return false;
+    if (disposed || away) return false;
     if (!initialized && !initGraph()) return false;
     // Covers 'suspended' and iOS 'interrupted'.
     if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') {
@@ -1566,6 +1622,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     return {
       initialized,
       contextState: ctx ? ctx.state : 'uninitialized',
+      away,
+      silentLoopPaused: silentLoop ? silentLoop.isPaused() : null,
       activeTimeline,
       thenBedGain: thenBedGain ? Number(thenBedGain.gain.value.toFixed(3)) : activeTimeline === 0 ? 1 : 0,
       nowBedGain: nowBedGain ? Number(nowBedGain.gain.value.toFixed(3)) : activeTimeline === 1 ? 1 : 0,
@@ -1621,8 +1679,13 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   }
 
   function dispose() {
+    document.removeEventListener('visibilitychange', onVisibility);
+    document.removeEventListener('freeze', leave);
+    window.removeEventListener('pagehide', leave);
+    for (const type of RETURN_EVENTS) window.removeEventListener(type, comeBack, true);
     silentLoop?.stop();
     mixer.dispose();
+    unsubscribeAmbience?.();
     disposed = true;
     while (activeShiftVoices.length > 0) {
       const voice = activeShiftVoices[0];
@@ -1684,8 +1747,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   return {
     preload,
     unlock,
-    /** Ambient world bus for extra synthesized beds (storm). Null until the context exists. */
-    getBus: () => (ctx && worldBus ? { ctx, bus: worldBus } : null),
+    /** Ambience bus for extra synthesized beds (storm). Null until the context exists. */
+    getAmbienceBus: () => (ctx && ambienceBus ? { ctx, bus: ambienceBus } : null),
     setMuted,
     isMuted: () => muted,
     updateListener,

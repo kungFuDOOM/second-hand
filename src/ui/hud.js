@@ -537,6 +537,14 @@ export function createHud({
             </div>
             <input id="settings-voice-slider" class="settings-slider" type="range" min="0" max="100" step="5" value="100" />
           </div>
+
+          <div class="settings-group">
+            <div class="settings-row">
+              <label for="settings-ambience-slider" class="settings-label">AMBIENCE</label>
+              <span id="settings-ambience-value" class="settings-value">100%</span>
+            </div>
+            <input id="settings-ambience-slider" class="settings-slider" type="range" min="0" max="100" step="5" value="100" />
+          </div>
         </div>
       </div>
     `;
@@ -557,6 +565,7 @@ export function createHud({
     volumeControls = [
       ['music', 'musicVolume', 'setMusicVolume'],
       ['voice', 'voiceVolume', 'setVoiceVolume'],
+      ['ambience', 'ambienceVolume', 'setAmbienceVolume'],
     ].map(([id, key, setter]) => ({
       key,
       setter,
