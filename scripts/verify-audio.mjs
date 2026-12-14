@@ -11,6 +11,14 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CHROME_ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'];
 const failures = [];
 const check = (ok, label, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} ${label} ${ok ? '' : detail}`); if (!ok) failures.push(label + ': ' + detail); };
+// Fakes the page being hidden or shown. A headless tab never really hides, so the game loop keeps
+// running meanwhile, which is the harder case.
+const setHidden = (page, hidden) => page.evaluate((h) => {
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => h });
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') });
+  document.dispatchEvent(new Event('visibilitychange'));
+}, hidden);
+const audioIs = (page, state) => page.waitForFunction((s) => window.__sh.getState().audio.contextState === s, state, { timeout: 5000 }).then(() => true, () => false);
 const port = await new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 const preview = spawn(path.join(ROOT, 'node_modules', '.bin', 'vite'), ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: ROOT, stdio: 'ignore' });
 const base = `http://127.0.0.1:${port}/second-hand/`;
@@ -26,6 +34,7 @@ try {
   page.on('response', (r) => { if (/assets\/audio\/(voice|music)\//.test(r.url())) audioReq[r.url().split('/audio/')[1]] = r.status(); });
   await page.addInitScript(() => { try { sessionStorage.removeItem('sh-sealing-checkpoint'); } catch {} });
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'audioSession', { configurable: true, value: { type: 'auto' } });
     const edges = (window.__audioEdges = new Map());
     const connect = AudioNode.prototype.connect;
     AudioNode.prototype.connect = function (to, ...rest) {
@@ -139,6 +148,66 @@ try {
   check(db.rainMax <= db.music - 3 && db.windMax <= db.music - 3, 'rain and wind max under explore music', dbText);
   check(db.rainMax > -60 && db.windMax > -70, 'storm bed is not silent', dbText);
   check(db.thunder <= db.voice - 12 && db.thunder <= db.enemyShot - 6, 'thunder under voice and gunfire', dbText);
+
+  // Hidden page: the context is suspended and stays so, then picks up where it was.
+  const sound = () => page.evaluate(() => {
+    const edges = [...window.__audioEdges];
+    const { contextState, mix } = window.__sh.getState().audio;
+    return {
+      state: contextState,
+      session: navigator.audioSession.type,
+      music: mix.musicPlaying,
+      loops: edges.filter(([n]) => n instanceof AudioBufferSourceNode && n.loop).length,
+      master: edges.find(([, to]) => to instanceof DynamicsCompressorNode)[0].gain.value,
+    };
+  });
+  const shown = await sound();
+  check(shown.state === 'running' && shown.session === 'playback' && shown.music, 'audio runs while the page is visible', JSON.stringify(shown));
+  for (const how of ['visibilitychange', 'pagehide']) {
+    if (how === 'pagehide') await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+    else await setHidden(page, true);
+    const suspended = await audioIs(page, 'suspended');
+    // main.js answers 'click' with audio.unlock(), the same call every sound effect makes.
+    await page.evaluate(() => window.dispatchEvent(new Event('click')));
+    await page.waitForTimeout(800);
+    const gone = await sound();
+    check(suspended && gone.state === 'suspended' && gone.session === 'auto', `${how}: context suspended and stays suspended`, JSON.stringify(gone));
+    if (how === 'pagehide') await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+    else await setHidden(page, false);
+    const resumed = await audioIs(page, 'running');
+    await page.waitForTimeout(800);
+    const back = await sound();
+    check(resumed && back.state === 'running' && back.session === 'playback' && back.music && back.master > 0.95 && back.loops === shown.loops,
+      `${how}: audio resumes on return without doubled loops`, JSON.stringify({ shown, back }));
+  }
+  // Shown again while the suspend is still pending: must not end up stuck.
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('pagehide'));
+    window.dispatchEvent(new Event('pageshow'));
+  });
+  await page.waitForTimeout(500);
+  check((await sound()).state === 'running', 'quick hide and show leaves audio running');
+
+  // Older iOS: the silent keepalive element pauses with the page.
+  await page.close(); // two software-rendered games at once starve each other
+  const phone = await (await browser.newContext({
+    viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.0 Mobile/15E148 Safari/604.1',
+  })).newPage();
+  phone.on('pageerror', (e) => errors.push(String(e)));
+  await phone.goto(base, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await phone.waitForFunction(() => window.__sh && window.__sh.ready === true, null, { timeout: 120000 });
+  await phone.tap('#play-overlay');
+  const loopPaused = () => phone.evaluate(() => window.__sh.getState().audio.silentLoopPaused);
+  const on = (await audioIs(phone, 'running')) && (await loopPaused()) === false;
+  await setHidden(phone, true);
+  const off = (await audioIs(phone, 'suspended')) && (await loopPaused()) === true;
+  await phone.waitForTimeout(500);
+  const stillOff = (await loopPaused()) === true;
+  await setHidden(phone, false);
+  const onAgain = (await audioIs(phone, 'running')) && (await loopPaused()) === false;
+  check(on && off && stillOff && onAgain, 'silent loop pauses while hidden and restarts', JSON.stringify({ on, off, stillOff, onAgain }));
+
   check(errors.length === 0, 'no console errors', errors.slice(0, 4).join(' | '));
 } catch (e) { failures.push('script error: ' + (e.stack || e.message)); console.error(e); }
 finally { if (browser) await browser.close(); preview.kill('SIGTERM'); }
