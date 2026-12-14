@@ -44,7 +44,7 @@ try {
   });
   await page.goto(base + '?cutscenes=1', { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => window.__sh && window.__sh.ready === true, null, { timeout: 120000 });
-  await page.click('#play-overlay');
+  await page.click('#play-overlay'); await page.waitForTimeout(300); await page.click('#play-overlay'); // two-step title: sound, then Play
   await page.waitForFunction(() => window.__sh.cinematics.current === 'intro', null, { timeout: 60000 });
   const mix = () => page.evaluate(() => window.__sh.getState().audio.mix);
   await page.evaluate(() => window.__sh.cinematics.advance(13.5));
@@ -201,7 +201,7 @@ try {
   phone.on('pageerror', (e) => errors.push(String(e)));
   await phone.goto(base, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await phone.waitForFunction(() => window.__sh && window.__sh.ready === true, null, { timeout: 120000 });
-  await phone.tap('#play-overlay');
+  await phone.tap('#play-overlay'); await phone.waitForTimeout(300); await phone.tap('#play-overlay'); // two-step title
   const loopPaused = () => phone.evaluate(() => window.__sh.getState().audio.silentLoopPaused);
   const on = (await audioIs(phone, 'running')) && (await loopPaused()) === false;
   await setHidden(phone, true);

@@ -40,7 +40,7 @@ try {
   await page.goto(base + '?cutscenes=1', { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => window.__sh && window.__sh.ready === true, null, { timeout: 120000 });
   check(music.includes('got intro'), 'intro score fetched during boot', music.join(', '));
-  await page.click('#play-overlay');
+  await page.click('#play-overlay'); await page.waitForTimeout(300); await page.click('#play-overlay'); // two-step title
   await page.waitForFunction(() => window.__sh.cinematics.current === 'intro', null, { timeout: 60000 });
 
   await page.evaluate((ms) => {

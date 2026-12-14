@@ -337,7 +337,7 @@ export function createMusicMixer({ assetUrl, settings = null }) {
       setRim(state);
       return;
     }
-    setRim(null, state === 'cutscene' ? 0.8 : CROSSFADE);
+    setRim(null, state === 'cutscene' ? 1.5 : CROSSFADE);
     // 'cutscene' always restarts from the top.
     if (state === desired && state !== 'cutscene') return;
     desired = state;

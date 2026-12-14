@@ -72,7 +72,7 @@ export function createMusicDirector({ audio, player, getEnemies, getTimeline, ge
       if (inLevel && !rimStarted) {
         // Before the level music, gameplay stays without music (level 1 music starts at the
         // 2nd area's first gunfight). The menu track plays on the title and pause overlay.
-        audio.setMusicState('off');
+        audio.setMusicState('off', { fade: 1.5 });
         return;
       }
       if (inLevel && step >= LEVEL_END_STEP) {
