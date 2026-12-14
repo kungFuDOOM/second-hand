@@ -11,7 +11,9 @@ const XFADE_OUT_GAIN = [1.0, 0.9239, 0.7071, 0.3827, 0.0];
 const MASTER_GAIN = 1.0;
 const RETURN_FADE_TC = 0.03; // master fade-up time constant when the page is shown again
 const SHIFT_BUS_GAIN = 0.5; // ~ -6 dB under full scale (dry & full, bypasses world slow-mo filter)
-const SFX_GAIN = 0.36; // player dry SFX (gunshots, reload foley, denial buzz)
+const SFX_GAIN = 0.36;
+const GUN_SAMPLE_GAIN = 0.8; // low body trimmed so the bright crack sets the peak
+const GUN_CRACK_LEVEL = 1.8; // crack sets the shot peak; higher values pushed peaks past -3 dBFS
 const WORLD_SFX_GAIN = 0.36; // world SFX routed through worldBus (enemy shots, impacts, hurt)
 const AMBIENCE_BUS_GAIN = 0.55; // quiet designed loops (already mastered around -25 dB RMS)
 
@@ -982,6 +984,37 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
    * - Slight random playbackRate in [0.97, 1.03], voice cap 6
    * - Subtle low sub-thump reinforcement only when clean (keeps sample crisp and un-muddied)
    */
+  // Gunshot crack layer. The shot samples are almost pure low end (the first 100 ms of
+  // smg-shot.mp3 is about 0 dB in 20 to 150 Hz and 37 dB down at 2 to 6 kHz), so on small
+  // speakers they read as a dull thump. A short bright noise crack on top gives the shot its snap.
+  const GUN_BODY_HIGHPASS_HZ = 70; // drop the sub rumble that small speakers cannot play
+  function playGunCrack(dest, now, rate, level) {
+    const crack = (type, freq, q, peak, dur, delay) => {
+      const t = now + delay;
+      const src = ctx.createBufferSource();
+      src.buffer = whiteNoiseBuffer;
+      const f = ctx.createBiquadFilter();
+      f.type = type;
+      f.frequency.setValueAtTime(freq * rate, t);
+      f.Q.value = q;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(peak * level, t + 0.0015);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(f);
+      f.connect(env);
+      env.connect(dest);
+      src.start(t, randomNoiseOffset(whiteNoiseBuffer, dur + 0.02), dur + 0.01);
+      src.onended = () => {
+        src.disconnect();
+        f.disconnect();
+        env.disconnect();
+      };
+    };
+    crack('highpass', 2200, 0.7, 1.1, 0.035, 0); // sharp snap at the muzzle
+    crack('bandpass', 1400, 0.9, 0.9, 0.09, 0.004); // body crack just behind it
+  }
+
   function playGunshot({ timeline = activeTimeline, rate = 1 } = {}) {
     shotSoundCount += 1;
     if (!unlock() || !ctx) return;
@@ -998,14 +1031,21 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       src.playbackRate.setValueAtTime(rate * (0.97 + Math.random() * 0.06), now);
 
       const voiceGain = ctx.createGain();
-      voiceGain.gain.setValueAtTime(1.15, now);
+      voiceGain.gain.setValueAtTime(GUN_SAMPLE_GAIN, now);
 
-      src.connect(voiceGain);
+      const bodyHp = ctx.createBiquadFilter();
+      bodyHp.type = 'highpass';
+      bodyHp.frequency.setValueAtTime(GUN_BODY_HIGHPASS_HZ, now);
+      bodyHp.Q.value = 0.707;
+
+      src.connect(bodyHp);
+      bodyHp.connect(voiceGain);
       voiceGain.connect(sfxBus);
+      playGunCrack(sfxBus, now, src.playbackRate.value, GUN_CRACK_LEVEL);
 
       const voice = {
         src,
-        nodes: [src, voiceGain],
+        nodes: [src, bodyHp, voiceGain],
         cleaned: false,
       };
       activeGunVoices.push(voice);
