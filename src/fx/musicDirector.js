@@ -70,8 +70,9 @@ export function createMusicDirector({ audio, player, getEnemies, getTimeline, ge
         if (step >= ARCADE_STEP || calm === 0) rimStarted = true;
       }
       if (inLevel && !rimStarted) {
-        // Before the level music: the menu track, modest, from Tap to Play (and through the wake).
-        audio.setMusicState(menuStarted ? 'menu' : 'off');
+        // Before the level music, gameplay stays without music (level 1 music starts at the
+        // 2nd area's first gunfight). The menu track plays on the title and pause overlay.
+        audio.setMusicState('off');
         return;
       }
       if (inLevel && step >= LEVEL_END_STEP) {
