@@ -180,11 +180,17 @@ SLIDE_SIDE = [(SLIDE_REAR, 9.55), (22.35, 9.55), (MUZZLE_Z, 10.20), (MUZZLE_Z, 1
               (22.60, 12.72), (2.95, 12.72), (SLIDE_REAR, 12.35)]
 REAR_GROOVES = dict(count=8, width=0.21, pitch=0.378, depth=0.14, z0=3.45)
 FRONT_GROOVES = dict(count=6, width=0.165, pitch=0.354, depth=0.12, z0=18.35)
+SLIDE_BEVEL = 0.095   # about 0.8 mm
 PORT = dict(z0=9.60, z1=14.56, y0=10.72, x1=0.72)
 
 
 def slide(model, stage):
     body = boolean(prism_z(SLIDE_SECTION, 2.0, 24.0), [prism_x(SLIDE_SIDE, -2.5, 2.5)], 'INTERSECT')
+    # Bevel the plain body before the serration and port cuts, so the overlap clamp cannot shrink it.
+    finish(body)
+    outer = [e for e in body.edges if len(e.link_faces) == 2 and e.calc_face_angle(0) > math.radians(31)]
+    bmesh.ops.bevel(body, geom=outer, offset=SLIDE_BEVEL, offset_type='OFFSET', segments=2,
+                    profile=0.6, affect='EDGES', clamp_overlap=False)
     cuts = []
     if stage >= 2:
         slant = math.tan(math.radians(8))
@@ -206,7 +212,7 @@ def slide(model, stage):
         cuts.append(cylinder('z', 22.2, 24.1, (0, 9.98), 0.27, 12))
     if cuts:
         body = boolean(body, cuts)
-    model.add('pistol_slide', 'slide', body, STEEL, 0.035)
+    model.add('pistol_slide', 'slide', body, STEEL, 0.02)
 
     # Rear plate and the extractor behind the port.
     plate = rounded_rect(0.65, 10.15, 11.65, 0.35)   # (x, y): 1.3 wide, 1.5 tall
