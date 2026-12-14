@@ -68,10 +68,10 @@ try {
     check(high.calls < 200 && high.triangles < 350000, `${tag}: High stays in budget`, JSON.stringify(high));
   };
   await measure('facing-door');
-  await page.evaluate(() => window.__sh.teleport(-47.0, 0, -1.5, Math.PI / 2 + 0.35, 0));
+  await page.evaluate(() => window.__sh.teleport(-67.0, 0, -1.5, Math.PI / 2 + 0.35, 0));
   await frames(3);
   await measure('facing-pod');
-  await page.evaluate(() => window.__sh.teleport(-50.4, 0, 0, -Math.PI / 2, 0));
+  await page.evaluate(() => window.__sh.teleport(-70.4, 0, 0, -Math.PI / 2, 0));
   await frames(3);
 
   await page.keyboard.press('KeyQ');
@@ -89,17 +89,21 @@ try {
     return s;
   };
   // Back into the pod: its collision box must stop the player.
-  const sPod = await walk('KeyS', (s) => s.x < -52, 12);
-  check(sPod.x > -50.75, 'pod is solid', `x=${sPod.x.toFixed(2)}`);
-  const sOut = await walk('KeyW', (s) => s.x > -44);
-  check(sOut.x > -44 && Math.abs(sOut.y) < 0.1, 'walks out through the doorway', JSON.stringify(sOut));
+  const sPod = await walk('KeyS', (s) => s.x < -72, 12);
+  check(sPod.x > -70.75, 'pod is solid', `x=${sPod.x.toFixed(2)}`);
+  // Out through the doorway, then the dogleg: south along the hall, east through the atrium door.
+  await walk('KeyW', (s) => s.x > -64.6);
+  await walk('KeyD', (s) => s.z > 3.4);
+  const sOut = await walk('KeyW', (s) => s.x > -60.5);
+  check(sOut.x > -60.5 && Math.abs(sOut.y) < 0.1, 'walks out through the doorway and the dogleg', JSON.stringify(sOut));
   await page.evaluate(() => window.__sh.killAllEnemies?.());
   await frames(10);
   const door = await state();
   check(door.step !== 'wake', 'leaving the room starts the contact', door.step);
   await page.screenshot({ path: path.join(SHOTS, 'pod-corridor.png') });
-  const sBack = await walk('KeyS', (s) => s.x < -47, 20);
-  check(sBack.x > -46.2, 'blast door is shut behind the player', `x=${sBack.x.toFixed(2)}`);
+  await page.evaluate(() => window.__sh.teleport(-64, 0, 0, -Math.PI / 2, 0));
+  const sBack = await walk('KeyS', (s) => s.x < -67, 20);
+  check(sBack.x > -66.2, 'blast door is shut behind the player', `x=${sBack.x.toFixed(2)}`);
   await page.evaluate(() => window.__sh.killAllEnemies?.());
   await page.evaluate(() => window.__sh.teleport(-30, 0, 0, -Math.PI / 2, 0));
   const sEnd = await walk('KeyW', (s) => s.x > -24.5);
@@ -108,8 +112,8 @@ try {
   await page.evaluate(() => window.__sh.mission.skipTo('wake'));
   await frames(6);
   const reset = await state();
-  const sOpen = await walk('KeyW', (s) => s.x > -45);
-  check(Math.abs(reset.x + 50.4) < 0.1 && sOpen.x > -45, 'wake reset respawns by the pod with the door open', `x=${reset.x.toFixed(2)} -> ${sOpen.x.toFixed(2)}`);
+  const sOpen = await walk('KeyW', (s) => s.x > -65);
+  check(Math.abs(reset.x + 70.4) < 0.1 && sOpen.x > -65, 'wake reset respawns by the pod with the door open', `x=${reset.x.toFixed(2)} -> ${sOpen.x.toFixed(2)}`);
   console.log('DRAWS', JSON.stringify(draws));
   check(errors.length === 0, 'no console errors', errors.slice(0, 3).join(' | '));
 } finally {

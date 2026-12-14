@@ -56,18 +56,18 @@ const audit = await page.evaluate((points) => {
     const dz = z - Math.max(b.minZ, Math.min(z, b.maxZ));
     return dx * dx + dz * dz < 0.34 * 0.34;
   });
-  const route = [[-44.2, 0], [-38.4, 0], [-38, 6.5], [-36, -8], [-30, -7], [-30, 0], [-23.6, 0], [-22.5, 3.8], [-19.3, 0], [-15.4, 0], [-9.6, -0.2], [1.4, 7.4], [3.6, 7.4], [7.4, 7.4], [15.8, 0.4], [18.7, 0.4], [21.8, 0.4], [-7.8, -0.25]];
+  const route = [[-64.2, 4], [-57, 0], [-50, 4], [-40, 0], [-38, 4.5], [-36, -10], [-30, -7], [-30, 0], [-23.6, 0], [-22.5, 3.8], [-19.3, 0], [-15.4, 0], [-9.6, -0.2], [1.4, 7.4], [3.6, 7.4], [7.4, 7.4], [15.8, 0.4], [18.7, 0.4], [21.8, 0.4], [-7.8, -0.25]];
   const STEP = 0.2;
   const key = (i, j) => `${i},${j}`;
   const flood = (withNew) => {
     const seen = new Set();
-    const queue = [[Math.round(-44.2 / STEP), 0]];
+    const queue = [[Math.round(-64.2 / STEP), Math.round(4 / STEP)]];
     seen.add(key(...queue[0]));
     while (queue.length) {
       const [i, j] = queue.pop();
       for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const a = i + di, b = j + dj, x = a * STEP, z = b * STEP;
-        if (x < -46 || x > 26 || z < -12 || z > 12 || seen.has(key(a, b))) continue;
+        if (x < -74 || x > 26 || z < -25 || z > 18 || seen.has(key(a, b))) continue;
         if (worlds.every((w) => blocked(w, x, z, withNew))) continue;
         seen.add(key(a, b));
         queue.push([a, b]);
@@ -89,7 +89,7 @@ check(audit.after.missed.length === 0 && audit.before.missed.length === 0,
 console.log(`Dressing triangles placed: High ${audit.tris}, Low ${audit.trisLow}`);
 
 const VIEWS = [
-  ['corridor', 1, -42.5, 0, -1.57, 0.02], ['street', 1, -7.8, -0.25, -1.52, 0.1], ['wreck', 1, -9.5, 3.0, 0.9, 0.0],
+  ['corridor', 1, -60.5, 4.5, -1.35, 0.02], ['street', 1, -7.8, -0.25, -1.52, 0.1], ['wreck', 1, -9.5, 3.0, 0.9, 0.0],
   ['east', 1, 6.0, 2.0, -2.2, 0.12], ['then', 0, -7.8, -0.25, -1.52, 0.08],
 ];
 for (const tier of ['High', 'Low']) {
