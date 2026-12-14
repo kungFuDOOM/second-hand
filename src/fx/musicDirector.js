@@ -10,14 +10,16 @@
 const COMBAT_RANGE = 35; // metres
 const COMBAT_HOLD_SECONDS = 6;
 const POLL_SECONDS = 0.25;
-const LEVEL_MUSIC_FROM_STEP = 1; // 'ration_contact'
-const CLIMAX_FROM_STEP = 7; // 'market_wave2'
+const LEVEL_MUSIC_FROM_STEP = 4; // 'first_shift': entering the 2nd area (First Shift)
+const ARCADE_STEP = 5; // 'cross_arcade': the 2nd area's first gunfight
+const CLIMAX_FROM_STEP = 8; // 'market_wave2': level 1's final fight
 const LEVEL_END_STEP = 10; // 'scrubber_entrance': level 1 done
 
 export function createMusicDirector({ audio, player, getEnemies, getTimeline, getMission, isCinematic, isLive, isMenu }) {
   let calm = COMBAT_HOLD_SECONDS;
   let sincePoll = POLL_SECONDS;
   let menuStarted = false;
+  let rimStarted = false; // latched once the 2nd area's first gunfight begins
 
   /** Called from the Tap to Play gesture. */
   function startMenu() {
@@ -53,16 +55,28 @@ export function createMusicDirector({ audio, player, getEnemies, getTimeline, ge
       }
       const mission = getMission?.()?.getState?.();
       const inLevel = mission?.active !== false && mission?.stepIndex !== undefined;
-      const step = inLevel ? mission.stepIndex : LEVEL_MUSIC_FROM_STEP;
-      if (inLevel && (step < LEVEL_MUSIC_FROM_STEP || step >= LEVEL_END_STEP)) {
-        audio.setMusicState('off');
-        return;
-      }
+      const step = inLevel ? mission.stepIndex : ARCADE_STEP;
+      if (inLevel && step < LEVEL_MUSIC_FROM_STEP) rimStarted = false;
+      if (inLevel && step >= LEVEL_END_STEP) rimStarted = false;
       sincePoll += dt;
       calm += dt;
       if (sincePoll >= POLL_SECONDS) {
         sincePoll = 0;
         if (hasAggro()) calm = 0;
+      }
+      // Start trigger: in the 2nd area, the first enemy that engages (or reaching the arcade
+      // crossing, where the arcade scouts are). Latched so it keeps playing through calm.
+      if (inLevel && !rimStarted && step >= LEVEL_MUSIC_FROM_STEP && step < LEVEL_END_STEP) {
+        if (step >= ARCADE_STEP || calm === 0) rimStarted = true;
+      }
+      if (inLevel && !rimStarted) {
+        // Before the level music: the menu track, modest, from Tap to Play (and through the wake).
+        audio.setMusicState(menuStarted ? 'menu' : 'off');
+        return;
+      }
+      if (inLevel && step >= LEVEL_END_STEP) {
+        audio.setMusicState('off');
+        return;
       }
       if (inLevel && step >= CLIMAX_FROM_STEP) {
         audio.setMusicState('rimClimax');
