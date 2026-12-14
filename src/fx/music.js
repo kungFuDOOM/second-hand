@@ -27,6 +27,22 @@ const RETRY_GAP = 2;
 const HELD_LINE_LIMIT = 1.5; // a line held for a stopped context is skipped once this stale
 const EXPLORE_FALLBACK_MS = 20000;
 
+// "Gazing at the Outer Rim": menu music and level 1 music. The file is pre-trimmed to the loop end
+// (136.852 s, before the fade near 2:51) with a 1.2 s equal-power crossfade baked into its tail, so a
+// plain loop jumps cleanly back to the loop start.
+const RIM_FILE = 'assets/audio/music/outer-rim.m4a';
+const RIM_LOOP_START = 28.852;
+const RIM = Object.freeze({
+  // gain is relative to the music bus; cutoff is the lowpass in Hz
+  menu: { gain: 0.6, cutoff: 18000 }, // modest menu level
+  rimQuiet: { gain: 0.42, cutoff: 1200 }, // about 7.5 dB down and dull
+  rimFight: { gain: 1.0, cutoff: 18000 }, // full and bright
+  rimClimax: { gain: 1.2, cutoff: 20000 }, // crescendo
+});
+const RIM_RAMP = 2.0; // smooth 2 s moves between intensities
+const RIM_FADE_IN = 2.5;
+const RIM_STATES = new Set(Object.keys(RIM));
+
 const TRACKS = Object.freeze({
   cutscene: { file: 'assets/audio/music/intro.mp3', loop: false },
   explore: { file: 'assets/audio/music/explore.mp3', loop: true },
@@ -61,6 +77,15 @@ export function createMusicMixer({ assetUrl, settings = null }) {
   let retriedAt = -Infinity;
   let scoreReady = null;
   let exploreTimer = 0;
+
+  // Outer Rim player: rimSource (looping) -> rimGain -> rimFilter -> duckGain
+  let rimWanted = null; // intensity name, or null when stopped
+  let rimSource = null;
+  let rimGain = null;
+  let rimFilter = null;
+  let rimLoading = false;
+  let rimPos = 0; // resume position after a stop
+  let rimStartedAt = 0;
 
   const voices = new Set(); // { id, buffer, volume, offset, startedAt, src, gain }
   let voiceEpoch = 0;
@@ -230,12 +255,89 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     });
   }
 
+  function applyRimIntensity(name, seconds = RIM_RAMP) {
+    if (!rimGain || !rimFilter) return;
+    const now = ctx.currentTime;
+    const { gain, cutoff } = RIM[name];
+    ramp(rimGain.gain, gain, now, seconds);
+    // Cutoff sweep, linear in pitch, over the same time.
+    const f = rimFilter.frequency;
+    const from = Math.max(20, f.value);
+    f.cancelScheduledValues(now);
+    f.setValueAtTime(from, now);
+    f.exponentialRampToValueAtTime(cutoff, now + seconds);
+  }
+
+  function startRim(buffer, name) {
+    const now = ctx.currentTime;
+    rimFilter = ctx.createBiquadFilter();
+    rimFilter.type = 'lowpass';
+    rimFilter.Q.value = 0.707;
+    rimFilter.frequency.value = RIM[name].cutoff;
+    rimGain = ctx.createGain();
+    rimGain.gain.value = 0;
+    rimSource = ctx.createBufferSource();
+    rimSource.buffer = buffer;
+    rimSource.loop = true;
+    rimSource.loopStart = RIM_LOOP_START;
+    rimSource.loopEnd = buffer.duration;
+    rimSource.connect(rimGain);
+    rimGain.connect(rimFilter);
+    rimFilter.connect(duckGain);
+    const offset = rimPos > 0 && rimPos < buffer.duration ? rimPos : 0;
+    rimSource.start(0, offset);
+    rimStartedAt = now - offset;
+    ramp(rimGain.gain, RIM[name].gain, now, RIM_FADE_IN);
+  }
+
+  function stopRim(seconds) {
+    if (!rimSource) return;
+    const now = ctx.currentTime;
+    const src = rimSource;
+    const g = rimGain;
+    const f = rimFilter;
+    rimPos = Math.max(0, (now - rimStartedAt) % src.buffer.duration);
+    rimSource = null;
+    ramp(g.gain, 0, now, seconds);
+    src.onended = () => {
+      src.disconnect();
+      g.disconnect();
+      f.disconnect();
+    };
+    src.stop(now + seconds + 0.05);
+  }
+
+  function setRim(name, fade = 1.5) {
+    rimWanted = name;
+    if (!running()) return;
+    if (!name) {
+      stopRim(fade);
+      return;
+    }
+    if (rimSource) {
+      applyRimIntensity(name);
+      return;
+    }
+    if (rimLoading) return;
+    rimLoading = true;
+    load(assetUrl(RIM_FILE)).then((buffer) => {
+      rimLoading = false;
+      if (!buffer || disposed || !rimWanted || rimSource || !running()) return;
+      startRim(buffer, rimWanted);
+    });
+  }
+
   function setMusicState(state, { fade = CROSSFADE } = {}) {
-    if (state !== 'off' && !TRACKS[state]) return;
+    if (state !== 'off' && !TRACKS[state] && !RIM_STATES.has(state)) return;
     // Gameplay music beds (explore, combat) are removed: both are low drones (explore puts 70%
     // of its energy under 80 Hz) that sat under the whole level and muffled gunfire. Only the
     // cutscene score plays music now.
     if (state === 'explore' || state === 'combat') state = 'off';
+    if (RIM_STATES.has(state)) {
+      setRim(state);
+      return;
+    }
+    setRim(null, state === 'cutscene' ? 1.5 : CROSSFADE);
     // 'cutscene' always restarts from the top.
     if (state === desired && state !== 'cutscene') return;
     desired = state;
@@ -376,6 +478,7 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     musicBus.connect(master);
     voiceBus.connect(master);
     ctx.addEventListener('statechange', () => {
+      if (rimWanted && !rimSource) setRim(rimWanted);
       apply();
       flushHeld();
     });
@@ -383,6 +486,7 @@ export function createMusicMixer({ assetUrl, settings = null }) {
 
   // Called on every gesture and SFX, so a track that keeps failing to load is not refetched each time.
   function unlock() {
+    if (rimWanted && !rimSource) setRim(rimWanted);
     flushHeld();
     if (!running() || ctx.currentTime - retriedAt < RETRY_GAP) return;
     if (desired !== 'off' && current?.name !== desired) retriedAt = ctx.currentTime;
@@ -429,9 +533,13 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     preloadVoices,
     setCutscenePaused,
     getDebug: () => ({
-      musicState: desired,
+      musicState: rimWanted ?? desired,
+      rimPlaying: Boolean(rimSource) && running(),
+      rimGain: rimGain ? Number(rimGain.gain.value.toFixed(3)) : null,
+      rimCutoff: rimFilter ? Math.round(rimFilter.frequency.value) : null,
+      rimPos: rimSource ? Number(((ctx.currentTime - rimStartedAt) % rimSource.buffer.duration).toFixed(2)) : null,
       musicTrack: current?.name ?? null,
-      musicPlaying: Boolean(current) && running(),
+      musicPlaying: (Boolean(current) || Boolean(rimSource)) && running(),
       voicePlaying: voices.size > 0,
       voiceRequested: Array.from(requested),
       voiceLoaded: Array.from(loaded),
@@ -444,6 +552,7 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     dispose() {
       stopVoice();
       if (ctx) stopCurrent(0);
+      if (ctx) stopRim(0);
       disposed = true;
       clearTimeout(exploreTimer);
       unsubscribe?.();

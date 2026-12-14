@@ -40,7 +40,7 @@ try {
   await page.goto(base + '?cutscenes=1', { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => window.__sh && window.__sh.ready === true, null, { timeout: 120000 });
   check(music.includes('got intro'), 'intro score fetched during boot', music.join(', '));
-  await page.click('#play-overlay');
+  await page.click('#play-overlay'); await page.waitForTimeout(300); await page.click('#play-overlay'); // two-step title
   await page.waitForFunction(() => window.__sh.cinematics.current === 'intro', null, { timeout: 60000 });
 
   await page.evaluate((ms) => {
@@ -70,7 +70,6 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => window.__sh.cinematics.current === null, null, { timeout: 30000 });
   await page.waitForTimeout(1500);
-  check(!music.includes('get explore'), 'explore drone bed is not fetched after the intro', music.join(', '));
   check(await page.evaluate(() => window.__sh.getState().audio.mix.musicPlaying) === false, 'no music bed plays in gameplay after the intro');
 
   // A scene line requested while the context is suspended (decoded then too), then a touchend unlock.

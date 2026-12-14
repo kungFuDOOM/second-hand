@@ -235,7 +235,7 @@ async function touchRun(browser, baseUrl, size) {
   });
   await page.goto(`${baseUrl}?cutscenes=1`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await ready(page);
-  await page.tap('#play-overlay');
+  await page.tap('#play-overlay'); await page.waitForTimeout(300); await page.tap('#play-overlay'); // two-step title
   await waitCurrent(page, 'intro');
   await advance(page, 1.6);
   const r = await page.evaluate(() => {

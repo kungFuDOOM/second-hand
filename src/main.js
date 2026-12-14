@@ -130,8 +130,25 @@ let activeCollision = null;
 const _listenerPos = new THREE.Vector3();
 const _listenerFwd = new THREE.Vector3();
 
+// Two-step title: the first tap anywhere unlocks audio and starts the Outer Rim menu track,
+// then the overlay shows a Play button. The Play tap starts the game (intro cutscene).
+let titleAwaitingSound = true;
+let titleSoundStarted = false;
+
 function updatePlayOverlayCopy(device) {
   const prompts = getControlPrompts(device);
+  if (titleAwaitingSound) {
+    playCta.textContent = prompts.cta.includes('TAP') ? 'TAP FOR SOUND' : 'CLICK FOR SOUND';
+    playStatus.textContent = prompts.status;
+    playControls.textContent = prompts.controls;
+    return;
+  }
+  if (titleSoundStarted) {
+    playCta.textContent = 'PLAY';
+    playStatus.textContent = prompts.status;
+    playControls.textContent = prompts.controls;
+    return;
+  }
   if (playCta) playCta.textContent = prompts.cta;
   if (playStatus) playStatus.textContent = prompts.status;
   if (playControls) playControls.textContent = prompts.controls;
@@ -290,6 +307,8 @@ const musicDirector = createMusicDirector({
   getTimeline: () => appState.timeline,
   isCinematic: () => Boolean(cine?.isActive),
   isLive: () => appState.ready && (appState.playing || appState.testMode),
+  getMission: () => mission,
+  isMenu: () => !appState.testMode && !playOverlay.classList.contains('hidden'),
 });
 
 /**
@@ -850,7 +869,18 @@ playOverlay.addEventListener('pointerdown', (event) => {
 });
 
 function handleOverlayActivate() {
+  // Inside the tap gesture: unlock and resume the AudioContext (iPhone Safari needs this).
   audio.unlock();
+  if (titleAwaitingSound && !appState.testMode && appState.ready && !hud?.settingsOpen) {
+    titleAwaitingSound = false;
+    titleSoundStarted = true;
+    lastOverlayPointerType = null;
+    musicDirector.startMenu();
+    updatePlayOverlayCopy(input.activeDevice);
+    return;
+  }
+  titleSoundStarted = false;
+  if (!appState.testMode && appState.ready) musicDirector.startMenu();
   if (appState.testMode || !appState.ready || hud?.settingsOpen) return;
 
   const isTouchTap =
