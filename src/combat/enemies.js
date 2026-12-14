@@ -3,9 +3,11 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinnedHierarchy } from 'three/addons/utils/SkeletonUtils.js';
 import { clamp, damp, lerp } from '../core/math.js';
 import { ENEMY_FIRE_TUNING, enemyHitChance } from './enemyAccuracy.js';
-import { createSoldierCrouch, findSoldierMesh, SOLDIER_VARIANTS, addCharacterFill } from './soldierModel.js';
+import { findSoldierMesh, SOLDIER_VARIANTS, addCharacterFill } from './soldierModel.js';
 import { getSharedContactShadow } from './armoredSoldier.js';
 import { createSoldierRigPose } from './soldierRigPose.js';
+import { createGait, stepGait, createLegRig } from './soldierLocomotion.js';
+import { createMocapWalkClip, MOCAP_WALK_NAME } from './mocapClips.js';
 import { PLAYER_TUNING } from '../player/player.js';
 import { LAYER_NOW, LAYER_SHARED, LAYER_THEN } from '../world/levelMerrow.js';
 
@@ -84,7 +86,19 @@ const WALK_CLIP_SPEED = 1.6; // m/s the Walk cycle reads natural at
 const RUN_CLIP_SPEED = 4.0;
 const ANIM_FAR_DISTANCE = 30.0; // beyond this the mixer ticks at ~15 Hz
 const ANIM_FAR_STEP = 1 / 15;
-const COVER_CROUCH_DROP = 0.34;
+const COVER_CROUCH_DROP = 0.4;
+// Procedural falls: topple angle about the feet (x: + forward; z: - toward the soldier's left).
+const FALLS = Object.freeze({
+  back: Object.freeze({ x: -1, z: 0, start: 0.1, dur: 0.55, buckle: 0.34 }),
+  forward: Object.freeze({ x: 1, z: 0, start: 0.14, dur: 0.6, buckle: 0.38 }),
+  left: Object.freeze({ x: 0, z: -1, start: 0.12, dur: 0.6, buckle: 0.36 }),
+  right: Object.freeze({ x: 0, z: 1, start: 0.12, dur: 0.6, buckle: 0.36 }),
+  knees: Object.freeze({ x: 1, z: 0, start: 0.48, dur: 0.6, buckle: 0.52 }),
+});
+const smooth01 = (t) => {
+  const k = t < 0 ? 0 : t > 1 ? 1 : t;
+  return k * k * (3 - 2 * k);
+};
 
 // State -> clip mapping uses these authored clips (shared AnimationClips, one action set per enemy).
 const SOLDIER_LOOP_CLIPS = Object.freeze([
@@ -96,6 +110,7 @@ const SOLDIER_LOOP_CLIPS = Object.freeze([
   'Run_Back',
   'Run_Left',
   'Run_Right',
+  MOCAP_WALK_NAME,
 ]);
 const SOLDIER_ONE_SHOT_CLIPS = Object.freeze(['Idle_Gun_Shoot', 'HitRecieve', 'HitRecieve_2', 'Death']);
 
@@ -642,12 +657,12 @@ export function createEnemies({
     addCharacterFill(fadeMat, true); // faces must not drop to black as the body fades
     ownedMaterials.push(fadeMat);
 
-    // Procedural cover crouch (no crouch clip ships with the model).
-    const crouch = createSoldierCrouch(model, soldierAsset.rig);
     const rigPose = createSoldierRigPose(model, soldierAsset.rig);
 
     const mixer = new THREE.AnimationMixer(model);
     const actions = {};
+    // Walk captured from the reference video, baked onto this rig (tools/mocap).
+    if (!soldierAsset.clips.has(MOCAP_WALK_NAME)) soldierAsset.clips.set(MOCAP_WALK_NAME, createMocapWalkClip());
     for (const name of SOLDIER_LOOP_CLIPS) {
       actions[name] = mixer.clipAction(soldierAsset.clips.get(name));
     }
@@ -656,6 +671,70 @@ export function createEnemies({
       action.setLoop(THREE.LoopOnce, 1);
       action.clampWhenFinished = true;
       actions[name] = action;
+    }
+
+    // Legs come from the procedural gait; clips keep driving the upper body.
+    const gait = createGait();
+    const legRig = createLegRig(model, (record) => {
+      actions.Idle_Gun.play();
+      mixer.update(0);
+      record();
+      mixer.stopAllAction();
+    });
+    const restPos = model.position.clone();
+    const restRot = model.rotation.clone();
+    let pelvisDrop = 0; // metres the pelvis is currently lowered, reported as the crouch depth
+    let fallDrop = 0; // pelvis drop when the soldier was hit for the last time
+
+    function rest() {
+      rigPose.undo();
+      legRig?.undo();
+      model.position.copy(restPos);
+      model.rotation.copy(restRot);
+    }
+
+    function applyLegs(step, ctx) {
+      if (!legRig || ctx.far) {
+        gait.ready = false;
+        pelvisDrop = 0;
+        return false;
+      }
+      stepGait(gait, step, ctx.gait);
+      const moving = Math.min(1, gait.speed / 1.2);
+      // Walking is highest at mid stance, running lowest.
+      const wave = Math.cos((gait.phase - 0.3) * Math.PI * 4);
+      const bob = moving * wave * (gait.run > 0.5 ? -0.035 : 0.022);
+      const sway = moving * (1 - gait.run) * Math.sin((gait.phase - 0.05) * Math.PI * 2) * 0.025 + ctx.peekSide + (ctx.pose?.weightShiftX ?? 0);
+      pelvisDrop = ctx.crouch * COVER_CROUCH_DROP;
+      const drop = pelvisDrop + 0.035 + moving * (0.04 + gait.run * 0.08) - bob + ctx.dip - (ctx.pose?.breathY ?? 0);
+      const yaw = ctx.gait.yaw;
+      legRig.apply(
+        gait,
+        yaw,
+        drop,
+        sway * Math.cos(yaw) + ctx.shiftX,
+        -sway * Math.sin(yaw) + ctx.shiftZ
+      );
+      return true;
+    }
+
+    /** Buckle at the knees, then topple about the feet and settle on the ground. */
+    function applyFall(ctx) {
+      const fall = FALLS[ctx.fall] || FALLS.back;
+      const t = ctx.deathAge;
+      const k = clamp((t - fall.start) / fall.dur, 0, 1);
+      const buckle = smooth01(t / (fall.start + 0.22));
+      if (legRig && gait.ready) {
+        const drop = lerp(fallDrop, fall.buckle, buckle) * (1 - 0.7 * smooth01(k));
+        legRig.apply(gait, ctx.gait.yaw, drop, 0, 0);
+      }
+      if (ctx.pose) rigPose.apply({ motion: ctx.pose });
+      const after = clamp((t - fall.start - fall.dur) / 0.2, 0, 1);
+      const angle = k * k * 1.52 - Math.sin(after * Math.PI) * 0.07;
+      model.rotation.x = restRot.x + fall.x * angle;
+      model.rotation.z = restRot.z + fall.z * angle;
+      model.position.y = restPos.y + 0.13 * k * k;
+      return t >= fall.start + fall.dur + 0.25;
     }
 
     let current = null;
@@ -747,33 +826,20 @@ export function createEnemies({
       const step = animAccum;
       animAccum = 0;
 
-      rigPose.undo();
-      crouch.undo();
+      if (deathSettled && ctx.state === ENEMY_STATES.DEAD) return;
+      rest();
 
       if (ctx.state === ENEMY_STATES.DEAD) {
         if (!deathStarted) {
           deathStarted = true;
           shootHold = 0;
-          const dying = ctx.deathAge < 0.2;
-          play('Death', dying ? ANIM_FADE_FAST : 0);
-          // A body killed while unseen (other timeline) is already down when first shown.
-          if (!dying) actions.Death.time = Math.min(ctx.deathAge, actions.Death.getClip().duration);
+          fallDrop = pelvisDrop;
+          // Reports 'Death' to callers; the bones are driven procedurally, not by the clip.
+          play('Death', 0);
         }
-        crouchVisual = damp(crouchVisual, 0, 10, step);
-        if (deathSettled && crouch.applied <= 0) {
-          // Keep the settled corpse, but let the collapse finish laying it out.
-          if (ctx.pose) {
-            if (ctx.pose.deathAdvancing) mixer.update(0);
-            rigPose.apply({ motion: ctx.pose, peekLeanRad: ctx.pose.peekLeanRad || 0 });
-          }
-          return;
-        }
-        mixer.update(step);
-        crouch.apply(crouchVisual * COVER_CROUCH_DROP);
-        if (ctx.pose) rigPose.apply({ motion: ctx.pose, peekLeanRad: ctx.pose.peekLeanRad || 0 });
-        if (actions.Death.time >= actions.Death.getClip().duration - 1e-3 && crouchVisual < 1e-3) {
-          deathSettled = true;
-        }
+        actions.Death.time = Math.min(ctx.deathAge, actions.Death.getClip().duration);
+        const landed = applyFall(ctx);
+        deathSettled = landed && ctx.deathAge >= actions.Death.getClip().duration;
         return;
       }
 
@@ -802,7 +868,10 @@ export function createEnemies({
       } else if (shootHold > 0 && ctx.speed <= 0.45) {
         // Shoot clip still playing out (see above).
       } else {
-        const [name, timeScale] = chooseBase(ctx);
+        let [name, timeScale] = chooseBase(ctx);
+        // Soldiers past ANIM_FAR_DISTANCE keep their clip legs (no IK), so their walk plays the
+        // mocap walk baked from the reference video. Near soldiers use the foot locked gait.
+        if (ctx.far && name === 'Walk') name = MOCAP_WALK_NAME;
         if (name === 'Idle_Gun_Shoot' && currentName !== 'Idle_Gun_Shoot') {
           // Burst started this frame; the shot itself restarts the clip.
           play(name, ANIM_FADE_FAST, { timeScale });
@@ -812,13 +881,15 @@ export function createEnemies({
       }
 
       mixer.update(step);
-      crouch.apply(crouchVisual * COVER_CROUCH_DROP);
-      if (ctx.pose) rigPose.apply({ motion: ctx.pose, peekLeanRad: ctx.pose.peekLeanRad || 0 });
+      const legsSolved = applyLegs(step, ctx);
+      if (ctx.pose) rigPose.apply({ motion: ctx.pose, peekLeanRad: ctx.pose.peekLeanRad || 0, legsSolved });
     }
 
     function reset() {
-      rigPose.undo();
-      crouch.undo();
+      rest();
+      gait.ready = false;
+      pelvisDrop = 0;
+      fallDrop = 0;
       mixer.stopAllAction();
       current = null;
       currentName = '';
@@ -844,7 +915,7 @@ export function createEnemies({
         finished: Boolean(
           current && current.loop === THREE.LoopOnce && current.time >= clip.duration - 1e-3
         ),
-        crouch: Number(crouch.applied.toFixed(3)),
+        crouch: Number(pelvisDrop.toFixed(3)),
       };
     }
 
@@ -1098,7 +1169,11 @@ export function createEnemies({
     let prevYaw = yaw;
     let flinchAge = 10;
     let flinchSide = 1;
-    let flinchHead = false;
+    let flinchZone = 'torso';
+    let flinchDirX = 0;
+    let flinchDirZ = 0;
+    let flinchFront = -1;
+    let fallName = 'back';
     let deathPoseAge = 10;
     let deathSide = 1;
     let deathBack = 1;
@@ -1158,7 +1233,18 @@ export function createEnemies({
       deathAge: 0,
       animate: true,
       far: false,
+      gait: { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, crouch: 0 },
+      shiftX: 0,
+      shiftZ: 0,
+      dip: 0,
+      peekSide: 0,
+      fall: 'back',
     };
+    const peekSign = spec.id.length % 2 === 0 ? 1 : -1;
+    /** Crouch depth as drawn: a peek rises out of cover. Hit volumes follow it. */
+    const shownCrouch = () => crouchBlend * (1 - 0.65 * peekAmount);
+    /** Sideways lean-out of a peek, metres along the soldier's local X. */
+    const peekShift = () => -peekSign * peekAmount * 0.14;
 
     function enterState(nextState) {
       if (state === nextState) return;
@@ -1544,8 +1630,24 @@ export function createEnemies({
       animCtx.fwdSpeed = vel.x * fwdX + vel.z * fwdZ;
       // Model right is local -X: (-cos yaw, 0, sin yaw) in world.
       animCtx.rightSpeed = -vel.x * fwdZ + vel.z * fwdX;
-      animCtx.crouch = crouchBlend;
+      animCtx.crouch = shownCrouch();
       animCtx.deathAge = deathAge;
+      // Hit stagger: a short shove along the bullet that the feet step to catch.
+      const shove = flinchAge < 0.5 && state !== ENEMY_STATES.DEAD ? Math.sin((flinchAge / 0.5) * Math.PI) : 0;
+      const amp = shove * (flinchZone === 'torso' ? 0.2 : flinchZone === 'leg' ? 0.08 : 0.11);
+      const g = animCtx.gait;
+      g.x = pos.x + flinchDirX * amp;
+      g.y = pos.y;
+      g.z = pos.z + flinchDirZ * amp;
+      g.yaw = yaw;
+      g.vx = vel.x;
+      g.vz = vel.z;
+      g.crouch = animCtx.crouch;
+      animCtx.shiftX = flinchDirX * amp * 0.6;
+      animCtx.shiftZ = flinchDirZ * amp * 0.6;
+      animCtx.dip = flinchZone === 'leg' ? shove * 0.16 : shove * 0.03;
+      animCtx.peekSide = peekShift();
+      animCtx.fall = fallName;
       animCtx.pose = pose;
       // Only animate what can be seen: active, on the timeline being rendered, not faded out.
       animCtx.animate = active && group.visible && spec.timeline === lastActiveTimeline;
@@ -1614,10 +1716,13 @@ export function createEnemies({
       // Directional flinch: snaps away from the bullet, then recovers.
       flinchAge += dt;
       const f = flinchAge < 0.45 ? Math.exp(-flinchAge * 7) * Math.min(1, flinchAge / 0.035) : 0;
-      pose.flinchRoll = f * flinchSide * 0.22;
-      pose.flinchPitch = f * (flinchHead ? -0.2 : 0.14);
-      pose.flinchTwist = f * flinchSide * 0.18;
-      pose.headSnap = f * (flinchHead ? 1 : 0.5);
+      const head = flinchZone === 'head';
+      const arm = flinchZone === 'arm';
+      pose.flinchRoll = f * flinchSide * (flinchZone === 'leg' ? 0.3 : 0.16);
+      pose.flinchPitch = f * flinchFront * (head ? 0.22 : flinchZone === 'torso' ? 0.34 : 0.1);
+      if (flinchZone === 'leg') pose.flinchPitch = f * 0.26; // folds forward over the hit leg
+      pose.flinchTwist = f * flinchSide * (arm ? 0.55 : 0.18);
+      pose.headSnap = f * (head ? 1.3 : 0.35);
 
       // Cover peek: lean out to the side while holding cover, back in between.
       let wantPeek = 0;
@@ -1628,33 +1733,34 @@ export function createEnemies({
       }
       peekAmount = damp(peekAmount, wantPeek, 7, dt);
 
-      // Death: authored Death clip stays; an extra directional slump settles the body.
+      // Death: the visual topples the body; these layers let the spine, head and arms go limp.
       const d = pose.death;
       if (state === ENEMY_STATES.DEAD) {
         deathPoseAge += dt;
-        const k = clamp(deathPoseAge / 0.55, 0, 1);
-        const e = k * k * (3 - 2 * k);
+        const e = smooth01(deathPoseAge / 0.6);
+        const fwd = fallName === 'forward' || fallName === 'knees';
+        const back = fallName === 'back';
         d.active = true;
         d.pelvisDrop = 0;
-        d.torsoPitch = 0.0;
-        d.torsoRoll = deathSide * 0.22 * e;
-        d.torsoYaw = deathSide * 0.18 * e;
-        d.headPitch = 0.25 * e * deathBack;
-        d.headRoll = deathSide * 0.3 * e;
+        d.torsoPitch = e * (fwd ? 0.22 : back ? -0.2 : 0);
+        d.torsoRoll = deathSide * 0.2 * e;
+        d.torsoYaw = deathSide * 0.25 * e;
+        d.headPitch = e * (back ? -0.35 : 0.3) * deathBack;
+        d.headRoll = deathSide * 0.35 * e;
         d.hipPitchL = 0;
         d.hipPitchR = 0;
         d.kneeBendL = 0;
         d.kneeBendR = 0;
-        d.armRaiseL = 0;
-        d.armRaiseR = 0;
-        d.armOutL = 0.25 * e;
-        d.armOutR = 0.2 * e;
+        d.armRaiseL = e * (fwd ? 0.7 : 0.25);
+        d.armRaiseR = e * (fwd ? 0.4 : 0.1);
+        d.armOutL = e * (back ? 0.75 : 0.3);
+        d.armOutR = e * (back ? 0.6 : 0.2);
         pose.deathAdvancing = deathPoseAge < 0.6;
       } else {
         d.active = false;
         pose.deathAdvancing = false;
       }
-      pose.peekLeanRad = peekAmount * 0.2 * (spec.id.length % 2 === 0 ? 1 : -1);
+      pose.peekLeanRad = peekAmount * 0.2 * peekSign;
       pose.dirty = true;
     }
 
@@ -1954,11 +2060,13 @@ export function createEnemies({
       const rz = origin.z - pos.z;
 
       _localOrigin.set(rx * cosY + rz * sinY, ry, -rx * sinY + rz * cosY);
+      const lean = peekShift();
+      _localOrigin.x -= lean;
       _localDir
         .set(dir.x * cosY + dir.z * sinY, dir.y, -dir.x * sinY + dir.z * cosY)
         .normalize();
 
-      const crouchDrop = crouchBlend * 0.34;
+      const crouchDrop = shownCrouch() * COVER_CROUCH_DROP;
       const headHit = intersectLocalBox(
         _localOrigin.x,
         _localOrigin.y,
@@ -2009,6 +2117,7 @@ export function createEnemies({
       if (!best) return null;
 
       _localHit.copy(_localOrigin).addScaledVector(_localDir, best.t);
+      _localHit.x += lean;
       const fwdCos = Math.cos(yaw);
       const fwdSin = Math.sin(yaw);
       _worldHit.set(
@@ -2077,11 +2186,18 @@ export function createEnemies({
         deathPoseAge = 0;
         deathSide = localX >= 0 ? 1 : -1;
         deathBack = localZ >= 0 ? 1 : -1;
+        fallName = pickFall(dirX, dirZ, localX, localZ);
         enterState(ENEMY_STATES.DEAD);
       } else {
         flinchAge = 0;
         flinchSide = localX >= 0 ? 1 : -1;
-        flinchHead = Boolean(isHead);
+        flinchFront = localZ >= 0 ? 1 : -1;
+        flinchDirX = dirX;
+        flinchDirZ = dirZ;
+        const hitY = (point?.y ?? pos.y + 1.1) - pos.y;
+        const sideOff = point ? (point.x - pos.x) * Math.cos(yaw) - (point.z - pos.z) * Math.sin(yaw) : 0;
+        flinchZone = isHead ? 'head' : hitY < 0.8 ? 'leg' : Math.abs(sideOff) > 0.17 ? 'arm' : 'torso';
+        if (flinchZone === 'arm' || flinchZone === 'leg') flinchSide = sideOff >= 0 ? 1 : -1;
         // Short authored flinch one-shot that hands back to the current state's clip.
         visual.onHit(isHead);
 
@@ -2115,6 +2231,23 @@ export function createEnemies({
       };
     }
 
+    /** Fall with the shot; running soldiers pitch forward, and walls turn it into a knee drop. */
+    function pickFall(dirX, dirZ, localX, localZ) {
+      let name = Math.abs(localX) > Math.abs(localZ) ? (localX > 0 ? 'left' : 'right') : localZ > 0 ? 'forward' : 'back';
+      if (Math.hypot(vel.x, vel.z) > 2.2) name = 'forward';
+      else if (name === 'back' && Math.random() < 0.28) name = 'knees';
+      const collision = getCollisionForTimeline(spec.timeline);
+      if (collision?.raycast) {
+        const fall = FALLS[name];
+        const fx = fall.x * Math.sin(yaw) - fall.z * Math.cos(yaw);
+        const fz = fall.x * Math.cos(yaw) + fall.z * Math.sin(yaw);
+        const blocked = (dx, dz) =>
+          Boolean(collision.raycast(_vecA.set(pos.x, pos.y + 0.6, pos.z), _vecB.set(dx, 0, dz), 1.6));
+        if (blocked(fx, fz)) name = blocked(-fx, -fz) ? 'knees' : { back: 'knees', knees: 'back', forward: 'back', left: 'right', right: 'left' }[name];
+      }
+      return name;
+    }
+
     function killImmediate() {
       if (state === ENEMY_STATES.DEAD) return false;
       health = 0;
@@ -2144,6 +2277,8 @@ export function createEnemies({
       prevYaw = yaw;
       flinchAge = 10;
       deathPoseAge = 10;
+      fallName = 'back';
+      flinchZone = 'torso';
       peekAmount = 0;
       pose.death.active = false;
       grounded = true;
@@ -2200,7 +2335,7 @@ export function createEnemies({
     }
 
     function getWorldAimPoint(out = new THREE.Vector3(), head = false) {
-      const crouchDrop = crouchBlend * 0.34;
+      const crouchDrop = shownCrouch() * COVER_CROUCH_DROP;
       const yOff = head ? 1.6 - crouchDrop : 1.08 - crouchDrop * 0.5;
       return out.set(pos.x, pos.y + yOff, pos.z);
     }
@@ -2225,7 +2360,7 @@ export function createEnemies({
     }
 
     function getState() {
-      const crouchDrop = crouchBlend * 0.34;
+      const crouchDrop = shownCrouch() * COVER_CROUCH_DROP;
       return {
         id: spec.id,
         groupId,

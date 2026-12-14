@@ -1,0 +1,238 @@
+{
+ "source": "walk-ref.mov",
+ "extractor": "MediaPipe Pose Landmarker (full), CPU",
+ "segmentFrames": [
+  52,
+  92
+ ],
+ "segmentSeconds": 1.335,
+ "fps": 29.97002997002997,
+ "note": "Sagittal angles in degrees relative to each segment mean. Positive = forward. Keys 0..N, last key repeats the first so the loop closes.",
+ "keys": [
+  {
+   "phase": 0.0,
+   "thighL": -5.7,
+   "thighR": 1.2,
+   "shinL": -8.71,
+   "shinR": 4.54,
+   "armL": 14.2,
+   "armR": -1.74
+  },
+  {
+   "phase": 0.0417,
+   "thighL": -1.38,
+   "thighR": -1.56,
+   "shinL": -6.01,
+   "shinR": 0.64,
+   "armL": 11.4,
+   "armR": 0.89
+  },
+  {
+   "phase": 0.0833,
+   "thighL": 0.83,
+   "thighR": -1.24,
+   "shinL": -5.8,
+   "shinR": -0.32,
+   "armL": 11.65,
+   "armR": 5.4
+  },
+  {
+   "phase": 0.125,
+   "thighL": 5.41,
+   "thighR": 0.63,
+   "shinL": -3.22,
+   "shinR": 0.35,
+   "armL": 12.05,
+   "armR": 10.48
+  },
+  {
+   "phase": 0.1667,
+   "thighL": 10.44,
+   "thighR": 2.71,
+   "shinL": 1.67,
+   "shinR": 1.27,
+   "armL": 11.32,
+   "armR": 15.23
+  },
+  {
+   "phase": 0.2083,
+   "thighL": 11.44,
+   "thighR": 1.63,
+   "shinL": 5.49,
+   "shinR": -0.03,
+   "armL": 9.59,
+   "armR": 18.89
+  },
+  {
+   "phase": 0.25,
+   "thighL": 8.9,
+   "thighR": -3.29,
+   "shinL": 7.82,
+   "shinR": -2.93,
+   "armL": 7.71,
+   "armR": 21.7
+  },
+  {
+   "phase": 0.2917,
+   "thighL": 7.04,
+   "thighR": -9.2,
+   "shinL": 10.89,
+   "shinR": -5.99,
+   "armL": 5.79,
+   "armR": 23.44
+  },
+  {
+   "phase": 0.3333,
+   "thighL": 7.81,
+   "thighR": -13.91,
+   "shinL": 14.42,
+   "shinR": -10.08,
+   "armL": 3.56,
+   "armR": 23.16
+  },
+  {
+   "phase": 0.375,
+   "thighL": 9.48,
+   "thighR": -17.03,
+   "shinL": 16.34,
+   "shinR": -14.86,
+   "armL": 1.07,
+   "armR": 22.07
+  },
+  {
+   "phase": 0.4167,
+   "thighL": 9.86,
+   "thighR": -17.62,
+   "shinL": 15.6,
+   "shinR": -17.48,
+   "armL": -0.98,
+   "armR": 21.76
+  },
+  {
+   "phase": 0.4583,
+   "thighL": 6.7,
+   "thighR": -13.16,
+   "shinL": 11.11,
+   "shinR": -14.72,
+   "armL": -2.06,
+   "armR": 19.38
+  },
+  {
+   "phase": 0.5,
+   "thighL": 1.2,
+   "thighR": -5.7,
+   "shinL": 4.54,
+   "shinR": -8.71,
+   "armL": -1.74,
+   "armR": 14.2
+  },
+  {
+   "phase": 0.5417,
+   "thighL": -1.56,
+   "thighR": -1.38,
+   "shinL": 0.64,
+   "shinR": -6.01,
+   "armL": 0.89,
+   "armR": 11.4
+  },
+  {
+   "phase": 0.5833,
+   "thighL": -1.24,
+   "thighR": 0.83,
+   "shinL": -0.32,
+   "shinR": -5.8,
+   "armL": 5.4,
+   "armR": 11.65
+  },
+  {
+   "phase": 0.625,
+   "thighL": 0.63,
+   "thighR": 5.41,
+   "shinL": 0.35,
+   "shinR": -3.22,
+   "armL": 10.48,
+   "armR": 12.05
+  },
+  {
+   "phase": 0.6667,
+   "thighL": 2.71,
+   "thighR": 10.44,
+   "shinL": 1.27,
+   "shinR": 1.67,
+   "armL": 15.23,
+   "armR": 11.32
+  },
+  {
+   "phase": 0.7083,
+   "thighL": 1.63,
+   "thighR": 11.44,
+   "shinL": -0.03,
+   "shinR": 5.49,
+   "armL": 18.89,
+   "armR": 9.59
+  },
+  {
+   "phase": 0.75,
+   "thighL": -3.29,
+   "thighR": 8.9,
+   "shinL": -2.93,
+   "shinR": 7.82,
+   "armL": 21.7,
+   "armR": 7.71
+  },
+  {
+   "phase": 0.7917,
+   "thighL": -9.2,
+   "thighR": 7.04,
+   "shinL": -5.99,
+   "shinR": 10.89,
+   "armL": 23.44,
+   "armR": 5.79
+  },
+  {
+   "phase": 0.8333,
+   "thighL": -13.91,
+   "thighR": 7.81,
+   "shinL": -10.08,
+   "shinR": 14.42,
+   "armL": 23.16,
+   "armR": 3.56
+  },
+  {
+   "phase": 0.875,
+   "thighL": -17.03,
+   "thighR": 9.48,
+   "shinL": -14.86,
+   "shinR": 16.34,
+   "armL": 22.07,
+   "armR": 1.07
+  },
+  {
+   "phase": 0.9167,
+   "thighL": -17.62,
+   "thighR": 9.86,
+   "shinL": -17.48,
+   "shinR": 15.6,
+   "armL": 21.76,
+   "armR": -0.98
+  },
+  {
+   "phase": 0.9583,
+   "thighL": -13.16,
+   "thighR": 6.7,
+   "shinL": -14.72,
+   "shinR": 11.11,
+   "armL": 19.38,
+   "armR": -2.06
+  },
+  {
+   "phase": 1.0,
+   "thighL": -5.7,
+   "thighR": 1.2,
+   "shinL": -8.71,
+   "shinR": 4.54,
+   "armL": 14.2,
+   "armR": -1.74
+  }
+ ]
+}

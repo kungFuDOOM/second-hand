@@ -69,13 +69,13 @@ COMMON = {
 PALETTES = {
     # Cold gunmetal blue, rust red accent, pale blue optics.
     'asf': {
-        'cloth': ('#2c3440', 0.9, 0.0, 'weave', 0.08, None),
-        'webbing': ('#242a32', 0.85, 0.0, 'weave', 0.18, None),
-        'plate': ('#56657a', 0.42, 0.5, 'plate', 0.7, None),
-        'helmet': ('#4c5a6e', 0.38, 0.5, 'plate', 0.65, None),
+        'cloth': ('#343b41', 0.93, 0.0, 'weave', 0.12, None),
+        'webbing': ('#272c30', 0.9, 0.0, 'weave', 0.2, None),
+        'plate': ('#49535c', 0.66, 0.12, 'plate', 0.45, None),
+        'helmet': ('#414b54', 0.62, 0.1, 'plate', 0.4, None),
         'leather': ('#1d2025', 0.62, 0.0, 'leather', 0.2, None),
         'boot': ('#1a1c1f', 0.6, 0.0, 'leather', 0.3, None),
-        'accent': ('#b4492c', 0.45, 0.2, 'plate', 0.55, None),
+        'accent': ('#8a4232', 0.65, 0.05, 'plate', 0.4, None),
         'visor': ('#0a1824', 0.06, 0.9, None, 0.0, None),
         'glow': ('#7fc6ea', 0.3, 0.0, None, 0.0, '#5fb6e6'),
     },
@@ -86,35 +86,35 @@ PALETTES = {
         'leather': ('#0e0e10', 0.42, 0.0, 'leather', 0.15, None),
         'boot': ('#0c0c0e', 0.3, 0.05, 'leather', 0.2, None),
         'gloss': ('#101014', 0.2, 0.2, 'leather', 0.15, None),
-        'plate': ('#202127', 0.35, 0.55, 'plate', 0.45, None),
+        'plate': ('#1f2025', 0.55, 0.2, 'plate', 0.3, None),
         'accent': ('#8c1522', 0.55, 0.05, 'wool', 0.1, None),
         'visor': ('#111418', 0.08, 0.9, None, 0.0, None),
         'glow': ('#c0303c', 0.4, 0.0, None, 0.0, '#40060a'),
     },
     # Harbour teal and cream canvas with brass: the city the ASF sealed over.
     'watch': {
-        'cloth': ('#2f4a52', 0.9, 0.0, 'weave', 0.1, None),
-        'webbing': ('#8a7650', 0.88, 0.0, 'weave', 0.22, None),
-        'plate': ('#d5c9a8', 0.45, 0.15, 'plate', 0.55, None),
-        'helmet': ('#1f5e63', 0.35, 0.3, 'plate', 0.6, None),
+        'cloth': ('#35464a', 0.93, 0.0, 'weave', 0.12, None),
+        'webbing': ('#75684b', 0.92, 0.0, 'weave', 0.22, None),
+        'plate': ('#8f886f', 0.68, 0.05, 'plate', 0.45, None),
+        'helmet': ('#2c4c4c', 0.62, 0.08, 'plate', 0.4, None),
         'coat': ('#17484f', 0.82, 0.0, 'wool', 0.1, None),
         'leather': ('#5a3820', 0.55, 0.0, 'leather', 0.3, None),
         'boot': ('#3a2417', 0.5, 0.0, 'leather', 0.35, None),
-        'accent': ('#c49a46', 0.32, 0.9, 'metal', 0.3, None),
+        'accent': ('#9c7d42', 0.45, 0.7, 'metal', 0.25, None),
         'visor': ('#123038', 0.08, 0.9, None, 0.0, None),
         'gunfurn': ('#5b3a22', 0.5, 0.0, 'wood', 0.3, None),
         'glow': ('#ffd58a', 0.3, 0.0, None, 0.0, '#ffae45'),
     },
     'salvage': {
-        'cloth': ('#66623e', 0.92, 0.0, 'weave', 0.2, None),
-        'webbing': ('#6a4427', 0.86, 0.0, 'weave', 0.4, None),
+        'cloth': ('#5c583c', 0.94, 0.0, 'weave', 0.2, None),
+        'webbing': ('#54402a', 0.9, 0.0, 'weave', 0.3, None),
         'patch': ('#8a7a55', 0.9, 0.0, 'weave', 0.35, None),
         'hood': ('#4a3a2c', 0.93, 0.0, 'weave', 0.2, None),
         'scarf': ('#8a4a2c', 0.9, 0.0, 'weave', 0.2, None),
-        'plate': ('#7a5a42', 0.55, 0.55, 'plate', 1.0, None),
+        'plate': ('#5e4c3c', 0.72, 0.18, 'plate', 0.7, None),
         'leather': ('#4a2f1d', 0.65, 0.0, 'leather', 0.45, None),
         'boot': ('#35261a', 0.68, 0.0, 'leather', 0.45, None),
-        'accent': ('#c4742c', 0.55, 0.3, 'plate', 0.8, None),
+        'accent': ('#97622f', 0.7, 0.1, 'plate', 0.5, None),
         'visor': ('#3a2414', 0.1, 0.8, None, 0.0, None),
         'glow': ('#ffb25c', 0.2, 0.3, None, 0.0, '#c96a18'),
     },
@@ -301,6 +301,7 @@ def outfit(variant, ctx, meshes, arm):
         out += P.vest(ctx) + P.belt(ctx)
         out += P.shoulders(ctx) + P.arms(ctx) + P.legs(ctx)
         out += P.gloves(ctx) + P.boots(ctx)
+        out += P.armor_extras(ctx)
         # Sealing Force mark on the chest plate and left shoulder; collar guard.
         pt, n = P.on(ctx.torso, 1.345, 22, 0.066)
         out += P.insignia(pt, n, 0.033, 'accent', 'Chest')
@@ -322,12 +323,13 @@ def outfit(variant, ctx, meshes, arm):
                           edge=lambda u: (0.2 * (abs(u - 0.5) * 2) ** 2, 1 - 0.22 * (abs(u - 0.5) * 2) ** 2))]
         out += P.shoulders(ctx, layers=1) + P.arms(ctx) + P.legs(ctx, thigh=False)
         out += P.gloves(ctx, plates='leather') + P.boots(ctx, cap='leather')
-        out += P.watch_extras(ctx)
+        out += P.watch_extras(ctx) + P.armor_extras(ctx, back=False)
         gun = weapons.carbine(furniture='gunfurn', accent='brass', glow=False)
     else:
         out += P.neck('hood')[1:]
         out += P.hood_and_goggles(ctx)
         out += P.salvage_gear(ctx) + P.belt(ctx)
+        out += P.armor_extras(ctx, back=False, sides=False)
         out += P.legs(ctx, thigh=False, shin=False, holster=False)
         out += P.gloves(ctx, plates='strap') + P.boots(ctx, cap='plate')
         gun = weapons.salvage_gun()
@@ -455,6 +457,14 @@ def surface_material(name, spec):
     if bump == 'wood':
         col = mix(ramp(noise(30, 3, (6, 0.5, 6)), 0.4, 0.65), col, tuple(c * 0.45 for c in base))
 
+    if name.endswith('cloth'):
+        # Three tone camouflage blotches and broad fold shading.
+        col = mix(ramp(noise(9, 2), 0.5, 0.53), col, tuple(c * 0.55 for c in base))
+        col = mix(ramp(noise(13, 3, (1.3, 1.3, 0.8)), 0.57, 0.6), col,
+                  (min(1.0, base[0] * 1.9), min(1.0, base[1] * 1.7), base[2] * 1.3))
+        col = mix(math_('MULTIPLY', ramp(noise(6, 2, (1, 1, 4)), 0.5, 0.7), 0.35), col,
+                  tuple(c * 0.4 for c in base))
+
     paint = None
     if name.endswith('-painted'):
         paint = new('ShaderNodeAttribute')
@@ -473,6 +483,8 @@ def surface_material(name, spec):
     height, strength, dist = None, 1.0, 0.001
     if bump == 'weave':
         height = math_('ADD', math_('MULTIPLY', wave(95, 'X'), wave(95, 'Z')), math_('MULTIPLY', noise(20), 1.6))
+        if name.endswith('cloth'):  # creases under the weave
+            height = math_('ADD', height, math_('MULTIPLY', noise(13, 3, (1, 1, 3.5)), 7.0))
         dist = 0.0016
     elif bump == 'wool':
         height = math_('ADD', noise(220, 2), math_('MULTIPLY', noise(14), 2.5))

@@ -300,6 +300,29 @@ def _elbow(s):
     return lambda p: {f'UpperArm{s}': 0.5, f'LowerArm{s}': 0.5}
 
 
+def armor_extras(ctx, plate='plate', back=True, sides=True):
+    """Groin flap, side plates, yoke and lower thigh lames: a broader, layered silhouette."""
+    t = ctx.torso
+    parts = [shell(t, (0, -0.045, 0.9), (0, -0.045, 1.025), FRONT, -34, 34, offset=0.042, thick=0.018,
+                   surface=plate, nu=10, nv=5, bevel=0.006, smooth=8, weights='Hips', groove_v=(0.5,),
+                   edge=lambda u: (0.3 * (abs(u - 0.5) * 2) ** 2, 1.0))]
+    if sides:
+        for a0, a1 in ((64, 112), (248, 296)):
+            parts.append(shell(t, (0, -0.045, 1.09), (0, -0.045, 1.24), FRONT, a0, a1, offset=0.044,
+                               thick=0.018, surface=plate, nu=8, nv=4, bevel=0.006, smooth=6))
+    if back:
+        parts.append(shell(t, (0, -0.045, 1.02), (0, -0.045, 1.12), FRONT, 140, 220, offset=0.042,
+                           thick=0.018, surface=plate, nu=10, nv=3, bevel=0.006, smooth=6, weights='Hips'))
+    for sx in (1, -1):
+        s = S(sx)
+        # Deltoid plate that widens the shoulders.
+        parts.append(box((sx * 0.255, -0.04, 1.47), (0.085, 0.14, 0.035), plate, f'UpperArm{s}',
+                         bevel=0.014, taper=0.8))
+        parts.append(box((sx * 0.262, -0.04, 1.44), (0.075, 0.125, 0.012), 'strap', f'UpperArm{s}',
+                         bevel=0.003, detail=True))
+    return parts
+
+
 def legs(ctx, plate='plate', thigh=True, shin=True, holster=True):
     parts = []
     for sx in (1, -1):
@@ -376,7 +399,11 @@ def helmet(open_face=False, shell_surface='helmet', accent='accent', antenna=Tru
     def brim(az):
         f = math.cos(az)
         # High over the face, dipping over the ears, lowest at the nape.
-        return 0.2 if f > 0.62 else lerp(-0.42, 0.2, smoothstep(0.2, 0.62, f)) if f > -0.3 else -0.5
+        if f > 0.62:
+            return 0.2
+        ears = smoothstep(0.5, 0.9, abs(math.sin(az)))  # cut high around the ear protection
+        base = lerp(-0.42, 0.2, smoothstep(0.2, 0.62, f)) if f > -0.3 else -0.5
+        return lerp(base, -0.06, ears)
 
     def dome(u, v, grow=0.0):
         az = u * 2 * math.pi
@@ -396,7 +423,7 @@ def helmet(open_face=False, shell_surface='helmet', accent='accent', antenna=Tru
                                   3, 8, accent, 'Head', thick=0.008, center=c, bevel=0.002, detail=True))
     for sx in (1, -1):
         e = c + Vector((sx * 0.118, 0.012, -0.055))
-        parts.append(disc(e, (sx, 0, 0), 0.052, 0.04, shell_surface, 'Head', segments=20, bevel=0.008))
+        parts.append(disc(e, (sx, 0, 0), 0.06, 0.052, 'rubber', 'Head', segments=20, bevel=0.012))
         parts.append(disc(e + Vector((sx * 0.024, 0, 0)), (sx, 0, 0), 0.032, 0.012, 'gunmetal', 'Head',
                           segments=18, detail=True))
         parts.append(disc(e + Vector((sx * 0.032, 0, 0)), (sx, 0, 0), 0.012, 0.008, 'metal', 'Head',
@@ -423,6 +450,9 @@ def helmet(open_face=False, shell_surface='helmet', accent='accent', antenna=Tru
     q = dome(0.0, 0.2, 0.006)
     parts.append(box(q, (0.045, 0.016, 0.034), 'gunmetal', 'Head', bevel=0.005,
                      rot=_rx(-0.35), detail=True))
+    # Night vision mount arm over the shroud.
+    parts.append(box(q + Vector((0, -0.012, 0.022)), (0.03, 0.02, 0.05), 'gunmetal', 'Head', bevel=0.006,
+                     rot=_rx(-0.35)))
     # Chin strap.
     for sx in (1, -1):
         parts.append(tube([c + Vector((sx * 0.104, 0.0, -0.08)), c + Vector((sx * 0.07, -0.07, -0.135)),
@@ -438,7 +468,7 @@ def _rx(a):
 def visor_mask(surface='visor', guard='helmet', glow=True):
     """Full face: curved glossy visor in a frame plus an angular respirator."""
     c = HEAD_C + Vector((0, 0.004, 0.0))
-    parts = [_blob(c + Vector((0, 0.012, -0.012)), (0.096, 0.108, 0.118), 'cloth', 'Head', 20, 14)]
+    parts = [_blob(c + Vector((0, 0.012, -0.012)), (0.096, 0.108, 0.118), 'cloth', 'Head', 14, 10)]
 
     def vis(u, v, grow=0.0):
         az = lerp(-1.2, 1.2, u)
