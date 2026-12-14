@@ -146,7 +146,7 @@ class Model:
         self.parts = {}   # sub-part name -> [verts]
         self.wear = []    # (p0, p1) in rig space
 
-    def add(self, node, part, bm, material, bevel=0.05, wear=True):
+    def add(self, node, part, bm, material, bevel=0.05, wear=True, after=()):
         finish(bm)
         sharp = [e for e in bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0) > math.radians(31)]
         if wear:
@@ -154,6 +154,8 @@ class Model:
         if bevel > 0 and sharp:
             bmesh.ops.bevel(bm, geom=sharp, offset=bevel, offset_type='OFFSET', segments=1,
                             profile=0.5, affect='EDGES', clamp_overlap=True)
+        if after:
+            bm = boolean(bm, after, 'UNION')
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         bm.verts.index_update()
         verts = [v.co.copy() for v in bm.verts]
@@ -176,8 +178,8 @@ SLIDE_SECTION = [(-1.40, 9.55), (1.40, 9.55), (1.50, 9.65), (1.50, 12.22), (1.08
                  (-1.08, 12.70), (-1.50, 12.22), (-1.50, 9.65)]
 SLIDE_SIDE = [(SLIDE_REAR, 9.55), (22.35, 9.55), (MUZZLE_Z, 10.20), (MUZZLE_Z, 12.05),
               (22.60, 12.72), (2.95, 12.72), (SLIDE_REAR, 12.35)]
-REAR_GROOVES = dict(count=8, width=0.19, pitch=0.378, depth=0.095, z0=3.45)
-FRONT_GROOVES = dict(count=6, width=0.165, pitch=0.354, depth=0.083, z0=18.35)
+REAR_GROOVES = dict(count=8, width=0.21, pitch=0.378, depth=0.14, z0=3.45)
+FRONT_GROOVES = dict(count=6, width=0.165, pitch=0.354, depth=0.12, z0=18.35)
 PORT = dict(z0=9.60, z1=14.56, y0=10.72, x1=0.72)
 
 
@@ -186,7 +188,7 @@ def slide(model, stage):
     cuts = []
     if stage >= 2:
         slant = math.tan(math.radians(8))
-        y0, y1 = 9.78, 12.08
+        y0, y1 = 9.78, 12.18
         for g in (REAR_GROOVES, FRONT_GROOVES):
             for i in range(g['count']):
                 z = g['z0'] + i * g['pitch']
@@ -207,8 +209,9 @@ def slide(model, stage):
     model.add('pistol_slide', 'slide', body, STEEL, 0.035)
 
     # Rear plate and the extractor behind the port.
-    model.add('pistol_slide', 'backplate', box(-0.85, 0.85, 9.95, 12.05, SLIDE_REAR - 0.07, SLIDE_REAR + 0.1),
-              STEEL, 0.045)
+    plate = rounded_rect(0.65, 10.15, 11.65, 0.35)   # (x, y): 1.3 wide, 1.5 tall
+    model.add('pistol_slide', 'backplate', prism_z(plate, SLIDE_REAR - 0.07, SLIDE_REAR + 0.1),
+              STEEL, 0.045, wear=False)
     if stage >= 3:
         model.add('pistol_slide', 'extractor',
                   prism_x([(7.45, 11.15), (9.55, 11.15), (9.55, 11.62), (8.0, 11.62)], -1.56, -1.42),
@@ -217,7 +220,11 @@ def slide(model, stage):
 
 def barrel_hood(model):
     """Chamber block seen through the port; it belongs to the frame."""
-    section = [(-1.30, 10.55), (0.66, 10.55), (0.66, 12.40), (0.45, 12.60), (-1.05, 12.60), (-1.30, 12.30)]
+    r, top = 0.45, 12.60
+    section = [(-1.30, 10.55), (0.66, 10.55)]
+    for cx, start in ((0.66 - r, 0), (-1.30 + r, 90)):   # rounded top corners, 3 segments each
+        section += [(cx + r * math.cos(a), top - r + r * math.sin(a))
+                    for a in (math.radians(start + 30 * i) for i in range(4))]
     model.add('pistol_frame', 'barrel_hood', prism_z(section, 9.68, 14.48), STEEL, 0.07)
     model.add('pistol_frame', 'hood_step', box(-1.33, -0.9, 10.75, 11.6, 9.9, 10.15), STEEL, 0.02)
 
@@ -234,8 +241,8 @@ def disc_z(x, y, z, radius, segments=14):
     return bm
 
 
-def dot(model, part, x, y, z):
-    bm = disc_z(x, y, z, 0.145)
+def dot(model, part, x, y, z, radius):
+    bm = disc_z(x, y, z, radius)
     bm.verts.index_update()
     verts = [v.co.copy() for v in bm.verts]
     model.nodes.setdefault('pistol_slide', []).append((verts, [[v.index for v in f.verts] for f in bm.faces], DOT))
@@ -247,14 +254,14 @@ def sights(model):
     # Rear: a notched block; top of the ears is the sight line.
     rear = prism_z([(-1.40, 12.62), (1.40, 12.62), (1.40, 13.00), (1.08, SIGHT_Y), (-1.08, SIGHT_Y),
                     (-1.40, 13.00)], 3.05, 4.12)
-    rear = boolean(rear, [box(-0.27, 0.27, 12.88, 14.0, 2.5, 5.0)])
+    rear = boolean(rear, [box(-0.20, 0.20, 12.88, 14.0, 2.5, 5.0)])
     model.add('pistol_slide', 'rear_sight', rear, STEEL, 0.035)
     for x in (-0.64, 0.64):
-        dot(model, 'rear_dots', x, 13.09, 3.035)
+        dot(model, 'rear_dots', x, 13.09, 3.035, 0.09)
     # Front: a blade with a vertical face toward the shooter and a ramp down to the nose.
-    front = prism_x([(21.15, 12.66), (22.20, 12.66), (21.65, SIGHT_Y), (21.15, SIGHT_Y)], -0.21, 0.21)
+    front = prism_x([(21.15, 12.66), (22.20, 12.66), (21.65, SIGHT_Y), (21.15, SIGHT_Y)], -0.33, 0.33)
     model.add('pistol_slide', 'front_sight', front, STEEL, 0.03)
-    dot(model, 'front_dot', 0.0, 13.10, 21.135)
+    dot(model, 'front_dot', 0.0, 13.10, 21.135, 0.21)
 
 
 # ------------------------------------------------------------------------------- frame and grip
@@ -294,11 +301,15 @@ def frame(model, stage):
         # Finger grooves across the squared front of the guard.
         for i in range(4):
             y = 5.46 + i * 0.50
-            cuts.append(prism_x([(18.6, y - 0.14), (17.86, y - 0.07), (17.86, y + 0.07), (18.6, y + 0.14)],
+            cuts.append(prism_x([(18.6, y - 0.14), (18.06, y - 0.07), (18.06, y + 0.07), (18.6, y + 0.14)],
                                 -1.0, 1.0))
     if cuts:
         body = boolean(body, cuts)
-    model.add('pistol_frame', 'frame_grip', body, POLY, 0.075)
+    # Weld the sliver where the shallower top notch meets the guard front: it makes the clamped bevel
+    # shrink across the whole frame.
+    bmesh.ops.remove_doubles(body, verts=[v for v in body.verts if v.co.y > 4.0], dist=0.015)
+    model.add('pistol_frame', 'frame_grip', body, POLY, 0.075,
+              after=window_fillets() if stage >= 6 else ())
 
     # Cross pins and a moulded ledge for the thumb, both sides.
     for sx in (-1, 1):
@@ -310,11 +321,47 @@ def frame(model, stage):
                           *sorted((sx * 1.30, sx * 1.40))), POLY, 0.04)
 
 
+WINDOW_RADIUS = 0.35
+# Where the front strap meets the frame: 0.35 here would push the strap forward about 0.1 at y 8.0.
+STRAP_TOP_RADIUS = 0.15
+
+
+def fillet(corner, to_a, to_b, radius, seg=4):
+    """Arc [(z, y)] rounding the corner between the edges running toward `to_a` and `to_b`."""
+    c = Vector(corner)
+    u, v = (Vector(to_a) - c).normalized(), (Vector(to_b) - c).normalized()
+    half = u.angle(v) / 2
+    centre = c + (u + v).normalized() * (radius / math.sin(half))
+    p, q = c + u * (radius / math.tan(half)) - centre, c + v * (radius / math.tan(half)) - centre
+    turn = math.atan2(p.x * q.y - p.y * q.x, p.dot(q))
+    return [tuple(centre + Matrix.Rotation(turn * i / seg, 2) @ p) for i in range(seg + 1)]
+
+
 def guard_profile():
     """Trigger guard: squared front with a small hook at its foot, window left open."""
     outer = [(10.0, 4.78), (17.55, 4.78), (18.20, 5.08), (18.12, 7.05), (18.45, 8.20),
-             (17.05, 8.20), (17.20, 7.0), (17.28, 5.68), (16.95, 5.40), (10.7, 5.40), (10.0, 5.65)]
+             (17.05, 8.20), (17.20, 7.0), (17.297, 5.40), (10.7, 5.40), (10.0, 5.65)]
     return prism_x(outer, -0.55, 0.55)
+
+
+def window_fillets():
+    """Fill pieces that round the window corners. Unioned after the frame bevel, which they would clamp;
+    they sit just inside the guard's side faces (0.52 of 0.55) to clear its bevel."""
+    out = []
+    for corner, strap, roof, radius in (
+            ((17.075, 8.006), (17.20, 7.0), (12.0, 8.063), WINDOW_RADIUS),
+            ((17.297, 5.40), (17.20, 7.0), (10.7, 5.40), WINDOW_RADIUS),       # front foot
+            ((10.59, 5.40), (10.82, 6.4), (17.0, 5.40), WINDOW_RADIUS),        # floor into the front strap
+            ((11.178, 8.066), (11.10, 7.6), (16.0, 8.016), STRAP_TOP_RADIUS)):
+        arc = fillet(corner, strap, roof, radius)
+        # Close the piece a little inside the solid so the union has overlap, not touching faces.
+        (z0, y0), (z1, y1), c = Vector(arc[0]), Vector(arc[-1]), Vector(corner)
+        away = c - (Vector(arc[len(arc) // 2]))
+        away.normalize()
+        back = c + away * 0.14
+        out.append(prism_x(arc + [tuple(Vector((z1, y1)) + away * 0.10), tuple(back),
+                                  tuple(Vector((z0, y0)) + away * 0.10)], -0.52, 0.52))
+    return out
 
 
 def trigger(model):

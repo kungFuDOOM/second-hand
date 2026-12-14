@@ -12,7 +12,7 @@ import numpy as np
 
 # Base colour (sRGB), metallic, roughness.
 LOOK = {
-    'pistol_slide_metal': ((62, 66, 73), 0.88, 0.40),
+    'pistol_slide_metal': ((62, 66, 73), 0.80, 0.50),
     'pistol_polymer': ((33, 34, 37), 0.0, 0.60),
     'pistol_sight_dot': ((222, 240, 220), 0.0, 0.45),
     'pistol_brass_round': ((186, 142, 78), 0.95, 0.30),
@@ -257,25 +257,34 @@ def paint_steel(r, edges):
     d = edge_distance(p, edges, 0.2)
     chips = noise(p, 4.5, 1) * 0.65 + noise(p, 13, 2) * 0.35
     patches = noise(p, 0.8, 3)
-    wear = (1 - smooth(0.02, 0.10, d - (chips - 0.5) * 0.11)) * smooth(0.25, 0.65, patches * 0.6 + chips * 0.4)
+    edge, mix = d - (chips - 0.5) * 0.11, patches * 0.6 + chips * 0.4
+    wear = (1 - smooth(0.01, 0.05, edge)) * smooth(0.45, 0.75, mix)
+    # The muzzle corners and the ejection port lip keep the heavier wear.
+    hard = (((p[:, 2] > 22.9) & (np.hypot(p[:, 0], p[:, 1] - 11.0) > 1.0))
+            | ((p[:, 2] > 9.45) & (p[:, 2] < 14.71) & (p[:, 1] > 10.55) & (p[:, 0] < 0.87)))
+    wear = np.where(hard, (1 - smooth(0.02, 0.10, edge)) * smooth(0.25, 0.65, mix), wear)
+    # The rear plate is plain: no edge wear.
+    plate = (p[:, 2] < 2.605) & (np.abs(p[:, 0]) < 0.66) & (p[:, 1] > 10.14) & (p[:, 1] < 11.66)
+    wear[plate] = 0
     # Fine scratches, stretched along the barrel, mostly on the flats.
     scratch = smooth(0.84, 0.91, noise(p, (26, 26, 1.3), 4)) * smooth(0.62, 0.80, noise(p, 1.7, 5))
     mottle = (noise(p, 1.3, 6) - 0.5) * 0.06 + (noise(p, 14, 7) - 0.5) * 0.04
     colour = base[None, :] * (1 + mottle)[:, None]
-    bare = np.array((158, 158, 156), np.float32) / 255
-    colour += (bare - colour) * (wear * 0.85)[:, None]
+    bare = np.where(hard[:, None], np.float32((158, 158, 156)), np.float32((125, 125, 124))) / 255
+    colour += (bare - colour) * (wear * np.where(hard, 0.85, 0.55))[:, None]
     colour += (bare - colour) * (scratch * 0.18)[:, None]
-    rough = 0.40 + (noise(p, 2.2, 8) - 0.5) * 0.08 - wear * 0.13 - scratch * 0.08
-    metal = 0.88 + wear * 0.12
-    # Barrel and chamber hood: brighter, smoother steel than the coated slide.
+    rough = 0.50 + (noise(p, 2.2, 8) - 0.5) * 0.08 - wear * 0.13 - scratch * 0.08
+    rough[plate] = 0.60
+    metal = 0.80 + wear * 0.12
+    # Barrel and chamber hood: bare steel, a little brighter than the coated slide.
     hood = ((p[:, 0] < 0.69) & (p[:, 0] > -1.34) & (p[:, 1] > 10.5) & (p[:, 1] < 12.63)
             & (p[:, 2] > 9.65) & (p[:, 2] < 14.51))
     radial = np.hypot(p[:, 0], p[:, 1] - 11.0)
     barrel = hood | ((radial < 0.755) & (p[:, 2] > 14.2) & ((p[:, 2] < 23.36)))
     brushed = 1 + (noise(p, (3, 3, 30), 9) - 0.5) * 0.14
-    colour[barrel] = (np.array((112, 112, 116), np.float32) / 255) * brushed[barrel, None]
+    colour[barrel] = (np.array((80, 80, 84), np.float32) / 255) * brushed[barrel, None]
     colour[barrel & (radial < 0.54) & (p[:, 2] > 22.3)] *= 0.25
-    rough[barrel] = 0.30 + (brushed[barrel] - 1) * 0.6
+    rough[barrel] = 0.45 + (brushed[barrel] - 1) * 0.6
     metal[barrel] = 1.0
     height = lambda q: grain_height(q, 16, 0.004) - 0.002 * smooth(0.84, 0.91, noise(q, (26, 26, 1.3), 4))
     return colour, rough, metal, height
