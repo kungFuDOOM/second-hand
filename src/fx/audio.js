@@ -999,43 +999,120 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
    * - Slight random playbackRate in [0.97, 1.03], voice cap 6
    * - Subtle low sub-thump reinforcement only when clean (keeps sample crisp and un-muddied)
    */
-  // Gunshot crack layer. The shot samples are almost pure low end (the first 100 ms of
+  // Layered gunshot. The shot samples are almost pure low end (the first 100 ms of
   // smg-shot.mp3 is about 0 dB in 20 to 150 Hz and 37 dB down at 2 to 6 kHz), so on small
-  // speakers they read as a dull thump. A short bright noise crack on top gives the shot its snap.
+  // speakers they read as a dull thump. Each shot is built from:
+  //   crack  : frame 0 bright snap plus a swept bite just behind it
+  //   body   : the recorded sample, high-passed, plus a short low-mid punch
+  //   sub    : a tight sine drop for chest weight
+  //   mech   : a quiet bolt clack a few ms later
+  //   tail   : a short slapback that is longer and darker indoors (NOW) than outdoors (THEN)
+  // Every shot varies pitch, filter, level and tail so full auto never sounds like one loop.
   const GUN_BODY_HIGHPASS_HZ = 70; // drop the sub rumble that small speakers cannot play
-  function playGunCrack(dest, now, rate, level) {
-    const crack = (type, freq, q, peak, dur, delay) => {
-      const t = now + delay;
-      const src = ctx.createBufferSource();
-      src.buffer = whiteNoiseBuffer;
-      const f = ctx.createBiquadFilter();
-      f.type = type;
-      f.frequency.setValueAtTime(freq * rate, t);
-      f.Q.value = q;
-      const env = ctx.createGain();
-      env.gain.setValueAtTime(0.0001, t);
-      env.gain.linearRampToValueAtTime(peak * level, t + 0.0015);
-      env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      src.connect(f);
-      f.connect(env);
-      env.connect(dest);
-      src.start(t, randomNoiseOffset(whiteNoiseBuffer, dur + 0.02), dur + 0.01);
-      src.onended = () => {
-        src.disconnect();
-        f.disconnect();
-        env.disconnect();
-      };
+  const GUN_LAYER_GAIN = 1.0;
+
+  function gunNoise(dest, t, { type, f0, f1 = f0, q = 0.8, peak, dur, attack = 0.0012 }) {
+    if (!whiteNoiseBuffer || peak <= 0) return;
+    const src = ctx.createBufferSource();
+    src.buffer = whiteNoiseBuffer;
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.Q.value = q;
+    f.frequency.setValueAtTime(Math.max(40, f0), t);
+    if (Math.abs(f1 - f0) > 1) f.frequency.exponentialRampToValueAtTime(Math.max(40, f1), t + dur);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.linearRampToValueAtTime(peak, t + attack);
+    env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f);
+    f.connect(env);
+    env.connect(dest);
+    src.start(t, randomNoiseOffset(whiteNoiseBuffer, dur + 0.02), dur + 0.01);
+    src.onended = () => {
+      src.disconnect();
+      f.disconnect();
+      env.disconnect();
     };
-    crack('highpass', 2200, 0.7, 1.1, 0.035, 0); // sharp snap at the muzzle
-    crack('bandpass', 1400, 0.9, 0.9, 0.09, 0.004); // body crack just behind it
   }
 
-  function playGunshot({ timeline = activeTimeline, rate = 1 } = {}) {
+  function gunTone(dest, t, { type = 'sine', f0, f1 = f0, peak, dur, attack = 0.0015 }) {
+    if (peak <= 0) return;
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(20, f0), t);
+    if (Math.abs(f1 - f0) > 0.5) osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.linearRampToValueAtTime(peak, t + attack);
+    env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(env);
+    env.connect(dest);
+    osc.start(t);
+    osc.stop(t + dur + 0.015);
+    osc.onended = () => {
+      osc.disconnect();
+      env.disconnect();
+    };
+  }
+
+  let lastShotJitter = 0;
+  function playGunLayers(dest, now, { rate, level, timeline, indoor }) {
+    // Per-shot variation: never repeat the previous pitch offset closely.
+    let jitter = Math.random() * 2 - 1;
+    if (Math.abs(jitter - lastShotJitter) < 0.25) jitter = jitter > 0 ? jitter - 0.5 : jitter + 0.5;
+    lastShotJitter = jitter;
+    const pitch = rate * (1 + jitter * 0.055);
+    const tone = 1 + (Math.random() * 2 - 1) * 0.12; // filter colour per shot
+    const vol = level * (0.9 + Math.random() * 0.18);
+    const pistol = rate > 1.15;
+
+    // Crack: sharp snap, then a bite that sweeps down.
+    gunNoise(dest, now, {
+      type: 'highpass', f0: (pistol ? 3100 : 2500) * pitch * tone, q: 0.7,
+      peak: (pistol ? 1.55 : 1.85) * vol, dur: pistol ? 0.028 : 0.036, attack: 0.0008,
+    });
+    gunNoise(dest, now + 0.003, {
+      type: 'bandpass', f0: (pistol ? 2100 : 1650) * pitch * tone, f1: (pistol ? 1200 : 900) * pitch,
+      q: 0.9, peak: 1.35 * vol, dur: pistol ? 0.07 : 0.095,
+    });
+    // Body: low-mid punch.
+    gunTone(dest, now, {
+      type: 'triangle', f0: (pistol ? 260 : 205) * pitch, f1: pistol ? 120 : 88,
+      peak: 0.62 * vol, dur: pistol ? 0.055 : 0.075,
+    });
+    gunNoise(dest, now, {
+      type: 'bandpass', f0: 520 * tone, f1: 260, q: 0.85, peak: 0.7 * vol, dur: 0.07, attack: 0.002,
+    });
+    // Sub: tight chest thump.
+    gunTone(dest, now, { type: 'sine', f0: pistol ? 120 : 98, f1: pistol ? 58 : 46, peak: 0.55 * vol, dur: 0.085, attack: 0.002 });
+    // Mechanical bolt / slide clack just after the report.
+    const mechT = now + (pistol ? 0.034 : 0.046) * (0.9 + Math.random() * 0.2);
+    gunNoise(dest, mechT, {
+      type: 'bandpass', f0: (pistol ? 3600 : 2900) * pitch, f1: 2400 * pitch, q: 4.5,
+      peak: 0.32 * vol, dur: 0.028, attack: 0.0008,
+    });
+    // Tail: early reflection plus a diffuse decay. Indoors is longer, louder and darker.
+    const tailGain = (indoor ? 0.5 : 0.3) * vol;
+    gunNoise(dest, now + (indoor ? 0.026 : 0.045), {
+      type: 'bandpass', f0: indoor ? 1500 : 1900, f1: indoor ? 700 : 1000, q: 1.1,
+      peak: tailGain * 0.7, dur: indoor ? 0.09 : 0.06, attack: 0.003,
+    });
+    gunNoise(dest, now + (indoor ? 0.05 : 0.07), {
+      type: 'bandpass', f0: indoor ? 1100 : 1500, f1: indoor ? 320 : 520, q: 0.8,
+      peak: tailGain, dur: indoor ? 0.34 : 0.19, attack: 0.006,
+    });
+    return pitch;
+  }
+
+  function playGunshot({ timeline = activeTimeline, rate = 1, weapon = null } = {}) {
     shotSoundCount += 1;
     if (!unlock() || !ctx) return;
 
     const now = ctx.currentTime;
     const gunBuffer = sampleSpecs.smgShot.buffer;
+    // NOW (sealed concrete megastructure) rings longer than the open THEN streets.
+    const indoor = timeline === 1;
+    const dest = sfxBus;
 
     if (gunBuffer) {
       enforceVoiceCap(activeGunVoices, MAX_GUN_VOICES, now);
@@ -1043,7 +1120,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       const src = ctx.createBufferSource();
       src.buffer = gunBuffer;
       // The pistol reuses the SMG sample pitched up.
-      src.playbackRate.setValueAtTime(rate * (0.97 + Math.random() * 0.06), now);
+      const pitch = playGunLayers(dest, now, { rate, level: GUN_LAYER_GAIN, timeline, indoor });
+      src.playbackRate.setValueAtTime(pitch, now);
 
       const voiceGain = ctx.createGain();
       voiceGain.gain.setValueAtTime(GUN_SAMPLE_GAIN, now);
@@ -1055,8 +1133,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
       src.connect(bodyHp);
       bodyHp.connect(voiceGain);
-      voiceGain.connect(sfxBus);
-      playGunCrack(sfxBus, now, src.playbackRate.value, GUN_CRACK_LEVEL);
+      voiceGain.connect(dest);
 
       const voice = {
         src,
@@ -1076,29 +1153,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       return;
     }
 
-    // Minimal dry transient fallback only if sample has not finished decoding.
-    const dur = 0.045;
-    const src = ctx.createBufferSource();
-    src.buffer = whiteNoiseBuffer;
-
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(timeline === 1 ? 820 : 960, now);
-    bp.Q.value = 0.9;
-
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.28, now);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-
-    src.connect(bp);
-    bp.connect(env);
-    env.connect(sfxBus);
-    src.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.005);
-    src.onended = () => {
-      src.disconnect();
-      bp.disconnect();
-      env.disconnect();
-    };
+    // Sample still decoding: play the synthesized layers alone so the shot still has a report.
+    playGunLayers(dest, now, { rate, level: GUN_LAYER_GAIN, timeline, indoor });
   }
 
   /**
@@ -1150,10 +1206,10 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   }
 
   /** Per voice gain stage so the BVS recipes sit at their original relative levels. */
-  function synthOut(level, panner = null) {
+  function synthOut(level, panner = null, targetBus = null) {
     const out = ctx.createGain();
     out.gain.value = level;
-    const bus = worldSfxBus || sfxBus;
+    const bus = targetBus || worldSfxBus || sfxBus;
     if (panner) {
       out.connect(panner);
       panner.connect(bus);
@@ -1179,7 +1235,9 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     const now = ctx.currentTime;
 
     if (isHead) {
-      const o = synthOut(0.9);
+      // Dry player bus: never muffled by the Shift slow-mo world lowpass, and louder than the
+      // gunshot so the BVS headshot confirm reads clearly over bursts.
+      const o = synthOut(1.7, null, sfxBus);
       synthBurst(o, { type: 'highpass', f0: 7000, f1: 5000, dur: 0.016, gain: 1.0 });
       synthTone(o, { type: 'square', f0: 2600, f1: 1500, dur: 0.022, gain: 0.35 });
       synthBurst(o, { type: 'bandpass', f0: 2800, f1: 1300, dur: 0.065, gain: 1.4, q: 2.5, delay: 0.028 });
