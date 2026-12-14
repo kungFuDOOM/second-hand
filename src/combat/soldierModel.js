@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { SOLDIER_LOOK_PROFILES } from './armoredSoldier.js';
 
 /**
  * Enemy soldier model loader.
@@ -136,9 +137,9 @@ export function rebindGeometry(source, reference) {
  * are almost unchanged. Values are linear, before exposure and tone mapping.
  */
 export const CHARACTER_FILL = Object.freeze({
-  skin: 0.25, // head surfaces: face, ears, hair
-  eye: 0.42,
-  body: 0.055, // suits, armour, weapon
+  skin: 0.27, // head surfaces: face, ears, hair
+  eye: 0.44,
+  body: 0.135, // suits, armour plates, webbing, weapon (lifts dark corridors cleanly)
   skinAo: 0.65, // how much of the baked occlusion is cancelled on the head
   eyeAo: 0.9,
 });
@@ -149,16 +150,37 @@ const FILL_DIR = 'normalize(vec3(-0.3, 0.42, 0.86))';
 
 /**
  * Head variants use a 2:1 atlas with the head in the right half; both eyeballs map to one disc
- * near its top left (tools/blender/mhhead.py). High and Medium add the rim light; Low does not.
+ * near its top left (tools/blender/mhhead.py). Adds calibrated beauty-fill lift and dual-tone
+ * Fresnel tactical rim lighting on both High and Low tiers so armored silhouettes stay crisp
+ * against dark NOW corridors and bright THEN streets.
  */
-export function addCharacterFill(material, low) {
+export function addCharacterFill(material, low, lookProfile = null) {
   const image = material.map?.image;
   const hasHead = { value: image && image.width > image.height * 1.5 ? 1 : 0 };
-  material.customProgramCacheKey = () => `sh-soldier-fill-v2-${low ? 'low' : 'high'}`;
+  const rimTop = lookProfile?.rimColorTop || [0.32, 0.52, 0.68];
+  const rimBottom = lookProfile?.rimColorBottom || [0.42, 0.26, 0.14];
+  const rimStrength = low
+    ? (lookProfile?.rimStrengthLow ?? 0.48)
+    : (lookProfile?.rimStrengthHigh ?? 0.68);
+  const rimTopUniform = { value: new THREE.Vector3(rimTop[0], rimTop[1], rimTop[2]) };
+  const rimBottomUniform = { value: new THREE.Vector3(rimBottom[0], rimBottom[1], rimBottom[2]) };
+  const rimStrengthUniform = { value: rimStrength };
+
+  material.customProgramCacheKey = () => `sh-soldier-fill-v3-${low ? 'low' : 'high'}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.shHasHead = hasHead;
+    shader.uniforms.shRimTop = rimTopUniform;
+    shader.uniforms.shRimBottom = rimBottomUniform;
+    shader.uniforms.shRimStrength = rimStrengthUniform;
     let fragment = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float shHasHead;')
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float shHasHead;
+uniform vec3 shRimTop;
+uniform vec3 shRimBottom;
+uniform float shRimStrength;`
+      )
       // The bake darkens eye sockets twice (albedo and occlusion map); give most of the second back.
       .replace(
         '#include <aomap_fragment>',
@@ -175,38 +197,34 @@ export function addCharacterFill(material, low) {
         )}`
       )
       .replace(
-        '#include <opaque_fragment>',
-        `{
-          float shShape = 0.45 + 0.55 * clamp(dot(normal, ${FILL_DIR}), 0.0, 1.0);
-          float shK = mix(mix(${glsl(CHARACTER_FILL.body)}, ${glsl(CHARACTER_FILL.skin)}, shHead), ${glsl(CHARACTER_FILL.eye)}, shEye);
-          vec3 shFloor = diffuseColor.rgb * vec3(1.06, 1.0, 0.95) * shK * mix(shShape, 1.0, shEye);
-          outgoingLight = sqrt(outgoingLight * outgoingLight + shFloor * shFloor);
-          ${
-            low
-              ? ''
-              : `// Soft cool edge on heads, to lift the profile off a dark wall.
-          float shEdge = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0);
-          outgoingLight += vec3(0.035, 0.055, 0.08) * shEdge * shHead * (1.0 - shEye);`
-          }
-        }
-        #include <opaque_fragment>`
-      );
-    if (!low) {
-      fragment = fragment.replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
         {
-          // Crisp cinematic rim light separating soldier silhouettes from moody sci-fi corridors.
+          // Crisp tactical Fresnel rim light separating armor plates & helmets from moody backdrops.
           vec3 rimV = normalize(vViewPosition);
           float rimNdv = clamp(dot(normal, rimV), 0.0, 1.0);
-          float rimFres = pow(1.0 - rimNdv, 3.1);
-          float rimUp = smoothstep(-0.25, 0.85, normal.y);
-          vec3 rimTint = mix(vec3(0.42, 0.24, 0.12), vec3(0.26, 0.44, 0.56), rimUp);
-          float rimSpecMask = mix(0.45, 1.15, clamp(metalnessFactor + (1.0 - roughnessFactor) * 0.5, 0.0, 1.0));
-          reflectedLight.indirectSpecular += rimTint * rimFres * rimSpecMask * 0.62;
+          float rimFres = pow(1.0 - rimNdv, 2.85);
+          float rimUp = smoothstep(-0.3, 0.82, normal.y);
+          vec3 rimTint = mix(shRimBottom, shRimTop, rimUp);
+          float armorGloss = clamp(metalnessFactor * 0.9 + (1.0 - roughnessFactor) * 0.65, 0.0, 1.0);
+          float rimSpecMask = mix(0.42, 1.32, armorGloss);
+          reflectedLight.indirectSpecular += rimTint * rimFres * rimSpecMask * shRimStrength;
         }`
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `{
+          float shShape = 0.42 + 0.58 * clamp(dot(normal, ${FILL_DIR}), 0.0, 1.0);
+          float shHemi = 0.86 + 0.24 * clamp(normal.y * 0.5 + 0.5, 0.0, 1.0);
+          float shK = mix(mix(${glsl(CHARACTER_FILL.body)}, ${glsl(CHARACTER_FILL.skin)}, shHead), ${glsl(CHARACTER_FILL.eye)}, shEye);
+          vec3 shFloor = diffuseColor.rgb * vec3(1.05, 1.01, 0.96) * shK * mix(shShape * shHemi, 1.0, shEye);
+          outgoingLight = sqrt(outgoingLight * outgoingLight + shFloor * shFloor);
+          // Subtle cool edge accent on bare heads so facial profile stays legible against dark walls.
+          float shEdge = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0);
+          outgoingLight += vec3(0.032, 0.052, 0.076) * shEdge * shHead * (1.0 - shEye);
+        }
+        #include <opaque_fragment>`
       );
-    }
     shader.fragmentShader = fragment;
   };
 }
@@ -232,7 +250,7 @@ function makeCornea(material) {
   };
 }
 
-async function loadTier(loader, reference, boundingSphere, tier) {
+async function loadTier(loader, template, reference, boundingSphere, tier) {
   const entries = await Promise.all(
     SOLDIER_VARIANTS.map(async (variant) => {
       const gltf = await loader.loadAsync(assetUrl(variantPath(variant, tier)));
@@ -250,14 +268,24 @@ async function loadTier(loader, reference, boundingSphere, tier) {
       geometry.boundingSphere = boundingSphere.clone();
       const [skin, film] = sources.map((source) => source.material);
       skin.name = `enemy-${variant}-${tier.toLowerCase()}`;
-      const aniso = tier === 'Low' ? 4 : 8;
+      const isLow = tier === 'Low';
+      const look = SOLDIER_LOOK_PROFILES[variant] || SOLDIER_LOOK_PROFILES.asf;
+      const aniso = isLow ? 4 : 8;
       if (skin.map) skin.map.anisotropy = aniso;
       if (skin.normalMap) skin.normalMap.anisotropy = aniso;
       if (skin.roughnessMap) skin.roughnessMap.anisotropy = aniso;
       if (skin.metalnessMap) skin.metalnessMap.anisotropy = aniso;
-      skin.envMapIntensity = tier === 'Low' ? 1.0 : 1.28;
-      if (tier !== 'Low' && skin.normalMap) skin.normalScale.set(1.12, 1.12);
-      addCharacterFill(skin, tier === 'Low');
+      if (skin.emissiveMap) {
+        skin.emissiveMap.anisotropy = aniso;
+        skin.emissiveIntensity = look.emissiveIntensity;
+      }
+      skin.envMapIntensity = isLow ? look.envMapIntensityLow : look.envMapIntensityHigh;
+      skin.roughness = Math.min(1, skin.roughness * look.roughnessScale);
+      if (skin.normalMap) {
+        const ns = isLow ? look.normalScaleLow : look.normalScaleHigh;
+        skin.normalScale.set(ns, ns);
+      }
+      addCharacterFill(skin, isLow, look);
       if (film) makeCornea(film);
       const material = film ? [skin, film] : skin;
       return [variant, { geometry, material, triangles: geometry.index.count / 3 }];
@@ -376,7 +404,7 @@ export async function loadSoldierModel({ height = 1.8, quality = 'High' } = {}) 
       const key = tier === 'Low' ? 'Low' : 'High';
       let job = pending.get(key);
       if (!job) {
-        job = loadTier(loader, asset.mesh, asset.mesh.boundingSphere, key).then((set) => {
+        job = loadTier(loader, asset.template, asset.mesh, asset.mesh.boundingSphere, key).then((set) => {
           asset.tiers[key] = set;
           return set;
         });
