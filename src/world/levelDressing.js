@@ -555,7 +555,13 @@ export async function createLevelDressing({
       if (!sealedWest) {
         fire.tick(dt);
       }
-      const flash = storm.tick(dt, { active: now && visible && !sealedPodRoom, camera });
+      const indoors = sealedWest || camera.position.x < -20.0;
+      const flash = storm.tick(dt, {
+        active: now && visible && !sealedPodRoom,
+        camera,
+        indoors,
+        city: visible && inLevel && !sealedPodRoom,
+      });
       const s = settings.state;
       // Gate outdoor lightning flash indoors (Stasis Bay & roofed Ration Corridor x < -20) so indoor mist never washes pale blue.
       const outdoorWeight = sealedWest ? 0 : Math.max(0, Math.min(1, (camera.position.x + 21.0) / 3.0));

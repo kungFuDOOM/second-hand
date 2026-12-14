@@ -16,6 +16,10 @@ const GUN_SAMPLE_GAIN = 0.8; // low body trimmed so the bright crack sets the pe
 const GUN_CRACK_LEVEL = 1.8; // crack sets the shot peak; higher values pushed peaks past -3 dBFS
 const WORLD_SFX_GAIN = 0.36; // world SFX routed through worldBus (enemy shots, impacts, hurt)
 const AMBIENCE_BUS_GAIN = 0.55; // quiet designed loops (already mastered around -25 dB RMS)
+const THEN_BED_GAIN = 0.32; // amb-then trimmed so its peaks sit well under gunshots
+const AMBIENCE_HIGHPASS_HZ = 140; // no rumble or drone in the ambience
+const AMBIENCE_DUCK = 0.56; // about -5 dB during fights and under voice lines
+const AUDIO_VERSION = '43'; // cache buster for unhashed audio files
 
 const WORLD_LP_NORMAL_HZ = 20000;
 const WORLD_LP_SLOW_HZ = 900;
@@ -32,7 +36,7 @@ const MAX_RELOAD_VOICES = 4;
 const BASE_URL = import.meta.env.BASE_URL || '/';
 
 function assetUrl(relativePath) {
-  return `${BASE_URL}${relativePath.replace(/^\/+/, '')}`;
+  return `${BASE_URL}${relativePath.replace(/^\/+/, '')}?v=${AUDIO_VERSION}`;
 }
 
 const SHIFT_IMPACT_URL = assetUrl('assets/audio/shift-impact.mp3');
@@ -149,6 +153,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let worldLowpass = null;
   let worldSfxBus = null;
   let ambienceBus = null;
+  let ambienceDuck = null;
+  let ambienceDucked = false;
 
   // Dual always-running designed ambience loops (`amb-then.mp3`, `amb-now.mp3`).
   let thenBedGain = null;
@@ -439,13 +445,22 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
     ambienceBus = ctx.createGain();
     ambienceBus.gain.value = ambienceLevel();
-    ambienceBus.connect(worldBus);
+    // Ambience duck (fights, voice lines) -> highpass -> world.
+    ambienceDuck = ctx.createGain();
+    ambienceDuck.gain.value = 1;
+    const ambienceHighpass = ctx.createBiquadFilter();
+    ambienceHighpass.type = 'highpass';
+    ambienceHighpass.frequency.value = AMBIENCE_HIGHPASS_HZ;
+    ambienceHighpass.Q.value = 0.707;
+    ambienceBus.connect(ambienceDuck);
+    ambienceDuck.connect(ambienceHighpass);
+    ambienceHighpass.connect(worldBus);
 
     // Dual crossfaded bed gain nodes for `amb-then.mp3` and `amb-now.mp3`.
     thenBedGain = ctx.createGain();
     nowBedGain = ctx.createGain();
     const now = ctx.currentTime;
-    thenBedGain.gain.setValueAtTime(activeTimeline === 0 ? 1.0 : 0.0, now);
+    thenBedGain.gain.setValueAtTime(activeTimeline === 0 ? THEN_BED_GAIN : 0.0, now);
     nowBedGain.gain.setValueAtTime(activeTimeline === 1 ? 1.0 : 0.0, now);
     thenBedGain.connect(ambienceBus);
     nowBedGain.connect(ambienceBus);
@@ -702,7 +717,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
     // 25 ms equal-power crossfade between the two always-running designed ambience loops.
     if (thenBedGain && nowBedGain) {
-      scheduleEqualPowerRamp(thenBedGain.gain, now, to === 0 ? 1.0 : 0.0, XFADE_SECONDS);
+      scheduleEqualPowerRamp(thenBedGain.gain, now, to === 0 ? THEN_BED_GAIN : 0.0, XFADE_SECONDS);
       scheduleEqualPowerRamp(nowBedGain.gain, now, to === 1 ? 1.0 : 0.0, XFADE_SECONDS);
     }
   }
@@ -1615,7 +1630,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     activeTimeline = next;
     if (!ctx || !thenBedGain || !nowBedGain) return;
     const now = ctx.currentTime;
-    scheduleEqualPowerRamp(thenBedGain.gain, now, next === 0 ? 1.0 : 0.0, XFADE_SECONDS);
+    scheduleEqualPowerRamp(thenBedGain.gain, now, next === 0 ? THEN_BED_GAIN : 0.0, XFADE_SECONDS);
     scheduleEqualPowerRamp(nowBedGain.gain, now, next === 1 ? 1.0 : 0.0, XFADE_SECONDS);
   }
 
@@ -1630,9 +1645,24 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
    * Keeps the world bus filter & pitch synced with global timeScale.
    * Ambience loops (`amb-then.mp3` & `amb-now.mp3`) run continuously on the world bus.
    */
-  function tick(_dt, timeScale = 1.0) {
+  let duckPoll = 0;
+  function tick(dt, timeScale = 1.0) {
     if (disposed) return;
     setTimeScale(timeScale);
+    // Duck the ambience about 5 dB during fights and under voice lines, restore smoothly.
+    duckPoll -= Number(dt) || 0;
+    if (ctx && ambienceDuck && duckPoll <= 0) {
+      duckPoll = 0.25;
+      const ducked = Boolean(ambienceFight || mixer.getDebug().voicePlaying);
+      if (ducked !== ambienceDucked) {
+        ambienceDucked = ducked;
+        ambienceDuck.gain.setTargetAtTime(ducked ? AMBIENCE_DUCK : 1, ctx.currentTime, ducked ? 0.4 : 1.0);
+      }
+    }
+  }
+  let ambienceFight = false;
+  function setAmbienceFight(value) {
+    ambienceFight = Boolean(value);
   }
 
   function getState() {
@@ -1771,6 +1801,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     unlock,
     setAmbienceAllowed,
     /** Ambience bus for extra synthesized beds (storm). Null until the context exists. */
+    setAmbienceFight,
     getAmbienceBus: () => (ctx && ambienceBus ? { ctx, bus: ambienceBus } : null),
     setMuted,
     isMuted: () => muted,
