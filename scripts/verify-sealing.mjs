@@ -399,7 +399,7 @@ async function main() {
         rightAfterFirstShift.landing?.ok === true &&
         afterBedCrossfade.activeTimeline === 0 &&
         afterBedCrossfade.ambThenLoaded === true &&
-        afterBedCrossfade.thenBedGain > 0.85,
+        Math.abs(afterBedCrossfade.thenBedGain - 0.32) < 0.02, // amb-then bed gain set in PR 44
       'S2 first shift via real KeyQ plays surge, activates THEN market bed, shows arcade guidance marker, and lands safely',
       `tl=${rightAfterFirstShift.timeline}, step=${rightAfterFirstShift.mission.stepId}, guidance=${rightAfterFirstShift.mission.guidanceActive}, surge=${rightAfterFirstShift.shift.surgeActive}, thenBed=${afterBedCrossfade.thenBedGain}, obj="${rightAfterFirstShift.hud.objective}"`
     );
