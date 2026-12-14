@@ -1,5 +1,12 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp } from '../core/math.js';
+import {
+  GAMEPAD_TUNING,
+  applyExponentialFriction,
+  smoothstep01,
+  stepAdsProgress,
+  stepHorizontalVelocity,
+} from '../core/feelMath.js';
 
 // SECOND HAND Source-style movement tuning (PLAN.md section 2, campaign section 13.2).
 export const PLAYER_TUNING = Object.freeze({
@@ -18,10 +25,14 @@ export const PLAYER_TUNING = Object.freeze({
   crouchSpeed: 2.7,
   adsSpeed: 3.1,
 
-  // Quake/Source ground movement: friction first, then projection-clamped acceleration.
-  groundFriction: 6.0, // crisp ground stopping friction (4 to 6 range)
-  stopSpeed: 2.5, // minimum control speed so low speeds come to a crisp stop (m/s)
-  groundAccel: 11.0, // ground acceleration multiplier (reaches walk speed in ~0.12 s)
+  // Frame-rate independent ground movement rates (exponential damp tracking, matching BVS).
+  groundFriction: 6.0,
+  stopSpeed: 2.5,
+  groundAccel: 11.0,
+  groundAccelRate: 12.0, // crisp start acceleration (identical across 30/60/120 Hz)
+  groundStopRate: 14.0, // crisp stopping friction without mushy tail
+  adsInTime: 0.2,
+  adsOutTime: 0.17,
 
   // Quake/Source air movement: zero air friction, low wish-speed cap for curved air strafes.
   airAccel: 11.5, // air acceleration multiplier (10 to 12 range)
@@ -110,8 +121,10 @@ export function createPlayer({
   let ads = false;
   let height = PLAYER_TUNING.standHeight;
 
+  let adsProgress = 0;
   let adsBlend = 0;
   let sprintBlend = 0;
+  let sprintLock = false;
   let coyoteTimer = 0;
   let jumpBufferTimer = 0;
   let deferredSlide = false;
@@ -212,32 +225,29 @@ export function createPlayer({
   }
 
   /**
-   * Classic Quake/Source air acceleration with a low air wish-speed cap (~0.75 m/s)
-   * and zero air friction: turning the view while strafing keeps currentSpeed low so
-   * the path curves and gains modest speed, clamped by maxAirSpeed (sprintSpeed * 1.35).
+   * Frame-rate independent curved air strafing (substepped <= 1/120 s so trajectories
+   * stay identical across 30/60/120 Hz ProMotion refresh rates).
    */
   function accelerateAir(wishDirX, wishDirZ, wishSpeed, dt) {
-    if (wishSpeed <= 0) return;
+    if (wishSpeed <= 0 || dt <= 0) return;
+    const subSteps = Math.max(1, Math.ceil(dt / (1 / 120)));
+    const stepDt = dt / subSteps;
     const cappedWishSpeed = Math.min(wishSpeed, PLAYER_TUNING.airWishSpeedCap);
-    const currentSpeed = vel.x * wishDirX + vel.z * wishDirZ;
-    const addSpeed = cappedWishSpeed - currentSpeed;
-    if (addSpeed <= 0) return;
-
-    let accelSpeed = PLAYER_TUNING.airAccel * wishSpeed * dt;
-    if (accelSpeed > addSpeed) {
-      accelSpeed = addSpeed;
-    }
-
-    vel.x += accelSpeed * wishDirX;
-    vel.z += accelSpeed * wishDirZ;
-
-    // Prevent exploitable infinite bunny-hopping by capping total horizontal air speed.
     const maxAirSpeed = getMaxAirSpeed();
-    const speedAfter = getHorizSpeed();
-    if (speedAfter > maxAirSpeed) {
-      const capScale = maxAirSpeed / speedAfter;
-      vel.x *= capScale;
-      vel.z *= capScale;
+    for (let s = 0; s < subSteps; s++) {
+      const currentSpeed = vel.x * wishDirX + vel.z * wishDirZ;
+      const addSpeed = cappedWishSpeed - currentSpeed;
+      if (addSpeed <= 0) break;
+      let accelSpeed = PLAYER_TUNING.airAccel * wishSpeed * stepDt;
+      if (accelSpeed > addSpeed) accelSpeed = addSpeed;
+      vel.x += accelSpeed * wishDirX;
+      vel.z += accelSpeed * wishDirZ;
+      const speedAfter = getHorizSpeed();
+      if (speedAfter > maxAirSpeed) {
+        const capScale = maxAirSpeed / speedAfter;
+        vel.x *= capScale;
+        vel.z *= capScale;
+      }
     }
   }
 
@@ -310,7 +320,9 @@ export function createPlayer({
     crouching = false;
     sliding = false;
     sprinting = false;
+    sprintLock = false;
     ads = false;
+    adsProgress = 0;
     adsBlend = 0;
     sprintBlend = 0;
     height = PLAYER_TUNING.standHeight;
@@ -400,9 +412,11 @@ export function createPlayer({
       dead = true;
       deathTimer = 0;
       sprinting = false;
+      sprintLock = false;
       sliding = false;
       deferredSlide = false;
       ads = false;
+      adsProgress = 0;
       vel.x *= 0.25;
       vel.z *= 0.25;
       events?.emit('playerDied', {
@@ -451,16 +465,18 @@ export function createPlayer({
     return armor - before;
   }
 
-  function tick(dt, cmd, collision) {
+  function tick(dt, cmd, collision, helpers = null) {
     if (dt <= 0) return;
 
     // While dead, lock all player inputs and advance the 1.2 s camera drop & fade timer.
     if (dead) {
       deathTimer = Math.min(PLAYER_HEALTH_TUNING.deathDuration, deathTimer + dt);
       sprinting = false;
+      sprintLock = false;
       sliding = false;
       deferredSlide = false;
       ads = false;
+      adsProgress = 0;
       adsBlend = damp(adsBlend, 0, 12, dt);
       sprintBlend = damp(sprintBlend, 0, 12, dt);
       strafeInput = 0;
@@ -505,17 +521,35 @@ export function createPlayer({
     const sensBase = settings?.state?.sensitivity ?? 1.0;
     const adsSensScale = settings?.state?.adsSensitivityScale ?? 0.6;
 
-    // 1. Raw 1:1 mouse/stick look (zero smoothing per campaign 13.1).
+    // 1. Direct 1:1 mouse/touch look + shaped gamepad stick look (with subtle BVS stick aim friction).
     const lookSens = sensBase * lerp(1.0, adsSensScale, adsBlend);
-    if (input.lookX) {
-      yaw = wrapAngle(yaw - input.lookX * lookSens);
+    let totalLookX = (input.lookX || 0) * lookSens;
+    let totalLookY = (input.lookY || 0) * lookSens;
+
+    if (input.padX || input.padY) {
+      const stickAds = lerp(1.0, GAMEPAD_TUNING.adsStickScale, adsBlend);
+      const aimFriction = helpers?.getAimFriction ? helpers.getAimFriction() : 1.0;
+      const padScale = sensBase * stickAds * aimFriction;
+      totalLookX += (input.padX || 0) * padScale;
+      totalLookY += (input.padY || 0) * padScale;
     }
-    if (input.lookY) {
-      pitch = clamp(
-        pitch - input.lookY * lookSens,
-        -PLAYER_TUNING.maxPitch,
-        PLAYER_TUNING.maxPitch
-      );
+
+    if (totalLookX) {
+      yaw = wrapAngle(yaw - totalLookX);
+    }
+    if (totalLookY) {
+      // Pull-down cancels active upward recoil first so recoil recovery never overshoots below target.
+      let pitchDelta = totalLookY;
+      if (pitchDelta > 0 && helpers?.consumeRecoilPullDown) {
+        pitchDelta = helpers.consumeRecoilPullDown(pitchDelta);
+      }
+      if (pitchDelta) {
+        pitch = clamp(
+          pitch - pitchDelta,
+          -PLAYER_TUNING.maxPitch,
+          PLAYER_TUNING.maxPitch
+        );
+      }
     }
 
     // 2. Movement wish direction in world XZ from yaw (yaw = 0 faces -Z).
@@ -573,9 +607,10 @@ export function createPlayer({
       jumpBufferTimer = Math.max(0, jumpBufferTimer - dt);
     }
 
-    // 5. Stance: ADS, crouch headroom, deferred air-crouch slide, slide trigger, and sprint.
+    // 5. Stance: BVS smoothstep ADS (0.20s in / 0.17s out), crouch headroom, slide, and L3 sprint toggle.
     ads = Boolean(input.ads && !sliding);
-    adsBlend = damp(adsBlend, ads ? 1 : 0, 14, dt);
+    adsProgress = stepAdsProgress(adsProgress, ads, dt, PLAYER_TUNING.adsInTime, PLAYER_TUNING.adsOutTime);
+    adsBlend = smoothstep01(adsProgress);
 
     const minSlideEntrySpeed = PLAYER_TUNING.sprintSpeed * PLAYER_TUNING.slideEntrySpeedRatio;
     const currentHorizSpeed = getHorizSpeed();
@@ -591,9 +626,10 @@ export function createPlayer({
       !jumpedThisTick &&
       currentHorizSpeed >= minSlideEntrySpeed &&
       (deferredSlide ||
-        (Boolean(input.crouchPressed) && (sprinting || Boolean(input.sprint))));
+        (Boolean(input.crouchPressed) && (sprinting || Boolean(input.sprint) || sprintLock)));
 
     if (wantsGroundSlide) {
+      sprintLock = false;
       beginSlide(currentHorizSpeed, wishDirX, wishDirZ, rawWishLen, fwdX, fwdZ);
     } else if (grounded && deferredSlide) {
       // Landed too slowly to slide: consume deferred request cleanly.
@@ -604,15 +640,24 @@ export function createPlayer({
       // Standard crouch / uncrouch with low-ceiling capsule headroom test.
       if (input.crouch) {
         crouching = true;
+        sprintLock = false;
         height = PLAYER_TUNING.crouchHeight;
       } else if (crouching && canStandAtCurrentPos(collision)) {
         crouching = false;
         height = PLAYER_TUNING.standHeight;
       }
 
+      // L3 controller sprint toggle: activates while pushing forward; cancels on stop/crouch/ADS/fire.
+      if (input.sprintToggle && moveZ > 0.1 && !crouching && !ads && !input.fire) {
+        sprintLock = !sprintLock;
+      }
+      if (moveZ <= 0.1 || crouching || ads || input.fire) {
+        sprintLock = false;
+      }
+
       // Sprint allowed when moving forward, standing, not ADSing, and not firing.
       const wantsSprint =
-        Boolean(input.sprint) &&
+        (Boolean(input.sprint) || sprintLock) &&
         moveZ > 0.1 &&
         !crouching &&
         !ads &&
@@ -642,14 +687,14 @@ export function createPlayer({
 
     if (sliding && grounded) {
       slideElapsed += dt;
-      // Friction ramps smoothly from very low to normal over the slide.
+      // Frame-rate independent exponential friction ramp over the slide.
       const rampT = clamp(slideElapsed / PLAYER_TUNING.slideFrictionRampTime, 0, 1);
       const slideFriction = lerp(
         PLAYER_TUNING.slideStartFriction,
         PLAYER_TUNING.slideEndFriction,
         rampT * rampT
       );
-      applyGroundFriction(slideFriction, dt);
+      applyExponentialFriction(vel, slideFriction, dt);
 
       // Gentle lateral steering along slide direction without adding free forward speed.
       const spd = getHorizSpeed();
@@ -666,11 +711,12 @@ export function createPlayer({
         vel.z = nextDirZ * spd;
       }
     } else if (grounded) {
-      // Ground: friction applied first, then Source projection-clamped acceleration.
-      applyGroundFriction(PLAYER_TUNING.groundFriction, dt);
-      accelerateGround(wishDirX, wishDirZ, targetSpeed * wishScale, dt);
+      // Frame-rate independent exponential horizontal velocity tracking (matches BVS feel).
+      const wishSpeed = targetSpeed * wishScale;
+      const rate = wishScale > 1e-4 ? PLAYER_TUNING.groundAccelRate : PLAYER_TUNING.groundStopRate;
+      stepHorizontalVelocity(vel, wishDirX * wishSpeed, wishDirZ * wishSpeed, rate, dt);
     } else {
-      // Air: zero air friction, low wish-speed cap enables curved air strafing.
+      // Air: zero air friction, substepped low wish-speed cap enables curved air strafing.
       accelerateAir(wishDirX, wishDirZ, targetSpeed * wishScale, dt);
     }
 

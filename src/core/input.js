@@ -1,4 +1,10 @@
 import { clamp } from './math.js';
+import {
+  GAMEPAD_TUNING,
+  shapeStick,
+  computeTriggerState,
+  stepRimBoost,
+} from './feelMath.js';
 import { detectTouchDevice } from './settings.js';
 import { createTouchControls } from '../ui/touchControls.js';
 
@@ -6,15 +12,14 @@ export { detectTouchDevice };
 
 // Raw mouse radians per pixel at sensitivity 1.0 (unsmoothed 1:1 look).
 const MOUSE_RAD_PER_PX = 0.0022;
-// Touch right-half drag radians per pixel at sensitivity 1.0.
-const TOUCH_RAD_PER_PX = 0.0055;
-// Gamepad right-stick angular speed (rad/s) at full deflection and sensitivity 1.0.
-const GAMEPAD_LOOK_SPEED = 2.8;
-const STICK_DEADZONE = 0.15;
+// Touch right-half drag radians per pixel at sensitivity 1.0 (matches BVS).
+const TOUCH_RAD_PER_PX = 0.0056;
+// Gamepad right-stick angular speeds (rad/s) at full deflection and sensitivity 1.0 (matches BVS).
+const PAD_YAW_SPEED = GAMEPAD_TUNING.yawSpeed;
+const PAD_PITCH_SPEED = GAMEPAD_TUNING.pitchSpeed;
 const PAD_BUTTON_THRESHOLD = 0.25;
-const PAD_TRIGGER_THRESHOLD = 0.5;
-// Guard only against pathological OS/browser pointer-lock focus spikes.
-const MAX_RAW_MOUSE_DELTA = 400;
+// Guard only against pathological OS/browser pointer-lock focus spikes (matches BVS 900).
+const MAX_RAW_MOUSE_DELTA = 900;
 
 export const ACTIONS = Object.freeze([
   'jump',
@@ -77,6 +82,11 @@ const PAD_BUTTON_TO_ACTION = {
   13: 'inspect', // D-pad Down
   15: 'weaponNext', // D-pad Right
 };
+
+// Pre-parsed [buttonIndex, action] tuples to avoid Object.entries() allocation every frame.
+const PAD_BUTTON_ENTRIES = Object.freeze(
+  Object.entries(PAD_BUTTON_TO_ACTION).map(([indexStr, action]) => Object.freeze([Number(indexStr), action]))
+);
 
 // One weapon swap per wheel flick: trackpads and free wheels send long bursts of events.
 const WHEEL_COOLDOWN_MS = 220;
@@ -146,34 +156,20 @@ export function getControlPrompts(device = 'kbm') {
   return DEVICE_PROMPTS[device] || DEVICE_PROMPTS.kbm;
 }
 
-/**
- * Radial deadzone with rescaled response curve (exponent 1 = linear, 2 = squared).
- */
-function applyStickCurve(x, y, deadzone = STICK_DEADZONE, exponent = 1.0) {
-  const mag = Math.hypot(x, y);
-  if (mag <= deadzone) {
-    return { x: 0, y: 0 };
-  }
-  const rescaled = clamp((mag - deadzone) / (1 - deadzone), 0, 1);
-  const curved = exponent === 1.0 ? rescaled : Math.pow(rescaled, exponent);
-  const scale = curved / mag;
-  return {
-    x: clamp(x * scale, -1, 1),
-    y: clamp(y * scale, -1, 1),
-  };
-}
-
 function createEmptyCommand() {
   return {
     moveX: 0,
     moveZ: 0,
     lookX: 0,
     lookY: 0,
+    padX: 0,
+    padY: 0,
     mouseDx: 0,
     mouseDy: 0,
     jump: false,
     crouch: false,
     sprint: false,
+    sprintToggle: false,
     ads: false,
     aim: false,
     fire: false,
@@ -207,6 +203,8 @@ export function normalizeCommand(partial = {}, out = createEmptyCommand()) {
   out.moveZ = clamp(Number(partial.moveZ) || 0, -1, 1);
   out.lookX = Number(partial.lookX) || 0;
   out.lookY = Number(partial.lookY) || 0;
+  out.padX = Number(partial.padX) || 0;
+  out.padY = Number(partial.padY) || 0;
   out.mouseDx = Number(partial.mouseDx) || 0;
   out.mouseDy = Number(partial.mouseDy) || 0;
 
@@ -215,6 +213,7 @@ export function normalizeCommand(partial = {}, out = createEmptyCommand()) {
     out[action] = Boolean(partial[action]);
     out[`${action}Pressed`] = Boolean(partial[`${action}Pressed`]);
   }
+  out.sprintToggle = Boolean(partial.sprintToggle);
   if (partial.aim !== undefined && partial.ads === undefined) {
     out.ads = Boolean(partial.aim);
   }
@@ -256,6 +255,24 @@ export function createInput({
   let padYHoldTimer = 0;
   let padYInspectFired = false;
   let latchedInterrupt = false;
+
+  // Single-poll cached gamepad state (zero duplicate navigator.getGamepads() calls per frame).
+  let activePadIndex = null;
+  let cachedActivePad = null;
+  let padRimBoost = 0;
+  let padTriggerLtDown = false;
+  let padTriggerRtDown = false;
+  let padSprintToggleLatched = false;
+  const _leftStick = { x: 0, y: 0 };
+  const _rightStick = { x: 0, y: 0 };
+  const _padResult = {
+    padMoveX: 0,
+    padMoveZ: 0,
+    padLookX: 0,
+    padLookY: 0,
+    anyButtonPressedEdge: false,
+    startedFromOverlay: false,
+  };
 
   const keysDown = new Set();
   const mouseDown = new Set();
@@ -316,8 +333,11 @@ export function createInput({
     accumMouseY = 0;
     padYHoldTimer = 0;
     padYInspectFired = false;
+    padRimBoost = 0;
+    padSprintToggleLatched = false;
     latchedInterrupt = false;
-    for (const action of ACTIONS) {
+    for (let i = 0; i < ACTIONS.length; i++) {
+      const action = ACTIONS[i];
       padHeld[action] = false;
       prevPadHeld[action] = false;
       latchedPress[action] = false;
@@ -333,6 +353,8 @@ export function createInput({
     target.moveZ = 0;
     target.lookX = 0;
     target.lookY = 0;
+    target.padX = 0;
+    target.padY = 0;
     target.mouseDx = 0;
     target.mouseDy = 0;
     for (let i = 0; i < ACTIONS.length; i++) {
@@ -340,6 +362,7 @@ export function createInput({
       target[action] = false;
       target[`${action}Pressed`] = false;
     }
+    target.sprintToggle = false;
     target.aim = false;
     target.aimPressed = false;
     target.shiftReleased = false;
@@ -554,64 +577,103 @@ export function createInput({
   }
 
   function pollGamepad(dt) {
-    let padMoveX = 0;
-    let padMoveZ = 0;
-    let padLookX = 0;
-    let padLookY = 0;
-    let anyButtonPressedEdge = false;
+    _padResult.padMoveX = 0;
+    _padResult.padMoveZ = 0;
+    _padResult.padLookX = 0;
+    _padResult.padLookY = 0;
+    _padResult.anyButtonPressedEdge = false;
+    _padResult.startedFromOverlay = false;
+
     let anyActivity = false;
 
-    for (const action of ACTIONS) {
-      padHeld[action] = false;
+    for (let i = 0; i < ACTIONS.length; i++) {
+      padHeld[ACTIONS[i]] = false;
     }
 
     if (typeof navigator === 'undefined' || !navigator.getGamepads) {
-      return { padMoveX, padMoveZ, padLookX, padLookY, anyButtonPressedEdge };
+      cachedActivePad = null;
+      activePadIndex = null;
+      padRimBoost = 0;
+      return _padResult;
     }
 
+    // Single navigator.getGamepads() poll per frame; sticky to the active controller index.
     const pads = navigator.getGamepads();
     let activePad = null;
     if (pads) {
+      let firstConnected = null;
       for (let i = 0; i < pads.length; i++) {
-        if (pads[i] && pads[i].connected) {
-          activePad = pads[i];
+        const p = pads[i];
+        if (!p || p.connected === false) continue;
+        if (p.index === activePadIndex) {
+          activePad = p;
           break;
         }
+        if (!firstConnected) firstConnected = p;
       }
+      if (!activePad) activePad = firstConnected;
     }
+    cachedActivePad = activePad;
 
     if (activePad) {
+      activePadIndex = activePad.index;
       const axes = activePad.axes || [];
       const rawMoveX = axes[0] || 0;
       const rawMoveY = axes[1] || 0;
       const rawLookX = axes[2] || 0;
       const rawLookY = axes[3] || 0;
 
+      // Left stick: BVS radial deadzone 0.16, curve 1.15.
+      shapeStick(rawMoveX, rawMoveY, GAMEPAD_TUNING.moveDeadzone, GAMEPAD_TUNING.moveCurve, _leftStick);
+      _padResult.padMoveX = _leftStick.x;
+      _padResult.padMoveZ = -_leftStick.y; // stick up is -1, forward is +1
+
+      // Right stick: BVS radial deadzone 0.13, curve 1.9, separate yaw/pitch speeds + rim boost.
+      shapeStick(rawLookX, rawLookY, GAMEPAD_TUNING.lookDeadzone, GAMEPAD_TUNING.lookCurve, _rightStick);
+      padRimBoost = stepRimBoost(padRimBoost, _rightStick.x, dt);
+      const boostMul = 1 + padRimBoost * GAMEPAD_TUNING.rimBoostMax;
+      _padResult.padLookX = _rightStick.x * PAD_YAW_SPEED * boostMul * dt;
+      _padResult.padLookY = _rightStick.y * PAD_PITCH_SPEED * dt;
+
       if (
-        Math.hypot(rawMoveX, rawMoveY) > STICK_DEADZONE ||
-        Math.hypot(rawLookX, rawLookY) > STICK_DEADZONE
+        _leftStick.x !== 0 ||
+        _leftStick.y !== 0 ||
+        _rightStick.x !== 0 ||
+        _rightStick.y !== 0
       ) {
         anyActivity = true;
       }
 
-      // Left stick: radial deadzone 0.15, linear rescaled.
-      const leftStick = applyStickCurve(rawMoveX, rawMoveY, STICK_DEADZONE, 1.0);
-      padMoveX = leftStick.x;
-      padMoveZ = -leftStick.y; // stick up is -1, forward is +1
-
-      // Right stick: radial deadzone 0.15, squared response curve rescaled.
-      const rightStick = applyStickCurve(rawLookX, rawLookY, STICK_DEADZONE, 2.0);
-      padLookX = rightStick.x * GAMEPAD_LOOK_SPEED * dt;
-      padLookY = rightStick.y * GAMEPAD_LOOK_SPEED * dt;
-
       const buttons = activePad.buttons || [];
+      // Analog trigger hysteresis (LT=6, RT=7) so Bluetooth controllers never stutter around 0.5.
+      const ltBtn = buttons[6];
+      const rtBtn = buttons[7];
+      const ltVal = Math.max(
+        ltBtn ? (typeof ltBtn === 'number' ? ltBtn : ltBtn.value || (ltBtn.pressed ? 1 : 0)) : 0,
+        axes.length > 4 ? axes[4] || 0 : 0
+      );
+      const rtVal = Math.max(
+        rtBtn ? (typeof rtBtn === 'number' ? rtBtn : rtBtn.value || (rtBtn.pressed ? 1 : 0)) : 0,
+        axes.length > 5 ? axes[5] || 0 : 0
+      );
+      padTriggerLtDown = computeTriggerState(ltVal, padTriggerLtDown);
+      padTriggerRtDown = computeTriggerState(rtVal, padTriggerRtDown);
+
       for (let i = 0; i < buttons.length; i++) {
         const btn = buttons[i];
-        const pressed = Boolean(btn && (btn.pressed || btn.value > PAD_BUTTON_THRESHOLD));
+        let pressed;
+        if (i === 6) {
+          pressed = padTriggerLtDown;
+        } else if (i === 7) {
+          pressed = padTriggerRtDown;
+        } else {
+          const val = typeof btn === 'number' ? btn : btn?.value || 0;
+          pressed = Boolean(btn && (btn.pressed || val > PAD_BUTTON_THRESHOLD));
+        }
         if (pressed) {
           anyActivity = true;
           if (!prevRawPadButtons[i]) {
-            anyButtonPressedEdge = true;
+            _padResult.anyButtonPressedEdge = true;
             latchedInterrupt = true;
           }
         }
@@ -621,22 +683,23 @@ export function createInput({
         prevRawPadButtons.length = buttons.length;
       }
 
-      for (const [indexStr, action] of Object.entries(PAD_BUTTON_TO_ACTION)) {
-        const index = Number(indexStr);
-        const btn = buttons[index];
-        const threshold = index === 6 || index === 7 ? PAD_TRIGGER_THRESHOLD : PAD_BUTTON_THRESHOLD;
-        if (btn && (btn.pressed || btn.value > threshold)) {
-          padHeld[action] = true;
+      for (let i = 0; i < PAD_BUTTON_ENTRIES.length; i++) {
+        const index = PAD_BUTTON_ENTRIES[i][0];
+        const action = PAD_BUTTON_ENTRIES[i][1];
+        if (index === 6) {
+          if (padTriggerLtDown) padHeld[action] = true;
+        } else if (index === 7) {
+          if (padTriggerRtDown) padHeld[action] = true;
+        } else {
+          const btn = buttons[index];
+          const val = typeof btn === 'number' ? btn : btn?.value || 0;
+          if (btn && (btn.pressed || val > PAD_BUTTON_THRESHOLD)) {
+            padHeld[action] = true;
+          }
         }
       }
 
-      // Support controllers that expose analog RT/LT on axes[5]/axes[4] (> 0.5).
-      if (axes.length > 5 && axes[5] > PAD_TRIGGER_THRESHOLD) {
-        padHeld.fire = true;
-        anyActivity = true;
-      }
-      if (axes.length > 4 && axes[4] > PAD_TRIGGER_THRESHOLD) {
-        padHeld.ads = true;
+      if (padTriggerRtDown || padTriggerLtDown) {
         anyActivity = true;
       }
 
@@ -654,22 +717,28 @@ export function createInput({
         padYInspectFired = false;
       }
     } else {
+      activePadIndex = null;
       prevRawPadButtons.length = 0;
       padYHoldTimer = 0;
       padYInspectFired = false;
+      padRimBoost = 0;
+      padTriggerLtDown = false;
+      padTriggerRtDown = false;
     }
 
     if (anyActivity) {
-      if (anyButtonPressedEdge) hasUserGesture = true;
+      if (_padResult.anyButtonPressedEdge) hasUserGesture = true;
       setActiveDevice('gamepad');
     }
 
     // If the play overlay is active, any gamepad button starts the game cleanly
     // without leaking that button press into gameplay actions on the same frame.
-    if (!gameplayActive && !isTestMode && anyButtonPressedEdge) {
+    if (!gameplayActive && !isTestMode && _padResult.anyButtonPressedEdge) {
       padYHoldTimer = 0;
       padYInspectFired = false;
-      for (const action of ACTIONS) {
+      padSprintToggleLatched = false;
+      for (let i = 0; i < ACTIONS.length; i++) {
+        const action = ACTIONS[i];
         prevPadHeld[action] = padHeld[action];
         latchedPress[action] = false;
         latchedRelease[action] = false;
@@ -677,17 +746,21 @@ export function createInput({
       if (onGamepadStart) {
         onGamepadStart();
       }
-      return {
-        padMoveX: 0,
-        padMoveZ: 0,
-        padLookX: 0,
-        padLookY: 0,
-        anyButtonPressedEdge: true,
-        startedFromOverlay: true,
-      };
+      _padResult.padMoveX = 0;
+      _padResult.padMoveZ = 0;
+      _padResult.padLookX = 0;
+      _padResult.padLookY = 0;
+      _padResult.startedFromOverlay = true;
+      return _padResult;
     }
 
-    for (const action of ACTIONS) {
+    // Rising edge of L3 toggles sprint on controller (BVS feel) without breaking keyboard Shift hold.
+    if (padHeld.sprint && !prevPadHeld.sprint) {
+      padSprintToggleLatched = true;
+    }
+
+    for (let i = 0; i < ACTIONS.length; i++) {
+      const action = ACTIONS[i];
       if (padHeld[action] && !prevPadHeld[action]) {
         latchedPress[action] = true;
       } else if (!padHeld[action] && prevPadHeld[action]) {
@@ -696,7 +769,7 @@ export function createInput({
       prevPadHeld[action] = padHeld[action];
     }
 
-    return { padMoveX, padMoveZ, padLookX, padLookY, anyButtonPressedEdge, startedFromOverlay: false };
+    return _padResult;
   }
 
   document.addEventListener('pointerlockchange', onPointerLockChange);
@@ -777,15 +850,25 @@ export function createInput({
     },
 
     requestLock() {
-      if (!canvas || isTestMode) return;
+      if (!canvas || isTestMode || activeDevice === 'touch') return;
       if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
+        const plain = () => {
+          try {
+            const res = canvas.requestPointerLock();
+            if (res && typeof res.catch === 'function') res.catch(() => {});
+          } catch {
+            // Ignore pointer lock rejection when unsupported or denied.
+          }
+        };
         try {
-          const result = canvas.requestPointerLock();
+          const result = canvas.requestPointerLock({ unadjustedMovement: true });
           if (result && typeof result.catch === 'function') {
-            result.catch(() => {});
+            result.catch((err) => {
+              if (err?.name === 'NotSupportedError') plain();
+            });
           }
         } catch {
-          // Ignore pointer lock rejection when unsupported or denied.
+          plain();
         }
       }
     },
@@ -794,6 +877,17 @@ export function createInput({
       if (document.pointerLockElement && document.exitPointerLock) {
         document.exitPointerLock();
       }
+    },
+
+    /**
+     * Reads cached gamepad button state from the single per-frame poll (zero extra getGamepads() calls).
+     */
+    isPadButtonDown(buttonIndices) {
+      if (!cachedActivePad || !Array.isArray(buttonIndices)) return false;
+      for (let i = 0; i < buttonIndices.length; i++) {
+        if (prevRawPadButtons[buttonIndices[i]]) return true;
+      }
+      return false;
     },
 
     /**
@@ -816,33 +910,26 @@ export function createInput({
     },
 
     /**
-     * Trigger gamepad haptics if a connected controller supports dual-rumble
-     * and the Haptics setting is enabled.
+     * Trigger gamepad haptics using the cached active gamepad from this frame's poll
+     * (never calls navigator.getGamepads() again mid-frame).
      */
     rumble(strongMagnitude = 0.25, weakMagnitude = 0.5, durationMs = 60) {
       if (settings && !settings.state.haptics) return false;
-      if (typeof navigator === 'undefined' || !navigator.getGamepads) return false;
-      const pads = navigator.getGamepads();
-      if (!pads) return false;
-      for (let i = 0; i < pads.length; i++) {
-        const actuator = pads[i]?.vibrationActuator;
-        if (actuator && typeof actuator.playEffect === 'function') {
-          try {
-            const res = actuator.playEffect('dual-rumble', {
-              duration: durationMs,
-              strongMagnitude: clamp(strongMagnitude, 0, 1),
-              weakMagnitude: clamp(weakMagnitude, 0, 1),
-            });
-            if (res && typeof res.catch === 'function') {
-              res.catch(() => {});
-            }
-            return true;
-          } catch {
-            return false;
-          }
+      const actuator = cachedActivePad?.vibrationActuator;
+      if (!actuator || typeof actuator.playEffect !== 'function') return false;
+      try {
+        const res = actuator.playEffect('dual-rumble', {
+          duration: durationMs,
+          strongMagnitude: clamp(strongMagnitude, 0, 1),
+          weakMagnitude: clamp(weakMagnitude, 0, 1),
+        });
+        if (res && typeof res.catch === 'function') {
+          res.catch(() => {});
         }
+        return true;
+      } catch {
+        return false;
       }
-      return false;
     },
 
     /**
@@ -907,14 +994,17 @@ export function createInput({
       cmd.moveX = clamp(keyMoveX + pad.padMoveX + touchMove.x, -1, 1);
       cmd.moveZ = clamp(keyMoveZ + pad.padMoveZ + touchMove.z, -1, 1);
 
-      // Raw 1:1 mouse deltas consumed once per frame (no smoothing).
+      // Raw 1:1 mouse/touch deltas in lookX/lookY; gamepad right stick in padX/padY
+      // so player.js can apply BVS stick aim-friction and stick-specific ADS damping.
       cmd.mouseDx = accumMouseX;
       cmd.mouseDy = accumMouseY;
       accumMouseX = 0;
       accumMouseY = 0;
 
-      cmd.lookX = cmd.mouseDx * MOUSE_RAD_PER_PX + pad.padLookX + touchLook.dx * TOUCH_RAD_PER_PX;
-      cmd.lookY = cmd.mouseDy * MOUSE_RAD_PER_PX + pad.padLookY + touchLook.dy * TOUCH_RAD_PER_PX;
+      cmd.lookX = cmd.mouseDx * MOUSE_RAD_PER_PX + touchLook.dx * TOUCH_RAD_PER_PX;
+      cmd.lookY = cmd.mouseDy * MOUSE_RAD_PER_PX + touchLook.dy * TOUCH_RAD_PER_PX;
+      cmd.padX = pad.padLookX;
+      cmd.padY = pad.padLookY;
 
       for (let i = 0; i < ACTIONS.length; i++) {
         const action = ACTIONS[i];
@@ -930,6 +1020,8 @@ export function createInput({
         latchedPress[action] = false;
       }
 
+      cmd.sprintToggle = padSprintToggleLatched;
+      padSprintToggleLatched = false;
       cmd.aim = cmd.ads;
       cmd.aimPressed = cmd.adsPressed;
       cmd.shiftReleased = latchedRelease.shift;
@@ -953,8 +1045,10 @@ export function createInput({
         actions: {
           moveX: Number(cmd.moveX.toFixed(4)),
           moveZ: Number(cmd.moveZ.toFixed(4)),
-          lookX: Number(cmd.lookX.toFixed(5)),
-          lookY: Number(cmd.lookY.toFixed(5)),
+          lookX: Number((cmd.lookX + cmd.padX).toFixed(5)),
+          lookY: Number((cmd.lookY + cmd.padY).toFixed(5)),
+          padX: Number(cmd.padX.toFixed(5)),
+          padY: Number(cmd.padY.toFixed(5)),
           fire: cmd.fire,
           aim: cmd.ads,
           ads: cmd.ads,

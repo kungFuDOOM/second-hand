@@ -655,10 +655,16 @@ export function createWeapon({
       timeline,
     });
 
-    // 4. Sample-based gunshot audio + optional gamepad haptic pulse.
+    // 4. Sample-based gunshot audio + crisp gamepad haptic pulse (stronger on hits/kills).
     audio?.playGunshot?.({ timeline, rate: tuning.soundRate });
     if (input?.activeDevice === 'gamepad') {
-      input.rumble(0.12, 0.3, 35);
+      if (killed) {
+        input.rumble(0.45, 0.72, 95);
+      } else if (hitCategory === 'enemy' || hitCategory === 'target') {
+        input.rumble(0.24, 0.48, 55);
+      } else {
+        input.rumble(0.14, 0.34, 38);
+      }
     }
 
     // 5. Deterministic 10-shot recoil pattern (scaled down in ADS) -> post-10 cone.
@@ -673,7 +679,7 @@ export function createWeapon({
       syncSlide();
     }
 
-    cameraRig.addRecoilKick(recoil.pitch, recoil.yaw);
+    cameraRig.addRecoilKick(recoil.pitch, recoil.yaw, tuning.fireInterval);
     const kick = FEEL.kick[active];
     cameraRig.addFireKick(kick, lerp(1, kick.adsScale, adsBlend), vmYawNorm);
 
@@ -714,18 +720,24 @@ export function createWeapon({
   function tick(dt, cmd) {
     const c = cmd || {};
     const vm = getViewmodel ? getViewmodel() : null;
-    const vmState = vm ? vm.getState() : null;
+    const vmReloading = vm ? Boolean(vm.isReloading) : false;
+    const vmClip = vm ? vm.currentClip : null;
 
     // Keep weapon reload flag synced if viewmodel finished or was interrupted externally.
-    if (reloading && vmState && !vmState.reloading) {
+    if (reloading && vm && !vmReloading) {
       reloading = false;
       reloadType = null;
     }
 
     // Step timers and recover bloom when not actively firing.
+    let cooldownCarry = 0;
     if (dt > 0) {
       if (fireCooldown > 0) {
-        fireCooldown = Math.max(0, fireCooldown - dt);
+        fireCooldown -= dt;
+        if (fireCooldown <= 0) {
+          cooldownCarry = Math.min(-fireCooldown, tuning.fireInterval * 0.5);
+          fireCooldown = 0;
+        }
       }
       if (fireBuffer > 0) {
         fireBuffer = Math.max(0, fireBuffer - dt);
@@ -775,7 +787,7 @@ export function createWeapon({
     }
 
     // EQUIP state while authored draw clip is playing.
-    if (!reloading && vmState && vmState.clip === 'draw') {
+    if (!reloading && vmClip === 'draw') {
       setState(WEAPON_STATES.EQUIP);
       return;
     } else if (state === WEAPON_STATES.EQUIP) {
@@ -813,7 +825,7 @@ export function createWeapon({
       return;
     }
 
-    // Dry fire click at 0 ammo + auto-reload on next press when empty and reserve remains.
+    // Dry fire click at 0 ammo + snappy auto-reload when empty and reserve remains.
     if (ammo === 0) {
       setState(WEAPON_STATES.IDLE);
       if (c.firePressed) {
@@ -822,6 +834,8 @@ export function createWeapon({
         if (reserve > 0) {
           startReload();
         }
+      } else if (tuning.auto && c.fire && fireCooldown <= 0 && reserve > 0) {
+        startReload();
       }
       return;
     }
@@ -832,7 +846,8 @@ export function createWeapon({
       setState(WEAPON_STATES.FIRING);
       if (fireCooldown <= 0) {
         fireRound();
-        fireCooldown = tuning.fireInterval;
+        // Carry sub-frame remainder on held full-auto so RPM stays exact at 60/120 Hz.
+        fireCooldown = Math.max(0.01, tuning.fireInterval - (tuning.auto && c.fire ? cooldownCarry : 0));
         fireBuffer = 0;
       }
     } else if (fireCooldown > 0) {
@@ -907,6 +922,33 @@ export function createWeapon({
   return {
     get tuning() {
       return tuning;
+    },
+    get ammo() {
+      return ammo;
+    },
+    get reserve() {
+      return reserve;
+    },
+    get magSize() {
+      return tuning.magSize;
+    },
+    get maxReserve() {
+      return tuning.maxReserve;
+    },
+    get active() {
+      return active;
+    },
+    get name() {
+      return tuning.name;
+    },
+    get state() {
+      return state;
+    },
+    get reloading() {
+      return reloading;
+    },
+    get spread() {
+      return computeCurrentSpread();
     },
     switchTo,
     states: WEAPON_STATES,

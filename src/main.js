@@ -25,7 +25,7 @@ import { createEnemies, ENEMY_TUNING } from './combat/enemies.js';
 import { loadSoldierModel } from './combat/soldierModel.js';
 import { createPickups } from './combat/pickups.js';
 import { createWeapon } from './combat/weapon.js';
-import { FEEL } from './viewmodel/feelConfig.js';
+import { createFpsOverlay } from './ui/fpsOverlay.js';
 import { createPlayer } from './player/player.js';
 import { createCameraRig, horizontalToVerticalFov } from './player/camera.js';
 import { createLightingRig } from './render/lighting.js';
@@ -44,6 +44,7 @@ import { createDebugHook } from './debug/hook.js';
 const params = new URLSearchParams(window.location.search);
 const isTestMode = params.get('test') === '1';
 const isProfileMode = params.get('profile') === '1';
+const isFpsMode = params.get('fps') === '1';
 const missionParam = params.get('mission');
 const isSandboxMode = params.get('sandbox') === '1';
 // Cutscenes: off in ?test=1 sandbox runs unless ?cutscenes=1, and off everywhere with ?nocutscenes=1.
@@ -122,13 +123,17 @@ let enemies = null;
 let pickups = null;
 let fx = null;
 let hud = null;
+let fpsOverlay = null;
 let mission = null;
 let cine = null;
 let activeCollision = null;
 
-// Scratch vectors for per-frame Web Audio spatial listener sync.
+// Scratch vectors for per-frame Web Audio spatial listener sync & gamepad aim friction.
 const _listenerPos = new THREE.Vector3();
 const _listenerFwd = new THREE.Vector3();
+const _aimCamPos = new THREE.Vector3();
+const _aimCamFwd = new THREE.Vector3();
+const _aimToEnemy = new THREE.Vector3();
 
 // Two-step title: the first tap anywhere unlocks audio and starts the Outer Rim menu track,
 // then the overlay shows a Play button. The Play tap starts the game (intro cutscene).
@@ -190,6 +195,7 @@ const input = createInput({
     const wasLocked = appState.pointerLocked;
     appState.pointerLocked = locked;
     if (locked) {
+      settings.holdDynamicRes();
       appState.playing = true;
       hud?.setSettingsOpen(false);
       input.setGameplayActive(true);
@@ -198,6 +204,7 @@ const input = createInput({
       }
       hud?.sync();
     } else if (wasLocked || input.activeDevice === 'kbm') {
+      settings.holdDynamicRes();
       appState.playing = false;
       input.setGameplayActive(false);
       if (!appState.testMode && appState.ready) {
@@ -223,6 +230,7 @@ const input = createInput({
   },
   onGamepadStart() {
     if (!appState.ready || appState.testMode || hud?.settingsOpen || cine?.isActive) return;
+    settings.holdDynamicRes();
     audio.unlock();
     appState.playing = true;
     input.setActiveDevice('gamepad');
@@ -239,6 +247,7 @@ updatePlayOverlayCopy(input.activeDevice);
 
 function pauseGameplay() {
   if (appState.testMode || !appState.ready) return;
+  settings.holdDynamicRes();
   appState.playing = false;
   input.setGameplayActive(false);
   if (input.pointerLocked) {
@@ -263,6 +272,46 @@ const cameraRig = createCameraRig({
 });
 cameraRig.snap(player);
 
+// Subtle gamepad aim slowdown when the center ray passes over a live enemy in the active timeline.
+// Pure scalar/scratch math with zero per-frame allocations.
+const AIM_FRICTION_COS_OUTER = Math.cos((5.5 * Math.PI) / 180);
+const AIM_FRICTION_COS_INNER = Math.cos((1.6 * Math.PI) / 180);
+const AIM_FRICTION_MAX_DIST_SQ = 42 * 42;
+function getAimFriction() {
+  const list = enemies?.enemies;
+  if (!list || list.length === 0) return 1.0;
+  const tl = appState.timeline;
+  camera.getWorldPosition(_aimCamPos);
+  camera.getWorldDirection(_aimCamFwd);
+  let bestDot = AIM_FRICTION_COS_OUTER;
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    if (!e.active || e.timeline !== tl || e.state === 'DEAD') continue;
+    const dx = e.pos.x - _aimCamPos.x;
+    const dy = e.pos.y + 1.25 - _aimCamPos.y;
+    const dz = e.pos.z - _aimCamPos.z;
+    const dSq = dx * dx + dy * dy + dz * dz;
+    if (dSq < 0.25 || dSq > AIM_FRICTION_MAX_DIST_SQ) continue;
+    const invD = 1 / Math.sqrt(dSq);
+    const dot = (dx * _aimCamFwd.x + dy * _aimCamFwd.y + dz * _aimCamFwd.z) * invD;
+    if (dot > bestDot) bestDot = dot;
+  }
+  if (bestDot <= AIM_FRICTION_COS_OUTER) return 1.0;
+  const t = Math.min(
+    1,
+    (bestDot - AIM_FRICTION_COS_OUTER) / (AIM_FRICTION_COS_INNER - AIM_FRICTION_COS_OUTER)
+  );
+  // Slow stick turn up to 42% near target center so controller tracking feels locked-in like BVS.
+  return 1.0 - t * 0.42;
+}
+
+const playerTickHelpers = {
+  consumeRecoilPullDown(dy) {
+    return cameraRig.consumeRecoilPullDown(dy);
+  },
+  getAimFriction,
+};
+
 // Subtle camera flinch on player damage (distinct from shift, which never shakes).
 events.on('playerDamaged', (ev) => {
   const dirSign = ev.yaw >= 0 ? 1 : -1;
@@ -281,6 +330,15 @@ const post = createPostStack({
   height: window.innerHeight,
 });
 post.setTimeline(appState.timeline);
+
+if (isFpsMode) {
+  fpsOverlay = createFpsOverlay({
+    renderer,
+    settings,
+    post,
+    getLoop: () => loop,
+  });
+}
 
 // Web Audio engine (preloaded shift/gun/hit/enemy samples, positional panners, dual ambience beds).
 const audio = createAudioEngine({ initialTimeline: appState.timeline, settings });
@@ -405,6 +463,12 @@ settings.onChange((state, changedKey) => {
     enemies?.setQuality?.(state.quality);
     viewmodel?.setQuality(state.quality);
     hud?.sync();
+  } else if (changedKey === 'dynamicRes') {
+    lighting?.updateShadowResolution();
+    atmosphere?.resize?.(
+      window.innerHeight || 720,
+      Math.min(window.devicePixelRatio || 1, settings.getMaxPixelRatio())
+    );
   }
 });
 
@@ -446,6 +510,7 @@ function respawnPlayer() {
     activeCollision
   );
   cameraRig.snap(player);
+  lighting?.invalidateShadows?.();
   weapon.reset();
   targets?.resetAll();
   enemies?.resetAll();
@@ -468,7 +533,7 @@ function resolveShiftStage(dt, cmd) {
 
 function tickPlayerStage(dt, cmd) {
   if (!activeCollision) return;
-  player.tick(dt, player.dead || cine?.isActive ? null : cmd, activeCollision);
+  player.tick(dt, player.dead || cine?.isActive ? null : cmd, activeCollision, playerTickHelpers);
   if (player.readyToRespawn) {
     respawnPlayer();
   }
@@ -549,21 +614,31 @@ function tickPresentationStage(dt, cmd) {
   audio.tick(dt, time.scale);
   musicDirector.tick(dt);
   {
-    // Ambience ducks while troopers are fighting the player.
-    const list = enemies?.getList?.() ?? [];
-    audio.setAmbienceFight?.(list.some((e) => e.timeline === appState.timeline && e.state !== 'IDLE' && e.state !== 'DEAD' && Math.hypot(e.position.x - player.pos.x, e.position.z - player.pos.z) <= 35));
+    // Ambience ducks while troopers are fighting the player (zero-allocation scan over live array).
+    const list = enemies?.enemies;
+    let fighting = false;
+    if (list) {
+      const px = player.pos.x;
+      const pz = player.pos.z;
+      const tl = appState.timeline;
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i];
+        if (!e.active || e.timeline !== tl || e.state === 'IDLE' || e.state === 'DEAD') continue;
+        const dx = e.pos.x - px;
+        const dz = e.pos.z - pz;
+        if (dx * dx + dz * dz <= 35 * 35) {
+          fighting = true;
+          break;
+        }
+      }
+    }
+    audio.setAmbienceFight?.(fighting);
   }
   hud?.tick(dt);
 
   // Advance hitstop / time-slow envelope at end of tick so every system saw this frame's scale.
   time.advance(dt);
 }
-
-let heldFrames = 0;
-let pendingHeldFrames = 0;
-events.on('kill', (ev) => {
-  if (ev.isHead) pendingHeldFrames = FEEL.headshotHitStopFrames;
-});
 
 // Fixed-order rAF loop (PLAN.md section 2).
 loop = createLoop({
@@ -579,18 +654,16 @@ loop = createLoop({
   tickCombat: tickCombatStage,
   tickPresentation: tickPresentationStage,
   render(dt) {
-    // Headshot hit stop: leave the last picture up. Only drawing pauses, never the simulation.
-    if (heldFrames > 0) {
-      heldFrames -= 1;
-      return;
-    }
+    lighting?.scheduleShadows?.(camera.position);
     post.render(dt);
-    heldFrames = pendingHeldFrames; // the frame just drawn shows the hit
-    pendingHeldFrames = 0;
   },
-  onFrameSample(frameDeltaMs) {
+  onFrameSample(frameDeltaMs, workMs) {
+    fpsOverlay?.update(frameDeltaMs, workMs);
     if (appState.ready) {
       settings.recordFrameTime(frameDeltaMs);
+      if ((appState.playing || appState.testMode) && !cine?.isActive) {
+        settings.adaptFrameTime(frameDeltaMs * 0.001);
+      }
     }
   },
 });
@@ -757,6 +830,7 @@ createDebugHook({
   simulate,
   onTeleport() {
     syncSealedView();
+    lighting?.invalidateShadows?.();
     level?.extensions?.['sealing-pod']?.updateLights?.(lighting, player);
     dressing?.tick?.(0, { timeline: appState.timeline });
   },
@@ -889,6 +963,7 @@ function handleOverlayActivate() {
   lastOverlayPointerType = null;
 
   if (isTouchTap) {
+    settings.holdDynamicRes();
     appState.playing = true;
     input.setActiveDevice('touch');
     input.setGameplayActive(true);
@@ -898,6 +973,7 @@ function handleOverlayActivate() {
     return;
   }
 
+  settings.holdDynamicRes();
   input.setActiveDevice('kbm');
   input.requestLock();
 }

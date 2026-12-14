@@ -705,11 +705,53 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     }
   }
 
+  let shadowFrameCounter = 0;
+  let shadowDirty = true;
+  let lastShadowCamX = Infinity;
+  let lastShadowCamZ = Infinity;
+
+  function invalidateShadows() {
+    shadowDirty = true;
+    keyLight.shadow.needsUpdate = true;
+    renderer.shadowMap.needsUpdate = true;
+  }
+
+  function scheduleShadows(cameraPos = null) {
+    const rung = settings.getDynamicRung ? settings.getDynamicRung() : null;
+    const shadowsEnabled = rung ? Boolean(rung.shadows) : true;
+    if (keyLight.castShadow !== shadowsEnabled) {
+      keyLight.castShadow = shadowsEnabled;
+      shadowDirty = true;
+    }
+    if (!shadowsEnabled) return;
+
+    const every = rung ? rung.shadowEvery : settings.getShadowMapSize() <= 1024 ? 0 : 2;
+    let movedFar = false;
+    if (cameraPos) {
+      const dx = cameraPos.x - lastShadowCamX;
+      const dz = cameraPos.z - lastShadowCamZ;
+      if (dx * dx + dz * dz > 6.25) {
+        movedFar = true;
+        lastShadowCamX = cameraPos.x;
+        lastShadowCamZ = cameraPos.z;
+      }
+    }
+
+    if (shadowDirty || (every > 0 && (movedFar || shadowFrameCounter % every === 0))) {
+      keyLight.shadow.needsUpdate = true;
+      renderer.shadowMap.needsUpdate = true;
+      shadowDirty = false;
+    }
+    shadowFrameCounter = (shadowFrameCounter + 1) & 0x7fffffff;
+  }
+
   function updateShadowResolution() {
+    const rung = settings.getDynamicRung ? settings.getDynamicRung() : null;
     const size = settings.getShadowMapSize();
-    const isLow = size <= 1024;
-    // Static directional light per timeline: High updates live each frame; Low bakes on swap/load to stay < 150 calls.
-    renderer.shadowMap.autoUpdate = !isLow;
+    const shadowsEnabled = rung ? Boolean(rung.shadows) : true;
+    // Never auto-render shadow maps every single frame; scheduleShadows() drives baked/periodic updates.
+    renderer.shadowMap.autoUpdate = false;
+    keyLight.castShadow = shadowsEnabled;
     if (keyLight.shadow.mapSize.x !== size) {
       keyLight.shadow.mapSize.set(size, size);
       if (keyLight.shadow.map) {
@@ -717,8 +759,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
         keyLight.shadow.map = null;
       }
     }
-    keyLight.shadow.needsUpdate = true;
-    renderer.shadowMap.needsUpdate = true;
+    invalidateShadows();
   }
 
   function dispose() {
@@ -762,6 +803,8 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     setTimeline,
     setMuzzleFlashLight,
     tick,
+    invalidateShadows,
+    scheduleShadows,
     updateShadowResolution,
     dispose,
   };

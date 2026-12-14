@@ -47,6 +47,9 @@ export function createLoop(hooks = {}) {
   const sortedScratch = new Float64Array(TELEMETRY_WINDOW);
   let sampleCursor = 0;
   let sampleCount = 0;
+  let rollingSum = 0;
+  let statsFrameCounter = 0;
+  let statsDirty = false;
 
   const telemetry = {
     frameCount: 0,
@@ -60,34 +63,44 @@ export function createLoop(hooks = {}) {
     fps: 0,
   };
 
-  function recordFrameTime(frameDeltaMs, workMs) {
-    frameTimes[sampleCursor] = frameDeltaMs;
-    sampleCursor = (sampleCursor + 1) % TELEMETRY_WINDOW;
-    if (sampleCount < TELEMETRY_WINDOW) sampleCount += 1;
-
-    let sum = 0;
+  function recomputeWindowStats() {
+    if (sampleCount === 0) return;
     let max = 0;
     for (let i = 0; i < sampleCount; i++) {
       const v = frameTimes[i];
       sortedScratch[i] = v;
-      sum += v;
       if (v > max) max = v;
     }
-
-    // Sort only the populated prefix to compute rolling median.
     const view = sortedScratch.subarray(0, sampleCount);
     view.sort();
     const mid = sampleCount >> 1;
-    const median =
+    telemetry.medianFrameMs =
       sampleCount % 2 === 1 ? view[mid] : (view[mid - 1] + view[mid]) * 0.5;
+    telemetry.maxFrameMs = max;
+    statsDirty = false;
+    statsFrameCounter = 0;
+  }
 
-    const avg = sum / sampleCount;
+  function recordFrameTime(frameDeltaMs, workMs) {
+    if (sampleCount === TELEMETRY_WINDOW) {
+      rollingSum -= frameTimes[sampleCursor];
+    } else {
+      sampleCount += 1;
+    }
+    frameTimes[sampleCursor] = frameDeltaMs;
+    rollingSum += frameDeltaMs;
+    sampleCursor = (sampleCursor + 1) % TELEMETRY_WINDOW;
+
+    const avg = rollingSum / sampleCount;
     telemetry.lastRawDtMs = frameDeltaMs;
     telemetry.lastFrameWorkMs = workMs;
-    telemetry.medianFrameMs = median;
     telemetry.avgFrameMs = avg;
-    telemetry.maxFrameMs = max;
     telemetry.fps = avg > 0 ? 1000 / avg : 0;
+    statsDirty = true;
+    statsFrameCounter += 1;
+    if (statsFrameCounter >= 16 || sampleCount <= 4) {
+      recomputeWindowStats();
+    }
   }
 
   function frame(now) {
@@ -229,6 +242,9 @@ export function createLoop(hooks = {}) {
     },
 
     getTelemetry() {
+      if (statsDirty) {
+        recomputeWindowStats();
+      }
       return {
         frameCount: telemetry.frameCount,
         elapsedSeconds: Number(telemetry.elapsedSeconds.toFixed(3)),

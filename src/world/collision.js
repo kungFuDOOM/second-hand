@@ -9,6 +9,7 @@ const DEFAULT_GROUND_SNAP = 0.35;
 const CLEARANCE_DIRS = 16;
 
 const _tmpBox3 = new THREE.Box3();
+const _pushRes = { pushX: 0, pushZ: 0, nx: 0, nz: 0, pen: 0 };
 
 /**
  * Exact upright capsule vs AABB overlap test.
@@ -64,7 +65,12 @@ function pushCircleOutOfBoxXZ(x, z, r, box) {
     const nx = dx / dist;
     const nz = dz / dist;
     const pen = r - dist;
-    return { pushX: nx * pen, pushZ: nz * pen, nx, nz, pen };
+    _pushRes.pushX = nx * pen;
+    _pushRes.pushZ = nz * pen;
+    _pushRes.nx = nx;
+    _pushRes.nz = nz;
+    _pushRes.pen = pen;
+    return _pushRes;
   }
 
   // Center is inside the box footprint: push out along the shallowest face.
@@ -93,7 +99,12 @@ function pushCircleOutOfBoxXZ(x, z, r, box) {
     nz = 1;
   }
 
-  return { pushX: nx * minPen, pushZ: nz * minPen, nx, nz, pen: minPen };
+  _pushRes.pushX = nx * minPen;
+  _pushRes.pushZ = nz * minPen;
+  _pushRes.nx = nx;
+  _pushRes.nz = nz;
+  _pushRes.pen = minPen;
+  return _pushRes;
 }
 
 /**
@@ -106,6 +117,24 @@ export class CollisionWorld {
     this.name = name;
     this.boxes = [];
     this._nextId = 1;
+    // Reusable scratch objects to keep per-frame moveCapsule() allocation-free.
+    this._horizRes = { hit: false, blockingBox: null, normalX: 0, normalZ: 0 };
+    this._sweepRes = { hitWall: false, blockingBox: null };
+    this._flatPos = { x: 0, y: 0, z: 0 };
+    this._flatVel = { x: 0, y: 0, z: 0 };
+    this._stepPos = { x: 0, y: 0, z: 0 };
+    this._stepVel = { x: 0, y: 0, z: 0 };
+    this._moveRes = {
+      grounded: false,
+      landed: false,
+      landSpeed: 0,
+      hitCeiling: false,
+      hitWall: false,
+      steppedUp: false,
+      stepDeltaY: 0,
+      groundY: -Infinity,
+      blockingBox: null,
+    };
   }
 
   addBox(minX, minY, minZ, maxX, maxY, maxZ, meta = {}) {
@@ -223,7 +252,12 @@ export class CollisionWorld {
       if (!moved) break;
     }
 
-    return { hit, blockingBox, normalX: lastNx, normalZ: lastNz };
+    const out = this._horizRes;
+    out.hit = hit;
+    out.blockingBox = blockingBox;
+    out.normalX = lastNx;
+    out.normalZ = lastNz;
+    return out;
   }
 
   /**
@@ -291,7 +325,10 @@ export class CollisionWorld {
       }
     }
 
-    return { hitWall, blockingBox };
+    const out = this._sweepRes;
+    out.hitWall = hitWall;
+    out.blockingBox = blockingBox;
+    return out;
   }
 
   /**
@@ -323,8 +360,14 @@ export class CollisionWorld {
     const dy = dyOverride !== null ? dyOverride : vel.y * dt;
 
     // 1. Horizontal sweep (flat trial).
-    const flatPos = { x: startX, y: startY, z: startZ };
-    const flatVel = { x: vel.x, y: vel.y, z: vel.z };
+    const flatPos = this._flatPos;
+    flatPos.x = startX;
+    flatPos.y = startY;
+    flatPos.z = startZ;
+    const flatVel = this._flatVel;
+    flatVel.x = vel.x;
+    flatVel.y = vel.y;
+    flatVel.z = vel.z;
     const flatSweep = this._sweepHorizontal(flatPos, flatVel, dx, dz, radius, height);
 
     let finalX = flatPos.x;
@@ -338,13 +381,19 @@ export class CollisionWorld {
     let stepDeltaY = 0;
 
     // 2. Step-up trial if grounded and horizontal movement was impeded by a wall/step.
-    if (wasGrounded && flatSweep.hitWall && (dx !== 0 || dz !== 0) && stepHeight > 0) {
+    if (wasGrounded && hitWall && (dx !== 0 || dz !== 0) && stepHeight > 0) {
       const ceilingY = this.ceilingAt(startX, startZ, startY + height, radius, stepHeight + 0.05);
       const maxLift = Math.min(stepHeight, Math.max(0, ceilingY - (startY + height) - 0.005));
 
       if (maxLift > 0.02) {
-        const stepPos = { x: startX, y: startY + maxLift, z: startZ };
-        const stepVel = { x: vel.x, y: vel.y, z: vel.z };
+        const stepPos = this._stepPos;
+        stepPos.x = startX;
+        stepPos.y = startY + maxLift;
+        stepPos.z = startZ;
+        const stepVel = this._stepVel;
+        stepVel.x = vel.x;
+        stepVel.y = vel.y;
+        stepVel.z = vel.z;
         const stepSweep = this._sweepHorizontal(stepPos, stepVel, dx, dz, radius, height);
 
         const flatDistSq = (flatPos.x - startX) ** 2 + (flatPos.z - startZ) ** 2;
@@ -437,17 +486,17 @@ export class CollisionWorld {
       blockingBox = postRes.blockingBox;
     }
 
-    return {
-      grounded,
-      landed,
-      landSpeed,
-      hitCeiling,
-      hitWall,
-      steppedUp,
-      stepDeltaY,
-      groundY,
-      blockingBox,
-    };
+    const out = this._moveRes;
+    out.grounded = grounded;
+    out.landed = landed;
+    out.landSpeed = landSpeed;
+    out.hitCeiling = hitCeiling;
+    out.hitWall = hitWall;
+    out.steppedUp = steppedUp;
+    out.stepDeltaY = stepDeltaY;
+    out.groundY = groundY;
+    out.blockingBox = blockingBox;
+    return out;
   }
 
   /**

@@ -1,4 +1,5 @@
 import { clamp } from './math.js';
+import { DynamicResolutionGovernor } from './dynamicRes.js';
 
 const STORAGE_KEY = 'sh-settings';
 
@@ -39,11 +40,18 @@ const AUTO_INITIAL_SAMPLE_FRAMES = 24;
 const AUTO_ROLLING_WINDOW = 30;
 const AUTO_STEPDOWN_CONSECUTIVE = 45;
 
+const _medianScratch = new Float64Array(AUTO_ROLLING_WINDOW);
+
 function computeMedian(values, count) {
   if (count <= 0) return 0;
-  const copy = Array.from(values.subarray(0, count)).sort((a, b) => a - b);
-  const mid = count >> 1;
-  return count % 2 === 1 ? copy[mid] : (copy[mid - 1] + copy[mid]) * 0.5;
+  const n = Math.min(count, _medianScratch.length);
+  for (let i = 0; i < n; i++) {
+    _medianScratch[i] = values[i];
+  }
+  const view = _medianScratch.subarray(0, n);
+  view.sort();
+  const mid = n >> 1;
+  return n % 2 === 1 ? view[mid] : (view[mid - 1] + view[mid]) * 0.5;
 }
 
 const DEFAULTS = Object.freeze({
@@ -217,6 +225,24 @@ export function createSettings(search = window.location.search) {
     writeStoredSettings(state);
   }
 
+  const isMobileDevice = Boolean(isTouchDevice || isMobileUA);
+  const governor = new DynamicResolutionGovernor({
+    devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+    isMobile: isMobileDevice,
+    isLowEndGpu: false,
+    isSoftwareRenderer: false,
+    onChange() {
+      notify('dynamicRes');
+    },
+  });
+  governor.setMode(
+    initialQualityMode === QUALITY_MODES.HIGH
+      ? 'high'
+      : initialQualityMode === QUALITY_MODES.LOW
+        ? 'low'
+        : 'auto'
+  );
+
   return {
     state,
 
@@ -230,6 +256,26 @@ export function createSettings(search = window.location.search) {
 
     get autoQualityTier() {
       return shouldAutoPreferLow() ? QUALITY_TIERS.LOW : QUALITY_TIERS.HIGH;
+    },
+
+    get isMobileDevice() {
+      return isMobileDevice;
+    },
+
+    getDynamicRung() {
+      return governor.rung;
+    },
+
+    getDynamicResState() {
+      return governor.getState();
+    },
+
+    adaptFrameTime(dtSeconds, opts) {
+      return governor.adapt(dtSeconds, opts);
+    },
+
+    holdDynamicRes() {
+      governor.hold();
     },
 
     /**
@@ -252,6 +298,13 @@ export function createSettings(search = window.location.search) {
           /mali-g3|mali-g5|mali-t|mali-4|adreno.*(3\d\d|4\d\d|5\d\d|61\d)|powervr|intel.*(hd graphics [2345]\d\d|uhd graphics 60[05])/i.test(
             gpuStr
           );
+
+        governor.setHardware({
+          isMobile: isMobileDevice,
+          isLowEndGpu: autoState.isLowEndGpu,
+          isSoftwareRenderer: autoState.isSoftwareRenderer,
+          devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+        });
 
         if (state.qualityMode === QUALITY_MODES.AUTO && shouldAutoPreferLow()) {
           if (state.quality !== QUALITY_TIERS.LOW) {
@@ -352,9 +405,17 @@ export function createSettings(search = window.location.search) {
         resetAutoSampling();
       }
       const nextTier = resolveQualityTier(nextMode, shouldAutoPreferLow());
-      if (state.qualityMode === nextMode && state.quality === nextTier) return nextTier;
+      const changed = state.qualityMode !== nextMode || state.quality !== nextTier;
       state.qualityMode = nextMode;
       state.quality = nextTier;
+      governor.setMode(
+        nextMode === QUALITY_MODES.HIGH
+          ? 'high'
+          : nextMode === QUALITY_MODES.LOW
+            ? 'low'
+            : 'auto'
+      );
+      if (!changed) return nextTier;
       persist();
       notify('quality');
       return nextTier;
@@ -366,9 +427,17 @@ export function createSettings(search = window.location.search) {
         resetAutoSampling();
       }
       const nextTier = resolveQualityTier(nextMode, shouldAutoPreferLow());
-      if (state.qualityMode === nextMode && state.quality === nextTier) return nextTier;
+      const changed = state.qualityMode !== nextMode || state.quality !== nextTier;
       state.qualityMode = nextMode;
       state.quality = nextTier;
+      governor.setMode(
+        nextMode === QUALITY_MODES.HIGH
+          ? 'high'
+          : nextMode === QUALITY_MODES.LOW
+            ? 'low'
+            : 'auto'
+      );
+      if (!changed) return nextTier;
       persist();
       notify('quality');
       return nextTier;
@@ -461,17 +530,17 @@ export function createSettings(search = window.location.search) {
     },
 
     /**
-     * Pixel ratio cap per quality tier (PLAN.md section 5).
+     * Pixel ratio cap driven by the dynamic resolution governor (mobile capped <= 1.5 Auto / <= 1.75 High).
      */
     getMaxPixelRatio() {
-      return state.quality === QUALITY_TIERS.LOW ? 1.25 : 2.0;
+      return governor.rung.ratio;
     },
 
     /**
-     * Shadow map resolution per quality tier (PLAN.md section 5).
+     * Shadow map resolution driven by the dynamic resolution governor.
      */
     getShadowMapSize() {
-      return state.quality === QUALITY_TIERS.LOW ? 1024 : 2048;
+      return governor.rung.shadowSize;
     },
 
     /**

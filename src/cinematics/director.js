@@ -613,15 +613,7 @@ export function createCinematicDirector({
   // Per frame
   // ---------------------------------------------------------------------------
   function pollGamepad() {
-    if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
-    let down = false;
-    const pads = navigator.getGamepads();
-    for (const pad of pads) {
-      if (!pad) continue;
-      for (const b of PAD_SKIP_BUTTONS) {
-        if (pad.buttons[b]?.pressed) down = true;
-      }
-    }
+    const down = Boolean(input?.isPadButtonDown?.(PAD_SKIP_BUTTONS));
     if (down && !padPrev) requestSkip();
     padPrev = down;
   }
