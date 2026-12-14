@@ -205,6 +205,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let telegraphSoundCount = 0;
   let playerHurtSoundCount = 0;
   let armorPickupSoundCount = 0;
+  let doorWarningSoundCount = 0;
   let reloadBeatSoundCount = 0;
   let reloadSampleVoiceCount = 0;
   let reloadMagOutPlayCount = 0;
@@ -1052,11 +1053,20 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   }
 
   /** Per voice gain stage so the BVS recipes sit at their original relative levels. */
-  function synthOut(level) {
+  function synthOut(level, panner = null) {
     const out = ctx.createGain();
     out.gain.value = level;
-    out.connect(worldSfxBus || sfxBus);
-    setTimeout(() => out.disconnect(), 1500);
+    const bus = worldSfxBus || sfxBus;
+    if (panner) {
+      out.connect(panner);
+      panner.connect(bus);
+    } else {
+      out.connect(bus);
+    }
+    setTimeout(() => {
+      out.disconnect();
+      panner?.disconnect();
+    }, 1500);
     return out;
   }
 
@@ -1260,6 +1270,16 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
         }
       };
     }
+  }
+
+  /** Positional breach warning: a latch clunk, then two short flat buzzer blips (no sweep). */
+  function playDoorWarning(worldPos) {
+    doorWarningSoundCount += 1;
+    if (!unlock() || !ctx) return;
+    const o = synthOut(0.9, createPositionalPanner(worldPos));
+    synthBurst(o, { type: 'bandpass', f0: 900, f1: 320, dur: 0.12, gain: 0.8, q: 1.4 });
+    synthTone(o, { type: 'triangle', f0: 620, dur: 0.14, gain: 0.5, delay: 0.16 });
+    synthTone(o, { type: 'triangle', f0: 620, dur: 0.14, gain: 0.5, delay: 0.4 });
   }
 
   /**
@@ -1582,6 +1602,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       telegraphSoundCount,
       playerHurtSoundCount,
       armorPickupSoundCount,
+      doorWarningSoundCount,
       reloadBeatSoundCount,
       reloadMagOutLoaded: Boolean(reloadMagOutBuffer),
       reloadMagInLoaded: Boolean(reloadMagInBuffer),
@@ -1682,6 +1703,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     playArmorPickup,
     playEnemyShot,
     playEnemyTelegraph,
+    playDoorWarning,
     playPlayerHurt,
     playReloadBeat,
     stopReloadFoley,

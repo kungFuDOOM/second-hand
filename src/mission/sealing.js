@@ -447,6 +447,12 @@ export function createSealingMission({
     }
   }
 
+  /** Door lamp and buzzer for the mezzanine breach; does nothing if already running. */
+  function warnBreach() {
+    const at = s1Section?.startBreachWarning?.();
+    if (at) audio?.playDoorWarning?.(at);
+  }
+
   /**
    * Puts the corridor (side door, ASF groups, opening magazine) in the state a step expects.
    * `rebuild` is true whenever the player did not simply walk into the step. A debug skip to the first
@@ -454,6 +460,8 @@ export function createSealingMission({
    */
   function applyCorridorState(stepId, { rebuild, fromCheckpoint, immediateDoor }) {
     const idx = stepIndexOf(stepId);
+    if (idx < CORNER_STEP_INDEX || rebuild) s1Section?.clearBreachWarning?.();
+    if (stepId === 'bulkhead_corner') warnBreach();
     s1Section?.setSideDoorOpen(idx >= CORNER_STEP_INDEX, {
       immediate: immediateDoor || idx >= FIRST_SHIFT_STEP_INDEX,
     });
@@ -693,6 +701,7 @@ export function createSealingMission({
     pickups?.setGroupActive(S3_ARMOR_GROUP, false);
     s3Section?.setExitGuideVisible?.(false);
     s1Section?.setSideDoorOpen(false, { immediate: true });
+    s1Section?.clearBreachWarning?.();
     s2Section?.clearGuidance?.();
     if (restoreSandbox) {
       enemies?.activateGroup('merrow', { alertPlayer: false, resetBeforeActivate: true });
@@ -921,6 +930,12 @@ export function createSealingMission({
       // Polled as well, for running past the troopers and for debug killAllEnemies().
       checkContactBroken();
     } else if (step.id === 'push_through') {
+      if (
+        (inCorridor && px >= S1_TRIGGERS.breachWarnX) ||
+        stepTime >= S1_TRIGGERS.breachDelaySeconds - S1_TRIGGERS.breachWarnSeconds
+      ) {
+        warnBreach();
+      }
       // Breach behind a player who pushes on, or flush out one who hangs back.
       if ((inCorridor && player.pos.x >= S1_TRIGGERS.breachX) || stepTime >= S1_TRIGGERS.breachDelaySeconds) {
         advanceStep();
@@ -973,6 +988,7 @@ export function createSealingMission({
       wave2Remaining: countAlive(S3_WAVE2_GROUP),
       sectionComplete,
       sideDoorOpen: Boolean(s1Section?.sideDoorOpen),
+      breachWarning: Boolean(s1Section?.breachWarning),
       denyMessage: getDenyMessage(),
       checkpointKey: CHECKPOINT_STORAGE_KEY,
       checkpoint: lastCheckpoint

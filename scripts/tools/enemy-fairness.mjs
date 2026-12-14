@@ -74,9 +74,46 @@ function stats(soldiers, distance, armor) {
   return `median ${at(0.5)} s (fastest 5%: ${at(0.05)} s)`;
 }
 
+/** Rounds that have to land to kill a fresh player. */
+function hitsToKill(armor) {
+  const player = createPlayer();
+  player.resetArmor(armor);
+  let hits = 0;
+  while (!player.dead) {
+    player.applyDamage(T.shotDamage);
+    hits += 1;
+  }
+  return hits;
+}
+
+/** Average rounds one soldier fires to kill, first sight ramp included. */
+function shotsToKill(distance, armor) {
+  const rand = mulberry32(2650);
+  const need = hitsToKill(armor);
+  let shots = 0;
+  for (let run = 0; run < RUNS; run++) {
+    let hits = 0;
+    for (const t of shotTimes(rand)) {
+      shots += 1;
+      if (rand() < enemyHitChance({ distance, sightSeconds: t })) hits += 1;
+      if (hits >= need) break;
+    }
+  }
+  return shots / RUNS;
+}
+
 const pct = (v) => `${(v * 100).toFixed(1)}%`;
 console.log(`round damage ${T.shotDamage}, telegraph ${T.telegraphDuration} s, player standing in the open`);
 console.log('kill times run from the first round fired, including the pauses between bursts\n');
+console.log(`hits to kill 100 hp: ${hitsToKill(0)} with 0 armor, ${hitsToKill(50)} with 50 armor`);
+for (const d of [5, 10, 16, 25]) {
+  const rate = (sightSeconds) => pct(enemyHitChance({ distance: d, sightSeconds }));
+  console.log(
+    `${String(d).padStart(2)} m  hit chance at first sight ${rate(0)}, full focus ${rate(T.aimFocusSeconds)}, ` +
+      `shots to kill ${shotsToKill(d, 0).toFixed(1)} (0 armor) ${shotsToKill(d, 50).toFixed(1)} (50 armor)`
+  );
+}
+console.log('');
 for (const d of DISTANCES) {
   console.log(`${d} m`);
   console.log(`  first burst hit rate      ${pct(firstBurstRate(d))}`);
