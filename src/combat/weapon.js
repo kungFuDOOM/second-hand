@@ -20,7 +20,6 @@ export const WEAPON_STATES = Object.freeze({
 export const WEAPON_TUNING = Object.freeze({
   name: 'Sexton-45',
   auto: true,
-  soundRate: 1,
   reloadSoundRate: 1,
   magSize: 30,
   maxReserve: 120,
@@ -71,7 +70,6 @@ export const PISTOL_TUNING = Object.freeze({
   damage: 18,
   headDamage: 40,
   fireBufferSeconds: 0.15,
-  soundRate: 1.35,
   reloadSoundRate: 1.15,
 
   hipSpreadBase: 0.009,
@@ -656,7 +654,7 @@ export function createWeapon({
     });
 
     // 4. Sample-based gunshot audio + crisp gamepad haptic pulse (stronger on hits/kills).
-    audio?.playGunshot?.({ timeline, rate: tuning.soundRate });
+    audio?.playGunshot?.({ timeline, weapon: active });
     if (input?.activeDevice === 'gamepad') {
       if (killed) {
         input.rumble(0.45, 0.72, 95);
