@@ -68,7 +68,7 @@ sat = fx(shot, Pedalboard([Distortion(drive_db=14), LowpassFilter(6500), Gain(-1
 g = mix((shot, 0, 1.0), (crack, 0, 0.45), (sat, 0, 1.0), (sub(0.16, 120, 52, 0.05, 0.8), 0, 1.0))
 g = fx(g, Pedalboard([HighpassFilter(35), Compressor(threshold_db=-16, ratio=5, attack_ms=0.5, release_ms=80),
                       Reverb(room_size=0.22, damping=0.55, wet_level=0.1, dry_level=0.95, width=0.0)]))
-finish(g, 0.6, 260, 'smg-shot')
+# The player shot is now built by weapons.py; `g` only feeds the enemy variant below.
 
 # ---- Distant variant of the shot for enemy fire: lowpassed, more room, less transient
 d = fx(g, Pedalboard([LowpassFilter(2600), HighpassFilter(90), Reverb(room_size=0.6, damping=0.6, wet_level=0.35, dry_level=0.6, width=0.0), Gain(-4)]))

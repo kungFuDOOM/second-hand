@@ -208,7 +208,7 @@ export function createSoldierRigPose(model, rig, foregripAnchor = null) {
   /**
    * Applies living human procedural layers OR directional death collapse on top of mixer pose.
    */
-  function apply({ motion, peekLeanRad = 0, peekOffsetSide = 0, aiming = false, hasModernRifle = false }) {
+  function apply({ motion, peekLeanRad = 0, peekOffsetSide = 0, aiming = false, hasModernRifle = false, legsSolved = false }) {
     if (!motion) return;
 
     model.updateMatrixWorld(true);
@@ -264,7 +264,8 @@ export function createSoldierRigPose(model, rig, foregripAnchor = null) {
     // --- LIVING HUMAN MOTION MODE ---
     // 1. Subtle breathing, weight shift & cover peek lateral step
     const sideShift = motion.weightShiftX + peekOffsetSide;
-    if (Math.abs(sideShift) > 1e-4 || Math.abs(motion.breathY) > 1e-4) {
+    // With IK legs the pelvis is moved before the solve, or it would drag the knees off the feet.
+    if (!legsSolved && (Math.abs(sideShift) > 1e-4 || Math.abs(motion.breathY) > 1e-4)) {
       addBodyOffset(sideShift, -motion.breathY, 0);
     }
 
