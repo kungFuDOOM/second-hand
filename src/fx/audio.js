@@ -1124,7 +1124,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       src.playbackRate.setValueAtTime(pitch, now);
 
       const voiceGain = ctx.createGain();
-      voiceGain.gain.setValueAtTime(GUN_SAMPLE_GAIN * 0.85, now);
+      voiceGain.gain.setValueAtTime(GUN_SAMPLE_GAIN, now);
 
       const bodyHp = ctx.createBiquadFilter();
       bodyHp.type = 'highpass';
@@ -1237,7 +1237,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     if (isHead) {
       // Dry player bus: never muffled by the Shift slow-mo world lowpass, and louder than the
       // gunshot so the BVS headshot confirm reads clearly over bursts.
-      const o = synthOut(1.35, null, sfxBus);
+      const o = synthOut(1.7, null, sfxBus);
       synthBurst(o, { type: 'highpass', f0: 7000, f1: 5000, dur: 0.016, gain: 1.0 });
       synthTone(o, { type: 'square', f0: 2600, f1: 1500, dur: 0.022, gain: 0.35 });
       synthBurst(o, { type: 'bandpass', f0: 2800, f1: 1300, dur: 0.065, gain: 1.4, q: 2.5, delay: 0.028 });
