@@ -6,8 +6,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 export const S2_BOUNDS = Object.freeze({
   minX: -25.4,
   maxX: -16.2,
-  minZ: -3.5,
-  maxZ: 3.5,
+  minZ: -7.0,
+  maxZ: 7.0,
   // Solid NOW barrier span formed by sealing-s1-bulkhead (-20.44..-20.00) + now-west-seal-wall (-20.00..-18.20).
   midWallMinX: -20.44,
   midWallMaxX: -18.2,
@@ -90,10 +90,10 @@ function createGuidanceChevronGeometry() {
  * - Opens Merrow's THEN west viaduct portal (removing the invisible west bound and
  *   center bollards in THEN while leaving the NOW sealed bulkhead and west containment
  *   wall 100% solid from x = -20.44 to -18.20).
- * - Builds a sunlit 3-bay THEN 2411 sandstone stone arcade (x = -25.0 to -16.6)
- *   spanning directly across the NOW bulkhead plane with transverse stone arches,
- *   side colonnade arches, open sky pergola rafters, hanging warm lanterns, flanking
- *   stone planters, cascading ivy/vines, and framing autumn trees.
+ * - Builds a sunlit, walled THEN 2411 arcade court (x = -25.4 to -20, z = -7 to 7) that
+ *   narrows through the viaduct portal into the market, with side colonnade arches,
+ *   transverse arches and pergola rafters over the portal bay, warm lanterns, flanking
+ *   stone planters, cascading ivy/vines, and autumn trees behind the West wall.
  * - All static geometry merges into levelMerrow's existing GeometryBatcher and single
  *   instanced foliage mesh (0 new runtime lights, minimal draw call growth).
  * - Includes one pre-warmable diegetic golden guidance marker for the first-shift beat.
@@ -136,6 +136,29 @@ export function buildThenArcadeSection(ctx) {
   ];
 
   // =========================================================================
+  // 0. THEN ARCADE COURT SHELL: 14 m wide walled court, open to the market through the viaduct portal
+  // =========================================================================
+  addThenSolid('harbourCobbles', -23.05, -0.25, 0.0, 5.7, 0.5, 15.2, { id: 'then-s2-court-floor', tag: 'floor' }, {
+    castShadow: false,
+    receiveShadow: true,
+    boxUvScale: 0.42,
+  });
+  addThenSolid('sandstone', -25.65, 2.0, 0.0, 0.5, 4.0, 15.6, { id: 'then-s2-court-wall-w', tag: 'wall' }, { boxUvScale: 0.4 });
+  batcher.addBox(LAYER_THEN, 'sandstoneTrim', -25.65, 4.08, 0.0, 0.7, 0.2, 15.6, { bevel: 0.03, boxUvScale: 0.42 });
+  batcher.addBox(LAYER_THEN, 'sandstoneTrim', -25.38, 0.2, 0.0, 0.1, 0.4, 14.0, { boxUvScale: 0.42 });
+  for (const side of [-1, 1]) {
+    const sideTag = side < 0 ? 'n' : 's';
+    addThenSolid('sandstone', -22.9, 2.0, side * 7.3, 6.0, 4.0, 0.6, { id: `then-s2-court-wall-${sideTag}`, tag: 'wall' }, {
+      boxUvScale: 0.4,
+    });
+    batcher.addBox(LAYER_THEN, 'sandstoneTrim', -22.9, 4.08, side * 7.3, 6.0, 0.2, 0.8, { bevel: 0.03, boxUvScale: 0.42 });
+  }
+  // Locked garden gate in the West wall.
+  batcher.addBox(LAYER_THEN, 'sandstoneTrim', -25.36, 1.5, 0.0, 0.14, 3.0, 3.2, { bevel: 0.03, boxUvScale: 0.42 });
+  batcher.addBox(LAYER_THEN, 'warmWood', -25.28, 1.35, 0.0, 0.1, 2.7, 2.5, { boxUvScale: 0.55 });
+  for (const gy of [0.6, 2.1]) batcher.addBox(LAYER_THEN, 'ironWork', -25.22, gy, 0.0, 0.05, 0.12, 2.4, { castShadow: false });
+
+  // =========================================================================
   // 1. THEN STONE ARCADE FLOOR INLAY & THRESHOLD BANDS (Layer 1, visual trim)
   // =========================================================================
   // Smooth sandstone arcade runner covering the -20.2..-19.7 cobble seam cleanly (0 z-fighting).
@@ -159,17 +182,18 @@ export function buildThenArcadeSection(ctx) {
   // =========================================================================
   // 2. FOUR PAIRS OF SANDSTONE PIERS + TRANSVERSE & SIDE ARCHES (x = -25.0..-16.6)
   // =========================================================================
-  // Piers sit at z = +/-3.15 (inner face z = +/-2.81), leaving 5.62 m clear aisle:
-  // wider than the NOW ration corridor (z = -2.2..+2.2) so shifting at the bulkhead
-  // never clips a column and always lands cleanly in the sunlit stone arcade.
+  // The West pairs line the court walls, so the court itself is open to the sky. The East pairs stand
+  // inside the viaduct portal (z = +/-5) with a 7.7 m clear aisle into the market.
   const pierXs = [-25.0, -22.2, -19.4, -16.6];
-  const pierZ = 3.15;
+  const pierZs = [6.3, 6.3, 4.2, 4.2];
 
   const transverseArchShape = makeArchSpandrelShape(6.9, 2.75, 2.58);
   const sideArchShape = makeArchSpandrelShape(2.8, 1.45, 1.08);
 
   for (let i = 0; i < pierXs.length; i++) {
     const px = pierXs[i];
+    const pierZ = pierZs[i];
+    const hasArch = i >= 2;
 
     // Transverse sandstone paving threshold inlay aligned under each arch.
     batcher.addBox(LAYER_THEN, 'sandstoneTrim', px, 0.014, 0.0, 0.54, 0.028, 5.1, {
@@ -209,28 +233,30 @@ export function buildThenArcadeSection(ctx) {
       });
     }
 
-    // Grand transverse semicircular stone arch spanning North-South across the arcade aisle.
-    // Rotated +PI/2 around Y so local X spans Z (-3.45..+3.45) and extrusion depth runs along +X.
-    batcher.addExtrusion(
-      LAYER_THEN,
-      'sandstone',
-      transverseArchShape,
-      { depth: 0.56, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 2 },
-      { pos: [px - 0.28, 2.6, 0.0], rot: [0, Math.PI * 0.5, 0], boxUvScale: 0.38 }
-    );
-    // Carved keystone accent at crown of each transverse arch.
-    batcher.addBox(LAYER_THEN, 'sandstoneTrim', px, 5.24, 0.0, 0.66, 0.38, 0.46, {
-      bevel: 0.03,
-      boxUvScale: 0.48,
-    });
-    // Upper stone parapet coping across the arch top.
-    batcher.addBox(LAYER_THEN, 'sandstoneTrim', px, 5.44, 0.0, 0.72, 0.2, 7.1, {
-      bevel: 0.03,
-      boxUvScale: 0.42,
-    });
+    if (hasArch) {
+      // Grand transverse stone arch spanning North-South across the arcade aisle.
+      // Rotated +PI/2 around Y so local X spans Z (-4.83..+4.83) and extrusion depth runs along +X.
+      batcher.addExtrusion(
+        LAYER_THEN,
+        'sandstone',
+        transverseArchShape,
+        { depth: 0.56, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 2 },
+        { pos: [px - 0.28, 2.6, 0.0], rot: [0, Math.PI * 0.5, 0], scale: [1.4, 1, 1], boxUvScale: 0.38 }
+      );
+      // Carved keystone accent at crown of each transverse arch.
+      batcher.addBox(LAYER_THEN, 'sandstoneTrim', px, 5.24, 0.0, 0.66, 0.38, 0.46, {
+        bevel: 0.03,
+        boxUvScale: 0.48,
+      });
+      // Upper stone parapet coping across the arch top.
+      batcher.addBox(LAYER_THEN, 'sandstoneTrim', px, 5.44, 0.0, 0.72, 0.2, 9.8, {
+        bevel: 0.03,
+        boxUvScale: 0.42,
+      });
+    }
 
-    // Warm wrought-iron hanging lantern suspended at the crown of the inner transverse arches.
-    if (i === 1 || i === 2) {
+    // Warm wrought-iron hanging lantern suspended at the crown of the portal arch.
+    if (i === 2) {
       batcher.addCylinder(LAYER_THEN, 'ironWork', px, 4.78, 0.0, 0.025, 0.025, 0.82, 6, {
         castShadow: false,
       });
@@ -247,10 +273,10 @@ export function buildThenArcadeSection(ctx) {
         receiveShadow: false,
       });
     } else {
-      // Warm iron wall-bracket lanterns on the entrance and market-exit piers.
+      // Warm iron wall-bracket lanterns on the court and market-exit piers.
       for (const side of [-1, 1]) {
-        const lz = side * 2.52;
-        batcher.addBox(LAYER_THEN, 'ironWork', px, 2.74, side * 2.72, 0.1, 0.08, 0.46, {
+        const lz = side * (pierZ - 0.63);
+        batcher.addBox(LAYER_THEN, 'ironWork', px, 2.74, side * (pierZ - 0.43), 0.1, 0.08, 0.46, {
           castShadow: false,
         });
         batcher.addBox(LAYER_THEN, 'ironWork', px, 2.94, lz, 0.3, 0.08, 0.3, {
@@ -264,8 +290,8 @@ export function buildThenArcadeSection(ctx) {
       }
     }
 
-    // Side arcade arches & open sunlit pergola rafters between adjacent pier bays.
-    if (i < pierXs.length - 1) {
+    // Side arcade arches between pier pairs on the same line; pergola rafters over the portal bay only.
+    if (i < pierXs.length - 1 && pierZs[i + 1] === pierZ) {
       const nextX = pierXs[i + 1];
       const midX = (px + nextX) * 0.5;
       const baySpan = nextX - px;
@@ -282,9 +308,9 @@ export function buildThenArcadeSection(ctx) {
       }
 
       // Open weathered-timber pergola rafters spanning overhead (lets golden sky & sunbeams pour through).
-      for (let r = 0; r < 3; r++) {
+      for (let r = 0; hasArch && r < 3; r++) {
         const rx = px + ((r + 1) / 4) * baySpan;
-        batcher.addBox(LAYER_THEN, 'warmWood', rx, 5.14, 0.0, 0.14, 0.18, 6.6, {
+        batcher.addBox(LAYER_THEN, 'warmWood', rx, 5.14, 0.0, 0.14, 0.18, 9.2, {
           bevel: 0.02,
           boxUvScale: 0.55,
         });
@@ -292,34 +318,37 @@ export function buildThenArcadeSection(ctx) {
     }
   }
 
-  // Longitudinal sandstone cornices linking all four arches along North & South flanks.
+  // Longitudinal sandstone cornices linking each pair of piers along North & South flanks.
   for (const side of [-1, 1]) {
-    batcher.addBox(LAYER_THEN, 'sandstoneTrim', -20.8, 4.26, side * pierZ, 9.2, 0.26, 0.66, {
-      bevel: 0.03,
-      boxUvScale: 0.42,
-    });
-    batcher.addBox(LAYER_THEN, 'sandstone', -20.8, 5.06, side * pierZ, 9.1, 0.56, 0.54, {
-      bevel: 0.03,
-      boxUvScale: 0.4,
-    });
+    for (const [cx, cz, hasParapet] of [[-23.6, 6.3, false], [-18.0, 4.2, true]]) {
+      batcher.addBox(LAYER_THEN, 'sandstoneTrim', cx, 4.26, side * cz, 3.6, 0.26, 0.66, {
+        bevel: 0.03,
+        boxUvScale: 0.42,
+      });
+      if (!hasParapet) continue;
+      batcher.addBox(LAYER_THEN, 'sandstone', cx, 5.06, side * cz, 3.5, 0.56, 0.54, {
+        bevel: 0.03,
+        boxUvScale: 0.4,
+      });
+    }
   }
 
   // Low beveled sandstone garden balustrade walls tying the arcade neatly into Merrow's West Viaduct piers
-  // at x = -19.2 (bridging z = +/-3.49 to +/-5.0 cleanly so the arcade feels built into the historic wall).
+  // at x = -19.2 (bridging z = +/-4.54 to +/-5.0 cleanly so the arcade feels built into the historic wall).
   for (const side of [-1, 1]) {
     const sideTag = side < 0 ? 'n' : 's';
     addThenSolid(
       'sandstone',
       -19.2,
       0.56,
-      side * 4.25,
+      side * 4.77,
       1.1,
       1.12,
-      1.65,
+      0.46,
       { id: `then-s2-viaduct-wing-${sideTag}`, tag: 'wall' },
       { bevel: 0.04, boxUvScale: 0.42 }
     );
-    batcher.addBox(LAYER_THEN, 'sandstoneTrim', -19.2, 1.18, side * 4.25, 1.24, 0.14, 1.76, {
+    batcher.addBox(LAYER_THEN, 'sandstoneTrim', -19.2, 1.18, side * 4.77, 1.24, 0.14, 0.5, {
       bevel: 0.03,
     });
   }
@@ -327,12 +356,16 @@ export function buildThenArcadeSection(ctx) {
   // =========================================================================
   // 3. LUSH PLANTS, STONE PLANTERS, CASCADING VINES & FRAMING AUTUMN TREES
   // =========================================================================
-  // Flanking stone planters in every side bay (tucked at z = +/-3.55, clear of central walk lane).
-  const bayMidXs = [-23.6, -20.8, -18.0];
-  for (let b = 0; b < bayMidXs.length; b++) {
-    const bx = bayMidXs[b];
+  // Flanking stone planters in every side bay: against the court walls, and beside the portal aisle.
+  const planterBays = [
+    { bx: -23.6, planterZ: 6.5, width: 1.5 },
+    { bx: -21.1, planterZ: 6.5, width: 1.5 },
+    { bx: -18.0, planterZ: 4.35, width: 1.78 },
+  ];
+  for (let b = 0; b < planterBays.length; b++) {
+    const { bx, planterZ, width } = planterBays[b];
     for (const side of [-1, 1]) {
-      const bz = side * 3.55;
+      const bz = side * planterZ;
       const sideTag = side < 0 ? 'n' : 's';
 
       addThenSolid(
@@ -340,14 +373,14 @@ export function buildThenArcadeSection(ctx) {
         bx,
         0.34,
         bz,
-        1.78,
+        width,
         0.68,
         0.92,
         { id: `then-s2-planter-${b}-${sideTag}`, tag: 'prop' },
         { bevel: 0.04, boxUvScale: 0.48 }
       );
-      batcher.addBox(LAYER_THEN, 'sandstoneTrim', bx, 0.7, bz, 1.9, 0.1, 1.04, { bevel: 0.025 });
-      batcher.addBox(LAYER_THEN, 'planterSoil', bx, 0.67, bz, 1.56, 0.1, 0.72, { castShadow: false });
+      batcher.addBox(LAYER_THEN, 'sandstoneTrim', bx, 0.7, bz, width + 0.12, 0.1, 1.04, { bevel: 0.025 });
+      batcher.addBox(LAYER_THEN, 'planterSoil', bx, 0.67, bz, width - 0.22, 0.1, 0.72, { castShadow: false });
 
       // Terracotta-brick potted accent urn resting on the inner corner of the stone planter.
       batcher.addCylinder(LAYER_THEN, 'brick', bx + 0.58, 0.94, bz - side * 0.06, 0.22, 0.16, 0.42, 8, {
@@ -382,7 +415,7 @@ export function buildThenArcadeSection(ctx) {
         arcadeFoliage.push({
           x: vx,
           y: vy,
-          z: side * (2.82 + rand() * 0.35),
+          z: side * (planterZ - 0.53 + rand() * 0.35),
           rx: (rand() - 0.5) * 0.4,
           ry: rand() * Math.PI * 2,
           rz: (rand() - 0.5) * 0.4,
@@ -395,9 +428,9 @@ export function buildThenArcadeSection(ctx) {
     }
   }
 
-  // Market-exit flanking stone flower planters at x = -16.6, z = +/-4.35 welcoming into Merrow street.
+  // Market-exit flanking stone flower planters at x = -16.6, z = +/-5.75 welcoming into Merrow street.
   for (const side of [-1, 1]) {
-    const mz = side * 4.35;
+    const mz = side * 5.75;
     const sideTag = side < 0 ? 'n' : 's';
     addThenSolid(
       'sandstone',
@@ -431,10 +464,10 @@ export function buildThenArcadeSection(ctx) {
     }
   }
 
-  // Two sunlit ornamental autumn trees flanking the garden entrance to the stone arcade (x = -26.4, z = +/-4.6).
+  // Two sunlit autumn trees behind the West wall of the court (backdrop only, out of reach).
   const arcadeTrees = [
-    { x: -26.4, z: -4.6, h: 4.6, gold: true },
-    { x: -26.4, z: 4.6, h: 4.4, gold: false },
+    { x: -26.9, z: -4.6, h: 6.4, gold: true },
+    { x: -26.9, z: 4.6, h: 6.0, gold: false },
   ];
   for (let i = 0; i < arcadeTrees.length; i++) {
     const t = arcadeTrees[i];

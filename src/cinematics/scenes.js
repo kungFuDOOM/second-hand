@@ -156,7 +156,7 @@ const SPOTTED = {
       dur: 3.4,
       cam: {
         pos: [rel(-0.7, 1.7, 0.5), rel(2.6, 1.7, 0.2)],
-        look: [[-25.0, 1.4, -0.2]],
+        look: [[-30.7, 1.4, 0.2]],
         fov: [50, 40],
       },
     },
@@ -165,15 +165,15 @@ const SPOTTED = {
       dur: 4.8,
       cam: {
         pos: [[-34.2, 1.45, 0.1], [-33.0, 1.45, 0.1]],
-        look: [[-24.0, 1.35, 0.0]],
+        look: [[-30.5, 1.35, -5.0]],
         fov: [30, 26],
         sway: 0.006,
       },
     },
   ],
   actors: [
-    { id: 'm1', variant: 'asf', at: [-24.6, 0, -0.9], yaw: 0, clip: 'Idle_Gun' },
-    { id: 'm2', variant: 'asf', at: [-23.0, 0, 0.7], yaw: 0, clip: 'Idle_Gun' },
+    { id: 'm1', variant: 'asf', at: [-30.5, 0, -5.0], yaw: 0, clip: 'Idle_Gun' },
+    { id: 'm2', variant: 'asf', at: [-31.0, 0, 5.5], yaw: 0, clip: 'Idle_Gun' },
   ],
   cues: [
     { t: 1.0, type: 'face', id: 'm1', yaw: -HALF_PI },

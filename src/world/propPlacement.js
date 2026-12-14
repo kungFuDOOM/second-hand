@@ -16,21 +16,35 @@ const solid = { solid: true };
 // Wall yaws: N faces +Z, S faces -Z, W faces +X, E faces -X.
 const N = 0, S = PI, W = PI / 2, E = -PI / 2;
 
-// --- NOW ration corridor (x -43..-21, walls at z = +/-2.2, ceiling 3.2) ---
-for (const x of [-41.5, -38.4, -35.3, -24.8]) put(NOW, 'pipe_cluster', x, 0, -2.2, N);
-for (const x of [-42, -38.9, -35.8, -32.7, -25.4, -22.4]) put(NOW, 'cable_tray', x, 0, 2.2, S);
-for (const x of [-40.2, -33.2, -22.2]) put(NOW, 'fuse_box', x, 0, 2.2, S);
-for (const x of [-42.4, -36.8, -31.0, -25.8]) put(NOW, 'wall_conduit', x, 0, -2.2, N);
-for (const x of [-38.2, -34.6, -23.4]) put(NOW, 'vent_grille', x, 0, -2.2, N);
-for (const x of [-41.6, -35.2, -28.6, -23.2]) put(NOW, 'wall_lamp', x, 0, 2.2, S);
-for (const x of [-33.0, -26.6]) put(NOW, 'extinguisher', x, 0, -2.2, N);
-for (const x of [-37.6, -27.2]) put(NOW, 'sign_board', x, -0.1, 2.2, S);
-for (const [x, z] of [[-39.6, 1.75], [-31.8, -1.8], [-26.2, 1.8], [-22.0, -1.8]]) put(NOW, 'litter', x, 0.002, z, x);
-for (const [x, z] of [[-40.6, -1.6], [-30.4, 1.6]]) put(NOW, 'rubble', x, 0, z, 0.3, { detail: false });
-put(NOW, 'barred_opening', -39.0, 2.45, 2.2, S, { detail: false });
-put(NOW, 'barred_opening', -33.8, 2.45, -2.2, N, { detail: false });
-put(NOW, 'breach_rim', -40.4, 3.2, 0.1, 0.4, { scale: 0.8, detail: false });
-put(NOW, 'breach_rim', -30.6, 3.2, -0.2, 2.1, { scale: 0.75, detail: false });
+// --- NOW ration line atrium (walls x -43 / -29, z -10 / 8, ceiling 6, deck at 3.2 along the north wall) ---
+put(NOW, 'pipe_cluster', -43, 0, 5.2, W);
+for (const z of [-7.8, 5.2]) put(NOW, 'pipe_cluster', -29, 0, z, E);
+for (const x of [-41.4, -38.3, -31.2]) put(NOW, 'cable_tray', x, 0, 8, S);
+put(NOW, 'fuse_box', -36.9, 0, 8, S);
+for (const x of [-36.6, -32.6]) put(NOW, 'fuse_box', x, 0, -10, N);
+for (const x of [-40.4, -31.6]) put(NOW, 'wall_conduit', x, 0, -10, N);
+for (const x of [-39.4, -35.2]) put(NOW, 'vent_grille', x, 2.6, -10, N);
+put(NOW, 'wall_lamp', -41.0, 0, 8, S);
+put(NOW, 'wall_lamp', -40.6, 2.8, -10, N);
+put(NOW, 'wall_lamp', -29, 0, -3.2, E);
+put(NOW, 'extinguisher', -29, 0, 3.2, E);
+put(NOW, 'sign_board', -43, -0.1, 2.9, W);
+for (const [x, z] of [[-40.6, 1.75], [-35.2, -1.8], [-37.0, 3.2], [-30.2, 1.9]]) put(NOW, 'litter', x, 0.002, z, x);
+for (const [x, z] of [[-38.6, 2.4], [-31.2, -1.5]]) put(NOW, 'rubble', x, 0, z, 0.3, { detail: false });
+put(NOW, 'barred_opening', -39.5, 4.2, 8, S, { detail: false });
+put(NOW, 'barred_opening', -37.5, 4.8, -10, N, { detail: false });
+put(NOW, 'breach_rim', -38.5, 6, 1.5, 0.4, { scale: 0.8, detail: false });
+put(NOW, 'breach_rim', -31.5, 6, -0.5, 2.1, { scale: 0.75, detail: false });
+
+// --- NOW second hall (walls z = +/-2.5) and sealed vestibule (walls z = +/-5, ceiling 3.2) ---
+put(NOW, 'wall_conduit', -27.6, 0, -2.5, N);
+put(NOW, 'extinguisher', -26.4, 0, -2.5, N);
+put(NOW, 'wall_lamp', -27.0, 0, 2.5, S);
+put(NOW, 'pipe_cluster', -22.8, 0, -5, N);
+put(NOW, 'cable_tray', -22.8, 0, 5, S);
+put(NOW, 'fuse_box', -24.4, 0, 5, S);
+put(NOW, 'vent_grille', -24.3, 0, -5, N);
+for (const [x, z] of [[-26.2, 1.8], [-22.4, -2.2]]) put(NOW, 'litter', x, 0.002, z, x);
 
 // --- NOW Merrow block (walls: north z = -10.2, south z = 9.4, west x = -18.2, east x = 17.6) ---
 put(NOW, 'wreck_truck', -14.6, 0.16, 7.75, 0.03, { solid: true, detail: false });
@@ -87,8 +101,8 @@ export const PROP_PLACEMENTS = Object.freeze(out);
 
 /** Ceiling / lid openings the storm comes through (x, y of the opening, z, radius). */
 export const RIFTS = Object.freeze([
-  { x: -40.4, y: 3.19, z: 0.1, r: 0.8 },
-  { x: -30.6, y: 3.19, z: -0.2, r: 0.75 },
+  { x: -38.5, y: 5.99, z: 1.5, r: 0.8 },
+  { x: -31.5, y: 5.99, z: -0.5, r: 0.75 },
   { x: -7.0, y: 13.9, z: 1.0, r: 2.6 },
   { x: 6.0, y: 13.9, z: 4.4, r: 2.0 },
   { x: 12.6, y: 13.9, z: -2.6, r: 2.3 },
@@ -96,8 +110,8 @@ export const RIFTS = Object.freeze([
 
 /** Barred wall openings (center, yaw) that show the storm and a fire burning outside. */
 export const WINDOWS = Object.freeze([
-  { x: -39.0, y: 2.45, z: 2.19, yaw: S },
-  { x: -33.8, y: 2.45, z: -2.19, yaw: N },
+  { x: -39.5, y: 4.2, z: 7.99, yaw: S },
+  { x: -37.5, y: 4.8, z: -9.99, yaw: N },
 ]);
 
 /** Fire and smoke emitters sit on the wrecks. */
@@ -109,7 +123,7 @@ export const FIRES = Object.freeze([
 ]);
 
 export const PUDDLES = Object.freeze([
-  [-40.4, 0, 0.1, 1.5], [-30.6, 0, -0.2, 1.4], [-36.0, 0, -0.7, 0.9], [-23.6, 0, 0.6, 1.1],
+  [-38.5, 0, 1.5, 1.5], [-31.5, 0, -0.5, 1.4], [-36.0, 0, -0.7, 0.9], [-23.0, 0, 0.6, 1.1],
   [-7.0, 0, 1.0, 3.2], [-12.5, 0, -3.6, 2.0], [-2.0, 0, -4.2, 1.7], [-14.2, 0.16, 7.0, 1.6],
   [6.0, 0, 4.4, 2.6], [12.6, 0, -2.6, 2.9], [9.0, 0, -0.4, 1.4], [15.0, 0.16, 7.2, 1.5],
 ]);

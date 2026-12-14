@@ -245,7 +245,12 @@ async function main() {
             : sh.enemies.find((e) => e.id.startsWith('sealing-s1-asf') && e.state !== 'DEAD' && e.hasLineOfSight);
         if (w.reloading) return foe ? { moveX: Math.sin(t * 3) } : {};
         if (w.ammo <= 5 || (!foe && step === 'push_through' && w.ammo < 15)) return { reload: true, reloadPressed: true };
-        if (!foe) return { lookX: -turn(wrap(-Math.PI / 2 - p.yaw)), lookY: turn(p.pitch), moveZ: 1 };
+        if (!foe) {
+          // Steer for the atrium exit, then the bulkhead: a fixed heading drifts into the wide room's walls.
+          const goalX = p.x < -28.3 ? -28 : -21;
+          const yawErr = wrap(Math.atan2(-(goalX - p.x), p.z) - p.yaw);
+          return { lookX: -turn(yawErr), lookY: turn(p.pitch), moveZ: Math.abs(yawErr) < 0.6 ? 1 : 0 };
+        }
         const dx = foe.aimPoint.x - p.x;
         const dz = foe.aimPoint.z - p.z;
         const yawErr = wrap(Math.atan2(-dx, -dz) - p.yaw);
@@ -729,10 +734,10 @@ async function main() {
       sh.simulate({}, 5.0, 1 / 60, quiet);
       const still = { dead: sh.player.dead, hp: sh.player.health, step: sh.mission.state.stepId, hint: sh.hud.hint };
       const start = die();
-      // Crouch prompt beside the ration pallet while troopers are up.
+      // Crouch prompt beside the first queue barriers while troopers are up.
       sh.mission.skipTo('ration_contact', quiet);
       sh.fire(1, quiet);
-      sh.teleport(-36.8, 0, 0.2, -Math.PI / 2, 0);
+      sh.teleport(-40.4, 0, 0.2, -Math.PI / 2, 0);
       sh.simulate({}, 0.1, 1 / 60, quiet);
       const coverHint = sh.hud.hint;
       sh.simulate({ crouch: true }, 0.1, 1 / 60, quiet);
@@ -752,7 +757,7 @@ async function main() {
     assertCheck(
       failures,
       /crouch/.test(openCheck.coverHint) && openCheck.coverHintAfter !== openCheck.coverHint,
-      'S1 crouch prompt shows beside the pallet and goes away once the player crouches',
+      'S1 crouch prompt shows beside the queue barrier and goes away once the player crouches',
       JSON.stringify({ before: openCheck.coverHint, after: openCheck.coverHintAfter })
     );
     const respawned = (r) => r.died && !r.dead && r.hp > 60 && r.door === (r.step !== 'wake');
@@ -772,6 +777,52 @@ async function main() {
         openCheck.programs === programsStart,
       'S1 death restarts the open from its checkpoint, or the final push from the bulkhead checkpoint',
       JSON.stringify({ start: openCheck.start, corner: openCheck.corner, programs: openCheck.programs })
+    );
+
+    // Open layout: the push group breaches from the mezzanine and reaches the cornered player, the stair
+    // is walkable, and the two timelines never let a shift land in a wall or outside a room.
+    const flow = await page.evaluate(() => {
+      const sh = window.__sh;
+      const quiet = { renderNow: false };
+      const push = () => sh.enemies.filter((e) => /^sealing-s1-asf-[34]$/.test(e.id));
+      sh.mission.skipTo('bulkhead_corner', quiet);
+      const pushStartY = push().map((e) => e.position.y);
+      let sightAfter = -1;
+      for (let t = 0.1; t <= 8 && sightAfter < 0; t += 0.1) {
+        sh.healPlayer();
+        sh.simulate({}, 0.1, 1 / 60, quiet);
+        if (push().some((e) => e.hasLineOfSight)) sightAfter = Number(t.toFixed(1));
+      }
+      const pushAt = push().map((e) => [e.position.x, e.position.y, e.position.z]);
+      sh.mission.skipTo('push_through', quiet);
+      sh.killAllEnemies(quiet);
+      sh.teleport(-42, 0, -2.4, 0, 0);
+      sh.simulate({ moveZ: 1 }, 2.4, 1 / 60, quiet);
+      const stairTop = { x: sh.player.x, y: sh.player.y, z: sh.player.z };
+      const ok = (tl, x, y, z) => sh.testClearance(tl, x, y, z).ok;
+      return {
+        pushStartY,
+        sightAfter,
+        pushAt,
+        stairTop,
+        thenAtrium: ok(0, -36, 0, 0),
+        thenDeck: ok(0, -36, 3.2, -8),
+        thenCourt: [ok(0, -22.5, 0, 4.4), ok(0, -22.5, 0, -4.4)],
+        nowBeside: [ok(1, -22.5, 0, 6.4), ok(1, -22.5, 0, -6.4)],
+      };
+    });
+    assertCheck(
+      failures,
+      flow.pushStartY.length === 2 && flow.pushStartY.every((y) => y > 3) && flow.sightAfter > 0,
+      'S1 push group starts on the mezzanine level and sights the cornered player within 8 s',
+      JSON.stringify({ startY: flow.pushStartY, sightAfter: flow.sightAfter, at: flow.pushAt })
+    );
+    assertCheck(failures, Math.abs(flow.stairTop.y - 3.2) < 0.05, 'S1 mezzanine stair is walkable to the deck', JSON.stringify(flow.stairTop));
+    assertCheck(
+      failures,
+      !flow.thenAtrium && !flow.thenDeck && flow.thenCourt.every(Boolean) && flow.nowBeside.every((v) => !v),
+      'S1/S2 shifts are denied from the atrium and from beside the vestibule, and land safely in the court',
+      JSON.stringify({ atrium: flow.thenAtrium, deck: flow.thenDeck, court: flow.thenCourt, beside: flow.nowBeside })
     );
 
     // Armor pickups: two per fight section in their own timeline, +25 each, back after any restore,

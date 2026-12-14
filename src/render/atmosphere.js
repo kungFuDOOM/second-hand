@@ -252,7 +252,7 @@ function createNowDustMotes(maxCount = 420) {
 
   const sodiumSpots = [
     new THREE.Vector3(-48.6, 1.4, 2.3),  // Pod-bay wreckage fire
-    new THREE.Vector3(-29.6, 2.72, 0.0), // Ration corridor sodium junction
+    new THREE.Vector3(-34.0, 5.1, 0.0),  // Ration line atrium sodium pendant
     new THREE.Vector3(-8.0, 5.4, -1.2),  // West avenue sodium overhead
     new THREE.Vector3(0.2, 3.1, 3.6),    // South checkpoint sodium lamp
   ];
@@ -277,10 +277,10 @@ function createNowDustMotes(maxCount = 420) {
       y = 0.4 + rand() * 2.7;
       z = -3.4 + rand() * 6.8;
     } else if (zonePick < 0.38) {
-      // Narrow Ration Corridor volume: keep motes inside corridor bounds.
-      x = -45.2 + rand() * 24.4;
-      y = 0.45 + rand() * 2.45;
-      z = -1.85 + rand() * 3.7;
+      // Ration line atrium volume: keep motes inside its walls.
+      x = -42.6 + rand() * 13.2;
+      y = 0.45 + rand() * 5.1;
+      z = -9.4 + rand() * 16.8;
     } else {
       x = -17.6 + rand() * 42.4;
       y = minY + rand() * (maxY - minY);
@@ -511,7 +511,7 @@ function createNowEmbers(maxCount = 260) {
 function createNowVentSteam() {
   const rand = mulberry32(26508812);
   const vents = [
-    { pos: [-29.6, 0.35, -1.72], spread: 0.45, rise: 2.2, color: '#9ab4c2' }, // Ration corridor intake
+    { pos: [-29.6, 0.35, -8.6], spread: 0.45, rise: 2.2, color: '#9ab4c2' }, // Ration line atrium intake
     { pos: [-11.8, 0.4, -5.2], spread: 0.65, rise: 3.4, color: '#a8c2d2' },   // West street vent
     { pos: [1.6, 0.4, 5.2], spread: 0.65, rise: 3.2, color: '#c4b49c' },      // Checkpoint warm steam
     { pos: [13.5, 0.45, -4.6], spread: 0.7, rise: 3.6, color: '#9ab8c8' },    // East bulkhead grate
@@ -909,7 +909,8 @@ export function createAtmosphere({ scene, settings }) {
 
   // THEN (2411) warm lantern, stone arcade, canopy, and harbour lighthouse light cards.
   const thenCardSpecs = [
-    { pos: [-22.2, 4.21, 0.0], size: 1.15, color: '#ffd478', intensity: 0.24 },
+    { pos: [-22.2, 2.72, 5.67], size: 0.95, color: '#ffd478', intensity: 0.24 },
+    { pos: [-22.2, 2.72, -5.67], size: 0.95, color: '#ffd478', intensity: 0.24 },
     { pos: [-19.4, 4.21, 0.0], size: 1.15, color: '#ffd680', intensity: 0.24 },
     { pos: [-9.5, 3.94, -5.8], size: 1.05, color: '#ffd478', intensity: 0.22 },
     { pos: [8.5, 3.94, -5.8], size: 1.05, color: '#ffd478', intensity: 0.22 },
@@ -923,10 +924,10 @@ export function createAtmosphere({ scene, settings }) {
   // NOW (2650) sodium pool, Authority LED, and bulkhead beacon light cards across all sections.
   const nowCardSpecs = [
     // Ration Corridor fixtures
-    { pos: [-42.2, 3.0, 0.0], size: 2.0, color: '#8ee0ff', intensity: 0.56 },
-    { pos: [-35.8, 3.0, 0.0], size: 1.95, color: '#8ee0ff', intensity: 0.52 },
-    { pos: [-29.6, 2.9, 0.0], size: 2.65, color: '#ff9028', intensity: 0.76 },
-    { pos: [-24.6, 3.0, 0.0], size: 1.95, color: '#8adfff', intensity: 0.54 },
+    { pos: [-40.5, 5.1, 2.0], size: 2.0, color: '#8ee0ff', intensity: 0.56 },
+    { pos: [-34.0, 5.25, 0.0], size: 2.65, color: '#ff9028', intensity: 0.76 },
+    { pos: [-29.2, 3.1, 0.0], size: 2.2, color: '#ff9028', intensity: 0.6 },
+    { pos: [-22.6, 3.0, 0.0], size: 1.95, color: '#8adfff', intensity: 0.54 },
     { pos: [-20.84, 2.84, 0.0], size: 1.55, color: '#ff2e28', intensity: 0.72 },
     // Merrow avenue & checkpoint fixtures
     { pos: [-8.0, 5.42, -1.2], size: 3.5, color: '#ff8e24', intensity: 0.76 },
@@ -988,11 +989,11 @@ export function createAtmosphere({ scene, settings }) {
       // Pod-bay overhead strip & doorway light cones
       { origin: [-49.1, 3.05, 0.0], dir: [0.06, -1, 0], topR: 0.42, botR: 1.75, length: 3.0, color: '#78d8ee', opacity: 0.156, pool: 0 },
       { origin: [-46.2, 2.95, 0.0], dir: [-0.25, -0.96, 0], topR: 0.36, botR: 1.55, length: 2.95, color: '#8ad4f4', opacity: 0.144, pool: 0 },
-      // Ration corridor sodium pool & cold LED cones
-      { origin: [-42.2, 3.0, 0.0], dir: [0, -1, 0], topR: 0.38, botR: 1.7, length: 2.95, color: '#82d6ff', opacity: 0.175, pool: 0 },
-      { origin: [-35.8, 3.0, 0.0], dir: [0, -1, 0], topR: 0.36, botR: 1.65, length: 2.95, color: '#82d6ff', opacity: 0.156, pool: 0 },
-      { origin: [-29.6, 2.9, 0.0], dir: [0, -1, 0], topR: 0.46, botR: 2.15, length: 2.85, color: '#ff9024', opacity: 0.263, pool: 0 },
-      { origin: [-24.6, 3.0, 0.0], dir: [0, -1, 0], topR: 0.38, botR: 1.7, length: 2.95, color: '#82d6ff', opacity: 0.175, pool: 0 },
+      // Ration line atrium pendants, exit lamp and vestibule LED cones
+      { origin: [-40.5, 5.05, 2.0], dir: [0, -1, 0], topR: 0.42, botR: 2.4, length: 5.0, color: '#82d6ff', opacity: 0.175, pool: 0 },
+      { origin: [-34.0, 5.2, 0.0], dir: [0, -1, 0], topR: 0.55, botR: 2.4, length: 5.15, color: '#ff9024', opacity: 0.12, pool: 0 },
+      { origin: [-29.5, 3.0, 0.0], dir: [0, -1, 0], topR: 0.4, botR: 1.6, length: 2.95, color: '#ff9024', opacity: 0.2, pool: 0 },
+      { origin: [-22.6, 3.0, 0.0], dir: [0, -1, 0], topR: 0.38, botR: 1.7, length: 2.95, color: '#82d6ff', opacity: 0.175, pool: 0 },
       // Merrow avenue sodium pools & cold LED pools
       { origin: [-8.0, 5.42, -1.2], dir: [0, -1, 0], topR: 0.6, botR: 3.5, length: 5.35, color: '#ff8e24', opacity: 0.231, pool: 0 },
       { origin: [3.82, 3.31, -3.2], dir: [0, -1, 0], topR: 0.48, botR: 2.4, length: 3.25, color: '#82d8ff', opacity: 0.181, pool: 0 },
@@ -1011,12 +1012,12 @@ export function createAtmosphere({ scene, settings }) {
           length: 13.8, color: '#9fd2f4', opacity: 0.420, pool: 0,
         }))
       ),
-      // Storm light and fire glow raking in through the two barred corridor windows.
-      { origin: [-39.0, 2.6, 2.15], dir: [-0.2, -0.72, -0.66], topR: 0.42, botR: 1.1, length: 3.5, color: '#ffa050', opacity: 0.450, pool: 0 },
-      { origin: [-33.8, 2.6, -2.15], dir: [0.2, -0.72, 0.66], topR: 0.42, botR: 1.1, length: 3.5, color: '#8cc8ff', opacity: 0.450, pool: 0 },
-      // Corridor ceiling rifts.
-      { origin: [-40.4, 3.15, 0.1], dir: [0.12, -1, 0.05], topR: 0.72, botR: 1.2, length: 3.15, color: '#90c8f0', opacity: 0.24, pool: 0 },
-      { origin: [-30.6, 3.15, -0.2], dir: [0.12, -1, 0.05], topR: 0.68, botR: 1.15, length: 3.15, color: '#90c8f0', opacity: 0.22, pool: 0 },
+      // Storm light and fire glow raking in through the two barred atrium windows.
+      { origin: [-39.5, 4.35, 7.95], dir: [0.2, -0.72, -0.66], topR: 0.42, botR: 1.5, length: 5.6, color: '#ffa050', opacity: 0.4, pool: 0 },
+      { origin: [-37.5, 4.95, -9.95], dir: [0.2, -0.5, 0.85], topR: 0.42, botR: 1.1, length: 3.4, color: '#8cc8ff', opacity: 0.4, pool: 0 },
+      // Atrium ceiling rifts.
+      { origin: [-38.5, 5.95, 1.5], dir: [0.06, -1, 0.03], topR: 0.72, botR: 1.35, length: 5.9, color: '#90c8f0', opacity: 0.24, pool: 0 },
+      { origin: [-31.5, 5.95, -0.5], dir: [0.06, -1, 0.03], topR: 0.68, botR: 1.3, length: 5.9, color: '#90c8f0', opacity: 0.22, pool: 0 },
     ],
     sharedTimeUniform,
     stormFlash

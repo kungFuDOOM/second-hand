@@ -5,7 +5,7 @@ import * as THREE from 'three';
  * floor puddles and dressing metal, so reflections cost one texture lookup per pixel at runtime.
  */
 const ZONES = {
-  corridor: { pos: [-33, 1.5, 0], min: [-46, 0, -2.2], max: [-20, 3.2, 2.2] },
+  corridor: { pos: [-36, 1.5, 0], min: [-43, 0, -10], max: [-29, 6, 8] },
   west: { pos: [-7, 2.2, 0.8], min: [-18.2, 0, -10.2], max: [3, 14, 9.4] },
   east: { pos: [10, 2.2, 1.0], min: [3, 0, -10.2], max: [17.6, 14, 9.4] },
 };

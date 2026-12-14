@@ -14,7 +14,7 @@ const LAYER = [1, 2]; // indexed by timeline: THEN, NOW
 
 // Spatial strips along X so frustum culling and distance LOD drop unseen / distant props cleanly.
 function chunkOf(x) {
-  if (x < -33.0) return 'corr-w';
+  if (x < -28.75) return 'corr-w';
   if (x < -19.5) return 'corr-e';
   if (x < -8.0) return 'west-w';
   if (x < 3.0) return 'west-e';
