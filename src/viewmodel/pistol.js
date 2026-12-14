@@ -14,22 +14,25 @@ export const PISTOL_CLIPS = Object.freeze({
   fire: 0.15,
   draw: 0.3,
   holster: 0.2,
-  reload_tac: 1.2,
-  reload_empty: 1.6,
+  reload_tac: 2.2,
+  reload_empty: 2.3,
   melee: 0.55,
 });
 
 export const PISTOL_RELOAD_BEATS = Object.freeze({
   reload_tac: Object.freeze([
-    { time: 0.15, event: 'mag_release', commit: false },
-    { time: 0.28, event: 'mag_out', commit: false },
-    { time: 0.85, event: 'mag_in', commit: true },
+    { time: 0.16, event: 'mag_release', commit: false },
+    { time: 0.34, event: 'mag_out', commit: false },
+    { time: 0.98, event: 'mag_in', commit: true },
+    { time: 1.5, event: 'bolt_pull', commit: false },
+    { time: 1.6, event: 'bolt_release', commit: false },
   ]),
   reload_empty: Object.freeze([
-    { time: 0.28, event: 'mag_out', commit: false },
-    { time: 0.9, event: 'mag_in', commit: false },
-    { time: 1.2, event: 'bolt_pull', commit: false },
-    { time: 1.27, event: 'bolt_release', commit: true },
+    { time: 0.16, event: 'mag_release', commit: false },
+    { time: 0.34, event: 'mag_out', commit: false },
+    { time: 0.98, event: 'mag_in', commit: false },
+    { time: 1.5, event: 'bolt_pull', commit: false },
+    { time: 1.6, event: 'bolt_release', commit: true },
   ]),
 });
 
@@ -83,31 +86,42 @@ const TRACKS = Object.freeze({
     { t: 0.34, gx: 5, gy: 1, gz: 6, yaw: 0.45, roll: 0.4 },
     { t: 0.55 },
   ],
-  // Gun cants to show the magwell, the old magazine drops, the left hand brings the new one up.
+  // Reload, both kinds: the gun cants to show the magwell, the old magazine drops out, the left hand
+  // brings the new one up and seats it, then the gun rolls left about 45 degrees and pitches the muzzle
+  // up about 20 degrees while the left hand comes over the top and racks the slide fully back. The slide
+  // snaps forward on release and the gun returns to ready. Tactical and empty share the motion; the
+  // empty gun holds its locked slide back until the rack releases it.
   reload_tac: [
     { t: 0 },
-    { t: 0.15, gx: -2, gy: 3, pitch: 0.2, roll: 0.42, lx: 1, ly: -3, open: 0.15 },
-    { t: 0.28, gx: -2.4, gy: 3.4, pitch: 0.24, roll: 0.52, lx: 4, ly: -10, lz: -2, open: 0.5 },
-    { t: 0.46, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.52, lx: 7, ly: -28, lz: -8, open: 0.55, mag: 26 },
-    { t: 0.47, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.52, lx: 7, ly: -28, lz: -8, open: 0.55, mag: 20, magx: 6 },
-    { t: 0.72, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.5, lx: -0.5, ly: -13, lz: -3, open: 0.35, mag: 5, magx: 0.6 },
-    { t: 0.85, gx: -2.2, gy: 3.6, pitch: 0.27, roll: 0.46, lx: -1.5, ly: -8, lz: -2, open: 0.3 },
-    { t: 0.93, gx: -2, gy: 2.4, pitch: 0.16, roll: 0.36, lx: -1, ly: -9, lz: -2, open: 0.4 },
-    { t: 1.2 },
+    { t: 0.16, gx: -2, gy: 3, pitch: 0.2, roll: 0.42, lx: 1, ly: -3, open: 0.15 },
+    { t: 0.34, gx: -2.4, gy: 3.4, pitch: 0.24, roll: 0.52, lx: 4, ly: -10, lz: -2, open: 0.5 },
+    { t: 0.54, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.52, lx: 7, ly: -28, lz: -8, open: 0.55, mag: 26 },
+    { t: 0.56, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.52, lx: 7, ly: -28, lz: -8, open: 0.55, mag: 20, magx: 6 },
+    { t: 0.84, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.5, lx: -0.5, ly: -13, lz: -3, open: 0.35, mag: 5, magx: 0.6 },
+    { t: 0.98, gx: -2.2, gy: 3.6, pitch: 0.27, roll: 0.46, lx: -1.5, ly: -8, lz: -2, open: 0.3 },
+    { t: 1.08, gx: -2, gy: 2.6, pitch: 0.18, roll: 0.38, lx: -1, ly: -9, lz: -2, open: 0.4 },
+    // Overhand rack.
+    { t: 1.32, gx: -1.2, gy: 3, pitch: 0.35, roll: 0.8, lx: 0.5, ly: 7, lz: -7, open: 0.3, lroll: -0.5 },
+    { t: 1.5, gx: -1.2, gy: 2.8, gz: -0.6, pitch: 0.35, roll: 0.8, lx: 0.5, ly: 7, lz: -11, open: 0.35, lroll: -0.5, slide: SLIDE_TRAVEL },
+    { t: 1.6, gx: -0.6, gy: 1.4, gz: 0.6, pitch: 0.12, roll: 0.3, lx: 1.5, ly: 4, lz: -8, open: 0.45, lroll: -0.3 },
+    { t: 1.9, gx: -0.2, gy: 0.4, pitch: 0.03, roll: 0.08, lx: 0.4, ly: 0.5, lz: -2, open: 0.15 },
+    { t: 2.2 },
   ],
-  // Same, then the support hand comes over the top and drops the locked slide.
   reload_empty: [
     { t: 0, slide: SLIDE_TRAVEL },
     { t: 0.16, gx: -2, gy: 3, pitch: 0.2, roll: 0.42, lx: 1, ly: -3, open: 0.15, slide: SLIDE_TRAVEL },
-    { t: 0.3, gx: -2.4, gy: 3.4, pitch: 0.24, roll: 0.52, lx: 4, ly: -10, lz: -2, open: 0.5, slide: SLIDE_TRAVEL },
-    { t: 0.5, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.52, lx: 7, ly: -28, lz: -8, open: 0.55, mag: 26, slide: SLIDE_TRAVEL },
-    { t: 0.51, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.52, lx: 7, ly: -28, lz: -8, open: 0.55, mag: 20, magx: 6, slide: SLIDE_TRAVEL },
-    { t: 0.77, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.5, lx: -0.5, ly: -13, lz: -3, open: 0.35, mag: 5, magx: 0.6, slide: SLIDE_TRAVEL },
-    { t: 0.9, gx: -2.2, gy: 3.6, pitch: 0.27, roll: 0.46, lx: -1.5, ly: -8, lz: -2, open: 0.3, slide: SLIDE_TRAVEL },
-    { t: 1.12, gx: -1, gy: 1.6, pitch: 0.12, roll: -0.12, lx: 0.5, ly: 7, lz: -8, open: 0.3, lroll: -0.5, slide: SLIDE_TRAVEL },
-    { t: 1.2, gx: -1, gy: 1.4, gz: -0.6, pitch: 0.14, roll: -0.14, lx: 0.5, ly: 7, lz: -11, open: 0.35, lroll: -0.5, slide: SLIDE_TRAVEL },
-    { t: 1.27, gx: -0.5, gy: 0.6, gz: 0.8, pitch: 0.02, roll: -0.05, lx: 2, ly: 5, lz: -10, open: 0.5, lroll: -0.4 },
-    { t: 1.6 },
+    { t: 0.34, gx: -2.4, gy: 3.4, pitch: 0.24, roll: 0.52, lx: 4, ly: -10, lz: -2, open: 0.5, slide: SLIDE_TRAVEL },
+    { t: 0.54, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.52, lx: 7, ly: -28, lz: -8, open: 0.55, mag: 26, slide: SLIDE_TRAVEL },
+    { t: 0.56, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.52, lx: 7, ly: -28, lz: -8, open: 0.55, mag: 20, magx: 6, slide: SLIDE_TRAVEL },
+    { t: 0.84, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.5, lx: -0.5, ly: -13, lz: -3, open: 0.35, mag: 5, magx: 0.6, slide: SLIDE_TRAVEL },
+    { t: 0.98, gx: -2.2, gy: 3.6, pitch: 0.27, roll: 0.46, lx: -1.5, ly: -8, lz: -2, open: 0.3, slide: SLIDE_TRAVEL },
+    { t: 1.08, gx: -2, gy: 2.6, pitch: 0.18, roll: 0.38, lx: -1, ly: -9, lz: -2, open: 0.4, slide: SLIDE_TRAVEL },
+    // Overhand rack: the hand pulls the locked slide back and lets it go.
+    { t: 1.32, gx: -1.2, gy: 3, pitch: 0.35, roll: 0.8, lx: 0.5, ly: 7, lz: -7, open: 0.3, lroll: -0.5, slide: SLIDE_TRAVEL },
+    { t: 1.5, gx: -1.2, gy: 2.8, gz: -0.6, pitch: 0.35, roll: 0.8, lx: 0.5, ly: 7, lz: -11, open: 0.35, lroll: -0.5, slide: SLIDE_TRAVEL },
+    { t: 1.6, gx: -0.6, gy: 1.4, gz: 0.6, pitch: 0.12, roll: 0.3, lx: 1.5, ly: 4, lz: -8, open: 0.45, lroll: -0.3 },
+    { t: 1.9, gx: -0.2, gy: 0.4, pitch: 0.03, roll: 0.08, lx: 0.4, ly: 0.5, lz: -2, open: 0.15 },
+    { t: 2.3 },
   ],
 });
 
@@ -338,6 +352,10 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
   const slide = part('pistol_slide');
   const mag = part('pistol_mag');
   const trigger = part('pistol_trigger');
+  const slideStop = part('pistol_slide_stop');
+  const magRelease = part('pistol_mag_release');
+  const slideStopRest = slideStop ? slideStop.rotation.x : 0;
+  const magReleaseRest = magRelease ? magRelease.position.x : 0;
 
   const anchor = (x, y, z) => {
     const o = new THREE.Object3D();
@@ -544,6 +562,15 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     mag.quaternion.copy(rig.magQuat);
     mag.visible = rig.magShow;
     mag.scale.setScalar(rig.magScale);
+    // Slide stop rides up while the slide is held back; the mag release dips in as the magazine drops.
+    if (slideStop) {
+      slideStop.rotation.x = slideStopRest - 0.3 * clamp((rig.slide - SLIDE_TRAVEL * 0.6) / (SLIDE_TRAVEL * 0.4), 0, 1);
+    }
+    if (magRelease) {
+      const reloading = inspecting === null && (clip === 'reload_tac' || clip === 'reload_empty');
+      const press = reloading ? clamp(1 - Math.abs(time - 0.2) / 0.14, 0, 1) : 0;
+      magRelease.position.x = magReleaseRest - 0.22 * press;
+    }
 
     arms.right.solve(rig.rightPos, rig.rightQuat, ADS_ARMS.right, ads);
     arms.left.solve(rig.leftPos, rig.leftQuat, ADS_ARMS.left, ads);

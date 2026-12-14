@@ -99,7 +99,7 @@ try {
   // Tactical reload.
   await heldShot('reload-drop', { reload: true }, 0.3);
   await heldShot('reload-insert', {}, 0.42);
-  await sim({}, 0.7);
+  await sim({}, 1.7); // the reload now runs 2.2 s (mag swap, then the overhand rack)
   w = await weapon();
   check(!w.reloading && w.ammo === 12 && w.reserve === 46, 'tactical reload tops up', `${w.ammo}/${w.reserve}`);
 
@@ -114,7 +114,7 @@ try {
   await shot('slide-lock');
   await sim({ reload: true }, 0.9);
   await heldShot('reload-slide', {}, 0.25);
-  await sim({}, 0.6);
+  await sim({}, 1.4); // the empty reload now runs 2.3 s
   w = await weapon();
   check(!w.reloading && w.ammo === 12 && !(await vm()).slideLocked, 'empty reload releases the slide', JSON.stringify({ a: w.ammo, r: w.reserve }));
 

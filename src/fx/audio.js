@@ -1543,7 +1543,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       sampleKey = 'reloadMagIn';
       voiceGainLevel = 0.62;
       reloadMagInPlayCount += 1;
-    } else if (eventName === 'bolt_pull' && clipName !== 'reload_tac') {
+    } else if (eventName === 'bolt_pull') {
       sampleKey = 'reloadBolt';
       voiceGainLevel = 0.60;
       reloadBoltPlayCount += 1;

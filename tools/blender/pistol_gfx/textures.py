@@ -286,6 +286,12 @@ def paint_steel(r, edges):
     colour[barrel & (radial < 0.54) & (p[:, 2] > 22.3)] *= 0.25
     rough[barrel] = 0.45 + (brushed[barrel] - 1) * 0.6
     metal[barrel] = 1.0
+    # The back of the slide faces the eye in the aim view and caught the sky, reading pale grey.
+    # Darken the rear faces and raise their roughness so they match the coated sides.
+    rear = (p[:, 2] < 3.3) & (p[:, 1] > 9.5)
+    colour[rear] *= 0.62
+    rough[rear] = np.maximum(rough[rear], 0.64)
+    metal[rear] = 0.70
     height = lambda q: grain_height(q, 16, 0.004) - 0.002 * smooth(0.84, 0.91, noise(q, (26, 26, 1.3), 4))
     return colour, rough, metal, height
 
