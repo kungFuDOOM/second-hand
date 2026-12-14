@@ -29,8 +29,8 @@ export const PLAYER_TUNING = Object.freeze({
   groundFriction: 6.0,
   stopSpeed: 2.5,
   groundAccel: 11.0,
-  groundAccelRate: 12.0, // crisp start acceleration (identical across 30/60/120 Hz)
-  groundStopRate: 14.0, // crisp stopping friction without mushy tail
+  groundAccelRate: 17.0, // crisp start acceleration (identical across 30/60/120 Hz)
+  groundStopRate: 16.0, // crisp stopping friction without mushy tail
   adsInTime: 0.2,
   adsOutTime: 0.17,
 

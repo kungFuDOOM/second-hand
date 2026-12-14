@@ -915,7 +915,18 @@ export function createInput({
      */
     rumble(strongMagnitude = 0.25, weakMagnitude = 0.5, durationMs = 60) {
       if (settings && !settings.state.haptics) return false;
-      const actuator = cachedActivePad?.vibrationActuator;
+      // Fall back to one fresh poll when no frame has cached a pad yet (e.g. a shift fired from a script).
+      let pad = cachedActivePad;
+      if (!pad && typeof navigator !== 'undefined' && navigator.getGamepads) {
+        const pads = navigator.getGamepads() || [];
+        for (let i = 0; i < pads.length; i++) {
+          if (pads[i] && pads[i].connected !== false) {
+            pad = pads[i];
+            break;
+          }
+        }
+      }
+      const actuator = pad?.vibrationActuator;
       if (!actuator || typeof actuator.playEffect !== 'function') return false;
       try {
         const res = actuator.playEffect('dual-rumble', {
