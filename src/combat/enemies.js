@@ -1052,6 +1052,7 @@ export function createEnemies({
     let patrolIndex = 0;
     let patrolWaitTimer = 1.6;
     let wallAvoidSign = spec.timeline === 1 ? 1 : -1;
+    let routeIndex = 0;
     let wallAvoidTimer = 0;
 
     // Attack / telegraph / burst state
@@ -1568,6 +1569,26 @@ export function createEnemies({
       // 1. Perception update (strictly within enemy's own timeline).
       updatePerception(dt, collision, activeTimeline);
 
+      // Scripted entry (spec.route): walk the waypoints before fighting, since there is no pathfinding.
+      // Once on the ground, sighting the player ends it early.
+      if (spec.route && routeIndex < spec.route.length) {
+        const wp = spec.route[routeIndex];
+        if (hasLineOfSight && pos.y < 0.5) {
+          routeIndex = spec.route.length;
+        } else {
+          if (Math.hypot(wp.x - pos.x, wp.z - pos.z) < 0.7) routeIndex += 1;
+          yaw = dampAngle(yaw, Math.atan2(wp.x - pos.x, wp.z - pos.z), ENEMY_TUNING.turnRate, dt);
+          enterState(ENEMY_STATES.CHASE);
+          moveTowards(wp.x, wp.z, ENEMY_TUNING.chaseSpeed, dt, collision);
+          if (routeIndex >= spec.route.length && player) {
+            lastKnownPos.copy(player.pos);
+            memoryTimer = ENEMY_TUNING.memoryDuration;
+          }
+          updateVisuals(dt);
+          return;
+        }
+      }
+
       // 2. State machine tick.
       const distToLastKnown = Math.hypot(lastKnownPos.x - pos.x, lastKnownPos.z - pos.z);
       const yawToLastKnown = Math.atan2(lastKnownPos.x - pos.x, lastKnownPos.z - pos.z);
@@ -1932,6 +1953,7 @@ export function createEnemies({
       patrolIndex = 0;
       patrolWaitTimer = 1.6;
       wallAvoidTimer = 0;
+      routeIndex = 0;
 
       attackPhase = 'idle';
       telegraphTimer = 0;

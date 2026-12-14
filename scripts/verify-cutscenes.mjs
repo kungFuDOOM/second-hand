@@ -156,6 +156,20 @@ async function desktopRun(browser, baseUrl) {
   check(Math.hypot(mv.x - g.p.x, mv.z - g.p.z) > 0.2, 'player can move after the intro', `dx=${(mv.x - g.p.x).toFixed(2)}`);
 
   // 3. Natural MID trigger: moving past the wake beat starts the spotted scene.
+  // Real walk from the pod room: east out of the pod door into the H1 dogleg, strafe south to line up
+  // with the atrium door, then east into the atrium past the wake line. No teleport.
+  const walkUntil = async (key, done, label) => {
+    await page.keyboard.down(key);
+    try {
+      await page.waitForFunction(done, null, { timeout: 120000 });
+    } finally {
+      await page.keyboard.up(key);
+    }
+    return page.evaluate(() => [window.__sh.player.x, window.__sh.player.z].map((v) => +v.toFixed(2)));
+  };
+  const walkA = await walkUntil('KeyW', () => window.__sh.player.x > -64.3, 'east into H1');
+  const walkB = await walkUntil('KeyD', () => window.__sh.player.z > 3.6, 'strafe south in H1');
+  console.log('walk from pod room:', JSON.stringify({ inH1: walkA, linedUp: walkB }));
   await page.keyboard.down('KeyW');
   await page.waitForFunction(() => window.__sh.cinematics.current === 'spotted' || window.__sh.mission.state.stepId !== 'wake', null, { timeout: 120000 });
   await frames(page, 2);

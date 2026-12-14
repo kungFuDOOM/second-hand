@@ -14,6 +14,7 @@ const LAYER = [1, 2]; // indexed by timeline: THEN, NOW
 
 // Spatial strips along X so frustum culling and distance LOD drop unseen / distant props cleanly.
 function chunkOf(x) {
+  if (x < -47.0) return 'corr-far';
   if (x < -28.75) return 'corr-w';
   if (x < -19.5) return 'corr-e';
   if (x < -8.0) return 'west-w';
@@ -547,7 +548,7 @@ export async function createLevelDressing({
     tick(dt, { timeline }) {
       // Intro cutscene sets live far outside the block: no storm or fog there.
       if (dt > 0) dressingTime.value += dt;
-      const inLevel = Math.abs(camera.position.z) < 20;
+      const inLevel = Math.abs(camera.position.z) < 28;
       const now = timeline === 1 && inLevel;
       if (visible && inLevel) {
         applyVisibilityAndLod();

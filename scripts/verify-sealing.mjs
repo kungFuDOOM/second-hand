@@ -183,11 +183,11 @@ async function main() {
     );
     assertCheck(
       failures,
-      initState.asf.length === 2 &&
+      initState.asf.length === 3 &&
         initState.asf.every((f) => f === 'asf') &&
         initState.plates.length === 3 &&
         initState.plates.every((active) => active === false),
-      'S1 first contact is two ASF troopers; the range plates stay registered but dormant',
+      'S1 first contact is three ASF troopers; the range plates stay registered but dormant',
       JSON.stringify({ asf: initState.asf, plates: initState.plates })
     );
 
@@ -243,13 +243,20 @@ async function main() {
         const foe =
           step === 'wake'
             ? null
-            : sh.enemies.find((e) => e.id.startsWith('sealing-s1-asf') && e.state !== 'DEAD' && e.hasLineOfSight);
+            // The second wave is left alone until the corner, so all three must still be there to corner the player.
+            : sh.enemies.find((e) => e.id.startsWith('sealing-s1-asf') && (step === 'bulkhead_corner' || !/asf-[346]$/.test(e.id)) && e.state !== 'DEAD' && e.hasLineOfSight);
         if (w.reloading) return foe ? { moveX: Math.sin(t * 3) } : {};
         if (w.ammo <= 5 || (!foe && step === 'push_through' && w.ammo < 15)) return { reload: true, reloadPressed: true };
         if (!foe) {
-          // Steer for the atrium exit, then the bulkhead: a fixed heading drifts into the wide room's walls.
-          const goalX = p.x < -28.3 ? -28 : -21;
-          const yawErr = wrap(Math.atan2(-(goalX - p.x), p.z) - p.yaw);
+          // Waypoints round the hall dogleg and the kiosk to the atrium exit, then the bulkhead.
+          const [goalX, goalZ] =
+            p.x < -63.6 && p.z < 2.8 ? (p.x < -64.6 ? [-64.4, 0] : [-64.2, 3.8])
+              : p.x < -61 ? [-60, 3.8]
+                : p.x < -48 ? [-47, -2.5]
+                  : p.x < -42.5 ? [-42, -2.5]
+                    : p.x < -31 ? [-30, 0]
+                      : p.x < -28.3 ? [-27.5, 0] : [-21, 0];
+          const yawErr = wrap(Math.atan2(-(goalX - p.x), -(goalZ - p.z)) - p.yaw);
           return { lookX: -turn(yawErr), lookY: turn(p.pitch), moveZ: Math.abs(yawErr) < 0.6 ? 1 : 0 };
         }
         const dx = foe.aimPoint.x - p.x;
@@ -278,7 +285,7 @@ async function main() {
         run.kills >= 2 &&
         run.reloads >= 1 &&
         run.mission.sideDoorOpen === true &&
-        run.mission.pushRemaining === 2 &&
+        run.mission.pushRemaining === 3 &&
         run.stored?.checkpointNumber === 1,
       'S1 scripted run breaks the first contact with real hitscan, reloads, and is cornered by the side door breach (checkpoint 1)',
       JSON.stringify({ steps: run.steps, t: Number(run.t.toFixed(1)), hp: run.hp, x: run.x, kills: run.kills, reloads: run.reloads, push: run.mission.pushRemaining, cp: run.stored?.checkpointNumber })
@@ -335,7 +342,7 @@ async function main() {
         afterBulkhead.x < -20.2 &&
         afterBulkhead.mission.stepId === 'first_shift' &&
         afterBulkhead.mission.escapementUnlocked === true &&
-        afterBulkhead.mission.pushRemaining === 2 &&
+        afterBulkhead.mission.pushRemaining === 3 &&
         afterBulkhead.hud.objective === 'Shift. The wall is a door in 2411.' &&
         afterBulkhead.hud.hint === 'Press Q to SHIFT' &&
         afterBulkhead.storedCp?.stepId === 'first_shift' &&
@@ -392,7 +399,7 @@ async function main() {
         rightAfterFirstShift.landing?.ok === true &&
         afterBedCrossfade.activeTimeline === 0 &&
         afterBedCrossfade.ambThenLoaded === true &&
-        afterBedCrossfade.thenBedGain > 0.85,
+        Math.abs(afterBedCrossfade.thenBedGain - 0.32) < 0.02, // amb-then bed gain set in PR 44
       'S2 first shift via real KeyQ plays surge, activates THEN market bed, shows arcade guidance marker, and lands safely',
       `tl=${rightAfterFirstShift.timeline}, step=${rightAfterFirstShift.mission.stepId}, guidance=${rightAfterFirstShift.mission.guidanceActive}, surge=${rightAfterFirstShift.shift.surgeActive}, thenBed=${afterBedCrossfade.thenBedGain}, obj="${rightAfterFirstShift.hud.objective}"`
     );
@@ -738,7 +745,7 @@ async function main() {
       // Crouch prompt beside the first queue barriers while troopers are up.
       sh.mission.skipTo('ration_contact', quiet);
       sh.fire(1, quiet);
-      sh.teleport(-40.4, 0, 0.2, -Math.PI / 2, 0);
+      sh.teleport(-57.4, 0, 3.5, -Math.PI / 2, 0);
       sh.simulate({}, 0.1, 1 / 60, quiet);
       const coverHint = sh.hud.hint;
       sh.simulate({ crouch: true }, 0.1, 1 / 60, quiet);
@@ -767,14 +774,14 @@ async function main() {
       respawned(openCheck.start) &&
         openCheck.start.step === 'wake' &&
         openCheck.start.ammo === 15 &&
-        openCheck.start.contact === 2 &&
+        openCheck.start.contact === 3 &&
         openCheck.start.push === 0 &&
-        openCheck.start.x < -44 &&
+        openCheck.start.x < -64 &&
         respawned(openCheck.corner) &&
         openCheck.corner.step === 'bulkhead_corner' &&
         openCheck.corner.ammo === 30 &&
         openCheck.corner.contact === 0 &&
-        openCheck.corner.push === 2 &&
+        openCheck.corner.push === 3 &&
         openCheck.programs === programsStart,
       'S1 death restarts the open from its checkpoint, or the final push from the bulkhead checkpoint',
       JSON.stringify({ start: openCheck.start, corner: openCheck.corner, programs: openCheck.programs })
@@ -785,7 +792,7 @@ async function main() {
     const flow = await page.evaluate(() => {
       const sh = window.__sh;
       const quiet = { renderNow: false };
-      const push = () => sh.enemies.filter((e) => /^sealing-s1-asf-[34]$/.test(e.id));
+      const push = () => sh.enemies.filter((e) => /^sealing-s1-asf-[346]$/.test(e.id));
       sh.mission.skipTo('bulkhead_corner', quiet);
       const pushStartY = push().map((e) => e.position.y);
       let sightAfter = -1;
@@ -797,28 +804,58 @@ async function main() {
       const pushAt = push().map((e) => [e.position.x, e.position.y, e.position.z]);
       sh.mission.skipTo('push_through', quiet);
       sh.killAllEnemies(quiet);
-      sh.teleport(-42, 0, -2.4, 0, 0);
-      sh.simulate({ moveZ: 1 }, 2.4, 1 / 60, quiet);
-      const stairTop = { x: sh.player.x, y: sh.player.y, z: sh.player.z };
+      const climb = (x, z) => {
+        sh.teleport(x, 0, z, 0, 0);
+        sh.simulate({ moveZ: 1 }, 2.4, 1 / 60, quiet);
+        return { x: sh.player.x, y: sh.player.y, z: sh.player.z };
+      };
+      const stairTop = climb(-60.5, 2.4);
+      const stairTopB = climb(-48.5, -8.6);
+      // Walk hard into every rail and outer wall from the deck: nothing may drop or leave the room.
+      const push8 = (x, z, yaw) => {
+        sh.teleport(x, 4, z, yaw, 0);
+        sh.simulate({ moveZ: 1 }, 2.0, 1 / 60, quiet);
+        return [sh.player.x, sh.player.y, sh.player.z];
+      };
+      const railed = [
+        push8(-41, -17, Math.PI), push8(-59, -7, -Math.PI / 2), push8(-31.5, -11, Math.PI / 2), push8(-58, -5.5, Math.PI),
+      ];
+      const walls = [
+        push8(-45, -17, 0), push8(-60, -17, Math.PI / 2), push8(-31, -17, -Math.PI / 2),
+      ];
       const ok = (tl, x, y, z) => sh.testClearance(tl, x, y, z).ok;
       return {
         pushStartY,
         sightAfter,
         pushAt,
         stairTop,
-        thenAtrium: ok(0, -36, 0, 0),
-        thenDeck: ok(0, -36, 3.2, -8),
+        stairTopB,
+        railed,
+        walls,
+        thenAtrium: ok(0, -36, 0, 0) || ok(0, -55, 0, 10) || ok(0, -41, 4, -22),
+        thenDeck: ok(0, -45, 4, -17),
         thenCourt: [ok(0, -22.5, 0, 4.4), ok(0, -22.5, 0, -4.4)],
         nowBeside: [ok(1, -22.5, 0, 6.4), ok(1, -22.5, 0, -6.4)],
       };
     });
     assertCheck(
       failures,
-      flow.pushStartY.length === 2 && flow.pushStartY.every((y) => y > 3) && flow.sightAfter > 0,
+      flow.pushStartY.length === 3 && flow.pushStartY.every((y) => y > 3.8) && flow.sightAfter > 0,
       'S1 push group starts on the mezzanine level and sights the cornered player within 8 s',
       JSON.stringify({ startY: flow.pushStartY, sightAfter: flow.sightAfter, at: flow.pushAt })
     );
-    assertCheck(failures, Math.abs(flow.stairTop.y - 3.2) < 0.05, 'S1 mezzanine stair is walkable to the deck', JSON.stringify(flow.stairTop));
+    assertCheck(
+      failures,
+      Math.abs(flow.stairTop.y - 4) < 0.05 && Math.abs(flow.stairTopB.y - 4) < 0.05,
+      'S1 both mezzanine stairs are walkable to the deck',
+      JSON.stringify([flow.stairTop, flow.stairTopB])
+    );
+    assertCheck(
+      failures,
+      [...flow.railed, ...flow.walls].every(([x, y, z]) => y > 3.9 && x > -62 && x < -29 && z > -20 && z < 16),
+      'S1 the deck rails hold the player where there is no drop edge, and the outer walls are sealed',
+      JSON.stringify({ railed: flow.railed, walls: flow.walls })
+    );
     assertCheck(
       failures,
       !flow.thenAtrium && !flow.thenDeck && flow.thenCourt.every(Boolean) && flow.nowBeside.every((v) => !v),
@@ -834,7 +871,7 @@ async function main() {
       const ids = (re) => sh.enemies.filter((e) => re.test(e.id));
       const sees = (cp, eye) => {
         const o = { x: cp.x, y: 1.56, z: cp.z };
-        const d = { x: -36 - o.x, y: 3.2 + eye * 0.85 - o.y, z: -8 - o.z };
+        const d = { x: -48 - o.x, y: 4 + eye * 0.85 - o.y, z: -17 - o.z };
         return !sh.raycast(o, d, Math.hypot(d.x, d.y, d.z) - 0.35);
       };
       sh.mission.skipTo('ration_contact', quiet);
@@ -856,21 +893,22 @@ async function main() {
       };
 
       // Live: a player who camps on the deck and opens fire gets shot at from below.
-      sh.teleport(-37.2, 3.2, -8, Math.PI, 0);
-      aim('sealing-s1-asf-2');
+      sh.teleport(-48, 4, -15.6, Math.PI, 0);
+      aim('sealing-s1-asf-1');
       sh.fire(1, { spreadScale: 0, renderNow: false });
       for (let t = 0; t < 10; t += 0.1) {
         sh.healPlayer();
         sh.simulate({}, 0.1, 1 / 60, quiet);
       }
-      const deckShots = ids(/^sealing-s1-asf-[12]$/).reduce((n, e) => n + e.shotsFired, 0);
+      const deckShots = ids(/^sealing-s1-asf-[125]$/).reduce((n, e) => n + e.shotsFired, 0);
 
       // A trooper hit twice in a row has to reach one of the cover points.
       const coverUsed = [];
       for (const id of ['sealing-s1-asf-1', 'sealing-s1-asf-2']) {
+        const at = id.endsWith('1') ? [-44, -3] : [-42, 6];
         sh.mission.skipTo('ration_contact', quiet);
-        // From the west barriers, where the fight starts, with a clear line past the column.
-        sh.teleport(-41, 0, id.endsWith('1') ? -2 : 2, -Math.PI / 2, 0);
+        // From mid room, with a clear line past the east barriers.
+        sh.teleport(at[0], 0, at[1], -Math.PI / 2, 0);
         for (let i = 0; i < 3 && aim(id).state !== 'COVER'; i++) sh.fire(1, { spreadScale: 0, renderNow: false });
         for (let t = 0; t < 4; t += 0.1) {
           sh.healPlayer();
@@ -899,21 +937,21 @@ async function main() {
       }
       const sounds = warned() - before.sounds;
       sh.mission.skipTo('bulkhead_corner', quiet);
-      const leftDeckX = {};
+      const leftDeck = {};
       const landed = {};
-      for (let i = 0; i < 480; i++) {
+      for (let i = 0; i < 900; i++) {
         if (i % 30 === 0) sh.healPlayer();
         sh.simulate({}, 1 / 60, 1 / 60, quiet);
-        for (const e of ids(/^sealing-s1-asf-[34]$/)) {
-          if (leftDeckX[e.id] === undefined && e.position.y < 3.15) leftDeckX[e.id] = e.position.x;
+        for (const e of ids(/^sealing-s1-asf-[346]$/)) {
+          if (leftDeck[e.id] === undefined && e.position.y < 3.95) leftDeck[e.id] = [e.position.x, e.position.z];
           if (e.position.y < 0.05) landed[e.id] = true;
         }
       }
-      return { standing, crouched, blocked, deckShots, coverUsed, before, warnAt, doorAt, sounds, leftDeckX, landed };
+      return { standing, crouched, blocked, deckShots, coverUsed, before, warnAt, doorAt, sounds, leftDeck, landed };
     }, S1_COVER_POINTS);
     assertCheck(
       failures,
-      ['now-s1-cov-column-n', 'now-s1-cov-column-s', 'now-s1-cov-barrier-n'].every((id) => atrium.standing.includes(id)) &&
+      atrium.standing.length >= 3 &&
         atrium.crouched.length >= 1 &&
         atrium.deckShots > 0,
       'S1 a player at deck centre is in the line of fire of the ground cover points, and the contact troopers do shoot',
@@ -921,8 +959,8 @@ async function main() {
     );
     assertCheck(
       failures,
-      S1_COVER_POINTS.length === 6 && atrium.blocked.length === 0 && atrium.coverUsed.length === 2,
-      'S1 all 6 atrium cover points are clear of solids and wounded contact troopers reach them',
+      S1_COVER_POINTS.length === 8 && atrium.blocked.length === 0 && atrium.coverUsed.length === 2,
+      'S1 all 8 atrium cover points are clear of solids and wounded contact troopers reach them',
       JSON.stringify({ blocked: atrium.blocked, used: atrium.coverUsed })
     );
     assertCheck(
@@ -931,10 +969,10 @@ async function main() {
         atrium.warnAt >= 0 &&
         atrium.doorAt - atrium.warnAt >= 1.5 &&
         atrium.sounds === 1 &&
-        Object.keys(atrium.landed).length === 2 &&
-        Object.values(atrium.leftDeckX).every((x) => x > -31.1),
-      'S1 the mezzanine breach is telegraphed once before the door opens, and the push group drops off the open East edge',
-      JSON.stringify({ warnAt: atrium.warnAt, doorAt: atrium.doorAt, sounds: atrium.sounds, leftDeckX: atrium.leftDeckX, landed: atrium.landed })
+        Object.keys(atrium.landed).length === 3 &&
+        Object.values(atrium.leftDeck).every(([x, z]) => x > -34.5 && z > -8.6),
+      'S1 the mezzanine breach is telegraphed once before the door opens, and all three push troopers drop off the east wing edge',
+      JSON.stringify({ warnAt: atrium.warnAt, doorAt: atrium.doorAt, sounds: atrium.sounds, leftDeck: atrium.leftDeck, landed: atrium.landed })
     );
 
     // Armor pickups: two per fight section in their own timeline, +25 each, back after any restore,

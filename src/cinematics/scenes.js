@@ -156,17 +156,17 @@ const SPOTTED = {
       dur: 3.4,
       cam: {
         pos: [rel(-0.7, 1.7, 0.5), rel(2.6, 1.7, 0.2)],
-        look: [[-30.7, 1.4, 0.2]],
+        look: [[-33.0, 1.4, 0.5]],
         fov: [50, 40],
       },
     },
-    // 2. Low between the columns: hold on the North trooper as they fire, then a slow pan across the exit to
+    // 2. Low between the east barriers: hold on the North trooper as they fire, then a slow pan across the exit to
     // the South one. The two stand 10 m apart, so a single wide frame leaves both small and behind cover.
     {
       dur: 4.8,
       cam: {
-        pos: [[-35.5, 1.3, 1.6], [-35.5, 1.3, -1.8]],
-        look: [[-30.5, 1.25, -5.0], [-30.4, 1.25, -4.6], [-29.0, 1.4, 0.2], [-30.7, 1.2, 5.2]],
+        pos: [[-39.5, 1.3, 2.0], [-39.5, 1.3, -2.0]],
+        look: [[-33.0, 1.25, -5.0], [-32.9, 1.25, -4.6], [-30.0, 1.4, 0.2], [-33.5, 1.2, 5.8]],
         fov: [30, 28],
         ease: 'linear',
         sway: 0.006,
@@ -174,8 +174,8 @@ const SPOTTED = {
     },
   ],
   actors: [
-    { id: 'm1', variant: 'asf', at: [-30.5, 0, -5.0], yaw: 0, clip: 'Idle_Gun' },
-    { id: 'm2', variant: 'asf', at: [-31.0, 0, 5.5], yaw: 0, clip: 'Idle_Gun' },
+    { id: 'm1', variant: 'asf', at: [-33.0, 0, -5.0], yaw: 0, clip: 'Idle_Gun' },
+    { id: 'm2', variant: 'asf', at: [-33.5, 0, 6.0], yaw: 0, clip: 'Idle_Gun' },
   ],
   cues: [
     { t: 1.0, type: 'face', id: 'm1', yaw: -HALF_PI },
@@ -190,7 +190,7 @@ const SPOTTED = {
     { t: 2.9, dur: 2.56, speaker: 'ASF OKAFOR', voice: 'spot_oka_01', text: "Wrist band. That's Holt." },
     { t: 5.3, dur: 3.13, speaker: 'ASF OKAFOR', voice: 'spot_oka_02', text: 'Voss wants the arm. Open fire!' },
   ],
-  sfx: [{ t: 1.2, name: 'telegraph', at: [-30.5, 1.4, -5.0] }],
+  sfx: [{ t: 1.2, name: 'telegraph', at: [-33.0, 1.4, -5.0] }],
 };
 
 // ---------------------------------------------------------------------------------------------

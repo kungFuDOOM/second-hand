@@ -94,13 +94,13 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
     envIntensity: 0.48,
     fogColor: '#0c151f',
     fogDensity: 0.024,
-    shadowTarget: Object.freeze([-50, 0, 0]),
+    shadowTarget: Object.freeze([-70, 0, 0]),
     shadowBounds: Object.freeze([-9, 9, 8, -8]),
     points: Object.freeze([
-      Object.freeze({ position: [-47.4, 1.1, 3.15], color: '#ff6414', intensity: 22.0, distance: 12, decay: 2, flicker: 0.075 }),
-      Object.freeze({ position: [-49.4, 2.85, -0.8], color: '#8cd4ff', intensity: 24.0, distance: 13, decay: 2, flicker: 0.015 }),
-      Object.freeze({ position: [-51.9, 0.9, 0.9], color: '#1ef2e8', intensity: 16.0, distance: 9, decay: 2, flicker: 0.018 }),
-      Object.freeze({ position: [-46.2, 2.5, 0.0], color: '#6acaff', intensity: 15.0, distance: 11, decay: 2, flicker: 0.012 }),
+      Object.freeze({ position: [-67.4, 1.1, 3.15], color: '#ff6414', intensity: 22.0, distance: 12, decay: 2, flicker: 0.075 }),
+      Object.freeze({ position: [-69.4, 2.85, -0.8], color: '#8cd4ff', intensity: 24.0, distance: 13, decay: 2, flicker: 0.015 }),
+      Object.freeze({ position: [-71.9, 0.9, 0.9], color: '#1ef2e8', intensity: 16.0, distance: 9, decay: 2, flicker: 0.018 }),
+      Object.freeze({ position: [-66.2, 2.5, 0.0], color: '#6acaff', intensity: 15.0, distance: 11, decay: 2, flicker: 0.012 }),
     ]),
   }),
   'ration-corridor': Object.freeze({
@@ -109,13 +109,13 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
     envIntensity: 0.46,
     fogColor: '#0d1722',
     fogDensity: 0.024,
-    shadowTarget: Object.freeze([-34, 0, -1]),
-    shadowBounds: Object.freeze([-18, 18, 14, -14]),
+    shadowTarget: Object.freeze([-45, 0, -2]),
+    shadowBounds: Object.freeze([-20, 20, 20, -20]),
     points: Object.freeze([
-      // 0: Warm sodium pendant over the middle of the atrium
-      Object.freeze({ position: [-34, 4.5, 0.0], color: '#ff8a30', intensity: 68.0, distance: 22, decay: 2, flicker: 0.05 }),
-      // 1: Cold LED pendant on the arrival side, reaching the stair and the South pallets
-      Object.freeze({ position: [-40.5, 4.4, 2.0], color: '#6ad8ff', intensity: 60.0, distance: 20, decay: 2, flicker: 0.016 }),
+      // 0: Warm sodium pendant over the central kiosk
+      Object.freeze({ position: [-45, 6.5, 0.5], color: '#ff8a30', intensity: 110.0, distance: 30, decay: 2, flicker: 0.05 }),
+      // 1: Cold LED pendant on the arrival side, reaching the west stair and barriers
+      Object.freeze({ position: [-56, 6, 3], color: '#6ad8ff', intensity: 100.0, distance: 30, decay: 2, flicker: 0.016 }),
       // 2: Bulkhead approach cold LED + crisp red status contrast
       Object.freeze({ position: [-22.6, 2.70, 0.0], color: '#64d0ff', intensity: 34.0, distance: 14, decay: 2, flicker: 0.016 }),
       // 3: Amber lamp that marks the atrium exit (also muzzle-flash borrow slot)

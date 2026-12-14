@@ -32,7 +32,8 @@ const OPEN_RESERVE = 120;
 const LOW_MAG = 5;
 const WAKE_FADE_SECONDS = 1.1;
 const WAKE_MAX_SECONDS = 20; // a player who stays in the pod room still gets attacked
-const POD_EXIT_X = -45.6; // past the pod room doorway
+const POD_EXIT_X = -65.6; // past the pod room doorway
+const WAKE_END_X = -61.5; // inside the atrium, so the first contact starts there
 const HINT_MOVED_METERS = 1.2;
 const COVER_HINT_SECONDS = 4.0; // a suggestion, so it gives up instead of nagging
 // Pinned at the bulkhead before the Escapement comes back, shorter once the push is beaten.
@@ -226,6 +227,7 @@ export function createSealingMission({
   // Cold open state. Time runs on the world clock, so it holds behind the title and pause overlay.
   let stepTime = 0;
   let wakeStarted = false;
+  let wave2Released = false;
   let wakeFade = 0;
   let introPending = false; // the intro cutscene is playing; beginWake runs when it ends
   let openSeconds = 0; // from the first live wake frame to the first shift
@@ -462,6 +464,9 @@ export function createSealingMission({
     const idx = stepIndexOf(stepId);
     if (idx < CORNER_STEP_INDEX || rebuild) s1Section?.clearBreachWarning?.();
     if (stepId === 'bulkhead_corner') warnBreach();
+    // A second wave that is already through the door must survive the step change into the corner.
+    const waveOut = wave2Released && !rebuild;
+    if (idx < CORNER_STEP_INDEX) wave2Released = false;
     s1Section?.setSideDoorOpen(idx >= CORNER_STEP_INDEX, {
       immediate: immediateDoor || idx >= FIRST_SHIFT_STEP_INDEX,
     });
@@ -484,11 +489,19 @@ export function createSealingMission({
       enemies?.deactivateGroup(S1_CONTACT_GROUP);
     }
 
-    if (stepId === 'bulkhead_corner' || (stepId === 'first_shift' && fromCheckpoint)) {
+    if ((stepId === 'bulkhead_corner' && !waveOut) || (stepId === 'first_shift' && fromCheckpoint)) {
       enemies?.activateGroup(S1_PUSH_GROUP, { alertPlayer: true, resetBeforeActivate: true });
     } else if (idx < CORNER_STEP_INDEX || rebuild || idx >= ARCADE_EXITED_STEP_INDEX) {
       enemies?.deactivateGroup(S1_PUSH_GROUP);
     }
+  }
+
+  /** Opens the mezzanine door and sends the second wave through, once per push. */
+  function releaseWave2() {
+    if (wave2Released) return;
+    wave2Released = true;
+    s1Section?.setSideDoorOpen(true);
+    enemies?.activateGroup(S1_PUSH_GROUP, { alertPlayer: true, resetBeforeActivate: true });
   }
 
   /** Runs the wake-up beat from its first live frame (not while the title overlay is up). */
@@ -546,7 +559,7 @@ export function createSealingMission({
 
   function syncLightingZoneForPlayer() {
     if (!lighting || !player) return;
-    if (player.pos.x < -45.4) {
+    if (player.pos.x < -65.4) {
       lighting.setZone('pod-bay');
     } else if (player.pos.x < S1_BOUNDS.zoneCutoffX) {
       lighting.setZone('ration-corridor');
@@ -851,11 +864,11 @@ export function createSealingMission({
     );
   }
 
-  // First contact is over once both troopers are down or the player has run past them.
+  // First contact is over once two of the three are down or the player has run past them.
   function checkContactBroken() {
     const { x, z } = player.pos;
     const passed = x >= S1_TRIGGERS.contactPassX && x <= S1_BOUNDS.maxX && z >= S1_BOUNDS.minZ && z <= S1_BOUNDS.maxZ;
-    if (passed || countAlive(S1_CONTACT_GROUP) === 0) {
+    if (passed || countAlive(S1_CONTACT_GROUP) <= 1) {
       advanceStep();
     } else {
       syncHudObjective();
@@ -923,20 +936,17 @@ export function createSealingMission({
 
     if (step.id === 'wake') {
       // The ASF come for Holt when they step out of the pod room, or after a while regardless.
-      if (wakeStarted && (player.pos.x > POD_EXIT_X || stepTime >= WAKE_MAX_SECONDS)) {
+      if (wakeStarted && (player.pos.x > WAKE_END_X || stepTime >= WAKE_MAX_SECONDS)) {
         advanceStep();
       }
     } else if (step.id === 'ration_contact') {
       // Polled as well, for running past the troopers and for debug killAllEnemies().
-      checkContactBroken();
+      if (stepTime >= S1_TRIGGERS.contactTimeoutSeconds) advanceStep();
+      else checkContactBroken();
     } else if (step.id === 'push_through') {
-      if (
-        (inCorridor && px >= S1_TRIGGERS.breachWarnX) ||
-        stepTime >= S1_TRIGGERS.breachDelaySeconds - S1_TRIGGERS.breachWarnSeconds
-      ) {
-        warnBreach();
-      }
-      // Breach behind a player who pushes on, or flush out one who hangs back.
+      warnBreach();
+      if ((inCorridor && px >= S1_TRIGGERS.breachX) || stepTime >= S1_TRIGGERS.breachOpenSeconds) releaseWave2();
+      // Corner behind a player who pushes on, or flush out one who hangs back.
       if ((inCorridor && player.pos.x >= S1_TRIGGERS.breachX) || stepTime >= S1_TRIGGERS.breachDelaySeconds) {
         advanceStep();
       }

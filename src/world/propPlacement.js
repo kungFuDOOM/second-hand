@@ -16,25 +16,25 @@ const solid = { solid: true };
 // Wall yaws: N faces +Z, S faces -Z, W faces +X, E faces -X.
 const N = 0, S = PI, W = PI / 2, E = -PI / 2;
 
-// --- NOW ration line atrium (walls x -43 / -29, z -10 / 8, ceiling 6, deck at 3.2 along the north wall) ---
-put(NOW, 'pipe_cluster', -43, 0, 5.2, W);
-for (const z of [-7.8, 5.2]) put(NOW, 'pipe_cluster', -29, 0, z, E);
-for (const x of [-41.4, -38.3, -31.2]) put(NOW, 'cable_tray', x, 0, 8, S);
-put(NOW, 'fuse_box', -36.9, 0, 8, S);
-for (const x of [-36.6, -32.6]) put(NOW, 'fuse_box', x, 0, -10, N);
-for (const x of [-40.4, -31.6]) put(NOW, 'wall_conduit', x, 0, -10, N);
-for (const x of [-39.4, -35.2]) put(NOW, 'vent_grille', x, 2.6, -10, N);
-put(NOW, 'wall_lamp', -41.0, 0, 8, S);
-put(NOW, 'wall_lamp', -40.6, 2.8, -10, N);
+// --- NOW ration line atrium (walls x -62 / -29, z -20 / 16, ceiling 8, deck at 4 round north, west and east) ---
+for (const z of [8.5, 13.5]) put(NOW, 'pipe_cluster', -62, 0, z, W);
+for (const z of [-11, 8, 13]) put(NOW, 'pipe_cluster', -29, 0, z, E);
+for (const x of [-56, -41, -32]) put(NOW, 'cable_tray', x, 0, 16, S);
+put(NOW, 'fuse_box', -49, 0, 16, S);
+for (const x of [-51, -33]) put(NOW, 'fuse_box', x, 0, -20, N);
+for (const x of [-58, -31]) put(NOW, 'wall_conduit', x, 0, -20, N);
+for (const x of [-48, -34]) put(NOW, 'vent_grille', x, 2.6, -20, N);
+put(NOW, 'wall_lamp', -59.0, 0, 16, S);
+put(NOW, 'wall_lamp', -38.0, 2.6, -20, N);
 put(NOW, 'wall_lamp', -29, 0, -3.2, E);
 put(NOW, 'extinguisher', -29, 0, 3.2, E);
-put(NOW, 'sign_board', -43, -0.1, 2.9, W);
-for (const [x, z] of [[-40.6, 1.75], [-35.2, -1.8], [-37.0, 3.2], [-30.2, 1.9]]) put(NOW, 'litter', x, 0.002, z, x);
-for (const [x, z] of [[-38.6, 2.4], [-31.2, -1.5]]) put(NOW, 'rubble', x, 0, z, 0.3, { detail: false });
-put(NOW, 'barred_opening', -39.5, 4.2, 8, S, { detail: false });
-put(NOW, 'barred_opening', -37.5, 4.8, -10, N, { detail: false });
-put(NOW, 'breach_rim', -38.5, 6, 1.5, 0.4, { scale: 0.8, detail: false });
-put(NOW, 'breach_rim', -31.5, 6, -0.5, 2.1, { scale: 0.75, detail: false });
+put(NOW, 'sign_board', -62, -0.1, 7.0, W);
+for (const [x, z] of [[-56.5, 0.4], [-48, -2.8], [-40, 3.2], [-30.2, 1.9]]) put(NOW, 'litter', x, 0.002, z, x);
+for (const [x, z] of [[-50.5, 3.6], [-31.2, -1.5]]) put(NOW, 'rubble', x, 0, z, 0.3, { detail: false });
+put(NOW, 'barred_opening', -49, 5.2, 16, S, { detail: false });
+put(NOW, 'barred_opening', -52, 5.6, -20, N, { detail: false });
+put(NOW, 'breach_rim', -50, 8, 4, 0.4, { scale: 0.9, detail: false });
+put(NOW, 'breach_rim', -38, 8, -4, 2.1, { scale: 0.85, detail: false });
 
 // --- NOW second hall (walls z = +/-2.5) and sealed vestibule (walls z = +/-5, ceiling 3.2) ---
 put(NOW, 'wall_conduit', -27.6, 0, -2.5, N);
@@ -101,8 +101,8 @@ export const PROP_PLACEMENTS = Object.freeze(out);
 
 /** Ceiling / lid openings the storm comes through (x, y of the opening, z, radius). */
 export const RIFTS = Object.freeze([
-  { x: -38.5, y: 5.99, z: 1.5, r: 0.8 },
-  { x: -31.5, y: 5.99, z: -0.5, r: 0.75 },
+  { x: -50, y: 7.99, z: 4, r: 0.9 },
+  { x: -38, y: 7.99, z: -4, r: 0.85 },
   { x: -7.0, y: 13.9, z: 1.0, r: 2.6 },
   { x: 6.0, y: 13.9, z: 4.4, r: 2.0 },
   { x: 12.6, y: 13.9, z: -2.6, r: 2.3 },
@@ -110,8 +110,8 @@ export const RIFTS = Object.freeze([
 
 /** Barred wall openings (center, yaw) that show the storm and a fire burning outside. */
 export const WINDOWS = Object.freeze([
-  { x: -39.5, y: 4.2, z: 7.99, yaw: S },
-  { x: -37.5, y: 4.8, z: -9.99, yaw: N },
+  { x: -49, y: 5.2, z: 15.99, yaw: S },
+  { x: -52, y: 5.6, z: -19.99, yaw: N },
 ]);
 
 /** Fire and smoke emitters sit on the wrecks. */
@@ -123,7 +123,7 @@ export const FIRES = Object.freeze([
 ]);
 
 export const PUDDLES = Object.freeze([
-  [-38.5, 0, 1.5, 1.5], [-31.5, 0, -0.5, 1.4], [-36.0, 0, -0.7, 0.9], [-23.0, 0, 0.6, 1.1],
+  [-50, 0, 4, 1.6], [-38, 0, -4, 1.4], [-41, 0, 1.2, 0.9], [-23.0, 0, 0.6, 1.1],
   [-7.0, 0, 1.0, 3.2], [-12.5, 0, -3.6, 2.0], [-2.0, 0, -4.2, 1.7], [-14.2, 0.16, 7.0, 1.6],
   [6.0, 0, 4.4, 2.6], [12.6, 0, -2.6, 2.9], [9.0, 0, -0.4, 1.4], [15.0, 0.16, 7.2, 1.5],
 ]);
