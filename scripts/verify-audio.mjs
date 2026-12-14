@@ -59,7 +59,7 @@ try {
   await page.waitForTimeout(2500);
   const m2 = await mix();
   console.log(JSON.stringify(m2));
-  check(m2.musicState === 'explore' && m2.musicTrack === 'explore' && m2.musicPlaying === true, 'explore bed after skip', JSON.stringify(m2));
+  check(m2.musicState === 'off' && m2.musicPlaying === false, 'no gameplay music bed after skip (drone beds removed)', JSON.stringify(m2));
   const bad = Object.entries(audioReq).filter(([, s]) => s !== 200);
   check(Object.keys(audioReq).length >= 3 && bad.length === 0, 'audio files served with 200', JSON.stringify({ n: Object.keys(audioReq).length, bad }));
 
@@ -162,7 +162,7 @@ try {
     };
   });
   const shown = await sound();
-  check(shown.state === 'running' && shown.session === 'playback' && shown.music, 'audio runs while the page is visible', JSON.stringify(shown));
+  check(shown.state === 'running' && shown.session === 'playback', 'audio runs while the page is visible', JSON.stringify(shown));
   for (const how of ['visibilitychange', 'pagehide']) {
     if (how === 'pagehide') await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
     else await setHidden(page, true);
@@ -177,7 +177,7 @@ try {
     const resumed = await audioIs(page, 'running');
     await page.waitForTimeout(800);
     const back = await sound();
-    check(resumed && back.state === 'running' && back.session === 'playback' && back.music && back.master > 0.95 && back.loops === shown.loops,
+    check(resumed && back.state === 'running' && back.session === 'playback' && back.master > 0.95 && back.loops === shown.loops,
       `${how}: audio resumes on return without doubled loops`, JSON.stringify({ shown, back }));
   }
   // Shown again while the suspend is still pending: must not end up stuck.

@@ -232,6 +232,10 @@ export function createMusicMixer({ assetUrl, settings = null }) {
 
   function setMusicState(state, { fade = CROSSFADE } = {}) {
     if (state !== 'off' && !TRACKS[state]) return;
+    // Gameplay music beds (explore, combat) are removed: both are low drones (explore puts 70%
+    // of its energy under 80 Hz) that sat under the whole level and muffled gunfire. Only the
+    // cutscene score plays music now.
+    if (state === 'explore' || state === 'combat') state = 'off';
     // 'cutscene' always restarts from the top.
     if (state === desired && state !== 'cutscene') return;
     desired = state;
