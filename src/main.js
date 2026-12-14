@@ -529,6 +529,11 @@ function tickPresentationStage(dt, cmd) {
   audio.setAmbienceAllowed(appState.playing || appState.testMode);
   audio.tick(dt, time.scale);
   musicDirector.tick(dt);
+  {
+    // Ambience ducks while troopers are fighting the player.
+    const list = enemies?.getList?.() ?? [];
+    audio.setAmbienceFight?.(list.some((e) => e.timeline === appState.timeline && e.state !== 'IDLE' && e.state !== 'DEAD' && Math.hypot(e.position.x - player.pos.x, e.position.z - player.pos.z) <= 35));
+  }
   hud?.tick(dt);
 
   // Advance hitstop / time-slow envelope at end of tick so every system saw this frame's scale.

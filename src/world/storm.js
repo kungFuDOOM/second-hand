@@ -230,7 +230,7 @@ export function createStorm({ rifts, windows, audio, floorAt = () => 0 }) {
       bed.thunder(0.4 + Math.random() * 1.6);
     },
     /** Returns the lightning level 0..1. */
-    tick(dt, { active, camera }) {
+    tick(dt, { active, camera, indoors = false, duck = false, city = true }) {
       uniforms.uTime.value += dt;
       const t = uniforms.uTime.value;
       uniforms.uWind.value = 0.7 + 0.45 * Math.sin(t * 0.37) + 0.2 * Math.sin(t * 1.3);
@@ -252,7 +252,11 @@ export function createStorm({ rifts, windows, audio, floorAt = () => 0 }) {
           near = Math.max(near, 1 - Math.hypot(camera.position.x - r.x, camera.position.z - r.z) / 12);
         }
         const level = stormLevels(near, uniforms.uWind.value);
-        bed.set(active ? level.rain : 0, active ? level.wind : 0, 220 + uniforms.uWind.value * 220);
+        // Rain only where rain is visible: outdoors in NOW. Indoors, a muffled trace near a window.
+        let place = 'none';
+        if (active && !indoors) place = 'outdoor';
+        else if (indoors && windows.some((w) => Math.hypot(camera.position.x - w.x, camera.position.z - w.z) < 9)) place = 'window';
+        bed.set(active || place === 'window' ? level.rain : 0, active ? level.wind : 0, 220 + uniforms.uWind.value * 220, { place, duck, city });
       }
       return flash;
     },
