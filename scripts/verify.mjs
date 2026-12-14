@@ -2945,7 +2945,6 @@ async function main() {
     assertCheck(
       checkFailures,
       u13Checks.audioAfterSurge.ambThenLoaded === true &&
-        u13Checks.audioAfterSurge.ambNowLoaded === true &&
         u13Checks.audioAtHitstop.worldLowpassHz <= 950 &&
         Math.abs(u13Checks.audioAtHitstop.worldPlaybackRate - 0.85) < 0.02 &&
         u13Checks.audioAfterSurge.worldLowpassHz >= 19500 &&

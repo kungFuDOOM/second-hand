@@ -21,6 +21,7 @@ const SYNC_GAIN = 0.8;
 const SYNC_MIN_RATE = 0.25;
 const SYNC_MAX_RATE = 1.25;
 const RESYNC_GAP = 0.5;
+const STALL_SPEED = 0.05; // scene seconds per real second below which the scene counts as frozen
 const RESYNC_FADE = 0.08;
 const RETRY_GAP = 2;
 const HELD_LINE_LIMIT = 1.5; // a line held for a stopped context is skipped once this stale
@@ -146,6 +147,7 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     };
     src.start(0, offset);
     current = { name, src, gain, pos: offset, rate, at: now, startedAt: now };
+    if (name === 'cutscene') setRate(current, 0); // held until scene time is seen advancing
   }
 
   const clampRate = (rate) => Math.min(SYNC_MAX_RATE, Math.max(SYNC_MIN_RATE, rate));
@@ -165,11 +167,25 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     const now = ctx.currentTime;
     const elapsed = now - scene.markAt;
     if (elapsed < SYNC_INTERVAL) return;
-    const speed = Math.min(SYNC_MAX_RATE, Math.max(0, (scene.time - scene.mark) / elapsed));
+    const rawSpeed = Math.max(0, (scene.time - scene.mark) / elapsed);
+    const speed = Math.min(SYNC_MAX_RATE, rawSpeed);
     scene.speed += (speed - scene.speed) * 0.5;
     scene.mark = scene.time;
     scene.markAt = now;
     if (desired !== 'cutscene') return;
+    // Scene time frozen (shader warmup at the intro start): hold the score where it is instead of
+    // letting it run ahead and restarting it, so the intro score plays once.
+    if (current?.name === 'cutscene') {
+      if (rawSpeed < STALL_SPEED) {
+        setRate(current, 0);
+        scene.speed = 0;
+        return;
+      }
+      if (current.rate === 0) {
+        setRate(current, 1);
+        current.startedAt = now;
+      }
+    }
     if (current?.name !== 'cutscene') {
       if (now - retriedAt >= RETRY_GAP) {
         retriedAt = now;

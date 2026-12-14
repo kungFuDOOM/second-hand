@@ -38,7 +38,6 @@ const SMG_SHOT_URL = assetUrl('assets/audio/smg-shot.mp3');
 const BODY_HIT_URL = assetUrl('assets/audio/body-hit.mp3');
 const ENEMY_SHOT_URL = assetUrl('assets/audio/enemy-shot.mp3');
 const AMB_THEN_URL = assetUrl('assets/audio/amb-then.mp3');
-const AMB_NOW_URL = assetUrl('assets/audio/amb-now.mp3');
 const RELOAD_MAG_OUT_URL = assetUrl('assets/audio/reload-mag-out.mp3');
 const RELOAD_MAG_IN_URL = assetUrl('assets/audio/reload-mag-in.mp3');
 const RELOAD_BOLT_URL = assetUrl('assets/audio/reload-bolt.mp3');
@@ -153,7 +152,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let thenBedGain = null;
   let nowBedGain = null;
   let ambThenSource = null;
-  let ambNowSource = null;
 
   let whiteNoiseBuffer = null;
 
@@ -164,7 +162,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     bodyHit: { url: BODY_HIT_URL, raw: null, buffer: null, decodePromise: null },
     enemyShot: { url: ENEMY_SHOT_URL, raw: null, buffer: null, decodePromise: null },
     ambThen: { url: AMB_THEN_URL, raw: null, buffer: null, decodePromise: null },
-    ambNow: { url: AMB_NOW_URL, raw: null, buffer: null, decodePromise: null },
     reloadMagOut: { url: RELOAD_MAG_OUT_URL, raw: null, buffer: null, decodePromise: null },
     reloadMagIn: { url: RELOAD_MAG_IN_URL, raw: null, buffer: null, decodePromise: null },
     reloadBolt: { url: RELOAD_BOLT_URL, raw: null, buffer: null, decodePromise: null },
@@ -231,8 +228,15 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     return settings?.quality === 'Low';
   }
 
+  // Ambience waits for gameplay: the title screen stays silent apart from UI clicks.
+  let ambienceAllowed = false;
+  function setAmbienceAllowed(value) {
+    ambienceAllowed = Boolean(value);
+    if (ambienceAllowed) startAmbienceLoopIfReady('then');
+  }
+
   function startAmbienceLoopIfReady(which) {
-    if (!ctx || disposed) return;
+    if (!ctx || disposed || !ambienceAllowed) return;
     if (which === 'then') {
       if (ambThenSource || !sampleSpecs.ambThen.buffer || !thenBedGain) return;
       const src = ctx.createBufferSource();
@@ -242,16 +246,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       src.connect(thenBedGain);
       src.start(0);
       ambThenSource = src;
-      continuousNodes.push(src);
-    } else if (which === 'now') {
-      if (ambNowSource || !sampleSpecs.ambNow.buffer || !nowBedGain) return;
-      const src = ctx.createBufferSource();
-      src.buffer = sampleSpecs.ambNow.buffer;
-      src.loop = true;
-      src.playbackRate.setValueAtTime(worldPlaybackRate, ctx.currentTime);
-      src.connect(nowBedGain);
-      src.start(0);
-      ambNowSource = src;
       continuousNodes.push(src);
     }
   }
@@ -270,7 +264,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
         if (!disposed) {
           entry.buffer = decoded;
           if (key === 'ambThen') startAmbienceLoopIfReady('then');
-          if (key === 'ambNow') startAmbienceLoopIfReady('now');
         }
         return entry.buffer;
       })
@@ -286,7 +279,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     if (!entry || disposed) return false;
     if (entry.buffer) {
       if (key === 'ambThen') startAmbienceLoopIfReady('then');
-      if (key === 'ambNow') startAmbienceLoopIfReady('now');
       return true;
     }
     try {
@@ -323,7 +315,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       loadSample('bodyHit'),
       loadSample('enemyShot'),
       loadSample('ambThen'),
-      loadSample('ambNow'),
       loadSample('reloadMagOut'),
       loadSample('reloadMagIn'),
       loadSample('reloadBolt'),
@@ -463,7 +454,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     for (const key of Object.keys(sampleSpecs)) {
       if (sampleSpecs[key].buffer) {
         if (key === 'ambThen') startAmbienceLoopIfReady('then');
-        if (key === 'ambNow') startAmbienceLoopIfReady('now');
       } else if (sampleSpecs[key].raw) {
         decodeSample(key);
       }
@@ -484,7 +474,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     }
     silentLoop?.play();
     startAmbienceLoopIfReady('then');
-    startAmbienceLoopIfReady('now');
     mixer.unlock();
     return true;
   }
@@ -512,9 +501,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     }
     if (ambThenSource) {
       ambThenSource.playbackRate.setValueAtTime(worldPlaybackRate, now);
-    }
-    if (ambNowSource) {
-      ambNowSource.playbackRate.setValueAtTime(worldPlaybackRate, now);
     }
     for (let i = 0; i < activeEnemyShotVoices.length; i++) {
       const v = activeEnemyShotVoices[i];
@@ -1615,7 +1601,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     const bodyHitBuffer = sampleSpecs.bodyHit.buffer;
     const enemyShotBuffer = sampleSpecs.enemyShot.buffer;
     const ambThenBuffer = sampleSpecs.ambThen.buffer;
-    const ambNowBuffer = sampleSpecs.ambNow.buffer;
     const reloadMagOutBuffer = sampleSpecs.reloadMagOut.buffer;
     const reloadMagInBuffer = sampleSpecs.reloadMagIn.buffer;
     const reloadBoltBuffer = sampleSpecs.reloadBolt.buffer;
@@ -1628,9 +1613,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       thenBedGain: thenBedGain ? Number(thenBedGain.gain.value.toFixed(3)) : activeTimeline === 0 ? 1 : 0,
       nowBedGain: nowBedGain ? Number(nowBedGain.gain.value.toFixed(3)) : activeTimeline === 1 ? 1 : 0,
       ambThenLoaded: Boolean(ambThenBuffer),
-      ambNowLoaded: Boolean(ambNowBuffer),
       ambThenDuration: ambThenBuffer ? Number(ambThenBuffer.duration.toFixed(3)) : 0,
-      ambNowDuration: ambNowBuffer ? Number(ambNowBuffer.duration.toFixed(3)) : 0,
       worldLowpassHz: Number(worldLowpassHz.toFixed(1)),
       worldPlaybackRate: Number(worldPlaybackRate.toFixed(4)),
       shiftSampleLoaded: Boolean(shiftImpactBuffer),
@@ -1728,7 +1711,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     }
     continuousNodes.length = 0;
     ambThenSource = null;
-    ambNowSource = null;
     if (ctx) {
       ctx.close().catch(() => {});
       ctx = null;
@@ -1747,6 +1729,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   return {
     preload,
     unlock,
+    setAmbienceAllowed,
     /** Ambience bus for extra synthesized beds (storm). Null until the context exists. */
     getAmbienceBus: () => (ctx && ambienceBus ? { ctx, bus: ambienceBus } : null),
     setMuted,

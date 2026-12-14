@@ -89,8 +89,8 @@ try {
     return { found: true, windShares: windBus === bus, loops, before, half, after: bus.gain.value, stored, setting: window.__sh.getState().settings.ambienceVolume };
   });
   const close = (a, b) => Math.abs(a - b) < 0.005;
-  // At least four gains feed the bus: the two ambience loops plus rain and wind (thunder comes and goes).
-  check(ambience.found && ambience.windShares && ambience.loops >= 4, 'rain and wind share the ambience bus with the loops', JSON.stringify(ambience));
+  // At least three gains feed the bus: the amb-then loop plus rain and wind (thunder comes and goes).
+  check(ambience.found && ambience.windShares && ambience.loops >= 3, 'rain and wind share the ambience bus with the loops', JSON.stringify(ambience));
   check(close(ambience.before, 0.55) && close(ambience.after, 0.55), 'ambience bus gain is 0.55 by default', JSON.stringify(ambience));
   check(close(ambience.half, 0.275) && ambience.stored && ambience.setting === 1, 'ambience slider drives the bus and persists', JSON.stringify(ambience));
 
