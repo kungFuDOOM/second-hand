@@ -1,0 +1,24 @@
+{
+  "units": "mm, real world reference; game rig cm are about 1.18x",
+  "overall": {"length": 185, "height": 135, "width": 33},
+  "parts": [
+    {"name": "slide", "node": "pistol_slide", "length": 180, "width": 25.5, "height": 27, "notes": "flat sided with chamfered top edges, nose angled, rear slightly squared"},
+    {"name": "rear_serrations", "node": "pistol_slide", "count": 8, "groove_width": 1.6, "pitch": 3.2, "depth": 0.8, "slant_deg": 8},
+    {"name": "front_serrations", "node": "pistol_slide", "count": 6, "groove_width": 1.4, "pitch": 3.0, "depth": 0.7},
+    {"name": "ejection_port", "node": "pistol_slide", "length": 42, "height": 17, "side": "right (-X)"},
+    {"name": "barrel_hood", "node": "pistol_frame", "length": 40, "notes": "visible through the port, stays with the frame when the slide cycles"},
+    {"name": "rear_sight", "node": "pistol_slide", "width": 24, "height": 6.5, "length": 9, "dots": 2, "dot_diameter": 2.5},
+    {"name": "front_sight", "node": "pistol_slide", "width": 3.6, "height": 6.5, "length": 6, "dots": 1, "dot_diameter": 2.5},
+    {"name": "frame", "node": "pistol_frame", "notes": "polymer, dust cover forward of the trigger guard, beavertail at the rear"},
+    {"name": "grip", "node": "pistol_frame", "length_front_to_back": 55, "width": 30, "rake_deg": 18, "texture": "stippled"},
+    {"name": "trigger_guard", "node": "pistol_frame", "length": 62, "height": 30, "width": 9, "front": "squared with finger grooves"},
+    {"name": "trigger", "node": "pistol_trigger", "width": 6.5, "height": 20, "notes": "curved face with centre safety blade"},
+    {"name": "slide_stop", "node": "pistol_slide_stop", "length": 24, "height": 6, "side": "left (+X)", "pivot": "pin axis"},
+    {"name": "mag_release", "node": "pistol_mag_release", "width": 9, "height": 8, "side": "left (+X)", "pivot": "button centre"},
+    {"name": "takedown_lever", "node": "pistol_frame", "length": 14, "height": 5, "side": "left (+X)"},
+    {"name": "accessory_rail", "node": "pistol_frame", "slots": 3, "slot_width": 5.2, "pitch": 10},
+    {"name": "magazine", "node": "pistol_mag", "width": 22, "notes": "body inside the grip"},
+    {"name": "magazine_baseplate", "node": "pistol_mag", "length": 60, "width": 33, "height": 9, "notes": "slight front lip"},
+    {"name": "muzzle", "node": "pistol_slide", "bore_diameter": 9, "crown": "recessed"}
+  ]
+}
