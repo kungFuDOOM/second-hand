@@ -168,7 +168,12 @@ function dressMaterials(root, renderer) {
     if (!obj.isMesh) return;
     obj.frustumCulled = false;
     const mat = obj.material;
-    if (done.has(mat)) return;
+    // The rebuilt pistol (tools/blender/pistol_gfx) carries its own baked PBR textures.
+    if (mat.map || mat.normalMap) {
+      for (const t of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap]) {
+        if (t) t.anisotropy = Math.min(8, renderer?.capabilities.getMaxAnisotropy() ?? 4);
+      }
+    } else if (!done.has(mat)) {
     done.add(mat);
     const colorWear = wear.clone();
     colorWear.colorSpace = THREE.SRGBColorSpace;
@@ -179,6 +184,7 @@ function dressMaterials(root, renderer) {
     mat.color.multiplyScalar((EDGE_GAIN[mat.name] || 1) * 1.15);
     mat.envMapIntensity = 1.5;
     mat.needsUpdate = true;
+    }
   });
 }
 
