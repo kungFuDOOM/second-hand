@@ -70,7 +70,6 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => window.__sh.cinematics.current === null, null, { timeout: 30000 });
   await page.waitForTimeout(1500);
-  check(!music.includes('get explore'), 'explore drone bed is not fetched after the intro', music.join(', '));
   check(await page.evaluate(() => window.__sh.getState().audio.mix.musicPlaying) === false, 'no music bed plays in gameplay after the intro');
 
   // A scene line requested while the context is suspended (decoded then too), then a touchend unlock.

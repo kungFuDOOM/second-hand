@@ -72,10 +72,14 @@ try {
         && n.frequency.value >= freqLow && n.frequency.value <= freqHigh && Math.abs(n.Q.value - q) < 0.001);
       return filters.length === 1 ? edges.get(edges.get(filters[0])) : null;
     };
-    const bus = busOf('highpass', 1799, 1801, 0.4);
-    const windBus = busOf('bandpass', 200, 560, 1.4);
+    // Rain is highpass 2400 Hz Q 0.5: filter -> gain -> muffle lowpass -> shared highpass -> duck -> ambience bus.
+    const rainGain = (() => { const f = [...edges.keys()].filter((n) => n instanceof BiquadFilterNode && n.type === 'highpass' && Math.abs(n.frequency.value - 2400) < 1 && Math.abs(n.Q.value - 0.5) < 0.001); return f.length === 1 ? edges.get(f[0]) : null; })();
+    const up = (n, k) => { for (let i = 0; i < k && n; i++) n = edges.get(n); return n; };
+    const bus = rainGain ? up(rainGain, 4) : null;
+    const windFilter = [...edges.keys()].filter((n) => n instanceof BiquadFilterNode && n.type === 'bandpass' && Math.abs(n.frequency.value - 600) < 1 && Math.abs(n.Q.value - 0.8) < 0.001);
+    const windBus = windFilter.length === 1 ? up(edges.get(windFilter[0]), 4) : null;
     if (!bus) return { found: false };
-    const loops = [...edges].filter(([n, to]) => to === bus && n instanceof GainNode).length;
+    const loops = [...edges.keys()].filter((n) => n instanceof AudioBufferSourceNode && n.loop).length;
     const settle = () => new Promise((r) => setTimeout(r, 500));
     const before = bus.gain.value;
     const slider = document.querySelector('#settings-ambience-slider');
@@ -145,7 +149,7 @@ try {
   const dbText = JSON.stringify(db, (k, v) => (typeof v === 'number' ? Number(v.toFixed(1)) : v));
   console.log('storm mix, dB RMS ' + dbText);
   check(db.rainMax <= db.voice - 12 && db.rainMax <= -30, 'rain max at least 12 dB under voice', dbText);
-  check(db.rainMax <= db.music - 3 && db.windMax <= db.music - 3, 'rain and wind max under explore music', dbText);
+  check(db.rainMax <= db.enemyShot - 6 && db.windMax <= db.enemyShot - 6, 'rain and wind max at least 6 dB under enemy gunfire', dbText);
   check(db.rainMax > -60 && db.windMax > -70, 'storm bed is not silent', dbText);
   check(db.thunder <= db.voice - 12 && db.thunder <= db.enemyShot - 6, 'thunder under voice and gunfire', dbText);
 
