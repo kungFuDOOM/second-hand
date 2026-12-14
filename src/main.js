@@ -526,6 +526,7 @@ function tickPresentationStage(dt, cmd) {
   cine?.lateTick();
   post.tickEffects(dt);
   shift.tickEffects(dt);
+  audio.setAmbienceAllowed(appState.playing || appState.testMode);
   audio.tick(dt, time.scale);
   musicDirector.tick(dt);
   hud?.tick(dt);
