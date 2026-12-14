@@ -47,7 +47,7 @@ try {
   });
   await frames(6);
   const s0 = await state();
-  check(s0.step === 'wake' && Math.abs(s0.x + 50.4) < 0.1 && Math.abs(s0.y) < 0.1, 'wakes beside the pod', JSON.stringify(s0));
+  check(s0.step === 'wake' && Math.abs(s0.x + 70.4) < 0.1 && Math.abs(s0.y) < 0.1, 'wakes beside the pod', JSON.stringify(s0));
   await page.screenshot({ path: path.join(SHOTS, 'pod-wake.png') });
 
   const draws = {};

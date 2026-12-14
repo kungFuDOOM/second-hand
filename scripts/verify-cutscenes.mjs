@@ -156,6 +156,8 @@ async function desktopRun(browser, baseUrl) {
   check(Math.hypot(mv.x - g.p.x, mv.z - g.p.z) > 0.2, 'player can move after the intro', `dx=${(mv.x - g.p.x).toFixed(2)}`);
 
   // 3. Natural MID trigger: moving past the wake beat starts the spotted scene.
+  // Start in the H1 dogleg, lined up with the atrium door, so walking forward crosses the wake line.
+  await page.evaluate(() => window.__sh.teleport(-64, 0, 3.8, -Math.PI / 2, 0));
   await page.keyboard.down('KeyW');
   await page.waitForFunction(() => window.__sh.cinematics.current === 'spotted' || window.__sh.mission.state.stepId !== 'wake', null, { timeout: 120000 });
   await frames(page, 2);
