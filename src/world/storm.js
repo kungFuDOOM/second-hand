@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createStormAudioBed, stormLevels } from './stormAudio.js';
 
 /**
  * NOW-era storm (unit C) seen through the breaches: sky in every opening, instanced rain and splashes
@@ -145,62 +146,6 @@ function instancedQuads(rifts, count, floorFor) {
   return geo;
 }
 
-function createAudioBed(audio) {
-  let nodes = null;
-  function build() {
-    const link = audio?.getBus?.();
-    if (!link) return null;
-    const { ctx, bus } = link;
-    const buffer = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-    const loop = (type, freq, q) => {
-      const src = ctx.createBufferSource();
-      src.buffer = buffer;
-      src.loop = true;
-      const filter = ctx.createBiquadFilter();
-      filter.type = type;
-      filter.frequency.value = freq;
-      filter.Q.value = q;
-      const gain = ctx.createGain();
-      gain.gain.value = 0;
-      src.connect(filter).connect(gain).connect(bus);
-      src.start(0, Math.random() * 2);
-      return { filter, gain };
-    };
-    return { ctx, bus, buffer, rain: loop('highpass', 1800, 0.4), wind: loop('bandpass', 320, 1.4) };
-  }
-  return {
-    set(rain, wind, windHz) {
-      nodes ||= build();
-      if (!nodes) return;
-      const t = nodes.ctx.currentTime;
-      nodes.rain.gain.gain.setTargetAtTime(rain, t, 0.3);
-      nodes.wind.gain.gain.setTargetAtTime(wind, t, 0.4);
-      nodes.wind.filter.frequency.setTargetAtTime(windHz, t, 0.5);
-    },
-    thunder(delay) {
-      if (!nodes) return;
-      const { ctx, bus, buffer } = nodes;
-      const t = ctx.currentTime + delay;
-      const src = ctx.createBufferSource();
-      src.buffer = buffer;
-      src.playbackRate.value = 0.5;
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(420, t);
-      filter.frequency.exponentialRampToValueAtTime(70, t + 2.6);
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.exponentialRampToValueAtTime(0.7, t + 0.08);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 3.2);
-      src.connect(filter).connect(gain).connect(bus);
-      src.start(t);
-      src.stop(t + 3.4);
-    },
-  };
-}
-
 export function createStorm({ rifts, windows, audio, floorAt = () => 0 }) {
   const uniforms = { uTime: { value: 0 }, uFlash: { value: 0 }, uWind: { value: 1 }, uHigh: { value: 1 } };
   const sky = new THREE.Group();
@@ -267,7 +212,7 @@ export function createStorm({ rifts, windows, audio, floorAt = () => 0 }) {
   rain.frustumCulled = splash.frustumCulled = false;
   fx.add(rain, splash);
 
-  const bed = createAudioBed(audio);
+  const bed = createStormAudioBed(audio);
   let nextStrike = 4;
   let strikeAge = 10;
   let audioClock = 0;
@@ -306,7 +251,8 @@ export function createStorm({ rifts, windows, audio, floorAt = () => 0 }) {
         for (const r of rifts) {
           near = Math.max(near, 1 - Math.hypot(camera.position.x - r.x, camera.position.z - r.z) / 12);
         }
-        bed.set(active ? 0.02 + near * 0.07 : 0, active ? 0.05 + uniforms.uWind.value * 0.04 : 0, 220 + uniforms.uWind.value * 220);
+        const level = stormLevels(near, uniforms.uWind.value);
+        bed.set(active ? level.rain : 0, active ? level.wind : 0, 220 + uniforms.uWind.value * 220);
       }
       return flash;
     },

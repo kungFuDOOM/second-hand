@@ -1,6 +1,7 @@
 // Audio verification: voice and music load (no 404s), intro cutscene plays its score and voice lines, music state moves to explore after skip.
 // Requires `npm run build` first (serves dist with vite preview).
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +25,14 @@ try {
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('response', (r) => { if (/assets\/audio\/(voice|music)\//.test(r.url())) audioReq[r.url().split('/audio/')[1]] = r.status(); });
   await page.addInitScript(() => { try { sessionStorage.removeItem('sh-sealing-checkpoint'); } catch {} });
+  await page.addInitScript(() => {
+    const edges = (window.__audioEdges = new Map());
+    const connect = AudioNode.prototype.connect;
+    AudioNode.prototype.connect = function (to, ...rest) {
+      edges.set(this, to);
+      return connect.call(this, to, ...rest);
+    };
+  });
   await page.goto(base + '?cutscenes=1', { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => window.__sh && window.__sh.ready === true, null, { timeout: 120000 });
   await page.click('#play-overlay');
@@ -44,6 +53,92 @@ try {
   check(m2.musicState === 'explore' && m2.musicTrack === 'explore' && m2.musicPlaying === true, 'explore bed after skip', JSON.stringify(m2));
   const bad = Object.entries(audioReq).filter(([, s]) => s !== 200);
   check(Object.keys(audioReq).length >= 3 && bad.length === 0, 'audio files served with 200', JSON.stringify({ n: Object.keys(audioReq).length, bad }));
+
+  // Storm mix: rain, wind and thunder sit on the ambience bus, well under voice and music.
+  // The bus is found by walking the live graph from the storm filters: filter -> gain -> bus.
+  const ambience = await page.evaluate(async () => {
+    const edges = window.__audioEdges;
+    const busOf = (type, freqLow, freqHigh, q) => {
+      const filters = [...edges.keys()].filter((n) => n instanceof BiquadFilterNode && n.type === type
+        && n.frequency.value >= freqLow && n.frequency.value <= freqHigh && Math.abs(n.Q.value - q) < 0.001);
+      return filters.length === 1 ? edges.get(edges.get(filters[0])) : null;
+    };
+    const bus = busOf('highpass', 1799, 1801, 0.4);
+    const windBus = busOf('bandpass', 200, 560, 1.4);
+    if (!bus) return { found: false };
+    const loops = [...edges].filter(([n, to]) => to === bus && n instanceof GainNode).length;
+    const settle = () => new Promise((r) => setTimeout(r, 500));
+    const before = bus.gain.value;
+    const slider = document.querySelector('#settings-ambience-slider');
+    const drag = (v) => { slider.value = String(v); slider.dispatchEvent(new Event('input', { bubbles: true })); };
+    drag(50);
+    await settle();
+    const half = bus.gain.value;
+    const stored = Object.values(localStorage).some((v) => /"ambienceVolume":0\.5/.test(v));
+    drag(100);
+    await settle();
+    return { found: true, windShares: windBus === bus, loops, before, half, after: bus.gain.value, stored, setting: window.__sh.getState().settings.ambienceVolume };
+  });
+  const close = (a, b) => Math.abs(a - b) < 0.005;
+  // At least four gains feed the bus: the two ambience loops plus rain and wind (thunder comes and goes).
+  check(ambience.found && ambience.windShares && ambience.loops >= 4, 'rain and wind share the ambience bus with the loops', JSON.stringify(ambience));
+  check(close(ambience.before, 0.55) && close(ambience.after, 0.55), 'ambience bus gain is 0.55 by default', JSON.stringify(ambience));
+  check(close(ambience.half, 0.275) && ambience.stored && ambience.setting === 1, 'ambience slider drives the bus and persists', JSON.stringify(ambience));
+
+  // Renders the storm module offline with seeded noise, so the numbers repeat exactly.
+  const stormSource = readFileSync(path.join(ROOT, 'src/world/stormAudio.js'), 'utf8');
+  const db = await page.evaluate(async ({ source, busGain, root }) => {
+    const { createStormAudioBed, stormLevels } = await import(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
+    const RATE = 48000;
+    // RMS over the 50 ms windows within 30 dB of the loudest one, so pauses in speech do not count.
+    const activeRms = (data) => {
+      const size = RATE / 20;
+      const power = [];
+      for (let i = 0; i + size <= data.length; i += size) {
+        let sum = 0;
+        for (let k = i; k < i + size; k++) sum += data[k] * data[k];
+        power.push(sum / size);
+      }
+      const floor = Math.max(...power) / 1000;
+      const on = power.filter((p) => p > floor);
+      return 10 * Math.log10(on.reduce((a, b) => a + b, 0) / on.length);
+    };
+    const storm = async (run, from, seconds) => {
+      const ctx = new OfflineAudioContext(1, RATE * (from + seconds), RATE);
+      const bus = ctx.createGain();
+      bus.gain.value = busGain;
+      bus.connect(ctx.destination);
+      const random = Math.random;
+      let s = 777;
+      Math.random = () => (s = (s * 16807) % 2147483647) / 2147483647;
+      // Only the ambience bus is offered: a bed routed anywhere else renders silence and fails below.
+      try { run(createStormAudioBed({ getAmbienceBus: () => ({ ctx, bus }) })); } finally { Math.random = random; }
+      return activeRms((await ctx.startRendering()).getChannelData(0).subarray(RATE * from));
+    };
+    const file = async (name, gain) => {
+      const raw = await (await fetch(`${root}assets/audio/${name}.mp3`)).arrayBuffer();
+      const buffer = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(raw);
+      return activeRms(buffer.getChannelData(0)) + 20 * Math.log10(gain);
+    };
+    const max = stormLevels(1, 1.35);
+    const min = stormLevels(0, 0.05);
+    return {
+      rainMax: await storm((b) => b.set(max.rain, 0, 517), 3, 3),
+      rainMin: await storm((b) => b.set(min.rain, 0, 517), 3, 3),
+      windMax: await storm((b) => b.set(0, max.wind, 517), 3, 3),
+      thunder: await storm((b) => { b.set(0, 0, 517); b.thunder(0); }, 0, 4),
+      voice: await file('voice/radio_wake', 1),
+      music: await file('music/explore', 0.35 * 0.6),
+      combat: await file('music/combat', 0.35 * 0.6),
+      enemyShot: await file('enemy-shot', 0.36),
+    };
+  }, { source: stormSource, busGain: ambience.before ?? 1, root: base });
+  const dbText = JSON.stringify(db, (k, v) => (typeof v === 'number' ? Number(v.toFixed(1)) : v));
+  console.log('storm mix, dB RMS ' + dbText);
+  check(db.rainMax <= db.voice - 12 && db.rainMax <= -30, 'rain max at least 12 dB under voice', dbText);
+  check(db.rainMax <= db.music - 3 && db.windMax <= db.music - 3, 'rain and wind max under explore music', dbText);
+  check(db.rainMax > -60 && db.windMax > -70, 'storm bed is not silent', dbText);
+  check(db.thunder <= db.voice - 12 && db.thunder <= db.enemyShot - 6, 'thunder under voice and gunfire', dbText);
   check(errors.length === 0, 'no console errors', errors.slice(0, 4).join(' | '));
 } catch (e) { failures.push('script error: ' + (e.stack || e.message)); console.error(e); }
 finally { if (browser) await browser.close(); preview.kill('SIGTERM'); }

@@ -134,6 +134,10 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let masterGain = null;
   let muted = false;
   const mixer = createMusicMixer({ assetUrl, settings });
+  const ambienceLevel = () => AMBIENCE_BUS_GAIN * (settings?.state?.ambienceVolume ?? 1);
+  const unsubscribeAmbience = settings?.onChange?.((_state, key) => {
+    if (key === 'ambienceVolume' && ctx) ambienceBus.gain.setTargetAtTime(ambienceLevel(), ctx.currentTime, 0.02);
+  });
   const silentLoop = createSilentLoop();
   let limiter = null;
   let shiftBus = null;
@@ -390,7 +394,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     worldSfxBus.connect(worldBus);
 
     ambienceBus = ctx.createGain();
-    ambienceBus.gain.value = AMBIENCE_BUS_GAIN;
+    ambienceBus.gain.value = ambienceLevel();
     ambienceBus.connect(worldBus);
 
     // Dual crossfaded bed gain nodes for `amb-then.mp3` and `amb-now.mp3`.
@@ -1623,6 +1627,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   function dispose() {
     silentLoop?.stop();
     mixer.dispose();
+    unsubscribeAmbience?.();
     disposed = true;
     while (activeShiftVoices.length > 0) {
       const voice = activeShiftVoices[0];
@@ -1684,8 +1689,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   return {
     preload,
     unlock,
-    /** Ambient world bus for extra synthesized beds (storm). Null until the context exists. */
-    getBus: () => (ctx && worldBus ? { ctx, bus: worldBus } : null),
+    /** Ambience bus for extra synthesized beds (storm). Null until the context exists. */
+    getAmbienceBus: () => (ctx && ambienceBus ? { ctx, bus: ambienceBus } : null),
     setMuted,
     isMuted: () => muted,
     updateListener,

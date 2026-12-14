@@ -59,6 +59,7 @@ const DEFAULTS = Object.freeze({
   fov: 80,
   musicVolume: 0.6,
   voiceVolume: 1.0,
+  ambienceVolume: 1.0,
 });
 
 function readStoredSettings() {
@@ -194,6 +195,7 @@ export function createSettings(search = window.location.search) {
     fov: clamp(Number(stored.fov ?? DEFAULTS.fov) || DEFAULTS.fov, 60, 110),
     musicVolume: clamp(Number(stored.musicVolume ?? DEFAULTS.musicVolume), 0.0, 1.0),
     voiceVolume: clamp(Number(stored.voiceVolume ?? DEFAULTS.voiceVolume), 0.0, 1.0),
+    ambienceVolume: clamp(Number(stored.ambienceVolume ?? DEFAULTS.ambienceVolume), 0.0, 1.0),
   };
 
   if (Number.isNaN(state.flashIntensity)) state.flashIntensity = DEFAULTS.flashIntensity;
@@ -201,6 +203,7 @@ export function createSettings(search = window.location.search) {
   if (Number.isNaN(state.screenShake)) state.screenShake = DEFAULTS.screenShake;
   if (Number.isNaN(state.musicVolume)) state.musicVolume = DEFAULTS.musicVolume;
   if (Number.isNaN(state.voiceVolume)) state.voiceVolume = DEFAULTS.voiceVolume;
+  if (Number.isNaN(state.ambienceVolume)) state.ambienceVolume = DEFAULTS.ambienceVolume;
 
   const listeners = new Set();
 
@@ -444,6 +447,16 @@ export function createSettings(search = window.location.search) {
       state.voiceVolume = next;
       persist();
       notify('voiceVolume');
+      return next;
+    },
+
+    /** Ambience loops and the storm bed (rain, wind, thunder). */
+    setAmbienceVolume(value) {
+      const next = clamp(Number(value), 0.0, 1.0);
+      if (Number.isNaN(next) || state.ambienceVolume === next) return state.ambienceVolume;
+      state.ambienceVolume = next;
+      persist();
+      notify('ambienceVolume');
       return next;
     },
 
