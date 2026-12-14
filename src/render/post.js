@@ -497,19 +497,24 @@ export function createPostStack({
   let shiftFxFirstFrame = false;
   let exitCaSnapFrames = 0;
 
+  let directRenderPreferred = false;
+  let lastFrameUsedDirect = false;
+
   function applySettings() {
     const isLow = settings.quality === QUALITY_TIERS.LOW;
-    gtaoPass.enabled = !isLow;
-    bloomPass.enabled = !isLow;
-    smaaPass.enabled = !isLow;
-    gradePass.uniforms.uLowQuality.value = isLow ? 1.0 : 0.0;
+    const rung = settings.getDynamicRung ? settings.getDynamicRung() : null;
+    gtaoPass.enabled = rung ? Boolean(rung.gtao) && !isLow : !isLow;
+    bloomPass.enabled = rung ? Boolean(rung.bloom) && !isLow : !isLow;
+    smaaPass.enabled = rung ? Boolean(rung.smaa) && !isLow : !isLow;
+    directRenderPreferred = rung ? Boolean(rung.directRender) : isLow;
+    gradePass.uniforms.uLowQuality.value = isLow || directRenderPreferred ? 1.0 : 0.0;
 
     const flashScale = settings.state.reducedFlash ? 0.0 : settings.state.flashIntensity;
     gradePass.uniforms.uFlashScale.value = flashScale;
     gradePass.uniforms.uCaScale.value = settings.state.caIntensity;
 
     const nextRatio = Math.min(window.devicePixelRatio || 1, settings.getMaxPixelRatio());
-    if (renderer.getPixelRatio() !== nextRatio) {
+    if (Math.abs(renderer.getPixelRatio() - nextRatio) > 1e-3) {
       renderer.setPixelRatio(nextRatio);
       composer.setPixelRatio(nextRatio);
       resize(currentWidth, currentHeight);
@@ -788,8 +793,45 @@ export function createPostStack({
     return out;
   }
 
+  function needsPostEffects() {
+    return (
+      shiftFxActive ||
+      exitCaSnapFrames > 0 ||
+      gradePass.uniforms.uLowHealth.value > 0.005 ||
+      gradePass.uniforms.uDeathFade.value > 0.005 ||
+      gradePass.uniforms.uFlash.value > 0.005 ||
+      gradePass.uniforms.uSurgeIntensity.value > 0.005
+    );
+  }
+
+  function renderDirect() {
+    const prevAutoClear = renderer.autoClear;
+    const prevShadowAutoUpdate = renderer.shadowMap.autoUpdate;
+
+    renderer.setRenderTarget(null);
+    renderer.autoClear = true;
+    renderer.render(scene, camera);
+
+    if (vmScene && vmCamera && vmScene.children.length > 0) {
+      renderer.autoClear = false;
+      renderer.shadowMap.autoUpdate = false;
+      renderer.clearDepth();
+      vmCamera.updateMatrixWorld();
+      renderer.render(vmScene, vmCamera);
+      renderer.shadowMap.autoUpdate = prevShadowAutoUpdate;
+    }
+
+    renderer.autoClear = prevAutoClear;
+  }
+
   function render(dt) {
     renderer.info.reset();
+    if (directRenderPreferred && !needsPostEffects()) {
+      lastFrameUsedDirect = true;
+      renderDirect();
+      return;
+    }
+    lastFrameUsedDirect = false;
     composer.render(dt);
   }
 
@@ -833,6 +875,9 @@ export function createPostStack({
     applySettings,
     setProfiling,
     getPassTimings,
+    isDirectRenderActive() {
+      return lastFrameUsedDirect || directRenderPreferred;
+    },
     render,
     dispose() {
       unsubscribe();

@@ -99,6 +99,6 @@ export const FEEL = Object.freeze({
   // A reload or weapon-use press that lands while the hands are busy is kept this long.
   inputBufferSeconds: 0.12,
 
-  // Rendered frames held on a headshot kill. The simulation keeps running underneath.
-  headshotHitStopFrames: 2,
+  // Rendered frames held on a headshot kill (0 = never stall rendering on kills).
+  headshotHitStopFrames: 0,
 });

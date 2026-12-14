@@ -1,4 +1,5 @@
 import { clamp, damp, lerp } from '../core/math.js';
+import { stepViewmodelSway } from '../core/feelMath.js';
 import { FEEL } from './feelConfig.js';
 
 /**
@@ -77,6 +78,15 @@ export function createViewmodelFeel() {
   };
   const kickSprings = springSet(FEEL.kick.smg);
   const joltSprings = springSet(FEEL.reload.spring);
+  const dynamicSprings = [
+    ...Object.values(kickSprings),
+    ...Object.values(joltSprings),
+  ];
+  const allResetSprings = [
+    ...Object.values(turn),
+    ...dynamicSprings,
+  ];
+  const swayState = { x: 0, y: 0 };
   const offset = { x: 0, y: 0, z: 0, pitch: 0, yaw: 0, roll: 0 };
 
   let adsBlend = 0;
@@ -86,9 +96,9 @@ export function createViewmodelFeel() {
 
   /** Zeroes every additive spring; the ADS / sprint blends hold their current values. */
   function reset() {
-    for (const set of [turn, kickSprings, joltSprings]) {
-      for (const spring of Object.values(set)) spring.reset(0);
-    }
+    for (let i = 0; i < allResetSprings.length; i++) allResetSprings[i].reset(0);
+    swayState.x = 0;
+    swayState.y = 0;
     adsSpring.reset(adsBlend);
     sprintSpring.reset(sprintBlend);
     bobWeight = 0;
@@ -111,21 +121,23 @@ export function createViewmodelFeel() {
     sprintBlend = stepBlend(sprintSpring, targetSprint, dt);
 
     const t = FEEL.turn;
-    const vx = lookX / dt;
-    const vy = lookY / dt;
-    const scale = lerp(1, t.adsScale, adsBlend);
-    const lag = (value, gain, max) => clamp(value * gain, -max, max) * scale;
-    turn.x.step(lag(-vx, t.posGain, t.maxPos), dt);
-    turn.y.step(lag(vy, t.posGain, t.maxPos), dt);
-    turn.yaw.step(lag(vx, t.yawGain, t.maxRot), dt);
-    turn.pitch.step(lag(vy, t.pitchGain, t.maxRot), dt);
-    turn.roll.step(lag(vx, t.rollGain, t.maxRot), dt);
+    stepViewmodelSway(swayState, lookX || 0, lookY || 0, adsBlend, dt, {
+      maxX: t.maxPos,
+      maxY: t.maxPos,
+      gain: 0.72,
+      rate: 12,
+    });
+    turn.x.step(swayState.x, dt);
+    turn.y.step(swayState.y, dt);
+    turn.yaw.step(clamp(-swayState.x * 2.7, -t.maxRot, t.maxRot), dt);
+    turn.pitch.step(clamp(swayState.y * 2.1, -t.maxRot, t.maxRot), dt);
+    turn.roll.step(clamp(-swayState.x * 2.9, -t.maxRot, t.maxRot), dt);
 
     bobWeight = damp(bobWeight, speed, FEEL.bob.weightRate, dt);
     bobPhase = phase;
 
-    for (const set of [kickSprings, joltSprings]) {
-      for (const spring of Object.values(set)) spring.step(0, dt);
+    for (let i = 0; i < dynamicSprings.length; i++) {
+      dynamicSprings[i].step(0, dt);
     }
   }
 

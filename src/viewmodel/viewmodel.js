@@ -1607,14 +1607,23 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     );
   }
 
+  const skinnedMeshes = [];
+  function refreshSkinnedMeshes() {
+    skinnedMeshes.length = 0;
+    assetRoot.traverse((obj) => {
+      if (obj.isSkinnedMesh && obj.skeleton) {
+        skinnedMeshes.push(obj);
+      }
+    });
+  }
+  refreshSkinnedMeshes();
+
   function updateHierarchyMatrices() {
     escapement.syncForearmBasis();
     vmAnchor.updateMatrixWorld(true);
-    assetRoot.traverse((obj) => {
-      if (obj.isSkinnedMesh && obj.skeleton) {
-        obj.skeleton.update();
-      }
-    });
+    for (let i = 0; i < skinnedMeshes.length; i++) {
+      skinnedMeshes[i].skeleton.update();
+    }
     if (inspectState.enabled && vmCamera) {
       inspectState.lastCamera = escapement.applyInspectCamera(vmCamera, inspectState.options);
     }
@@ -1628,6 +1637,15 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     }
     return false;
   }
+
+  const _feelStepParams = {
+    targetAds: 0,
+    targetSprint: 0,
+    lookX: 0,
+    lookY: 0,
+    speed: 0,
+    phase: 0,
+  };
 
   function tick(dt, player, cmd, options = null) {
     // Handle sprint-cancel during reload if player begins sprinting live.
@@ -1710,14 +1728,13 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       // Turn inertia and footstep bob rest while a debug pose override holds the gun still.
       const live = !poseOverride;
       const stepping = live && player && player.grounded && !player.sliding && player.horizSpeed > 0.25;
-      feel.step(dt, {
-        targetAds,
-        targetSprint: weaponInspect.active ? 0 : targetSprint,
-        lookX: live && cmd ? cmd.lookX || 0 : 0,
-        lookY: live && cmd ? cmd.lookY || 0 : 0,
-        speed: stepping ? clamp(player.horizSpeed / PLAYER_TUNING.walkSpeed, 0, 1.35) : 0,
-        phase: options?.bobPhase ?? 0,
-      });
+      _feelStepParams.targetAds = targetAds;
+      _feelStepParams.targetSprint = weaponInspect.active ? 0 : targetSprint;
+      _feelStepParams.lookX = live && cmd ? (cmd.lookX || 0) + (cmd.padX || 0) : 0;
+      _feelStepParams.lookY = live && cmd ? (cmd.lookY || 0) + (cmd.padY || 0) : 0;
+      _feelStepParams.speed = stepping ? clamp(player.horizSpeed / PLAYER_TUNING.walkSpeed, 0, 1.35) : 0;
+      _feelStepParams.phase = options?.bobPhase ?? 0;
+      feel.step(dt, _feelStepParams);
 
       // Strafe roll tilt.
       const targetStrafeTilt = !poseOverride && player ? -player.strafeInput * 0.032 : 0;
@@ -2056,6 +2073,12 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     get weaponId() {
       return weaponId;
     },
+    get isReloading() {
+      return reloadState.active;
+    },
+    get currentClip() {
+      return currentClipName;
+    },
     /** Camera pitch (rad, up positive) the inspect wants on top of the view. Never moves the aim. */
     get viewTilt() {
       return weaponInspect.viewTilt;
@@ -2066,7 +2089,11 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       weaponInspect.pendingKick = null;
       return kick;
     },
-    setQuality: armSkin.setQuality,
+    setQuality(tier) {
+      const res = armSkin.setQuality(tier);
+      refreshSkinnedMeshes();
+      return res;
+    },
     setPose,
     seek,
     resume,

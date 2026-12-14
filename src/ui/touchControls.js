@@ -466,6 +466,9 @@ export function createTouchControls({
     }
   }
 
+  const _moveOut = { x: 0, z: 0 };
+  const _lookOut = { dx: 0, dy: 0 };
+
   return {
     get visible() {
       return visible;
@@ -482,15 +485,17 @@ export function createTouchControls({
     handlePointerUpOrCancel,
 
     getMove() {
-      return { x: moveX, z: moveZ };
+      _moveOut.x = moveX;
+      _moveOut.z = moveZ;
+      return _moveOut;
     },
 
     consumeLookDelta() {
-      const dx = accumLookDx;
-      const dy = accumLookDy;
+      _lookOut.dx = accumLookDx;
+      _lookOut.dy = accumLookDy;
       accumLookDx = 0;
       accumLookDy = 0;
-      return { dx, dy };
+      return _lookOut;
     },
 
     isActionHeld(action) {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp } from '../core/math.js';
+import { applyRecoilPullDown, stepRecoilState } from '../core/feelMath.js';
 import { PLAYER_TUNING } from './player.js';
 import { SecondOrderSpring } from '../viewmodel/feel.js';
 import { FEEL } from '../viewmodel/feelConfig.js';
@@ -110,10 +111,14 @@ export function createCameraRig({ camera, settings }) {
   let lastShakePitch = 0;
   let lastShakeYaw = 0;
   let lastShakeRoll = 0;
-  let recoilPitchTarget = 0;
-  let recoilPitchView = 0;
-  let recoilYawTarget = 0;
-  let recoilYawView = 0;
+  const recoilState = {
+    kickP: 0,
+    recP: 0,
+    kickY: 0,
+    recY: 0,
+    sinceShot: 9,
+  };
+  let recoilFireInterval = 0.098;
   let damagePitch = 0;
   let damageRoll = 0;
   let roll = 0;
@@ -207,7 +212,7 @@ export function createCameraRig({ camera, settings }) {
       player.pitch -
         dipPitch +
         pitchBump +
-        recoilPitchView +
+        recoilState.recP +
         damagePitch +
         lastShakePitch +
         punchPitch.value +
@@ -219,7 +224,7 @@ export function createCameraRig({ camera, settings }) {
     );
     camera.rotation.set(
       finalPitch,
-      player.yaw + recoilYawView + lastShakeYaw,
+      player.yaw + recoilState.recY + lastShakeYaw,
       roll +
         damageRoll +
         lastShakeRoll +
@@ -250,10 +255,11 @@ export function createCameraRig({ camera, settings }) {
     lastShakePitch = 0;
     lastShakeYaw = 0;
     lastShakeRoll = 0;
-    recoilPitchTarget = 0;
-    recoilPitchView = 0;
-    recoilYawTarget = 0;
-    recoilYawView = 0;
+    recoilState.kickP = 0;
+    recoilState.recP = 0;
+    recoilState.kickY = 0;
+    recoilState.recY = 0;
+    recoilState.sinceShot = 9;
     damagePitch = 0;
     damageRoll = 0;
     roll = 0;
@@ -360,10 +366,7 @@ export function createCameraRig({ camera, settings }) {
 
     pitchBump = damp(pitchBump, 0, PITCH_BUMP_RATE, dt);
     shiftDip = damp(shiftDip, 0, SHIFT_DIP_RATE, dt);
-    recoilPitchTarget = damp(recoilPitchTarget, 0, RECOIL_KICK_TARGET_RATE, dt);
-    recoilPitchView = damp(recoilPitchView, recoilPitchTarget, RECOIL_KICK_VIEW_RATE, dt);
-    recoilYawTarget = damp(recoilYawTarget, 0, RECOIL_KICK_TARGET_RATE, dt);
-    recoilYawView = damp(recoilYawView, recoilYawTarget, RECOIL_KICK_VIEW_RATE, dt);
+    stepRecoilState(recoilState, dt, recoilFireInterval);
     damagePitch = damp(damagePitch, 0, 14, dt);
     damageRoll = damp(damageRoll, 0, 12, dt);
 
@@ -427,11 +430,22 @@ export function createCameraRig({ camera, settings }) {
   }
 
   /**
-   * Adds a small damped weapon-fire camera kick (pitch up, subtle horizontal jitter).
+   * Adds weapon-fire camera kick using BVS dual-rate recoil recovery (slow while spraying,
+   * crisp snap-back on release).
    */
-  function addRecoilKick(pitchRad = 0.012, yawRad = 0) {
-    recoilPitchTarget = clamp(recoilPitchTarget + pitchRad, -0.06, 0.09);
-    recoilYawTarget = clamp(recoilYawTarget + yawRad, -0.04, 0.04);
+  function addRecoilKick(pitchRad = 0.012, yawRad = 0, fireInterval = recoilFireInterval) {
+    recoilFireInterval = Math.max(0.05, Number(fireInterval) || 0.098);
+    recoilState.kickP = clamp(recoilState.kickP + pitchRad, -0.06, 0.12);
+    recoilState.kickY = clamp(recoilState.kickY + yawRad, -0.05, 0.05);
+    recoilState.sinceShot = 0;
+  }
+
+  /**
+   * BVS pull-down recoil compensation: cancels active upward recoil first before rotating
+   * player pitch downward, so releasing the trigger never yanks aim below the target.
+   */
+  function consumeRecoilPullDown(dy) {
+    return applyRecoilPullDown(dy, recoilState);
   }
 
   /**
@@ -493,11 +507,11 @@ export function createCameraRig({ camera, settings }) {
     );
 
     const finalPitch = clamp(
-      player.pitch - dipPitch + pitchBump + recoilPitchView,
+      player.pitch - dipPitch + pitchBump + recoilState.recP,
       -PLAYER_TUNING.maxPitch,
       PLAYER_TUNING.maxPitch
     );
-    _aimEuler.set(finalPitch, player.yaw + recoilYawView, 0, 'YXZ');
+    _aimEuler.set(finalPitch, player.yaw + recoilState.recY, 0, 'YXZ');
     dirOut.set(0, 0, -1).applyEuler(_aimEuler).normalize();
     return { origin: originOut, dir: dirOut };
   }
@@ -516,8 +530,8 @@ export function createCameraRig({ camera, settings }) {
       shakeTrauma: Number(shakeTrauma.toFixed(4)),
       pitchBump: Number(pitchBump.toFixed(5)),
       shiftDip: Number(shiftDip.toFixed(5)),
-      recoilPitch: Number(recoilPitchView.toFixed(5)),
-      recoilYaw: Number(recoilYawView.toFixed(5)),
+      recoilPitch: Number(recoilState.recP.toFixed(5)),
+      recoilYaw: Number(recoilState.recY.toFixed(5)),
       roll: Number(roll.toFixed(4)),
       punchPitch: Number(punchPitch.value.toFixed(5)),
       firePunchPitch: Number(firePitch.value.toFixed(5)),
@@ -534,6 +548,7 @@ export function createCameraRig({ camera, settings }) {
     triggerShiftSurge,
     addPitchBump,
     addRecoilKick,
+    consumeRecoilPullDown,
     addViewPunch,
     setViewTilt,
     addFireKick,

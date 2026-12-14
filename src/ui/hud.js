@@ -1311,14 +1311,13 @@ export function createHud({
     elVigLowHealth.style.opacity = clamp(lowHealthIntensity * 0.24, 0, 0.24).toFixed(4);
 
     // 3. Ammo readout, low-ammo warning, weapon state machine, device-correct RELOAD prompt.
-    const wState = weapon ? weapon.getState() : null;
-    const mag = wState ? wState.ammo : WEAPON_TUNING.magSize;
-    const reserve = wState ? wState.reserve : WEAPON_TUNING.maxReserve;
-    const magSize = wState ? wState.magSize : WEAPON_TUNING.magSize;
-    const weaponFsm = wState ? wState.state : WEAPON_STATES.IDLE;
-    const weaponName = (wState?.name ?? WEAPON_TUNING.name).toUpperCase();
+    const mag = weapon ? weapon.ammo : WEAPON_TUNING.magSize;
+    const reserve = weapon ? weapon.reserve : WEAPON_TUNING.maxReserve;
+    const magSize = weapon ? weapon.magSize : WEAPON_TUNING.magSize;
+    const weaponFsm = weapon ? weapon.state : WEAPON_STATES.IDLE;
+    const weaponName = (weapon?.name ?? WEAPON_TUNING.name).toUpperCase();
     if (elWeaponName.textContent !== weaponName) elWeaponName.textContent = weaponName;
-    const isReloading = weaponFsm === WEAPON_STATES.RELOADING || Boolean(wState?.reloading);
+    const isReloading = weaponFsm === WEAPON_STATES.RELOADING || Boolean(weapon?.reloading);
 
     if (mag !== lastAmmoMag) {
       lastAmmoMag = mag;
@@ -1338,7 +1337,7 @@ export function createHud({
     wasReloading = isReloading;
     elReloadBar.hidden = !isReloading;
     if (isReloading) {
-      const times = RELOAD_SECONDS[wState?.active] || RELOAD_SECONDS.smg;
+      const times = RELOAD_SECONDS[weapon?.active] || RELOAD_SECONDS.smg;
       const total = reloadWasEmpty ? times.empty : times.tac;
       elReloadBarFill.style.transform = `scaleX(${clamp(reloadElapsed / total, 0, 1).toFixed(3)})`;
     } else {
@@ -1394,7 +1393,7 @@ export function createHud({
 
     // 5. Dynamic crosshair (opens with spread, tightens & hides in ADS, reflects weapon state).
     const adsBlend = player ? clamp(player.adsBlend, 0, 1) : 0;
-    const spreadRad = wState ? wState.spread : WEAPON_TUNING.hipSpreadBase;
+    const spreadRad = weapon ? weapon.spread : WEAPON_TUNING.hipSpreadBase;
     const targetGapPx = clamp(5.5 + spreadRad * 460 * (1 - adsBlend * 0.65), 4.5, 36);
     smoothedSpreadPx = targetGapPx;
     elCrosshair.style.setProperty('--xhair-gap', `${smoothedSpreadPx.toFixed(1)}px`);
@@ -1532,6 +1531,8 @@ export function createHud({
     );
   }
 
+  let canvas2dAccum = 1 / 30;
+
   function tick(dt) {
     if (dt > 0) {
       if (wasReloading) reloadElapsed += dt;
@@ -1600,8 +1601,14 @@ export function createHud({
 
     syncDom();
     if (!root.classList.contains('hud-paused')) {
-      drawRadar(dt > 0 ? dt : 0);
-      drawCompass();
+      const step = dt > 0 ? dt : 0;
+      canvas2dAccum += step;
+      // Throttle 2D radar/compass canvas redraws to ~30 Hz (saves 50-75% WebKit canvas upload overhead at 60-120 fps).
+      if (canvas2dAccum >= 1 / 30 || step === 0) {
+        drawRadar(canvas2dAccum);
+        drawCompass();
+        canvas2dAccum = 0;
+      }
     }
   }
 
