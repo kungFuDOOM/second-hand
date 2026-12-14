@@ -4,7 +4,8 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
-import { ENEMY_FIRE_TUNING } from '../src/combat/enemyAccuracy.js';
+import { ENEMY_FIRE_TUNING, enemyHitChance } from '../src/combat/enemyAccuracy.js';
+import { createPlayer, PLAYER_ARMOR_TUNING } from '../src/player/player.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -2607,11 +2608,38 @@ async function main() {
     );
     assertCheck(
       checkFailures,
-      ENEMY_FIRE_TUNING.shotDamage === 8 &&
-        u7bChecks.firstDamageEvent?.amount === ENEMY_FIRE_TUNING.shotDamage &&
-        near(u7bChecks.firstDamageEvent?.absorbed, ENEMY_FIRE_TUNING.shotDamage * 0.75),
-      'Enemy burst rounds deal the tuned shotDamage (8), armor taking 75 percent',
+      u7bChecks.firstDamageEvent?.amount === ENEMY_FIRE_TUNING.shotDamage &&
+        near(u7bChecks.firstDamageEvent?.absorbed, ENEMY_FIRE_TUNING.shotDamage * PLAYER_ARMOR_TUNING.absorb),
+      `Enemy burst rounds deal the tuned shotDamage (${ENEMY_FIRE_TUNING.shotDamage}), armor taking 75 percent`,
       JSON.stringify(u7bChecks.firstDamageEvent)
+    );
+
+    // Fairness pins: real player damage code, node side, so a tuning slip fails here.
+    const hitsToKill = (armor) => {
+      const p = createPlayer();
+      p.resetArmor(armor);
+      let hits = 0;
+      for (; !p.dead && hits < 200; hits++) p.applyDamage(ENEMY_FIRE_TUNING.shotDamage);
+      return hits;
+    };
+    const fairness = {
+      shotDamage: ENEMY_FIRE_TUNING.shotDamage,
+      hitChanceNear: ENEMY_FIRE_TUNING.hitChanceNear,
+      firstShot10m: enemyHitChance({ distance: 10, sightSeconds: 0 }),
+      focused16m: enemyHitChance({ distance: 16, sightSeconds: ENEMY_FIRE_TUNING.aimFocusSeconds }),
+      hitsNoArmor: hitsToKill(0),
+      hitsArmor50: hitsToKill(50),
+    };
+    assertCheck(
+      checkFailures,
+      fairness.shotDamage === 5 &&
+        fairness.hitChanceNear === 0.64 &&
+        fairness.firstShot10m < 0.16 &&
+        fairness.focused16m < 0.45 &&
+        fairness.hitsNoArmor >= 20 &&
+        fairness.hitsArmor50 >= 30,
+      'Enemy fire stays fair: 5 damage rounds, weak first shots and far shots, 20 hits to kill (30 with 50 armor)',
+      JSON.stringify(fairness)
     );
     assertCheck(
       checkFailures,

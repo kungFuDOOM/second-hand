@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // Spatial anchors and encounter specs for The Sealing, Section 1 (NOW ration line), west to east:
 //   H1 short hall        x -46.0..-43.0, z -2..2
@@ -33,6 +34,9 @@ export const S1_TRIGGERS = Object.freeze({
   breachX: -27.0,
   // A player who hangs back in the atrium is flushed out by the same breach after this long.
   breachDelaySeconds: 12.0,
+  // The breach warning (door lamp and buzzer) leads the door by this distance or time.
+  breachWarnX: -29.0,
+  breachWarnSeconds: 2.0,
   // At the sealed bulkhead, with nowhere left to go.
   bulkheadReachX: -24.4,
   // West side of the first queue barriers, where the crouch hint makes sense.
@@ -133,7 +137,7 @@ export const S1_ENEMY_SPECS = Object.freeze([...S1_CONTACT_ENEMY_SPECS, ...S1_PU
 
 // Cover behind the atrium columns, pallets and east barriers. None on the mezzanine: the AI picks
 // cover in plan view and cannot climb to it.
-const S1_COVER_POINTS = Object.freeze([
+export const S1_COVER_POINTS = Object.freeze([
   Object.freeze({ id: 'now-s1-cov-barrier-n', timeline: 1, x: -31.2, y: 0.0, z: -2.9 }),
   Object.freeze({ id: 'now-s1-cov-barrier-s', timeline: 1, x: -31.2, y: 0.0, z: 2.9 }),
   Object.freeze({ id: 'now-s1-cov-column-n', timeline: 1, x: -33.1, y: 0.0, z: -3.0 }),
@@ -158,6 +162,9 @@ const SIDE_DOOR_Z = -10.06;
 const SIDE_DOOR_W = 1.84;
 const SIDE_DOOR_H = 2.44;
 const SIDE_DOOR_D = 0.18;
+// The warning lamp flashes this long after it starts, then stays amber while the door is open.
+const WARN_FLASH_SECONDS = 4.0;
+const WARN_FLASH_HZ = 2.5;
 
 /**
  * Generates a high-contrast stencilled ration corridor notice canvas texture.
@@ -250,6 +257,40 @@ function createBulkheadSignTexture() {
   return tex;
 }
 
+/** Small route sign for North walls: the arrow points East, toward the bulkhead. */
+function createRouteSignTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 384;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#0f2b2c';
+  ctx.fillRect(0, 0, 384, 256);
+  ctx.strokeStyle = '#7ff0e6';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(12, 12, 360, 232);
+
+  ctx.fillStyle = '#c9fffa';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 42px "Arial Black", Impact, sans-serif';
+  ctx.fillText('BULKHEAD 17', 192, 70, 330);
+
+  ctx.lineWidth = 20;
+  ctx.beginPath();
+  ctx.moveTo(84, 168);
+  ctx.lineTo(292, 168);
+  ctx.moveTo(240, 120);
+  ctx.lineTo(296, 168);
+  ctx.lineTo(240, 216);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /**
  * Modular levelMerrow extension builder for The Sealing, Section 1:
  * - NOW (Layer 2 + collisionNow): two short halls, the two level ration line atrium, and the sealed
@@ -309,6 +350,19 @@ export function buildRationCorridorSection(ctx) {
       emissive: new THREE.Color('#ffd9a0'),
       emissiveMap: bulkheadSignTex,
       emissiveIntensity: 1.1,
+      roughness: 0.42,
+      metalness: 0.12,
+    })
+  );
+
+  const routeSignTex = registerTexture(createRouteSignTexture());
+  registerSignMaterial(
+    'signRouteBulkhead',
+    new THREE.MeshStandardMaterial({
+      map: routeSignTex,
+      emissive: new THREE.Color('#c8fff8'),
+      emissiveMap: routeSignTex,
+      emissiveIntensity: 1.0,
       roughness: 0.42,
       metalness: 0.12,
     })
@@ -388,10 +442,16 @@ export function buildRationCorridorSection(ctx) {
     const cz = -3.4 - 0.4 * i;
     nowBox(`stair-${i + 1}`, 'nowConcrete', [-43, -41], [0, (DECK_Y / 12) * (i + 1)], [cz - 0.21, cz + 0.21], 'step');
   }
-  // Solid steel rails with a yellow cap. The East edge stays open: the push group drops there.
-  nowBox('rail-front', 'authoritySteel', [-41, -31], [DECK_Y, DECK_Y + 0.9], [-6.1, -6], 'cover', { boxUvScale: 0.55 });
-  nowBox('rail-west', 'authoritySteel', [-41, -40.9], [DECK_Y, DECK_Y + 0.9], [-8, -6], 'cover', { boxUvScale: 0.55 });
-  trim('safetyYellow', -36, DECK_Y + 0.93, -6.05, 10, 0.06, 0.16);
+  // The East edge stays open: the push group drops there. The front rail is only partial cover: two
+  // short steel panels, and open bays the ground floor can see and shoot through. Its thin top bar is
+  // solid, so it still stops a walk off the edge and steers the push group East.
+  const railTop = DECK_Y + 0.9;
+  for (const [i, px] of [-39.2, -32.6].entries()) {
+    nowBox(`rail-panel-${i + 1}`, 'authoritySteel', [px - 0.8, px + 0.8], [DECK_Y, railTop], [-6.1, -6], 'cover', { boxUvScale: 0.55 });
+  }
+  nowBox('rail-bar', 'safetyYellow', [-41, -31], [railTop, railTop + 0.04], [-6.07, -6.03], 'cover', { castShadow: false, boxUvScale: 0.9 });
+  for (const px of [-40.97, -37.6, -35.9, -34.2, -31.03]) trim('darkSteel', px, DECK_Y + 0.45, -6.05, 0.06, 0.9, 0.06);
+  nowBox('rail-west', 'authoritySteel', [-41, -40.9], [DECK_Y, railTop], [-8, -6], 'cover', { boxUvScale: 0.55 });
   trim('safetyYellow', -40.95, DECK_Y + 0.93, -7.0, 0.16, 0.06, 2);
   trim('safetyYellow', -31.2, DECK_Y + 0.01, -8, 0.36, 0.02, 3.9);
   trim('safetyYellow', -36, 3.05, -5.98, 10, 0.14, 0.04);
@@ -404,13 +464,12 @@ export function buildRationCorridorSection(ctx) {
   nowBox('alcove-w', 'nowConcreteDark', [-34.35, -33.95], [2.9, 6], [-12.9, -10.5]);
   nowBox('alcove-e', 'nowConcreteDark', [-32.05, -31.65], [2.9, 6], [-12.9, -10.5]);
   nowBox('alcove-back', 'nowConcreteDark', [-34.4, -31.6], [2.9, 6], [-13.3, -12.9]);
-  // Steel door frame, threshold and the lamp that marks the door from the floor below.
+  // Steel door frame and threshold. The lamp over the door is the breach warning lamp further down.
   for (const jx of [-33.94, -32.06]) {
     batcher.addBox(LAYER_NOW, 'darkSteel', jx, SIDE_DOOR_Y, -9.98, 0.16, SIDE_DOOR_H, 0.32, { bevel: 0.02 });
   }
   batcher.addBox(LAYER_NOW, 'darkSteel', -33, 5.7, -9.96, 2.12, 0.16, 0.34, { bevel: 0.02 });
   trim('safetyYellow', -33, DECK_Y + 0.015, -10.02, 1.84, 0.03, 0.24);
-  glow('coldLedEmissive', -33, 5.58, -9.76, 1.7, 0.07, 0.08);
 
   // =========================================================================
   // 4. ATRIUM COVER
@@ -488,6 +547,14 @@ export function buildRationCorridorSection(ctx) {
     }
   }
 
+  // Teal guide lights: floor dashes beside the queue lines, then solid strips through the second hall.
+  for (const s of [-1, 1]) {
+    for (const gx of [-42, -40, -38, -36, -34, -32, -30, -24, -22]) {
+      glow('tealStatus', gx, 0.015, s * 1.28, 0.9, 0.03, 0.06);
+    }
+    glow('tealStatus', -27, 0.12, s * 2.48, 3, 0.05, 0.04);
+  }
+
   // Cold LED fixtures: hall ceilings, the West pendant, and strips up the stair and along the deck.
   for (const [lx, ly, lz] of [[-44.8, 2.94, 0], [-40.5, 5.2, 2], [-22.6, 3.12, 0]]) {
     trim('darkSteel', lx, ly, lz, 1.55, 0.12, 0.34);
@@ -511,6 +578,10 @@ export function buildRationCorridorSection(ctx) {
   batcher.addBox(LAYER_NOW, 'darkSteel', -29.06, 4.1, 0, 0.1, 1.28, 3.6, { bevel: 0.015 });
   addSignPlane(LAYER_NOW, 'signBulkhead17', 3.42, 1.14, [-29.13, 4.1, 0], -Math.PI * 0.5);
   glow('sodiumEmissive', -27, 2.95, 0, 0.74, 0.08, 0.36);
+
+  // Route signs: on the North column facing the lane, and on the North wall of the second hall.
+  addSignPlane(LAYER_NOW, 'signRouteBulkhead', 0.72, 0.48, [-34, 1.75, -2.58], 0);
+  addSignPlane(LAYER_NOW, 'signRouteBulkhead', 0.84, 0.56, [-26.95, 1.75, -2.48], 0);
 
   // Stencilled ration and curfew notices (shared sign batch buckets).
   addSignPlane(LAYER_NOW, 'noticeCorridorRation', 1.75, 1.16, [-44.7, 1.78, -1.97], 0);
@@ -566,6 +637,41 @@ export function buildRationCorridorSection(ctx) {
   sideDoorMesh.position.set(SIDE_DOOR_CLOSED_X, SIDE_DOOR_Y, SIDE_DOOR_Z);
   root.add(sideDoorMesh);
 
+  // Warning lamp, one mesh in two places: over the mezzanine door, and over the vestibule entrance
+  // where the cornered player sees it. Cold white when idle, amber for the breach.
+  const lampParts = [new THREE.BoxGeometry(1.7, 0.12, 0.1), new THREE.BoxGeometry(0.06, 0.12, 2.4)];
+  lampParts[0].translate(SIDE_DOOR_CLOSED_X, 5.58, -9.75);
+  lampParts[1].translate(-24.96, 3.1, 0);
+  const warnLampGeom = mergeGeometries(lampParts, false);
+  for (const g of lampParts) g.dispose();
+  const warnLampMesh = new THREE.Mesh(warnLampGeom, materials.coldLedEmissive);
+  warnLampMesh.name = 'sealing-s1-breach-lamp';
+  warnLampMesh.layers.set(LAYER_NOW);
+  root.add(warnLampMesh);
+
+  let warnActive = false;
+  let warnElapsed = 0;
+
+  function syncWarnLamp() {
+    const flashing = warnActive && warnElapsed < WARN_FLASH_SECONDS;
+    warnLampMesh.material = warnActive ? materials.sodiumEmissive : materials.coldLedEmissive;
+    warnLampMesh.visible = !flashing || (warnElapsed * WARN_FLASH_HZ) % 1 < 0.6;
+  }
+
+  /** Starts the breach warning. Returns the door position, or null if it is already running. */
+  function startBreachWarning() {
+    if (warnActive) return null;
+    warnActive = true;
+    warnElapsed = 0;
+    syncWarnLamp();
+    return { x: SIDE_DOOR_CLOSED_X, y: SIDE_DOOR_Y, z: SIDE_DOOR_Z };
+  }
+
+  function clearBreachWarning() {
+    warnActive = false;
+    syncWarnLamp();
+  }
+
   let sideDoorOpen = false;
   let sideDoorProgress = 0; // 0 = closed, 1 = open
   let sideDoorCollider = null;
@@ -604,6 +710,10 @@ export function buildRationCorridorSection(ctx) {
   }
 
   function tick(dt) {
+    if (warnActive && dt > 0 && warnElapsed < WARN_FLASH_SECONDS) {
+      warnElapsed += dt;
+      syncWarnLamp();
+    }
     const target = sideDoorOpen ? 1 : 0;
     if (Math.abs(sideDoorProgress - target) < 1e-4) return;
     if (dt > 0) {
@@ -631,8 +741,9 @@ export function buildRationCorridorSection(ctx) {
       collisionNow.removeBox(sideDoorCollider);
       sideDoorCollider = null;
     }
-    root.remove(sideDoorMesh);
+    root.remove(sideDoorMesh, warnLampMesh);
     doorGeom.dispose();
+    warnLampGeom.dispose();
   }
 
   return {
@@ -650,7 +761,12 @@ export function buildRationCorridorSection(ctx) {
     get sideDoorProgress() {
       return sideDoorProgress;
     },
+    get breachWarning() {
+      return warnActive;
+    },
     setSideDoorOpen,
+    startBreachWarning,
+    clearBreachWarning,
     tick,
     dispose,
   };

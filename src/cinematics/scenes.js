@@ -160,13 +160,15 @@ const SPOTTED = {
         fov: [50, 40],
       },
     },
-    // 2. Telephoto from mid corridor, slow dolly in on the pair.
+    // 2. Low between the columns: hold on the North trooper as they fire, then a slow pan across the exit to
+    // the South one. The two stand 10 m apart, so a single wide frame leaves both small and behind cover.
     {
       dur: 4.8,
       cam: {
-        pos: [[-34.2, 1.45, 0.1], [-33.0, 1.45, 0.1]],
-        look: [[-30.5, 1.35, -5.0]],
-        fov: [30, 26],
+        pos: [[-35.5, 1.3, 1.6], [-35.5, 1.3, -1.8]],
+        look: [[-30.5, 1.25, -5.0], [-30.4, 1.25, -4.6], [-29.0, 1.4, 0.2], [-30.7, 1.2, 5.2]],
+        fov: [30, 28],
+        ease: 'linear',
         sway: 0.006,
       },
     },
@@ -188,7 +190,7 @@ const SPOTTED = {
     { t: 2.9, dur: 2.56, speaker: 'ASF OKAFOR', voice: 'spot_oka_01', text: "Wrist band. That's Holt." },
     { t: 5.3, dur: 3.13, speaker: 'ASF OKAFOR', voice: 'spot_oka_02', text: 'Voss wants the arm. Open fire!' },
   ],
-  sfx: [{ t: 1.2, name: 'telegraph', at: [-24.0, 1.4, 0.0] }],
+  sfx: [{ t: 1.2, name: 'telegraph', at: [-30.5, 1.4, -5.0] }],
 };
 
 // ---------------------------------------------------------------------------------------------

@@ -15,15 +15,15 @@ export const ENEMY_FIRE_TUNING = Object.freeze({
   burstShotInterval: 0.12,
   burstCooldownMin: 0.72,
   burstCooldownMax: 1.1,
-  shotDamage: 8,
+  shotDamage: 5,
 
   // Hit chance against a player standing in the open
-  hitChanceNear: 0.76,
+  hitChanceNear: 0.64,
   hitFalloffStart: 7.5, // metres
-  hitFalloffPerMeter: 0.016,
-  hitFocusStart: 0.4, // multiplier on first sight
+  hitFalloffPerMeter: 0.022,
+  hitFocusStart: 0.25, // multiplier on first sight
   hitFocusFull: 0.93, // multiplier after aimFocusSeconds of continuous sight
-  aimFocusSeconds: 3.2,
+  aimFocusSeconds: 4.5,
 });
 
 /**

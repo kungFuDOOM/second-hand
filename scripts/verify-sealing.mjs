@@ -12,6 +12,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
+import { S1_COVER_POINTS } from '../src/world/sealing/rationCorridor.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -823,6 +824,117 @@ async function main() {
       !flow.thenAtrium && !flow.thenDeck && flow.thenCourt.every(Boolean) && flow.nowBeside.every((v) => !v),
       'S1/S2 shifts are denied from the atrium and from beside the vestibule, and land safely in the court',
       JSON.stringify({ atrium: flow.thenAtrium, deck: flow.thenDeck, court: flow.thenCourt, beside: flow.nowBeside })
+    );
+
+    // Atrium fairness: the deck is in the line of fire of the ground cover points (same ray and heights as
+    // enemies.js), the cover points are usable, and the breach is telegraphed before the push drops East.
+    const atrium = await page.evaluate((coverPoints) => {
+      const sh = window.__sh;
+      const quiet = { renderNow: false };
+      const ids = (re) => sh.enemies.filter((e) => re.test(e.id));
+      const sees = (cp, eye) => {
+        const o = { x: cp.x, y: 1.56, z: cp.z };
+        const d = { x: -36 - o.x, y: 3.2 + eye * 0.85 - o.y, z: -8 - o.z };
+        return !sh.raycast(o, d, Math.hypot(d.x, d.y, d.z) - 0.35);
+      };
+      sh.mission.skipTo('ration_contact', quiet);
+      const standing = coverPoints.filter((cp) => sees(cp, 1.64)).map((cp) => cp.id);
+      const crouched = coverPoints.filter((cp) => sees(cp, 0.96)).map((cp) => cp.id);
+      const blocked = coverPoints.filter((cp) => {
+        const c = sh.testClearance(1, cp.x, cp.y, cp.z, 0.01);
+        return !c.ok;
+      }).map((cp) => cp.id);
+
+      const aim = (id) => {
+        const e = sh.enemies.find((en) => en.id === id);
+        const p = sh.player;
+        const dx = e.position.x - p.x;
+        const dz = e.position.z - p.z;
+        const dy = e.position.y + 1.3 - (p.y + 1.64);
+        sh.teleport(p.x, p.y, p.z, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)));
+        return e;
+      };
+
+      // Live: a player who camps on the deck and opens fire gets shot at from below.
+      sh.teleport(-37.2, 3.2, -8, Math.PI, 0);
+      aim('sealing-s1-asf-2');
+      sh.fire(1, { spreadScale: 0, renderNow: false });
+      for (let t = 0; t < 10; t += 0.1) {
+        sh.healPlayer();
+        sh.simulate({}, 0.1, 1 / 60, quiet);
+      }
+      const deckShots = ids(/^sealing-s1-asf-[12]$/).reduce((n, e) => n + e.shotsFired, 0);
+
+      // A trooper hit twice in a row has to reach one of the cover points.
+      const coverUsed = [];
+      for (const id of ['sealing-s1-asf-1', 'sealing-s1-asf-2']) {
+        sh.mission.skipTo('ration_contact', quiet);
+        // From the west barriers, where the fight starts, with a clear line past the column.
+        sh.teleport(-41, 0, id.endsWith('1') ? -2 : 2, -Math.PI / 2, 0);
+        for (let i = 0; i < 3 && aim(id).state !== 'COVER'; i++) sh.fire(1, { spreadScale: 0, renderNow: false });
+        for (let t = 0; t < 4; t += 0.1) {
+          sh.healPlayer();
+          sh.simulate({}, 0.1, 1 / 60, quiet);
+          const e = sh.enemies.find((en) => en.id === id);
+          const cp = coverPoints.find((c) => Math.hypot(c.x - e.position.x, c.z - e.position.z) < 0.7);
+          if (e.state === 'COVER' && cp) {
+            coverUsed.push(cp.id);
+            break;
+          }
+        }
+      }
+
+      // Breach: warning first, door second, then both troopers leave the deck over its open East edge.
+      const warned = () => sh.getState().audio.doorWarningSoundCount;
+      sh.mission.skipTo('push_through', quiet);
+      const before = { warning: sh.mission.state.breachWarning, sounds: warned() };
+      let warnAt = -1;
+      let doorAt = -1;
+      for (let t = 0; t < 14 && doorAt < 0; t += 0.1) {
+        sh.healPlayer();
+        sh.simulate({}, 0.1, 1 / 60, quiet);
+        const m = sh.mission.state;
+        if (warnAt < 0 && m.breachWarning) warnAt = Number(t.toFixed(1));
+        if (m.sideDoorOpen) doorAt = Number(t.toFixed(1));
+      }
+      const sounds = warned() - before.sounds;
+      sh.mission.skipTo('bulkhead_corner', quiet);
+      const leftDeckX = {};
+      const landed = {};
+      for (let i = 0; i < 480; i++) {
+        if (i % 30 === 0) sh.healPlayer();
+        sh.simulate({}, 1 / 60, 1 / 60, quiet);
+        for (const e of ids(/^sealing-s1-asf-[34]$/)) {
+          if (leftDeckX[e.id] === undefined && e.position.y < 3.15) leftDeckX[e.id] = e.position.x;
+          if (e.position.y < 0.05) landed[e.id] = true;
+        }
+      }
+      return { standing, crouched, blocked, deckShots, coverUsed, before, warnAt, doorAt, sounds, leftDeckX, landed };
+    }, S1_COVER_POINTS);
+    assertCheck(
+      failures,
+      ['now-s1-cov-column-n', 'now-s1-cov-column-s', 'now-s1-cov-barrier-n'].every((id) => atrium.standing.includes(id)) &&
+        atrium.crouched.length >= 1 &&
+        atrium.deckShots > 0,
+      'S1 a player at deck centre is in the line of fire of the ground cover points, and the contact troopers do shoot',
+      JSON.stringify({ standing: atrium.standing, crouched: atrium.crouched, shots: atrium.deckShots })
+    );
+    assertCheck(
+      failures,
+      S1_COVER_POINTS.length === 6 && atrium.blocked.length === 0 && atrium.coverUsed.length === 2,
+      'S1 all 6 atrium cover points are clear of solids and wounded contact troopers reach them',
+      JSON.stringify({ blocked: atrium.blocked, used: atrium.coverUsed })
+    );
+    assertCheck(
+      failures,
+      atrium.before.warning === false &&
+        atrium.warnAt >= 0 &&
+        atrium.doorAt - atrium.warnAt >= 1.5 &&
+        atrium.sounds === 1 &&
+        Object.keys(atrium.landed).length === 2 &&
+        Object.values(atrium.leftDeckX).every((x) => x > -31.1),
+      'S1 the mezzanine breach is telegraphed once before the door opens, and the push group drops off the open East edge',
+      JSON.stringify({ warnAt: atrium.warnAt, doorAt: atrium.doorAt, sounds: atrium.sounds, leftDeckX: atrium.leftDeckX, landed: atrium.landed })
     );
 
     // Armor pickups: two per fight section in their own timeline, +25 each, back after any restore,
