@@ -2,45 +2,46 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // Spatial anchors and encounter specs for The Sealing, Section 1 (NOW ration line), west to east:
-//   H1 short hall        x -46.0..-43.0, z -2..2
-//   Ration line atrium   x -43.0..-29.0, z -10..8, 6 m high, north mezzanine at y 3.2
+//   H1 dogleg hall       x -66.0..-62.5, z -2..5.5 (pod door on the north end, atrium door on the south)
+//   Ration line atrium   x -62.0..-29.0, z -20..16, 8 m high, mezzanine at y 4 round north, west and east
 //   H2 short hall        x -29.0..-25.0, z -2.5..2.5
 //   Sealed vestibule     x -25.0..-20.44, z -5..5, ends at the solid bulkhead
-// The centre lane (|z| < 1.6) stays clear from the pod room to the bulkhead.
+// Three lanes west to east: north (upper flank), centre (the push, broken by the kiosk), south.
 export const S1_BOUNDS = Object.freeze({
-  minX: -46.0,
+  minX: -66.0,
   maxX: -20.2,
-  minZ: -10.0,
-  maxZ: 8.0,
-  ceilingY: 6.0,
+  minZ: -20.0,
+  maxZ: 16.0,
+  ceilingY: 8.0,
   zoneCutoffX: -19.5,
 });
 
 export const S1_SPAWNS = Object.freeze({
   // Cold open: the player wakes in front of the stasis pod, facing the doorway (start checkpoint).
-  entrance: Object.freeze({ x: -50.4, y: 0.0, z: 0.0, yaw: -Math.PI * 0.5, pitch: 0.0 }),
+  entrance: Object.freeze({ x: -70.4, y: 0.0, z: 0.0, yaw: -Math.PI * 0.5, pitch: 0.0 }),
   // Debug skip spot between the two contacts, in the middle of the atrium.
-  push: Object.freeze({ x: -38.4, y: 0.0, z: 0.0, yaw: -Math.PI * 0.5, pitch: 0.0 }),
+  push: Object.freeze({ x: -50.0, y: 0.0, z: 4.0, yaw: -Math.PI * 0.5, pitch: 0.0 }),
   // Cornered in the sealed vestibule, in front of the bulkhead (checkpoint 1).
   bulkhead: Object.freeze({ x: -23.6, y: 0.0, z: 0.0, yaw: -Math.PI * 0.5, pitch: 0.02 }),
-  // 1280x720 screenshot vantage: atrium from its west side, mezzanine on the left, lit H2 doorway ahead.
-  screenshotVantage: Object.freeze({ x: -42.2, y: 0.0, z: 1.2, yaw: -1.25, pitch: 0.03 }),
+  // 1280x720 screenshot vantage: atrium from its west door, mezzanine on the left, kiosk ahead.
+  screenshotVantage: Object.freeze({ x: -60.5, y: 0.0, z: 4.5, yaw: -1.35, pitch: 0.03 }),
 });
 
 export const S1_TRIGGERS = Object.freeze({
-  // Running out of the atrium past the first contact counts as breaking through it.
-  contactPassX: -29.0,
-  // Inside the second hall: the push group breaches the mezzanine door behind the player.
+  // Running east past the kiosk counts as breaking through the first contact.
+  contactPassX: -40.0,
+  // A first contact that drags on brings the breach anyway.
+  contactTimeoutSeconds: 30.0,
+  // Inside the second hall: the mezzanine door opens at once.
   breachX: -27.0,
-  // A player who hangs back in the atrium is flushed out by the same breach after this long.
+  // Otherwise it opens this long after the warning starts.
+  breachOpenSeconds: 2.0,
+  // The bulkhead corner starts this long after the push begins for a player who hangs back.
   breachDelaySeconds: 12.0,
-  // The breach warning (door lamp and buzzer) leads the door by this distance or time.
-  breachWarnX: -29.0,
-  breachWarnSeconds: 2.0,
   // At the sealed bulkhead, with nowhere left to go.
   bulkheadReachX: -24.4,
   // West side of the first queue barriers, where the crouch hint makes sense.
-  coverZone: Object.freeze({ minX: -41.6, maxX: -39.6, minZ: -4.8, maxZ: 4.8 }),
+  coverZone: Object.freeze({ minX: -58.4, maxX: -56.2, minZ: 2.0, maxZ: 5.0 }),
 });
 
 // Three steel range plates in the atrium. No longer part of the mission: registered dormant for
@@ -75,90 +76,77 @@ export const S1_TARGET_SPECS = Object.freeze([
   }),
 ]);
 
-const S1_ENEMY_BOUNDS = Object.freeze({ minX: -42.6, maxX: -20.8, minZ: -9.6, maxZ: 7.6 });
+const S1_ENEMY_BOUNDS = Object.freeze({ minX: -61.6, maxX: -20.8, minZ: -19.6, maxZ: 15.6 });
 // The push group starts outside the atrium, in the alcove behind the mezzanine door.
-const S1_PUSH_BOUNDS = Object.freeze({ ...S1_ENEMY_BOUNDS, minZ: -12.6 });
+const S1_PUSH_BOUNDS = Object.freeze({ ...S1_ENEMY_BOUNDS, minZ: -24.0 });
 
-// First contact: two ASF troopers holding the east side of the atrium, one on each side of the exit.
-// They face South until the mission alerts them, then fight the player across the queue barriers.
+// The AI only steers straight, so the second wave is walked out of the alcove, along the north deck,
+// off the open end of the east wing and on to the H2 doorway.
+const S1_PUSH_ROUTE = Object.freeze(
+  [[-41.0, -18.5], [-31.0, -17.5], [-31.0, -7.0], [-30.0, 0.0]].map(([x, z]) => Object.freeze({ x, z }))
+);
+
+const trooper = (n, x, y, z, extra) =>
+  Object.freeze({
+    id: `sealing-s1-asf-${n}`,
+    variant: 'asf',
+    timeline: 1,
+    x,
+    y,
+    z,
+    yaw: 0.0,
+    bounds: S1_ENEMY_BOUNDS,
+    coverInBounds: true,
+    ...extra,
+  });
+
+// First wave: three ASF troopers spread across the east half of the atrium.
+// They face South until the mission alerts them.
 export const S1_CONTACT_ENEMY_SPECS = Object.freeze([
-  Object.freeze({
-    id: 'sealing-s1-asf-1',
-    variant: 'asf',
-    timeline: 1,
-    x: -30.5,
-    y: 0.0,
-    z: -5.0,
-    yaw: 0.0,
-    bounds: S1_ENEMY_BOUNDS,
-    coverInBounds: true,
-  }),
-  Object.freeze({
-    id: 'sealing-s1-asf-2',
-    variant: 'asf',
-    timeline: 1,
-    x: -31.0,
-    y: 0.0,
-    z: 5.5,
-    yaw: 0.0,
-    bounds: S1_ENEMY_BOUNDS,
-    coverInBounds: true,
-  }),
+  trooper(1, -33.0, 0.0, -5.0),
+  trooper(2, -33.5, 0.0, 6.0),
+  trooper(5, -42.0, 0.0, 11.5),
 ]);
 
-// Final push: two ASF troopers stacked behind the mezzanine door, one behind the other. They breach
-// behind the player, drop off the open east end of the deck and corner them against the bulkhead.
+// Second wave: three troopers stacked behind the mezzanine door. They breach, cross the deck and drop
+// behind the player to corner them against the bulkhead.
+const PUSH = { bounds: S1_PUSH_BOUNDS, route: S1_PUSH_ROUTE };
 export const S1_PUSH_ENEMY_SPECS = Object.freeze([
-  Object.freeze({
-    id: 'sealing-s1-asf-3',
-    variant: 'asf',
-    timeline: 1,
-    x: -33.0,
-    y: 3.2,
-    z: -11.3,
-    yaw: 0.0,
-    bounds: S1_PUSH_BOUNDS,
-    coverInBounds: true,
-  }),
-  Object.freeze({
-    id: 'sealing-s1-asf-4',
-    variant: 'asf',
-    timeline: 1,
-    x: -32.9,
-    y: 3.2,
-    z: -12.4,
-    yaw: 0.0,
-    bounds: S1_PUSH_BOUNDS,
-    coverInBounds: true,
-  }),
+  trooper(3, -41.0, 4.0, -21.3, PUSH),
+  trooper(4, -41.0, 4.0, -22.4, PUSH),
+  trooper(6, -41.0, 4.0, -23.5, PUSH),
 ]);
 
 export const S1_ENEMY_SPECS = Object.freeze([...S1_CONTACT_ENEMY_SPECS, ...S1_PUSH_ENEMY_SPECS]);
 
-// Cover behind the atrium columns, pallets and east barriers. None on the mezzanine: the AI picks
-// cover in plan view and cannot climb to it.
-export const S1_COVER_POINTS = Object.freeze([
-  Object.freeze({ id: 'now-s1-cov-barrier-n', timeline: 1, x: -31.2, y: 0.0, z: -2.9 }),
-  Object.freeze({ id: 'now-s1-cov-barrier-s', timeline: 1, x: -31.2, y: 0.0, z: 2.9 }),
-  Object.freeze({ id: 'now-s1-cov-column-n', timeline: 1, x: -33.1, y: 0.0, z: -3.0 }),
-  Object.freeze({ id: 'now-s1-cov-column-s', timeline: 1, x: -33.1, y: 0.0, z: 3.0 }),
-  Object.freeze({ id: 'now-s1-cov-pallet-n', timeline: 1, x: -35.3, y: 0.0, z: -4.6 }),
-  Object.freeze({ id: 'now-s1-cov-pallet-se', timeline: 1, x: -31.1, y: 0.0, z: 5.6 }),
-]);
+// Cover behind the atrium blocks and barriers. None on the mezzanine: the AI picks cover in plan view
+// and cannot climb to it.
+export const S1_COVER_POINTS = Object.freeze(
+  [
+    ['barrier-n', -33.9, -3.3],
+    ['barrier-s', -33.9, 3.3],
+    ['full-ne', -36.0, -7.5],
+    ['full-se', -35.1, 7.0],
+    ['kiosk', -42.8, 1.2],
+    ['pallet-n', -43.4, -7.1],
+    ['pallet-s', -43.4, 9.7],
+    ['pallet-se', -32.0, 10.8],
+  ].map(([id, x, z]) => Object.freeze({ id: `now-s1-cov-${id}`, timeline: 1, x, y: 0.0, z }))
+);
 
-// Armor pickups: one behind the south pallets in the atrium, one in the corner of the vestibule where
+// Armor pickups: one in the far south-west of the atrium, one in the corner of the vestibule where
 // the player ends up cornered. Both sit off the centre line.
 export const S1_ARMOR_SPECS = Object.freeze([
-  Object.freeze({ id: 'sealing-s1-armor-crate', timeline: 1, x: -38.0, y: 0.0, z: 6.5 }),
+  Object.freeze({ id: 'sealing-s1-armor-crate', timeline: 1, x: -57.0, y: 0.0, z: 12.8 }),
   Object.freeze({ id: 'sealing-s1-armor-bulkhead', timeline: 1, x: -22.5, y: 0.0, z: 3.8 }),
 ]);
 
 // Mezzanine door geometry constants (slides along +X into the North wall pocket).
-const DECK_Y = 3.2;
-const SIDE_DOOR_CLOSED_X = -33.0;
-const SIDE_DOOR_OPEN_X = -31.1;
-const SIDE_DOOR_Y = 4.42;
-const SIDE_DOOR_Z = -10.06;
+const DECK_Y = 4.0;
+const SIDE_DOOR_CLOSED_X = -41.0;
+const SIDE_DOOR_OPEN_X = -39.1;
+const SIDE_DOOR_Y = 5.22;
+const SIDE_DOOR_Z = -20.06;
 const SIDE_DOOR_W = 1.84;
 const SIDE_DOOR_H = 2.44;
 const SIDE_DOOR_D = 0.18;
@@ -394,29 +382,31 @@ export function buildRationCorridorSection(ctx) {
       ...opts,
     });
 
-  nowBox('floor', 'asphalt', [-46.6, -19.8], [-0.5, 0], [-10.5, 8.5], 'floor', { castShadow: false, boxUvScale: 0.32 });
+  nowBox('floor', 'asphalt', [-66.6, -19.8], [-0.5, 0], [-20.5, 16.5], 'floor', { castShadow: false, boxUvScale: 0.32 });
 
   // Doorway into the pod room (sealing/podBay.js).
-  nowPair('west-wall', 'nowConcrete', [-46.5, -46.0], [0, 3.3], [1.1, 2.6]);
-  nowBox('west-lintel', 'nowConcrete', [-46.5, -46.0], [2.6, 3.3], [-1.1, 1.1]);
+  nowPair('west-wall', 'nowConcrete', [-66.5, -66.0], [0, 3.3], [1.1, 2.6]);
+  nowBox('west-lintel', 'nowConcrete', [-66.5, -66.0], [2.6, 3.3], [-1.1, 1.1]);
 
-  // H1 short hall.
-  nowPair('h1-wall', 'nowConcrete', [-46.0, -43.5], [0, 3], [2, 2.5]);
-  nowBox('h1-ceiling', 'nowConcreteDark', [-46.5, -43.5], [3, 3.5], [-2.5, 2.5], 'ceiling', FLAT);
+  // H1 dogleg: the atrium door is offset south, so the pod room cannot see into the atrium.
+  nowBox('h1-wall-n', 'nowConcrete', [-66.0, -62.5], [0, 3], [-2.5, -2]);
+  nowBox('h1-wall-s', 'nowConcrete', [-66.5, -62.5], [0, 3], [5.5, 6]);
+  nowBox('h1-wall-w', 'nowConcrete', [-66.5, -66.0], [0, 3.3], [4.7, 5.5]);
+  nowBox('h1-ceiling', 'nowConcreteDark', [-66.5, -62.5], [3, 3.5], [-2.5, 6], 'ceiling', FLAT);
 
   // Ration line atrium.
-  nowBox('atrium-west-n', 'nowConcrete', [-43.5, -43.0], [0, 6], [-10.5, -2]);
-  nowBox('atrium-west-s', 'nowConcrete', [-43.5, -43.0], [0, 6], [2, 8.5]);
-  nowBox('atrium-west-header', 'nowConcrete', [-43.5, -43.0], [3, 6], [-2, 2]);
-  nowBox('atrium-south', 'nowConcrete', [-43.5, -28.5], [0, 6], [8, 8.5]);
-  nowBox('atrium-north-w', 'nowConcrete', [-43.5, -33.95], [0, 6], [-10.5, -10]);
-  nowBox('atrium-north-e', 'nowConcrete', [-32.05, -28.5], [0, 6], [-10.5, -10]);
-  nowBox('atrium-north-sill', 'nowConcrete', [-33.95, -32.05], [0, DECK_Y], [-10.5, -10]);
-  nowBox('atrium-north-lintel', 'nowConcreteDark', [-33.95, -32.05], [5.65, 6], [-10.5, -10]);
-  nowBox('atrium-east-n', 'nowConcrete', [-29.0, -28.5], [0, 6], [-10.5, -2.5]);
-  nowBox('atrium-east-s', 'nowConcrete', [-29.0, -28.5], [0, 6], [2.5, 8.5]);
-  nowBox('atrium-east-header', 'nowConcrete', [-29.0, -28.5], [3, 6], [-2.5, 2.5]);
-  nowBox('atrium-ceiling', 'nowConcreteDark', [-43.5, -28.5], [6, 6.5], [-10.5, 8.5], 'ceiling', FLAT);
+  nowBox('atrium-west-n', 'nowConcrete', [-62.5, -62.0], [0, 8], [-20.5, 2]);
+  nowBox('atrium-west-s', 'nowConcrete', [-62.5, -62.0], [0, 8], [5.5, 16.5]);
+  nowBox('atrium-west-header', 'nowConcrete', [-62.5, -62.0], [3, 8], [2, 5.5]);
+  nowBox('atrium-south', 'nowConcrete', [-62.5, -28.5], [0, 8], [16, 16.5]);
+  nowBox('atrium-north-w', 'nowConcrete', [-62.5, -41.95], [0, 8], [-20.5, -20]);
+  nowBox('atrium-north-e', 'nowConcrete', [-40.05, -28.5], [0, 8], [-20.5, -20]);
+  nowBox('atrium-north-sill', 'nowConcrete', [-41.95, -40.05], [0, DECK_Y], [-20.5, -20]);
+  nowBox('atrium-north-lintel', 'nowConcreteDark', [-41.95, -40.05], [6.45, 8], [-20.5, -20]);
+  nowBox('atrium-east-n', 'nowConcrete', [-29.0, -28.5], [0, 8], [-20.5, -2.5]);
+  nowBox('atrium-east-s', 'nowConcrete', [-29.0, -28.5], [0, 8], [2.5, 16.5]);
+  nowBox('atrium-east-header', 'nowConcrete', [-29.0, -28.5], [3, 8], [-2.5, 2.5]);
+  nowBox('atrium-ceiling', 'nowConcreteDark', [-62.5, -28.5], [8, 8.5], [-20.5, 16.5], 'ceiling', FLAT);
 
   // H2 short hall and the sealed vestibule.
   nowPair('h2-wall', 'nowConcrete', [-28.5, -25.5], [0, 3], [2.5, 3]);
@@ -435,78 +425,125 @@ export function buildRationCorridorSection(ctx) {
   // =========================================================================
   // 3. MEZZANINE, STAIR AND BREACH ALCOVE
   // =========================================================================
-  nowBox('deck', 'nowConcreteDark', [-41, -31], [2.9, DECK_Y], [-10, -6], 'floor');
-  nowBox('deck-landing', 'nowConcreteDark', [-43, -41], [2.9, DECK_Y], [-10, -8], 'floor');
-  // 12 risers of 0.267 m (under the 0.35 m step limit), climbing North along the West wall.
-  for (let i = 0; i < 12; i++) {
-    const cz = -3.4 - 0.4 * i;
-    nowBox(`stair-${i + 1}`, 'nowConcrete', [-43, -41], [0, (DECK_Y / 12) * (i + 1)], [cz - 0.21, cz + 0.21], 'step');
-  }
-  // The East edge stays open: the push group drops there. The front rail is only partial cover: two
-  // short steel panels, and open bays the ground floor can see and shoot through. Its thin top bar is
-  // solid, so it still stops a walk off the edge and steers the push group East.
-  const railTop = DECK_Y + 0.9;
-  for (const [i, px] of [-39.2, -32.6].entries()) {
-    nowBox(`rail-panel-${i + 1}`, 'authoritySteel', [px - 0.8, px + 0.8], [DECK_Y, railTop], [-6.1, -6], 'cover', { boxUvScale: 0.55 });
-  }
-  nowBox('rail-bar', 'safetyYellow', [-41, -31], [railTop, railTop + 0.04], [-6.07, -6.03], 'cover', { castShadow: false, boxUvScale: 0.9 });
-  for (const px of [-40.97, -37.6, -35.9, -34.2, -31.03]) trim('darkSteel', px, DECK_Y + 0.45, -6.05, 0.06, 0.9, 0.06);
-  nowBox('rail-west', 'authoritySteel', [-41, -40.9], [DECK_Y, railTop], [-8, -6], 'cover', { boxUvScale: 0.55 });
-  trim('safetyYellow', -40.95, DECK_Y + 0.93, -7.0, 0.16, 0.06, 2);
-  trim('safetyYellow', -31.2, DECK_Y + 0.01, -8, 0.36, 0.02, 3.9);
-  trim('safetyYellow', -36, 3.05, -5.98, 10, 0.14, 0.04);
-  for (const [i, px] of [-40.8, -36, -31.2].entries()) {
-    nowBox(`deck-post-${i + 1}`, 'darkSteel', [px - 0.15, px + 0.15], [0, 2.9], [-6.35, -6.05], 'column');
+  const SLAB = [DECK_Y - 0.3, DECK_Y];
+  nowBox('deck', 'nowConcreteDark', [-62, -29], SLAB, [-20, -15], 'floor');
+  nowBox('deck-west', 'nowConcreteDark', [-62, -57], SLAB, [-15, -4], 'floor');
+  nowBox('deck-east', 'nowConcreteDark', [-34, -29], SLAB, [-15, -8], 'floor');
+  // Two stairs climbing North: 14 risers of 0.286 m (under the 0.35 m step limit), 0.4 m treads.
+  for (const [name, x, foot] of [['stair', [-62, -59], 1.6], ['stair-b', [-50, -47], -9.4]]) {
+    for (let i = 0; i < 14; i++) {
+      const cz = foot - 0.4 * (i + 0.5);
+      nowBox(`${name}-${i + 1}`, 'nowConcrete', x, [0, (DECK_Y / 14) * (i + 1)], [cz - 0.21, cz + 0.21], 'step');
+    }
   }
 
-  nowBox('alcove-floor', 'nowConcreteDark', [-34.4, -31.6], [2.9, DECK_Y], [-12.9, -10.5], 'floor', FLAT);
-  nowBox('alcove-ceiling', 'nowConcreteDark', [-34.4, -31.6], [5.7, 6], [-12.9, -10.5], 'ceiling', FLAT);
-  nowBox('alcove-w', 'nowConcreteDark', [-34.35, -33.95], [2.9, 6], [-12.9, -10.5]);
-  nowBox('alcove-e', 'nowConcreteDark', [-32.05, -31.65], [2.9, 6], [-12.9, -10.5]);
-  nowBox('alcove-back', 'nowConcreteDark', [-34.4, -31.6], [2.9, 6], [-13.3, -12.9]);
-  // Steel door frame and threshold. The lamp over the door is the breach warning lamp further down.
-  for (const jx of [-33.94, -32.06]) {
-    batcher.addBox(LAYER_NOW, 'darkSteel', jx, SIDE_DOOR_Y, -9.98, 0.16, SIDE_DOOR_H, 0.32, { bevel: 0.02 });
+  // Rails: short steel panels with open bays, under a thin solid top bar that stops a walk off the
+  // edge. The gaps with no rail at all are the drop edges. Each run is [fixed coordinate, from, to].
+  const railTop = DECK_Y + 0.9;
+  const rail = (id, alongX, at, from, to) => {
+    const place = (part, mat, a, b, y, half, opts) => {
+      const across = [at - half, at + half];
+      nowBox(`${id}-${part}`, mat, alongX ? [a, b] : across, y, alongX ? across : [a, b], 'cover', opts);
+    };
+    place('bar', 'safetyYellow', from, to, [railTop, railTop + 0.04], 0.03, { castShadow: false, boxUvScale: 0.9 });
+    const bays = Math.max(1, Math.round((to - from) / 4));
+    const span = (to - from) / bays;
+    for (let i = 0; i < bays; i++) {
+      const mid = from + span * (i + 0.5);
+      const half = Math.min(span, 1.6) / 2;
+      place(`panel-${i + 1}`, 'authoritySteel', mid - half, mid + half, [DECK_Y, railTop], 0.05, { boxUvScale: 0.55 });
+    }
+    for (let i = 0; i <= bays; i++) {
+      const c = THREE.MathUtils.clamp(from + span * i, from + 0.03, to - 0.03);
+      trim('darkSteel', alongX ? c : at, DECK_Y + 0.45, alongX ? at : c, 0.06, 0.9, 0.06);
+    }
+  };
+  rail('rail-n1', true, -15.05, -57, -56);
+  rail('rail-n2', true, -15.05, -51, -50);
+  rail('rail-n3', true, -15.05, -47, -34);
+  rail('rail-w1', false, -57.05, -15, -13);
+  rail('rail-w2', false, -57.05, -9, -4);
+  rail('rail-w3', true, -4.05, -59, -57);
+  rail('rail-e', false, -33.95, -15, -8);
+
+  // Yellow lips on the three drop edges and a band under the north deck.
+  trim('safetyYellow', -53.5, DECK_Y + 0.01, -15.2, 5, 0.02, 0.36);
+  trim('safetyYellow', -57.2, DECK_Y + 0.01, -11, 0.36, 0.02, 4);
+  trim('safetyYellow', -31.5, DECK_Y + 0.01, -8.2, 5, 0.02, 0.36);
+  trim('safetyYellow', -45.5, DECK_Y - 0.15, -14.98, 23, 0.14, 0.04);
+  for (const [i, [px, pz]] of [
+    [-57.2, -15.2], [-42, -15.2], [-34.2, -15.2], [-57.2, -6], [-34.2 + 0.4, -8.2],
+  ].entries()) {
+    nowBox(`deck-post-${i + 1}`, 'darkSteel', [px - 0.15, px + 0.15], [0, DECK_Y - 0.3], [pz - 0.15, pz + 0.15], 'column');
   }
-  batcher.addBox(LAYER_NOW, 'darkSteel', -33, 5.7, -9.96, 2.12, 0.16, 0.34, { bevel: 0.02 });
-  trim('safetyYellow', -33, DECK_Y + 0.015, -10.02, 1.84, 0.03, 0.24);
+
+  nowBox('alcove-floor', 'nowConcreteDark', [-42.4, -39.6], SLAB, [-24.2, -20.5], 'floor', FLAT);
+  nowBox('alcove-ceiling', 'nowConcreteDark', [-42.4, -39.6], [6.5, 6.8], [-24.2, -20.5], 'ceiling', FLAT);
+  nowBox('alcove-w', 'nowConcreteDark', [-42.35, -41.95], [3.7, 6.8], [-24.2, -20.5]);
+  nowBox('alcove-e', 'nowConcreteDark', [-40.05, -39.65], [3.7, 6.8], [-24.2, -20.5]);
+  nowBox('alcove-back', 'nowConcreteDark', [-42.4, -39.6], [3.7, 6.8], [-24.6, -24.2]);
+  // Steel door frame and threshold. The lamp over the door is the breach warning lamp further down.
+  for (const jx of [-41.94, -40.06]) {
+    batcher.addBox(LAYER_NOW, 'darkSteel', jx, SIDE_DOOR_Y, -19.98, 0.16, SIDE_DOOR_H, 0.32, { bevel: 0.02 });
+  }
+  batcher.addBox(LAYER_NOW, 'darkSteel', -41, 6.5, -19.96, 2.12, 0.16, 0.34, { bevel: 0.02 });
+  trim('safetyYellow', -41, DECK_Y + 0.015, -20.02, 1.84, 0.03, 0.24);
 
   // =========================================================================
   // 4. ATRIUM COVER
   // =========================================================================
-  nowPair('column', 'nowConcreteDark', [-34.4, -33.6], [0, 6], [2.6, 3.4], 'column', { bevel: 0.04 });
-  nowPair('barrier-w', 'authoritySteel', [-39.575, -39.225], [0, 1], [1.9, 4.5], 'cover', { bevel: 0.025, boxUvScale: 0.55 });
-  nowPair('barrier-e', 'authoritySteel', [-32.175, -31.825], [0, 1], [1.8, 4.0], 'cover', { bevel: 0.025, boxUvScale: 0.55 });
-  for (const s of [-1, 1]) {
-    trim('safetyYellow', -34, 0.3, s * 3, 0.84, 0.24, 0.84);
-    glow('coldLedEmissive', -34.42, 2.3, s * 3, 0.04, 1.5, 0.08);
-    trim('safetyYellow', -39.4, 0.98, s * 3.2, 0.38, 0.07, 2.62);
-    trim('safetyYellow', -32, 0.98, s * 2.9, 0.38, 0.07, 2.22);
+  // Full cover, 2.4 m.
+  for (const [id, x, z] of [
+    ['block-nw', [-54, -51.8], [-7.5, -6.5]],
+    ['block-ne', [-39, -36.8], [-8, -7]],
+    ['block-sw', [-53, -50.8], [8, 9]],
+    ['block-se', [-38, -35.8], [6.5, 7.5]],
+  ]) {
+    nowBox(id, 'nowConcreteDark', x, [0, 2.4], z, 'cover', { bevel: 0.04 });
+    const cx = (x[0] + x[1]) / 2;
+    const cz = (z[0] + z[1]) / 2;
+    trim('safetyYellow', cx, 0.3, cz, x[1] - x[0] + 0.04, 0.24, z[1] - z[0] + 0.04);
+    trim('darkSteel', cx, 2.42, cz, x[1] - x[0] + 0.08, 0.08, z[1] - z[0] + 0.08);
+    for (const s of [-1, 1]) glow('coldLedEmissive', cx, 1.9, cz + s * ((z[1] - z[0]) / 2 + 0.02), 1.4, 0.07, 0.03);
+  }
+  // Crouch cover, 1.15 m: queue barriers either side.
+  for (const [id, x, z] of [
+    ['barrier-w-s', [-56.2, -55.85], [2, 5]],
+    ['barrier-w-n', [-55, -54.65], [-5, -2]],
+    ['barrier-e-n', [-35, -34.65], [-4.8, -1.8]],
+    ['barrier-e-s', [-35, -34.65], [1.8, 4.8]],
+  ]) {
+    nowBox(id, 'authoritySteel', x, [0, 1.15], z, 'cover', { bevel: 0.025, boxUvScale: 0.55 });
+    trim('safetyYellow', (x[0] + x[1]) / 2, 1.13, (z[0] + z[1]) / 2, 0.38, 0.07, z[1] - z[0] + 0.02);
   }
   const pallets = [
-    ['pallet-s', [-37.9, -36.1], [4.3, 5.7]],
-    ['pallet-n', [-37.7, -35.9], [-5.3, -3.9]],
-    ['pallet-se', [-32.8, -31.6], [4.8, 6.4]],
+    ['pallet-n', [-46, -44.2], [-7.8, -6.4]],
+    ['pallet-s', [-46, -44.2], [9, 10.4]],
+    ['pallet-sw', [-58, -56.2], [10.5, 11.9]],
+    ['pallet-se', [-34, -32.8], [10, 11.6]],
   ];
   for (const [id, x, z] of pallets) {
-    nowBox(id, 'authoritySteel', x, [0, 1.2], z, 'cover', { bevel: 0.03, boxUvScale: 0.55 });
+    nowBox(id, 'authoritySteel', x, [0, 1.15], z, 'cover', { bevel: 0.03, boxUvScale: 0.55 });
     const cx = (x[0] + x[1]) / 2;
     const cz = (z[0] + z[1]) / 2;
     const w = x[1] - x[0];
     const d = z[1] - z[0];
     trim('darkSteel', cx, 0.06, cz, w + 0.1, 0.12, d + 0.1);
-    trim('darkSteel', cx, 0.62, cz, w + 0.03, 0.05, d + 0.03);
-    trim('safetyYellow', cx - w * 0.28, 0.61, cz, 0.09, 1.2, d + 0.05);
-    trim('safetyYellow', cx + w * 0.28, 0.61, cz, 0.09, 1.2, d + 0.05);
+    trim('darkSteel', cx, 0.6, cz, w + 0.03, 0.05, d + 0.03);
+    trim('safetyYellow', cx - w * 0.28, 0.585, cz, 0.09, 1.15, d + 0.05);
+    trim('safetyYellow', cx + w * 0.28, 0.585, cz, 0.09, 1.15, d + 0.05);
   }
-  // Ration kiosk against the South wall, lit warm so it reads as the landmark of the room.
-  nowBox('kiosk', 'nowConcreteDark', [-36.3, -33.7], [0, 2.6], [6.2, 8], 'cover', { bevel: 0.03 });
-  batcher.addBox(LAYER_NOW, 'darkSteel', -35, 2.66, 7.0, 2.84, 0.14, 2.0, { bevel: 0.02 });
-  batcher.addBox(LAYER_NOW, 'authoritySteel', -35, 1.6, 6.17, 1.9, 0.9, 0.1, { bevel: 0.015 });
-  batcher.addBox(LAYER_NOW, 'darkSteel', -35, 1.08, 6.06, 2.2, 0.08, 0.32, { bevel: 0.015 });
-  glow('sodiumEmissive', -35, 2.24, 6.14, 2.1, 0.08, 0.08);
-  batcher.addBox(LAYER_NOW, 'darkSteel', -35, 3.36, 6.46, 1.9, 1.3, 0.1, { bevel: 0.015 });
-  addSignPlane(LAYER_NOW, 'noticeCorridorRation', 1.75, 1.16, [-35, 3.36, 6.4], Math.PI);
+  // Central ration kiosk with a mast, lit warm so it reads as the landmark of the room.
+  nowBox('kiosk', 'nowConcreteDark', [-46.5, -43.5], [0, 2.6], [-0.5, 3], 'cover', { bevel: 0.03 });
+  batcher.addBox(LAYER_NOW, 'darkSteel', -45, 2.66, 1.25, 3.34, 0.14, 3.84, { bevel: 0.02 });
+  batcher.addBox(LAYER_NOW, 'authoritySteel', -46.53, 1.6, 1.25, 0.1, 0.9, 2.2, { bevel: 0.015 });
+  batcher.addBox(LAYER_NOW, 'darkSteel', -46.64, 1.08, 1.25, 0.32, 0.08, 2.5, { bevel: 0.015 });
+  for (const [sx, sz] of [[-46.56, 1.25], [-43.44, 1.25]]) glow('sodiumEmissive', sx, 2.24, sz, 0.08, 0.08, 2.4);
+  nowBox('kiosk-mast', 'darkSteel', [-45.15, -44.85], [2.6, 5.5], [1.1, 1.4], 'column');
+  batcher.addBox(LAYER_NOW, 'darkSteel', -45, 4.3, 1.25, 0.14, 1.3, 2.0, { bevel: 0.015 });
+  addSignPlane(LAYER_NOW, 'noticeCorridorRation', 1.75, 1.16, [-45.09, 4.3, 1.25], -Math.PI * 0.5);
+  addSignPlane(LAYER_NOW, 'noticeCurfew', 1.75, 1.16, [-44.91, 4.3, 1.25], Math.PI * 0.5);
+  glow('sodiumEmissive', -45, 5.56, 1.25, 0.5, 0.12, 0.5);
 
   // Vestibule crates: the last cover before the bulkhead.
   nowPair('vestibule-crate', 'authoritySteel', [-24.4, -23.4], [0, 1], [2.7, 3.7], 'cover', { bevel: 0.025, boxUvScale: 0.55 });
@@ -516,20 +553,23 @@ export function buildRationCorridorSection(ctx) {
   // 5. DRESSING, LIGHT FIXTURES AND WAYFINDING
   // =========================================================================
   // Dark dado band around the atrium and overhead steel ribs.
-  trim('nowConcreteDark', -36, 0.48, 7.98, 14, 0.96, 0.08);
-  trim('nowConcreteDark', -36, 0.48, -9.98, 14, 0.96, 0.08);
-  trim('nowConcreteDark', -42.98, 0.48, 5, 0.08, 0.96, 6);
-  trim('nowConcreteDark', -29.02, 0.48, 5.25, 0.08, 0.96, 5.5);
-  trim('nowConcreteDark', -29.02, 0.48, -6.25, 0.08, 0.96, 7.5);
-  for (const px of [-41.2, -37.6, -34, -30.4]) {
-    trim('darkSteel', px, 5.82, -1, 0.3, 0.36, 18);
-    batcher.addBox(LAYER_NOW, 'nowConcreteDark', px, 3, 7.9, 0.4, 6, 0.22, { bevel: 0.02 });
+  trim('nowConcreteDark', -45.5, 0.48, 15.98, 33, 0.96, 0.08);
+  trim('nowConcreteDark', -45.5, 0.48, -19.98, 33, 0.96, 0.08);
+  trim('nowConcreteDark', -61.98, 0.48, -9, 0.08, 0.96, 22);
+  trim('nowConcreteDark', -61.98, 0.48, 10.75, 0.08, 0.96, 10.5);
+  trim('nowConcreteDark', -29.02, 0.48, 9.25, 0.08, 0.96, 13.5);
+  trim('nowConcreteDark', -29.02, 0.48, -11.25, 0.08, 0.96, 17.5);
+  for (const px of [-59, -51.5, -44, -36.5]) {
+    trim('darkSteel', px, 7.82, -2, 0.3, 0.36, 36);
+    batcher.addBox(LAYER_NOW, 'nowConcreteDark', px, 4, 15.9, 0.4, 8, 0.22, { bevel: 0.02 });
   }
-  trim('ductMetal', -36, 5.3, 7.5, 14, 0.6, 0.6, { boxUvScale: 0.5 });
-  trim('ductMetal', -29.4, 5.3, -1, 0.5, 0.5, 17.9, { boxUvScale: 0.5 });
+  trim('ductMetal', -45.5, 7.3, 15.5, 33, 0.6, 0.6, { boxUvScale: 0.5 });
+  trim('ductMetal', -29.4, 7.3, -2, 0.5, 0.5, 35.9, { boxUvScale: 0.5 });
 
   // Closed ration hatches on the South wall and under the mezzanine (shutter, counter, red pip).
-  for (const [hx, hz, inward] of [[-39.4, 7.94, -1], [-32.2, 7.94, -1], [-38.6, -9.94, 1], [-34.6, -9.94, 1]]) {
+  for (const [hx, hz, inward] of [
+    [-53, 15.94, -1], [-45, 15.94, -1], [-37, 15.94, -1], [-54, -19.94, 1], [-44, -19.94, 1], [-36, -19.94, 1],
+  ]) {
     batcher.addBox(LAYER_NOW, 'darkSteel', hx, 1.56, hz, 1.56, 1.18, 0.14, { bevel: 0.02 });
     batcher.addBox(LAYER_NOW, 'authoritySteel', hx, 1.56, hz + inward * 0.03, 1.34, 0.96, 0.1, { bevel: 0.015 });
     batcher.addBox(LAYER_NOW, 'darkSteel', hx, 1.56, hz + inward * 0.09, 1.42, 0.1, 0.06, {});
@@ -537,9 +577,12 @@ export function buildRationCorridorSection(ctx) {
     glow('redStatusEmissive', hx, 2.22, hz + inward * 0.06, 0.34, 0.06, 0.06);
   }
 
-  // Floor: two queue lines from the pod room to the bulkhead, with chevrons pointing East.
-  for (const s of [-1, 1]) trim('safetyYellow', -33.4, 0.008, s * 1.16, 24.4, 0.016, 0.1);
-  for (const cx of [-41, -36, -31, -27]) {
+  // Floor: two queue lines from the atrium door to the bulkhead (broken at the kiosk), chevrons East.
+  for (const s of [-1, 1]) {
+    trim('safetyYellow', -32.35, 0.008, s * 1.16, 22.3, 0.016, 0.1);
+    trim('safetyYellow', -53.6, 0.008, s * 1.16, 13.8, 0.016, 0.1);
+  }
+  for (const cx of [-58, -52, -41, -36, -31, -27]) {
     for (const ox of [-0.45, 0.45]) {
       for (const s of [-1, 1]) {
         trim('safetyYellow', cx + ox, 0.012, s * 0.28, 0.86, 0.024, 0.15, { rot: [0, s * 0.8, 0] });
@@ -549,28 +592,28 @@ export function buildRationCorridorSection(ctx) {
 
   // Teal guide lights: floor dashes beside the queue lines, then solid strips through the second hall.
   for (const s of [-1, 1]) {
-    for (const gx of [-42, -40, -38, -36, -34, -32, -30, -24, -22]) {
+    for (const gx of [-60, -56, -52, -48, -42, -38, -34, -30, -24, -22]) {
       glow('tealStatus', gx, 0.015, s * 1.28, 0.9, 0.03, 0.06);
     }
     glow('tealStatus', -27, 0.12, s * 2.48, 3, 0.05, 0.04);
   }
 
-  // Cold LED fixtures: hall ceilings, the West pendant, and strips up the stair and along the deck.
-  for (const [lx, ly, lz] of [[-44.8, 2.94, 0], [-40.5, 5.2, 2], [-22.6, 3.12, 0]]) {
+  // Cold LED fixtures: hall ceilings, the West pendant, and strips up the stairs and along the deck.
+  for (const [lx, ly, lz] of [[-64.2, 2.94, 2], [-56, 6, 3], [-22.6, 3.12, 0]]) {
     trim('darkSteel', lx, ly, lz, 1.55, 0.12, 0.34);
     glow('coldLedEmissive', lx, ly - 0.08, lz, 1.38, 0.06, 0.18);
   }
-  trim('darkSteel', -40.5, 5.6, 2, 0.06, 0.8, 0.06);
+  trim('darkSteel', -56, 7.03, 3, 0.06, 1.94, 0.06);
   for (const s of [-1, 1]) glow('coldLedEmissive', -23, 2.7, s * 4.96, 2.2, 0.06, 0.06);
-  glow('coldLedEmissive', -42.96, 2.5, -5.6, 0.05, 0.07, 4.4);
-  glow('coldLedEmissive', -42.96, 4.9, -9, 0.05, 0.07, 1.8);
-  glow('coldLedEmissive', -37.6, 5.62, -9.96, 5.4, 0.07, 0.05);
-  glow('coldLedEmissive', -36, 2.86, -6.6, 9, 0.05, 0.08);
+  glow('coldLedEmissive', -61.96, 2.5, -10, 0.05, 0.07, 4.4);
+  glow('coldLedEmissive', -61.96, 6.2, -12, 0.05, 0.07, 4.4);
+  for (const x of [-55, -48, -35]) glow('coldLedEmissive', x, 6.4, -19.96, 4, 0.07, 0.05);
+  glow('coldLedEmissive', -48.5, DECK_Y - 0.34, -16, 16, 0.05, 0.08);
 
-  // Warm sodium pendant over the middle of the atrium (pooled PointLight 0).
-  trim('darkSteel', -34, 5.72, 0, 0.06, 0.6, 0.06);
-  trim('darkSteel', -34, 5.42, 0, 1.3, 0.2, 0.7);
-  glow('sodiumEmissive', -34, 5.3, 0, 1.1, 0.09, 0.5);
+  // Warm sodium pendant over the kiosk (pooled PointLight 0).
+  trim('darkSteel', -45, 7.25, 0.5, 0.06, 1.5, 0.06);
+  trim('darkSteel', -45, 6.62, 0.5, 1.3, 0.2, 0.7);
+  glow('sodiumEmissive', -45, 6.5, 0.5, 1.1, 0.09, 0.5);
 
   // The way on: amber lamp, teal edge strips and the bulkhead sign around the H2 doorway.
   glow('sodiumEmissive', -29.1, 3.12, 0, 0.14, 0.12, 4.6);
@@ -579,13 +622,13 @@ export function buildRationCorridorSection(ctx) {
   addSignPlane(LAYER_NOW, 'signBulkhead17', 3.42, 1.14, [-29.13, 4.1, 0], -Math.PI * 0.5);
   glow('sodiumEmissive', -27, 2.95, 0, 0.74, 0.08, 0.36);
 
-  // Route signs: on the North column facing the lane, and on the North wall of the second hall.
-  addSignPlane(LAYER_NOW, 'signRouteBulkhead', 0.72, 0.48, [-34, 1.75, -2.58], 0);
+  // Route signs: on the north-east block facing the lane, and on the North wall of the second hall.
+  addSignPlane(LAYER_NOW, 'signRouteBulkhead', 0.72, 0.48, [-37.9, 1.55, -6.97], 0);
   addSignPlane(LAYER_NOW, 'signRouteBulkhead', 0.84, 0.56, [-26.95, 1.75, -2.48], 0);
 
   // Stencilled ration and curfew notices (shared sign batch buckets).
-  addSignPlane(LAYER_NOW, 'noticeCorridorRation', 1.75, 1.16, [-44.7, 1.78, -1.97], 0);
-  addSignPlane(LAYER_NOW, 'noticeCurfew', 1.65, 1.1, [-44.7, 1.78, 1.97], Math.PI);
+  addSignPlane(LAYER_NOW, 'noticeCorridorRation', 1.75, 1.16, [-64.2, 1.78, -1.97], 0);
+  addSignPlane(LAYER_NOW, 'noticeCurfew', 1.65, 1.1, [-64.2, 1.78, 5.47], Math.PI);
   addSignPlane(LAYER_NOW, 'noticeCurfew', 1.9, 1.26, [-28.97 - 0.06, 2.2, -5.6], -Math.PI * 0.5);
   addSignPlane(LAYER_NOW, 'noticeCorridorRation', 1.65, 1.1, [-22.2, 1.78, -4.97], 0);
   addSignPlane(LAYER_NOW, 'noticeCurfew', 1.7, 1.12, [-22.2, 1.78, 4.97], Math.PI);
@@ -640,7 +683,7 @@ export function buildRationCorridorSection(ctx) {
   // Warning lamp, one mesh in two places: over the mezzanine door, and over the vestibule entrance
   // where the cornered player sees it. Cold white when idle, amber for the breach.
   const lampParts = [new THREE.BoxGeometry(1.7, 0.12, 0.1), new THREE.BoxGeometry(0.06, 0.12, 2.4)];
-  lampParts[0].translate(SIDE_DOOR_CLOSED_X, 5.58, -9.75);
+  lampParts[0].translate(SIDE_DOOR_CLOSED_X, 6.38, -19.75);
   lampParts[1].translate(-24.96, 3.1, 0);
   const warnLampGeom = mergeGeometries(lampParts, false);
   for (const g of lampParts) g.dispose();
@@ -734,7 +777,7 @@ export function buildRationCorridorSection(ctx) {
   // =========================================================================
   // 6. THEN (2411): solid from the pod room to the West wall of the arcade court (sealing/thenArcade.js)
   // =========================================================================
-  collisionThen.addFromCenterSize(-36.15, 4, -1, 20.5, 8, 20, { id: 'sealing-s1-then-bound', tag: 'bound' });
+  collisionThen.addFromCenterSize(-46.2, 4.5, -4, 40.6, 9, 42, { id: 'sealing-s1-then-bound', tag: 'bound' });
 
   function dispose() {
     if (sideDoorCollider) {

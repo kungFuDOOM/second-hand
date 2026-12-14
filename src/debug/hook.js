@@ -453,7 +453,7 @@ export function createDebugHook({
       const lightRig = getLighting ? getLighting() : null;
       if (lightRig?.setZone) {
         const zone =
-          player.pos.x < -45.4
+          player.pos.x < -65.4
             ? 'pod-bay'
             : player.pos.x < -19.5
               ? 'ration-corridor'

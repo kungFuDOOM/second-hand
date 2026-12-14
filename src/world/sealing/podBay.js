@@ -7,11 +7,11 @@ import * as THREE from 'three';
 import { createFireSystem } from '../../fx/fireSmoke.js';
 import { createKitMaterials, getKitAsset, instantiateKit, mergeSurfaces } from './baseKit.js';
 
-const CENTER_X = -50.0;
-const DOOR_X = -46.25;
+const CENTER_X = -70.0;
+const DOOR_X = -66.25;
 const DOOR_UP = 2.6;
 const BULKHEAD_X = -23.4;
-const FIRE = Object.freeze({ x: -47.0, z: 3.65 });
+const FIRE = Object.freeze({ x: -67.0, z: 3.65 });
 
 export function buildPodBaySection(ctx) {
   const { root, batcher, addNowSolid, collisionNow, collisionThen, LAYER_NOW } = ctx;
@@ -67,18 +67,18 @@ export function buildPodBaySection(ctx) {
       boxUvScale: 0.34,
     });
   // Floor collision under the kit floor (the slab itself sits just below the plates).
-  addNowSolid('nowConcreteDark', -50.55, -0.28, 0, 7.9, 0.5, 9.4, { id: 'sealing-pod-floor', tag: 'floor' }, { castShadow: false });
-  collisionNow.addFromCenterSize(-50.55, -0.25, 0, 7.9, 0.5, 9.4, { id: 'sealing-pod-floor-top', tag: 'floor' });
-  solid('nowConcreteDark', -50.5, 3.45, 0, 8.4, 0.5, 9.8, 'ceiling');
-  solid('nowConcreteDark', -54.35, 1.6, 0, 0.7, 3.2, 9.8, 'wall-w'); // face at x = -54.0
-  solid('nowConcreteDark', -50.2, 1.6, 4.75, 7.6, 3.2, 0.6, 'wall-s');
-  solid('nowConcreteDark', -50.2, 1.6, -4.75, 7.6, 3.2, 0.6, 'wall-n');
+  addNowSolid('nowConcreteDark', -70.55, -0.28, 0, 7.9, 0.5, 9.4, { id: 'sealing-pod-floor', tag: 'floor' }, { castShadow: false });
+  collisionNow.addFromCenterSize(-70.55, -0.25, 0, 7.9, 0.5, 9.4, { id: 'sealing-pod-floor-top', tag: 'floor' });
+  solid('nowConcreteDark', -70.5, 3.45, 0, 8.4, 0.5, 9.8, 'ceiling');
+  solid('nowConcreteDark', -74.35, 1.6, 0, 0.7, 3.2, 9.8, 'wall-w'); // face at x = -74.0
+  solid('nowConcreteDark', -70.2, 1.6, 4.75, 7.6, 3.2, 0.6, 'wall-s');
+  solid('nowConcreteDark', -70.2, 1.6, -4.75, 7.6, 3.2, 0.6, 'wall-n');
   for (const s of [-1, 1]) solid('nowConcrete', DOOR_X, 1.65, s * 3.65, 0.5, 3.3, 2.1, `wall-e${s}`);
   for (const s of [-1, 1]) {
-    batcher.addBox(LAYER_NOW, 'darkSteel', -46.0, 1.3, s * 1.22, 0.12, 2.6, 0.24, { bevel: 0.03 });
-    batcher.addBox(LAYER_NOW, 'safetyYellow', -46.0, 0.012, s * 1.22, 0.7, 0.024, 0.12, { castShadow: false });
+    batcher.addBox(LAYER_NOW, 'darkSteel', -66.0, 1.3, s * 1.22, 0.12, 2.6, 0.24, { bevel: 0.03 });
+    batcher.addBox(LAYER_NOW, 'safetyYellow', -66.0, 0.012, s * 1.22, 0.7, 0.024, 0.12, { castShadow: false });
   }
-  batcher.addBox(LAYER_NOW, 'darkSteel', -46.0, 2.66, 0, 0.14, 0.2, 2.68, { bevel: 0.03 });
+  batcher.addBox(LAYER_NOW, 'darkSteel', -66.0, 2.66, 0, 0.14, 0.2, 2.68, { bevel: 0.03 });
 
   // Furniture along the walls, boxes given in bay local (x, z, width, depth, height).
   const furniture = [
@@ -100,7 +100,7 @@ export function buildPodBaySection(ctx) {
   });
 
   // 2411 has no room here: one block over the footprint, so a shift inside is denied.
-  collisionThen.addFromCenterSize(-50.4, 1.65, 0, 8.8, 3.3, 10.0, { id: 'sealing-pod-then-block', tag: 'bound' });
+  collisionThen.addFromCenterSize(-70.4, 1.65, 0, 8.8, 3.3, 10.0, { id: 'sealing-pod-then-block', tag: 'bound' });
 
   let closed = false;
   let lift = 1; // 1 = open
@@ -142,14 +142,14 @@ export function buildPodBaySection(ctx) {
      */
     updateView(camera) {
       const { x, z } = camera.position;
-      const inside = x < -45.4 && Math.abs(z) < 6;
+      const inside = x < -65.4 && Math.abs(z) < 6;
       room.visible = inside || (lift > 0 && x < BULKHEAD_X);
       door.visible = x < BULKHEAD_X;
       return inside;
     },
     /** Borrows three pooled lights while the player is inside (no light count change). */
     updateLights(lighting, player) {
-      const inside = player.pos.x < -45.2;
+      const inside = player.pos.x < -65.2;
       const lights = lighting?.pointLights;
       if (!lights) return;
       if (!inside) {
@@ -166,8 +166,8 @@ export function buildPodBaySection(ctx) {
         l.distance = distance;
         l.decay = 2;
       };
-      set(1, -49.4, 2.85, -0.8, '#8cd4ff', 24, 13);
-      set(2, -51.9, 0.9, 0.9, '#1ef2e8', 16, 9);
+      set(1, -69.4, 2.85, -0.8, '#8cd4ff', 24, 13);
+      set(2, -71.9, 0.9, 0.9, '#1ef2e8', 16, 9);
       set(0, FIRE.x - 0.4, 1.1, FIRE.z - 0.5, '#ff6414', 22 * fire.flicker(time), 12);
     },
     /** Boot warmup: the single room mesh is behind the camera, so force it to draw once. */
