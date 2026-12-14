@@ -290,6 +290,8 @@ const musicDirector = createMusicDirector({
   getTimeline: () => appState.timeline,
   isCinematic: () => Boolean(cine?.isActive),
   isLive: () => appState.ready && (appState.playing || appState.testMode),
+  getMission: () => mission,
+  isMenu: () => !appState.testMode && !playOverlay.classList.contains('hidden'),
 });
 
 /**
@@ -851,6 +853,7 @@ playOverlay.addEventListener('pointerdown', (event) => {
 
 function handleOverlayActivate() {
   audio.unlock();
+  if (!appState.testMode && appState.ready) musicDirector.startMenu();
   if (appState.testMode || !appState.ready || hud?.settingsOpen) return;
 
   const isTouchTap =
