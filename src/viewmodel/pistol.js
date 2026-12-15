@@ -460,6 +460,7 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     rig.magQuat.identity();
     rig.magShow = pose.mag < 25;
     rig.magScale = 1;
+    if (clip === 'reload_tac' || clip === 'reload_empty') reloadMag(time);
 
     // Right hand: rigid on the grip.
     rig.rightPos.copy(arms.right.idle.pos).applyQuaternion(rig.gunQuat).add(rig.gunPos);
@@ -470,6 +471,32 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
 
     rig.rightOpen.fill(0);
     rig.leftOpen = clamp(WRAP_SPREAD + pose.open, 0, 1);
+  }
+
+  // Old magazine: free fall out of the grip with a slight tumble, gone once out of view.
+  // New magazine: rides in the off hand (hand offset fixed to the seat pose) until it seats at 0.98 s.
+  const MAG_DROP_AT = 0.18;
+  const MAG_GRAB_AT = 0.56;
+  const MAG_SEAT_AT = 0.98;
+  const MAG_GRAVITY = 980; // cm/s^2, gun space
+  const SEAT_HAND = (() => {
+    const out = {};
+    sampleTrack(TRACKS.reload_tac, MAG_SEAT_AT, out);
+    return { x: out.lx, y: out.ly, z: out.lz };
+  })();
+  function reloadMag(time) {
+    if (time >= MAG_DROP_AT && time < MAG_GRAB_AT) {
+      const t = time - MAG_DROP_AT;
+      const fall = 8 * t + 0.5 * MAG_GRAVITY * t * t;
+      rig.magPos.copy(MAG_AXIS).multiplyScalar(Math.min(fall, 60));
+      rig.magPos.x += 9 * t;
+      _euler.set(2.2 * t, 0, -3.5 * t, 'XYZ');
+      rig.magQuat.setFromEuler(_euler);
+      rig.magShow = fall < 45;
+    } else if (time >= MAG_GRAB_AT && time < MAG_SEAT_AT) {
+      rig.magPos.set(pose.lx - SEAT_HAND.x, pose.ly - SEAT_HAND.y, pose.lz - SEAT_HAND.z);
+      rig.magShow = true;
+    }
   }
 
   /** Trick inspect (pistolInspect.js): gun, hands and magazine each move on their own. */

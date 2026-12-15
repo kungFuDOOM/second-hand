@@ -5,6 +5,11 @@
  */
 import * as THREE from 'three';
 
+// Ground speed each authored cycle of enemy_soldier.glb covers (planted boot travel per second).
+// Playback scales by speed / these so boots do not skate.
+export const WALK_CLIP_SPEED = 1.36;
+export const RUN_CLIP_SPEED = 2.96;
+
 export const FOOT_SIDE = 0.12; // half stance width, metres (+X is soldier left)
 const MAX_HIP_TURN = 1.22;
 const MAX_STRAY = 0.75; // a planted foot further than this from home is replanted
@@ -239,8 +244,9 @@ export function createLegRig(model, sample) {
    * @param {number} drop pelvis drop in metres
    * @param {number} shiftX sideways pelvis shift, world X
    * @param {number} shiftZ sideways pelvis shift, world Z
+   * @param {number} weight 0 keeps the clip pose, 1 the solved pose
    */
-  function apply(gait, yaw, drop, shiftX, shiftZ) {
+  function apply(gait, yaw, drop, shiftX, shiftZ, weight = 1) {
     for (const s of saved) {
       s.p.copy(s.bone.position);
       s.q.copy(s.bone.quaternion);
@@ -275,6 +281,15 @@ export function createLegRig(model, sample) {
       leg.foot.parent.getWorldQuaternion(_qYaw);
       leg.foot.quaternion.copy(_qYaw.invert().multiply(_qWorld));
       leg.foot.updateMatrixWorld(true);
+    }
+    if (weight < 0.999) {
+      const w = weight < 0 ? 0 : weight;
+      for (const s of saved) {
+        _v.copy(s.p).lerp(s.bone.position, w);
+        s.bone.position.copy(_v);
+        _qR.copy(s.q).slerp(s.bone.quaternion, w);
+        s.bone.quaternion.copy(_qR);
+      }
     }
   }
 

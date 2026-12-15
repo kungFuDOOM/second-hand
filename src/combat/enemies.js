@@ -6,8 +6,7 @@ import { ENEMY_FIRE_TUNING, enemyHitChance } from './enemyAccuracy.js';
 import { findSoldierMesh, SOLDIER_VARIANTS, addCharacterFill } from './soldierModel.js';
 import { getSharedContactShadow } from './armoredSoldier.js';
 import { createSoldierRigPose } from './soldierRigPose.js';
-import { createGait, stepGait, createLegRig } from './soldierLocomotion.js';
-import { createMocapWalkClip, MOCAP_WALK_NAME } from './mocapClips.js';
+import { createGait, stepGait, createLegRig, WALK_CLIP_SPEED, RUN_CLIP_SPEED } from './soldierLocomotion.js';
 import { PLAYER_TUNING } from '../player/player.js';
 import { LAYER_NOW, LAYER_SHARED, LAYER_THEN } from '../world/levelMerrow.js';
 
@@ -82,8 +81,7 @@ const ANIM_FADE = 0.2;
 const ANIM_FADE_FAST = 0.1;
 const SHOOT_TIME_SCALE = 2.4; // 0.67 s clip -> kick peak lands inside the 0.12 s shot interval
 const HIT_TIME_SCALE = 1.35;
-const WALK_CLIP_SPEED = 1.6; // m/s the Walk cycle reads natural at
-const RUN_CLIP_SPEED = 4.0;
+const GAIT_CLIPS = new Set(['Walk', 'Run', 'Run_Shoot']);
 const ANIM_FAR_DISTANCE = 30.0; // beyond this the mixer ticks at ~15 Hz
 const ANIM_FAR_STEP = 1 / 15;
 const COVER_CROUCH_DROP = 0.4;
@@ -110,7 +108,6 @@ const SOLDIER_LOOP_CLIPS = Object.freeze([
   'Run_Back',
   'Run_Left',
   'Run_Right',
-  MOCAP_WALK_NAME,
 ]);
 const SOLDIER_ONE_SHOT_CLIPS = Object.freeze(['Idle_Gun_Shoot', 'HitRecieve', 'HitRecieve_2', 'Death']);
 
@@ -661,8 +658,6 @@ export function createEnemies({
 
     const mixer = new THREE.AnimationMixer(model);
     const actions = {};
-    // Walk captured from the reference video, baked onto this rig (tools/mocap).
-    if (!soldierAsset.clips.has(MOCAP_WALK_NAME)) soldierAsset.clips.set(MOCAP_WALK_NAME, createMocapWalkClip());
     for (const name of SOLDIER_LOOP_CLIPS) {
       actions[name] = mixer.clipAction(soldierAsset.clips.get(name));
     }
@@ -693,29 +688,38 @@ export function createEnemies({
       model.rotation.copy(restRot);
     }
 
+    // Authored clips carry the legs while moving (matched to ground speed); the procedural legs
+    // fade in only when standing (crouch, peek, flinch, stance shifts) and for the death buckle.
+    let legWeight = 0;
     function applyLegs(step, ctx) {
       if (!legRig || ctx.far) {
         gait.ready = false;
+        legWeight = 0;
         pelvisDrop = 0;
         return false;
       }
+      const target = ctx.speed > 0.3 ? 0 : 1;
+      legWeight += (target - legWeight) * (1 - Math.exp(-step / 0.09));
+      const crouchDrop = ctx.crouch * COVER_CROUCH_DROP;
+      pelvisDrop = crouchDrop * legWeight; // what the blended pose actually shows
+      if (legWeight < 0.02 && target === 0) {
+        legWeight = 0;
+        gait.ready = false;
+        return false;
+      }
       stepGait(gait, step, ctx.gait);
-      const moving = Math.min(1, gait.speed / 1.2);
-      // Walking is highest at mid stance, running lowest.
-      const wave = Math.cos((gait.phase - 0.3) * Math.PI * 4);
-      const bob = moving * wave * (gait.run > 0.5 ? -0.035 : 0.022);
-      const sway = moving * (1 - gait.run) * Math.sin((gait.phase - 0.05) * Math.PI * 2) * 0.025 + ctx.peekSide + (ctx.pose?.weightShiftX ?? 0);
-      pelvisDrop = ctx.crouch * COVER_CROUCH_DROP;
-      const drop = pelvisDrop + 0.035 + moving * (0.04 + gait.run * 0.08) - bob + ctx.dip - (ctx.pose?.breathY ?? 0);
+      const sway = ctx.peekSide + (ctx.pose?.weightShiftX ?? 0);
+      const drop = crouchDrop + 0.02 + ctx.dip - (ctx.pose?.breathY ?? 0);
       const yaw = ctx.gait.yaw;
       legRig.apply(
         gait,
         yaw,
         drop,
         sway * Math.cos(yaw) + ctx.shiftX,
-        -sway * Math.sin(yaw) + ctx.shiftZ
+        -sway * Math.sin(yaw) + ctx.shiftZ,
+        legWeight
       );
-      return true;
+      return legWeight > 0.5;
     }
 
     /** Buckle at the knees, then topple about the feet and settle on the ground. */
@@ -724,9 +728,12 @@ export function createEnemies({
       const t = ctx.deathAge;
       const k = clamp((t - fall.start) / fall.dur, 0, 1);
       const buckle = smooth01(t / (fall.start + 0.22));
-      if (legRig && gait.ready) {
+      if (legRig && !ctx.far) {
+        // Killed mid stride: plant the feet where they are and blend the buckle in quickly.
+        if (!gait.ready) stepGait(gait, 0, ctx.gait);
+        const weight = Math.max(legWeight, smooth01(t / 0.15));
         const drop = lerp(fallDrop, fall.buckle, buckle) * (1 - 0.7 * smooth01(k));
-        legRig.apply(gait, ctx.gait.yaw, drop, 0, 0);
+        legRig.apply(gait, ctx.gait.yaw, drop, 0, 0, weight);
       }
       if (ctx.pose) rigPose.apply({ motion: ctx.pose });
       const after = clamp((t - fall.start - fall.dur) / 0.2, 0, 1);
@@ -760,6 +767,10 @@ export function createEnemies({
       next.setEffectiveTimeScale(timeScale);
       next.setEffectiveWeight(1);
       next.play();
+      // Walk and Run share a left-right phase; carry it so the crossfade never mixes opposite legs.
+      if (current && GAIT_CLIPS.has(name) && GAIT_CLIPS.has(currentName)) {
+        next.time = (current.time / current.getClip().duration) * next.getClip().duration;
+      }
       if (current) {
         if (fade > 0) {
           next.fadeIn(fade);
@@ -776,10 +787,10 @@ export function createEnemies({
     // slow movement and the start and stop of every move; runs carry anything faster.
     const JOG_SPEED = 2.35;
     function walkScale(speed) {
-      return clamp(speed / WALK_CLIP_SPEED, 0.55, 1.6);
+      return clamp(speed / WALK_CLIP_SPEED, 0.5, 1.9);
     }
     function runScaleFor(speed) {
-      return clamp(speed / RUN_CLIP_SPEED, 0.6, 1.35);
+      return clamp(speed / RUN_CLIP_SPEED, 0.5, 1.75);
     }
     function directionalClip(ctx) {
       const lateral = Math.abs(ctx.rightSpeed) > Math.abs(ctx.fwdSpeed) * 1.15;
@@ -869,9 +880,6 @@ export function createEnemies({
         // Shoot clip still playing out (see above).
       } else {
         let [name, timeScale] = chooseBase(ctx);
-        // Soldiers past ANIM_FAR_DISTANCE keep their clip legs (no IK), so their walk plays the
-        // mocap walk baked from the reference video. Near soldiers use the foot locked gait.
-        if (ctx.far && name === 'Walk') name = MOCAP_WALK_NAME;
         if (name === 'Idle_Gun_Shoot' && currentName !== 'Idle_Gun_Shoot') {
           // Burst started this frame; the shot itself restarts the clip.
           play(name, ANIM_FADE_FAST, { timeScale });
