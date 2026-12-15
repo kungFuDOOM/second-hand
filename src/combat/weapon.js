@@ -635,6 +635,15 @@ export function createWeapon({
       }
     }
 
+    // Rounds that pass close to other soldiers make them flinch, duck or break for cover.
+    enemies?.suppressNear?.(
+      _rayOrigin,
+      _rayDir,
+      chosenHit ? chosenHit.distance : tuning.maxRange,
+      timeline,
+      hitCategory === 'enemy' ? chosenHit.enemy : null
+    );
+
     if (hitCategory === 'world' && Math.random() < 0.35) {
       audio?.playRicochet?.();
     }

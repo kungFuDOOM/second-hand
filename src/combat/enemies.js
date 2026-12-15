@@ -53,9 +53,29 @@ export const ENEMY_TUNING = Object.freeze({
   coverHealthThreshold: 50,
   coverHitBurstWindow: 1.0,
   coverHitBurstCount: 2,
-  coverWaitMin: 1.5,
-  coverWaitMax: 3.0,
+  coverWaitMin: 2.6,
+  coverWaitMax: 4.6,
   coverCooldown: 5.5,
+  // Firing from cover: a short burst on each peek that has the player in sight.
+  coverPeekShotsMin: 2,
+  coverPeekShotsMax: 3,
+  coverPeekAimDelay: 0.35,
+  coverPeekShotInterval: 0.17,
+
+  // Suppression: player rounds passing close by. Builds per near miss, drains over time.
+  suppressRadius: 1.6,
+  suppressDecay: 0.7,
+  suppressCoverLevel: 1.1, // above this an exposed soldier breaks for cover
+  suppressPinLevel: 0.8, // above this a soldier in cover stays down instead of peeking
+
+  // Flanking: one soldier per engaged group at a time works around the player's side.
+  flankAngleRad: (65 * Math.PI) / 180,
+  flankRangeMin: 8.0,
+  flankRangeMax: 13.0,
+  flankMaxTime: 4.5,
+  flankCooldownMin: 9.0,
+  flankCooldownMax: 14.0,
+  flankSpeedScale: 0.95,
 
   // Death settle & fade
   corpseHoldDuration: 8.0,
@@ -536,6 +556,8 @@ export function createEnemies({
   root.add(warmupGlintSprite);
 
   const enemies = [];
+  // groupId -> id of the soldier currently flanking for that group.
+  const flankers = new Map();
 
   function setObjectLayer(obj, layer) {
     obj.traverse((child) => {
@@ -1277,6 +1299,13 @@ export function createEnemies({
     let coverWaitTimer = 0;
     let coverReached = false;
     let coverCooldownTimer = 0;
+    let coverShotsLeft = 0;
+    let coverShotTimer = 0;
+    let lastPeekCycle = -1;
+    let suppression = 0;
+    let flankTarget = null; // { x, z } while flanking
+    let flankTimer = 0;
+    let flankCooldown = 3 + Math.random() * 4;
     let elapsedTotal = 0;
     const recentHitTimes = [];
 
@@ -1311,6 +1340,7 @@ export function createEnemies({
 
     function enterState(nextState) {
       if (state === nextState) return;
+      if (flankTarget && nextState !== ENEMY_STATES.ATTACK) endFlank();
       state = nextState;
       stateTime = 0;
 
@@ -1322,6 +1352,8 @@ export function createEnemies({
         startTelegraph();
       } else if (nextState === ENEMY_STATES.COVER) {
         coverReached = false;
+        coverShotsLeft = 0;
+        lastPeekCycle = Math.floor(peekPhase / 2.6);
         coverWaitTimer = lerp(ENEMY_TUNING.coverWaitMin, ENEMY_TUNING.coverWaitMax, Math.random());
         attackPhase = 'idle';
         telegraphTimer = 0;
@@ -1422,12 +1454,94 @@ export function createEnemies({
       return best;
     }
 
+    function endFlank() {
+      if (flankers.get(groupId) === spec.id) flankers.delete(groupId);
+      flankTarget = null;
+      flankTimer = 0;
+      flankCooldown = lerp(ENEMY_TUNING.flankCooldownMin, ENEMY_TUNING.flankCooldownMax, Math.random());
+    }
+
+    /**
+     * Picks a spot off to the player's side, away from where the rest of the group is shooting
+     * from, that has a clear walk from here and a clear line to the player. Null if none works.
+     */
+    function pickFlankPoint(collision, threat) {
+      if (!collision || Math.abs(pos.y - (threat.y ?? 0)) > 0.6 || pos.y > 0.5) return null;
+      // Where the rest of the group is fighting from.
+      let cx = 0;
+      let cz = 0;
+      let n = 0;
+      for (let i = 0; i < enemies.length; i++) {
+        const o = enemies[i];
+        if (o.id === spec.id || o.groupId !== groupId || !o.active || o.state === ENEMY_STATES.DEAD) continue;
+        if (o.state !== ENEMY_STATES.ATTACK && o.state !== ENEMY_STATES.COVER) continue;
+        cx += o.pos.x;
+        cz += o.pos.z;
+        n += 1;
+      }
+      if (n === 0) return null;
+      cx /= n;
+      cz /= n;
+      let ax = cx - threat.x;
+      let az = cz - threat.z;
+      const al = Math.hypot(ax, az);
+      if (al < 1e-3) return null;
+      ax /= al;
+      az /= al;
+      const nx = -az;
+      const nz = ax;
+      const mySide = (pos.x - threat.x) * nx + (pos.z - threat.z) * nz >= 0 ? 1 : -1;
+      const range = clamp(Math.hypot(pos.x - threat.x, pos.z - threat.z), ENEMY_TUNING.flankRangeMin, ENEMY_TUNING.flankRangeMax);
+      const b = spec.bounds;
+      for (const side of [mySide, -mySide]) {
+        for (const ang of [ENEMY_TUNING.flankAngleRad, ENEMY_TUNING.flankAngleRad * 0.7]) {
+          let fx = threat.x + (ax * Math.cos(ang) + nx * side * Math.sin(ang)) * range;
+          let fz = threat.z + (az * Math.cos(ang) + nz * side * Math.sin(ang)) * range;
+          if (b) {
+            fx = clamp(fx, b.minX + 0.5, b.maxX - 0.5);
+            fz = clamp(fz, b.minZ + 0.5, b.maxZ - 0.5);
+          }
+          const walk = Math.hypot(fx - pos.x, fz - pos.z);
+          if (walk < 3.0 || walk > 14.0) continue;
+          if (Math.hypot(fx - threat.x, fz - threat.z) < 5.5) continue;
+          // Clear walk at knee and chest height, and a clear shot from there.
+          _vecA.set(pos.x, pos.y + 0.5, pos.z);
+          _vecB.set(fx, pos.y + 0.5, fz);
+          if (!hasUnobstructedLOS(collision, _vecA, _vecB, 0.45)) continue;
+          _vecA.y = pos.y + 1.3;
+          _vecB.y = pos.y + 1.3;
+          if (!hasUnobstructedLOS(collision, _vecA, _vecB, 0.45)) continue;
+          _vecA.set(fx, pos.y + ENEMY_TUNING.eyeHeight, fz);
+          _vecB.set(threat.x, (threat.y ?? 0) + 1.4, threat.z);
+          if (!hasUnobstructedLOS(collision, _vecA, _vecB, 0.3)) continue;
+          return { x: fx, z: fz };
+        }
+      }
+      return null;
+    }
+
+    function tryStartFlank(collision) {
+      if (flankTarget || flankCooldown > 0 || !player || flankers.has(groupId)) return false;
+      const target = pickFlankPoint(collision, lastKnownPos);
+      if (!target) {
+        flankCooldown = 2.5;
+        return false;
+      }
+      flankTarget = target;
+      flankTimer = ENEMY_TUNING.flankMaxTime;
+      flankers.set(groupId, spec.id);
+      attackPhase = 'cooldown';
+      burstCooldownTimer = ENEMY_TUNING.flankMaxTime;
+      return true;
+    }
+
     function trySeekCover(collision, threatPos) {
       if (state === ENEMY_STATES.DEAD || state === ENEMY_STATES.COVER || coverCooldownTimer > 0) {
         return false;
       }
       const cp = findBestCoverPoint(collision, threatPos);
       if (!cp) return false;
+      if (flankTarget) endFlank();
       activeCoverPoint = cp;
       enterState(ENEMY_STATES.COVER);
       return true;
@@ -1789,7 +1903,7 @@ export function createEnemies({
 
       // Cover peek: lean out to the side while holding cover, back in between.
       let wantPeek = 0;
-      if (state === ENEMY_STATES.COVER && coverReached) {
+      if (state === ENEMY_STATES.COVER && coverReached && suppression < ENEMY_TUNING.suppressPinLevel) {
         peekPhase += dt;
         const cyc = peekPhase % 2.6;
         wantPeek = cyc > 1.3 ? Math.sin(((cyc - 1.3) / 1.3) * Math.PI) : 0;
@@ -1895,6 +2009,8 @@ export function createEnemies({
       if (coverCooldownTimer > 0) {
         coverCooldownTimer = Math.max(0, coverCooldownTimer - dt);
       }
+      if (suppression > 0) suppression = Math.max(0, suppression - ENEMY_TUNING.suppressDecay * dt);
+      if (flankCooldown > 0) flankCooldown = Math.max(0, flankCooldown - dt);
 
       const collision = getCollisionForTimeline(spec.timeline);
 
@@ -1988,8 +2104,18 @@ export function createEnemies({
           moveTowards(lastKnownPos.x, lastKnownPos.z, ENEMY_TUNING.chaseSpeed, dt, collision);
         }
       } else if (state === ENEMY_STATES.ATTACK) {
-        // Abort attack if player left our timeline, died, or broke LOS.
-        if (!hasLineOfSight) {
+        // Abort attack if player left our timeline, died, or broke LOS (a flank keeps going).
+        if (flankTarget && (flankTimer <= 0 || memoryTimer <= 0)) endFlank();
+        if (flankTarget) {
+          // Working round the side at a run, weapon on the player; fights from there on arrival.
+          flankTimer -= dt;
+          yaw = dampAngle(yaw, yawToLastKnown, ENEMY_TUNING.turnRate, dt);
+          moveTowards(flankTarget.x, flankTarget.z, ENEMY_TUNING.chaseSpeed * ENEMY_TUNING.flankSpeedScale, dt, collision);
+          if (Math.hypot(flankTarget.x - pos.x, flankTarget.z - pos.z) < 0.8) {
+            endFlank();
+            if (hasLineOfSight) startTelegraph();
+          }
+        } else if (!hasLineOfSight) {
           attackPhase = 'idle';
           telegraphTimer = 0;
           if (memoryTimer > 0) {
@@ -2068,6 +2194,10 @@ export function createEnemies({
                   return;
                 }
               }
+              if (tryStartFlank(collision)) {
+                updateVisuals(dt);
+                return;
+              }
               startTelegraph();
             }
           } else {
@@ -2093,6 +2223,30 @@ export function createEnemies({
             coverReached = true;
             moveTowards(pos.x, pos.z, 0, dt, collision);
             yaw = dampAngle(yaw, yawToLastKnown, ENEMY_TUNING.turnRate, dt);
+            // Each peek that finds the player in sight fires a short burst, then he ducks back in.
+            const peekCycle = Math.floor(peekPhase / 2.6);
+            if (peekAmount > 0.55 && hasLineOfSight && peekCycle !== lastPeekCycle) {
+              lastPeekCycle = peekCycle;
+              coverShotsLeft =
+                ENEMY_TUNING.coverPeekShotsMin +
+                Math.floor(Math.random() * (ENEMY_TUNING.coverPeekShotsMax - ENEMY_TUNING.coverPeekShotsMin + 1));
+              coverShotTimer = ENEMY_TUNING.coverPeekAimDelay;
+              // Same audible weapon ready cue as an open attack, so peek fire is never a surprise.
+              telegraphsEmitted += 1;
+              audio?.playEnemyTelegraph?.(getMuzzleWorldPosition(_muzzleWorld));
+            }
+            if (coverShotsLeft > 0) {
+              if (peekAmount < 0.4 || !hasLineOfSight) {
+                coverShotsLeft = 0;
+              } else {
+                coverShotTimer -= dt;
+                if (coverShotTimer <= 0) {
+                  fireEnemyShot(collision, activeTimeline);
+                  coverShotsLeft -= 1;
+                  coverShotTimer = ENEMY_TUNING.coverPeekShotInterval;
+                }
+              }
+            }
             coverWaitTimer -= dt;
             if (coverWaitTimer <= 0) {
               coverCooldownTimer = ENEMY_TUNING.coverCooldown;
@@ -2209,6 +2363,30 @@ export function createEnemies({
         isHead,
         material: 'flesh',
       };
+    }
+
+    /**
+     * A player round passed close by (`amount` 0..1, closer is more). He hears and feels it: an idle
+     * soldier turns toward the shooter, an aiming one flinches off his aim, and enough near misses
+     * in a short time send an exposed soldier to cover or keep one in cover from peeking.
+     */
+    function suppress(shotOrigin, amount = 1) {
+      if (!active || state === ENEMY_STATES.DEAD) return;
+      suppression = Math.min(2, suppression + amount);
+      const src = player ? player.pos : shotOrigin;
+      if (src) {
+        lastKnownPos.set(src.x, src.y ?? 0, src.z);
+        memoryTimer = Math.max(memoryTimer, ENEMY_TUNING.memoryDuration);
+      }
+      if (state === ENEMY_STATES.IDLE) {
+        enterState(ENEMY_STATES.ALERT);
+      } else if (state === ENEMY_STATES.ATTACK) {
+        if (attackPhase === 'telegraph') telegraphTimer += 0.18 * amount;
+        else if (attackPhase === 'burst' && burstShotsLeft > 1 && Math.random() < 0.5 * amount) burstShotsLeft -= 1;
+        if (suppression >= ENEMY_TUNING.suppressCoverLevel && src) {
+          trySeekCover(getCollisionForTimeline(spec.timeline), src);
+        }
+      }
     }
 
     function hit(point, _normal, damage = 24, isHead = false, shotOrigin = null) {
@@ -2343,6 +2521,10 @@ export function createEnemies({
       fallName = 'back';
       flinchZone = 'torso';
       peekAmount = 0;
+      suppression = 0;
+      coverShotsLeft = 0;
+      if (flankTarget) endFlank();
+      flankCooldown = 3 + Math.random() * 4;
       pose.death.active = false;
       grounded = true;
       health = ENEMY_TUNING.maxHealth;
@@ -2452,6 +2634,9 @@ export function createEnemies({
         hasLineOfSight,
         attackPhase,
         telegraphActive: state === ENEMY_STATES.ATTACK && attackPhase === 'telegraph',
+        suppression: Number(suppression.toFixed(3)),
+        flanking: Boolean(flankTarget),
+        coverReached,
         telegraphRemaining: Number(Math.max(0, telegraphTimer).toFixed(3)),
         telegraphsEmitted,
         shotsFired,
@@ -2498,6 +2683,13 @@ export function createEnemies({
       },
       isHittable() {
         return active && state !== ENEMY_STATES.DEAD;
+      },
+      suppress,
+      get suppression() {
+        return suppression;
+      },
+      get flanking() {
+        return Boolean(flankTarget);
       },
       setActive,
       alertToward,
@@ -2601,6 +2793,29 @@ export function createEnemies({
       }
     }
     return closest;
+  }
+
+  /**
+   * Near misses: every live soldier whose chest a player round passes within suppressRadius of
+   * (short of where the round stopped) is suppressed, closer passes counting more.
+   */
+  function suppressNear(origin, dir, maxDist = 120, timeline = 0, exclude = null) {
+    const activeTl = timeline === 1 || timeline === 'NOW' ? 1 : 0;
+    const r = ENEMY_TUNING.suppressRadius;
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (e === exclude || !e.active || e.timeline !== activeTl || !e.isHittable()) continue;
+      const px = e.pos.x - origin.x;
+      const py = e.pos.y + 1.2 - origin.y;
+      const pz = e.pos.z - origin.z;
+      const t = px * dir.x + py * dir.y + pz * dir.z;
+      if (t <= 0 || t > maxDist + r) continue;
+      const cx = px - dir.x * t;
+      const cy = py - dir.y * t;
+      const cz = pz - dir.z * t;
+      const miss = Math.sqrt(cx * cx + cy * cy + cz * cz);
+      if (miss < r) e.suppress(origin, 1 - (miss / r) * 0.6);
+    }
   }
 
   function tick(dt, activeTimeline = 0) {
@@ -2870,6 +3085,7 @@ export function createEnemies({
     resetGroup,
     getGroup,
     raycast,
+    suppressNear,
     tick,
     killAll,
     resetAll,
