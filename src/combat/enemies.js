@@ -6,7 +6,7 @@ import { ENEMY_FIRE_TUNING, enemyHitChance } from './enemyAccuracy.js';
 import { findSoldierMesh, SOLDIER_VARIANTS, addCharacterFill } from './soldierModel.js';
 import { getSharedContactShadow } from './armoredSoldier.js';
 import { createSoldierRigPose } from './soldierRigPose.js';
-import { createGait, stepGait, createLegRig, WALK_CLIP_SPEED, RUN_CLIP_SPEED } from './soldierLocomotion.js';
+import { createGait, stepGait, createLegRig, chooseLocomotion, WALK_CLIP_SPEED, RUN_CLIP_SPEED } from './soldierLocomotion.js';
 import { PLAYER_TUNING } from '../player/player.js';
 import { LAYER_NOW, LAYER_SHARED, LAYER_THEN } from '../world/levelMerrow.js';
 
@@ -81,7 +81,7 @@ const ANIM_FADE = 0.2;
 const ANIM_FADE_FAST = 0.1;
 const SHOOT_TIME_SCALE = 2.4; // 0.67 s clip -> kick peak lands inside the 0.12 s shot interval
 const HIT_TIME_SCALE = 1.35;
-const GAIT_CLIPS = new Set(['Walk', 'Run', 'Run_Shoot']);
+const GAIT_CLIPS = new Set(['Walk', 'Walk_Aim', 'Run', 'Run_Shoot', 'Run_Left', 'Run_Right', 'Run_Back']);
 const ANIM_FAR_DISTANCE = 30.0; // beyond this the mixer ticks at ~15 Hz
 const ANIM_FAR_STEP = 1 / 15;
 const COVER_CROUCH_DROP = 0.4;
@@ -110,6 +110,31 @@ const SOLDIER_LOOP_CLIPS = Object.freeze([
   'Run_Right',
 ]);
 const SOLDIER_ONE_SHOT_CLIPS = Object.freeze(['Idle_Gun_Shoot', 'HitRecieve', 'HitRecieve_2', 'Death']);
+
+// Walk_Aim: the Walk clip below the waist with the aimed upper body of Idle_Gun_Pointing held on
+// top, so a soldier walking while attacking (slow strafe, backpedal, closing in) keeps the weapon
+// raised. Plain Walk carries the rifle low; blending a shot out of it puts the muzzle at the hip.
+const _walkAimClips = new WeakMap();
+function walkAimClip(asset, model) {
+  let clip = _walkAimClips.get(asset);
+  if (clip) return clip;
+  const walk = asset.clips.get('Walk');
+  const aim = asset.clips.get('Idle_Gun_Pointing');
+  const upper = new Set();
+  model.getObjectByName('Abdomen')?.traverse((o) => upper.add(o.name));
+  const boneOf = (track) => track.name.slice(0, track.name.lastIndexOf('.'));
+  const tracks = walk.tracks.filter((t) => !upper.has(boneOf(t))).map((t) => t.clone());
+  for (const t of aim.tracks) {
+    if (!upper.has(boneOf(t))) continue;
+    const size = t.getValueSize();
+    const first = Array.from(t.values.slice(0, size));
+    const TrackType = t.constructor;
+    tracks.push(new TrackType(t.name, [0, walk.duration], first.concat(first)));
+  }
+  clip = new THREE.AnimationClip('Walk_Aim', walk.duration, tracks);
+  _walkAimClips.set(asset, clip);
+  return clip;
+}
 
 // Muzzle of each variant's baked-in weapon, in weapon-mount space (+Z down the barrel).
 const MUZZLES = Object.freeze({
@@ -661,6 +686,7 @@ export function createEnemies({
     for (const name of SOLDIER_LOOP_CLIPS) {
       actions[name] = mixer.clipAction(soldierAsset.clips.get(name));
     }
+    actions.Walk_Aim = mixer.clipAction(walkAimClip(soldierAsset, model));
     for (const name of SOLDIER_ONE_SHOT_CLIPS) {
       const action = mixer.clipAction(soldierAsset.clips.get(name));
       action.setLoop(THREE.LoopOnce, 1);
@@ -792,11 +818,25 @@ export function createEnemies({
     function runScaleFor(speed) {
       return clamp(speed / RUN_CLIP_SPEED, 0.5, 1.75);
     }
+    // Slow strafes and backpedals walk with the hips turned toward travel (see chooseLocomotion);
+    // faster ones use the directional runs.
+    const loco = { running: false, back: false };
+    const locoOut = {};
+    let hipTurnTarget = 0;
+    let hipTurn = 0;
     function directionalClip(ctx) {
-      const lateral = Math.abs(ctx.rightSpeed) > Math.abs(ctx.fwdSpeed) * 1.15;
-      if (lateral && Math.abs(ctx.rightSpeed) > 0.5) return ctx.rightSpeed > 0 ? 'Run_Right' : 'Run_Left';
-      if (ctx.fwdSpeed < -0.5) return 'Run_Back';
-      return null;
+      chooseLocomotion(ctx, loco, locoOut);
+      if (locoOut.clip !== 'Walk' || (!locoOut.reverse && Math.abs(locoOut.hipTurn) < 0.35)) {
+        hipTurnTarget = 0;
+        return locoOut.clip === 'Walk' ? null : locoOut.clip;
+      }
+      hipTurnTarget = locoOut.hipTurn;
+      return locoOut.reverse ? 'Walk_Back' : 'Walk';
+    }
+    function walkPlay(dir, ctx) {
+      // While attacking the weapon stays up (Walk_Aim); the counter twist keeps it on target.
+      const name = ctx.state === ENEMY_STATES.ATTACK ? 'Walk_Aim' : 'Walk';
+      return [name, dir === 'Walk_Back' ? -walkScale(ctx.speed) : walkScale(ctx.speed)];
     }
 
     function chooseBase(ctx) {
@@ -811,6 +851,7 @@ export function createEnemies({
         case ENEMY_STATES.COVER: {
           if (!moving) return ['Idle_Gun', 1];
           const dir = directionalClip(ctx);
+          if (dir === 'Walk' || dir === 'Walk_Back') return walkPlay(dir, ctx);
           if (dir) return [dir, runScaleFor(ctx.speed)];
           return jogging ? ['Run', runScaleFor(ctx.speed)] : ['Walk', walkScale(ctx.speed)];
         }
@@ -818,8 +859,9 @@ export function createEnemies({
           if (moving) {
             // Strafing / backing off uses the directional runs at any attack phase.
             const dir = directionalClip(ctx);
+            if (dir === 'Walk' || dir === 'Walk_Back') return walkPlay(dir, ctx);
             if (dir) return [dir, runScaleFor(ctx.speed)];
-            if (!jogging && ctx.attackPhase !== 'burst') return ['Walk', walkScale(ctx.speed)];
+            if (!jogging && ctx.attackPhase !== 'burst') return ['Walk_Aim', walkScale(ctx.speed)];
             return ['Run_Shoot', runScaleFor(ctx.speed)];
           }
           if (ctx.attackPhase === 'burst') return ['Idle_Gun_Shoot', SHOOT_TIME_SCALE];
@@ -849,6 +891,8 @@ export function createEnemies({
           play('Death', 0);
         }
         actions.Death.time = Math.min(ctx.deathAge, actions.Death.getClip().duration);
+        hipTurn = 0;
+        if (ctx.pose) ctx.pose.counterYaw = 0;
         const landed = applyFall(ctx);
         deathSettled = landed && ctx.deathAge >= actions.Death.getClip().duration;
         return;
@@ -874,6 +918,7 @@ export function createEnemies({
         shootHold = 0;
       }
 
+      hipTurnTarget = 0; // set again by chooseBase while walking a strafe or backpedal
       if (hitTimer > 0) {
         hitTimer = Math.max(0, hitTimer - step);
       } else if (shootHold > 0 && ctx.speed <= 0.45) {
@@ -888,13 +933,23 @@ export function createEnemies({
         }
       }
 
+      if (ctx.speed <= 0.3 || ctx.crouch > 0.05) hipTurnTarget = 0;
+      hipTurn += (hipTurnTarget - hipTurn) * (1 - Math.exp(-step / 0.16));
+      if (Math.abs(hipTurn) < 1e-3 && hipTurnTarget === 0) hipTurn = 0;
+      // Positive turns right; model right is a lower yaw.
+      model.rotation.y = restRot.y - hipTurn;
       mixer.update(step);
       const legsSolved = applyLegs(step, ctx);
-      if (ctx.pose) rigPose.apply({ motion: ctx.pose, peekLeanRad: ctx.pose.peekLeanRad || 0, legsSolved });
+      if (ctx.pose) {
+        ctx.pose.counterYaw = hipTurn;
+        rigPose.apply({ motion: ctx.pose, peekLeanRad: ctx.pose.peekLeanRad || 0, legsSolved });
+      }
     }
 
     function reset() {
       rest();
+      hipTurn = 0;
+      hipTurnTarget = 0;
       gait.ready = false;
       pelvisDrop = 0;
       fallDrop = 0;
