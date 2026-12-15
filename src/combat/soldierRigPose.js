@@ -270,7 +270,7 @@ export function createSoldierRigPose(model, rig, foregripAnchor = null) {
     }
 
     // 2. Distributed upper-body yaw aim offset + inertia/peek lean + hit flinch
-    const totalYaw = motion.torsoYawOffset + motion.flinchTwist;
+    const totalYaw = motion.torsoYawOffset + motion.flinchTwist + (motion.counterYaw || 0);
     const totalPitch = motion.leanPitch + motion.flinchPitch - motion.shotKick * 0.12 - motion.aimPitch * 0.65;
     const totalRoll = motion.leanRoll + peekLeanRad + motion.flinchRoll;
 

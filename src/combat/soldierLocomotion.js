@@ -295,3 +295,41 @@ export function createLegRig(model, sample) {
 
   return { apply, undo };
 }
+
+// Slow sideways and backward moves walk instead of playing a slowed run: the hips turn toward the
+// travel direction (folded into +-HIP_TURN_MAX), travel toward the back half plays Walk in reverse,
+// and the upper body counter twists by the same amount so aim is kept. Runs take over above the jog
+// speed (with hysteresis), with the hips square again.
+export const WALK_TO_RUN = 2.35;
+export const RUN_TO_WALK = 2.1;
+export const HIP_TURN_MAX = 1.22; // rad, about 70 degrees
+
+/**
+ * @param speed, fwdSpeed, rightSpeed  ground speed and its split in the soldier's facing frame (m/s)
+ * @param prev  { running, back } from the last call (hysteresis), updated in place
+ * @returns { clip: 'Walk' | 'Run' | 'Run_Left' | 'Run_Right' | 'Run_Back' | null, reverse, hipTurn }
+ */
+export function chooseLocomotion({ speed, fwdSpeed, rightSpeed }, prev, out = {}) {
+  prev.running = prev.running ? speed > RUN_TO_WALK : speed >= WALK_TO_RUN;
+  // Travel angle from facing: 0 ahead, +PI/2 to the right.
+  const angle = Math.atan2(rightSpeed, fwdSpeed);
+  // Back half (with hysteresis around +-90 degrees so it does not flip on a pure strafe).
+  const back = Math.abs(angle) > (prev.back ? Math.PI / 2 - 0.18 : Math.PI / 2 + 0.18);
+  prev.back = back;
+  out.reverse = false;
+  out.hipTurn = 0;
+  if (prev.running) {
+    const lateral = Math.abs(rightSpeed) > Math.abs(fwdSpeed) * 1.15;
+    if (lateral && Math.abs(rightSpeed) > 0.5) out.clip = rightSpeed > 0 ? 'Run_Right' : 'Run_Left';
+    else if (fwdSpeed < -0.5) out.clip = 'Run_Back';
+    else out.clip = null; // forward: the caller's Run / Run_Shoot
+    return out;
+  }
+  out.clip = 'Walk';
+  out.reverse = back;
+  // Face the hips along travel (or straight away from it when backing up). Positive turns right.
+  let turn = back ? angle - Math.sign(angle || 1) * Math.PI : angle;
+  turn = Math.max(-HIP_TURN_MAX, Math.min(HIP_TURN_MAX, turn));
+  out.hipTurn = turn;
+  return out;
+}
