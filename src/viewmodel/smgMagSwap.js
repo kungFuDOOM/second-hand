@@ -9,10 +9,15 @@ import * as THREE from 'three';
 export const SMG_MAG_SWAP = Object.freeze({
   drop: 0.45, // s into either reload: about 2.5 cm of authored slide, clear of the magwell
   out: 0.73, // the authored magazine is back in the hand from here (the new one)
-  gravity: 6.2, // m/s^2, camera space
-  tumble: Object.freeze([4.2, -2.4]), // rad/s about the magazine's X and Z
-  hideAfter: 0.7, // s of fall
-  floor: 0.42, // m below the release point: out of view
+  gravity: 3.4, // m/s^2, camera space: a slower, readable fall across the lower screen
+  carry: 0.45, // share of the authored hand speed the magazine keeps once let go
+  // Flick on release (camera space, m/s): out toward open screen (left), a little up and toward the
+  // camera, so the old magazine separates from the gun at once and reads as dropped, not held.
+  kick: Object.freeze({ x: -0.5, y: 0.22, z: 0.16 }),
+  tumble: Object.freeze([5.0, -3.2]), // rad/s about the magazine's X and Z
+  hideAfter: 0.85, // s of fall
+  floor: 0.5, // m below the release point: out of view
+  nearZ: 0.14, // m of travel toward the camera before it is hidden (stays clear of the near plane)
 });
 
 /** True while the real magazine node is hidden (the old one is gone, the new one not yet in hand). */
@@ -23,12 +28,13 @@ export function smgMagHidden(t) {
 /** Fall offset (camera space, metres) and tumble after `ft` seconds (pure). */
 export function smgMagFall(ft, v, out) {
   const s = SMG_MAG_SWAP;
-  out.x = v.x * ft;
-  out.y = v.y * ft - 0.5 * s.gravity * ft * ft;
-  out.z = v.z * ft;
+  const k = s.kick;
+  out.x = (v.x * s.carry + k.x) * ft;
+  out.y = (v.y * s.carry + k.y) * ft - 0.5 * s.gravity * ft * ft;
+  out.z = (v.z * s.carry + k.z) * ft;
   out.tx = s.tumble[0] * ft;
   out.tz = s.tumble[1] * ft;
-  out.show = ft >= 0 && ft < s.hideAfter && -out.y < s.floor;
+  out.show = ft >= 0 && ft < s.hideAfter && -out.y < s.floor && out.z < s.nearZ;
   return out;
 }
 
