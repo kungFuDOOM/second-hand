@@ -62,8 +62,15 @@ const MAG_CENTRE = new THREE.Vector3(0, 1.8, 5.8);
 const FLOAT_MAG_GROW = 0.35; // the inspect's free magazine reads larger over the left palm
 const CANCEL_SECONDS = 0.08; // a cancelled inspect is home within 0.1 s
 const FINGER_LAG = 0.022; // each finger closes a little after the one before it
+// Support fingers around a held magazine (0 = curled, 1 = open), thumb first: the thumb rides its
+// side, the index lies along its front edge, the other three wrap its back.
+const MAG_HOLD_OPEN = Object.freeze([0.45, 0.7, 0.12, 0.15, 0.2]);
+// Wrist while holding the magazine: bent slightly toward the little finger and tipped back (gun space).
+const MAG_HOLD_BEND = new THREE.Euler(0.22, 0.08, -0.18, 'YXZ');
+const NEW_MAG_SHOW = 0.44; // the new magazine is in the hand, below the screen, from here
+const MAG_SEAT_AT = 0.98;
 
-const CHANNELS = ['gx', 'gy', 'gz', 'pitch', 'yaw', 'roll', 'lx', 'ly', 'lz', 'lroll', 'open', 'mag', 'magx', 'slide', 'trigger'];
+const CHANNELS = ['gx', 'gy', 'gz', 'pitch', 'yaw', 'roll', 'lx', 'ly', 'lz', 'lroll', 'open', 'hold', 'mag', 'magx', 'slide', 'trigger'];
 
 // Keys: unnamed channels are zero. Moves ease between neighbouring keys.
 const TRACKS = Object.freeze({
@@ -94,11 +101,13 @@ const TRACKS = Object.freeze({
   reload_tac: [
     { t: 0 },
     { t: 0.16, gx: -2, gy: 3, pitch: 0.2, roll: 0.42, lx: 1, ly: -3, open: 0.15 },
-    { t: 0.34, gx: -2.4, gy: 3.4, pitch: 0.24, roll: 0.52, lx: 4, ly: -10, lz: -2, open: 0.5 },
-    { t: 0.54, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.52, lx: 7, ly: -28, lz: -8, open: 0.55, mag: 26 },
-    { t: 0.56, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.52, lx: 7, ly: -28, lz: -8, open: 0.55, mag: 20, magx: 6 },
-    { t: 0.84, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.5, lx: -0.5, ly: -13, lz: -3, open: 0.35, mag: 5, magx: 0.6 },
-    { t: 0.98, gx: -2.2, gy: 3.6, pitch: 0.27, roll: 0.46, lx: -1.5, ly: -8, lz: -2, open: 0.3 },
+    // The hand drops below the screen for the new magazine while the old one falls clear.
+    { t: 0.34, gx: -2.4, gy: 4.9, pitch: 0.24, roll: 0.52, lx: 5, ly: -22, lz: -6, open: 0.4, hold: 0.7 },
+    { t: 0.44, gx: -2.4, gy: 4.6, pitch: 0.24, roll: 0.52, lx: 6, ly: -34, lz: -8, open: 0.2, hold: 1 },
+    // Up into view with the magazine, lined up under the magwell, then pushed home along it.
+    { t: 0.7, gx: -2.4, gy: 3.8, pitch: 0.24, roll: 0.5, lx: 3, ly: -20, lz: -6, open: 0.2, hold: 1 },
+    { t: 0.88, gx: -2.3, gy: 3.5, pitch: 0.26, roll: 0.48, lx: -1.5, ly: -10.9, lz: -2.8, open: 0.25, hold: 1 },
+    { t: 0.98, gx: -2.2, gy: 3.6, pitch: 0.27, roll: 0.46, lx: -1.5, ly: -8, lz: -2, open: 0.3, hold: 1 },
     { t: 1.08, gx: -2, gy: 2.6, pitch: 0.18, roll: 0.38, lx: -1, ly: -9, lz: -2, open: 0.4 },
     // Overhand rack.
     { t: 1.32, gx: -1.2, gy: 3, pitch: 0.35, roll: 0.8, lx: 0.5, ly: 7, lz: -7, open: 0.3, lroll: -0.5 },
@@ -110,11 +119,13 @@ const TRACKS = Object.freeze({
   reload_empty: [
     { t: 0, slide: SLIDE_TRAVEL },
     { t: 0.16, gx: -2, gy: 3, pitch: 0.2, roll: 0.42, lx: 1, ly: -3, open: 0.15, slide: SLIDE_TRAVEL },
-    { t: 0.34, gx: -2.4, gy: 3.4, pitch: 0.24, roll: 0.52, lx: 4, ly: -10, lz: -2, open: 0.5, slide: SLIDE_TRAVEL },
-    { t: 0.54, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.52, lx: 7, ly: -28, lz: -8, open: 0.55, mag: 26, slide: SLIDE_TRAVEL },
-    { t: 0.56, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.52, lx: 7, ly: -28, lz: -8, open: 0.55, mag: 20, magx: 6, slide: SLIDE_TRAVEL },
-    { t: 0.84, gx: -2.4, gy: 3.2, pitch: 0.24, roll: 0.5, lx: -0.5, ly: -13, lz: -3, open: 0.35, mag: 5, magx: 0.6, slide: SLIDE_TRAVEL },
-    { t: 0.98, gx: -2.2, gy: 3.6, pitch: 0.27, roll: 0.46, lx: -1.5, ly: -8, lz: -2, open: 0.3, slide: SLIDE_TRAVEL },
+    // The hand drops below the screen for the new magazine while the old one falls clear.
+    { t: 0.34, gx: -2.4, gy: 4.9, pitch: 0.24, roll: 0.52, lx: 5, ly: -22, lz: -6, open: 0.4, hold: 0.7, slide: SLIDE_TRAVEL },
+    { t: 0.44, gx: -2.4, gy: 4.6, pitch: 0.24, roll: 0.52, lx: 6, ly: -34, lz: -8, open: 0.2, hold: 1, slide: SLIDE_TRAVEL },
+    // Up into view with the magazine, lined up under the magwell, then pushed home along it.
+    { t: 0.7, gx: -2.4, gy: 3.8, pitch: 0.24, roll: 0.5, lx: 3, ly: -20, lz: -6, open: 0.2, hold: 1, slide: SLIDE_TRAVEL },
+    { t: 0.88, gx: -2.3, gy: 3.5, pitch: 0.26, roll: 0.48, lx: -1.5, ly: -10.9, lz: -2.8, open: 0.25, hold: 1, slide: SLIDE_TRAVEL },
+    { t: 0.98, gx: -2.2, gy: 3.6, pitch: 0.27, roll: 0.46, lx: -1.5, ly: -8, lz: -2, open: 0.3, hold: 1, slide: SLIDE_TRAVEL },
     { t: 1.08, gx: -2, gy: 2.6, pitch: 0.18, roll: 0.38, lx: -1, ly: -9, lz: -2, open: 0.4, slide: SLIDE_TRAVEL },
     // Overhand rack: the hand pulls the locked slide back and lets it go.
     { t: 1.32, gx: -1.2, gy: 3, pitch: 0.35, roll: 0.8, lx: 0.5, ly: 7, lz: -7, open: 0.3, lroll: -0.5, slide: SLIDE_TRAVEL },
@@ -134,6 +145,61 @@ function sampleTrack(track, time, out) {
   const u = clamp((time - a.t) / Math.max(1e-5, b.t - a.t), 0, 1);
   const s = u * u * (3 - 2 * u);
   for (const c of CHANNELS) out[c] = lerp(a[c] || 0, b[c] || 0, s);
+  return out;
+}
+
+/** One channel of a track at `time`, eased like `sampleTrack`. */
+function sampleChannel(track, time, c) {
+  let i = 0;
+  while (i < track.length - 2 && time > track[i + 1].t) i += 1;
+  const a = track[i];
+  const b = track[i + 1];
+  const u = clamp((time - a.t) / Math.max(1e-5, b.t - a.t), 0, 1);
+  return lerp(a[c] || 0, b[c] || 0, u * u * (3 - 2 * u));
+}
+
+// Old magazine: released at 0.16 s, slides 2.5 cm out of the grip along the magwell, then falls free
+// from 0.24 s straight down the screen with a slight tumble and is gone by 0.8 s.
+export const DROP_MAG = Object.freeze({
+  release: 0.16,
+  free: 0.24,
+  slide: 2.5, // cm along the magwell before it clears the grip
+  gravity: 620, // cm/s^2, rig space (screen down)
+  push: Object.freeze([10, 0, 4]), // cm/s: inward across the screen and a little away from the eye
+  tumble: Object.freeze([2.6, -1.6]), // rad/s about the gun's X and Z
+  hideAfter: 0.8,
+  floor: 40, // cm of drop below the release point at which it is out of view
+});
+
+/**
+ * Old magazine pose at clip time `t` (pure). `out.axis` is travel along the magwell in gun space at
+ * release; `out.fall` the rig-space offset after it leaves the grip; `out.tx`/`out.tz` its tumble.
+ */
+export function dropMagPose(t, out) {
+  const d = DROP_MAG;
+  out.show = t >= d.release && t < d.hideAfter;
+  out.axis = 0;
+  out.fx = 0;
+  out.fy = 0;
+  out.fz = 0;
+  out.tx = 0;
+  out.tz = 0;
+  if (!out.show) return out;
+  const slideTime = d.free - d.release;
+  if (t < d.free) {
+    const u = (t - d.release) / slideTime;
+    out.axis = d.slide * u * u;
+    return out;
+  }
+  const dt = t - d.free;
+  const exit = (2 * d.slide) / slideTime; // speed at the end of the slide
+  out.axis = d.slide + exit * dt;
+  out.fx = d.push[0] * dt;
+  out.fy = -0.5 * d.gravity * dt * dt;
+  out.fz = d.push[2] * dt;
+  out.tx = d.tumble[0] * dt;
+  out.tz = d.tumble[1] * dt;
+  out.show = -out.fy < d.floor;
   return out;
 }
 
@@ -252,7 +318,7 @@ const createRigPose = () => ({
   slide: 0,
   trigger: 0,
   rightOpen: FINGERS.map(() => 0),
-  leftOpen: 0,
+  leftOpen: FINGERS.map(() => 0),
 });
 
 function blendRigPose(out, from, w) {
@@ -373,6 +439,21 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
   const supportPos = new THREE.Vector3();
   const supportQuat = new THREE.Quaternion();
   const cupQuat = new THREE.Quaternion();
+  const magHoldQuat = new THREE.Quaternion();
+  const handToMagQuat = new THREE.Quaternion();
+  const handToMagPos = new THREE.Vector3();
+  // The released magazine is its own object in rig space, so it falls straight down the screen
+  // whatever the gun does; the gun's own magazine is only ever the new one.
+  const dropMag = mag.clone();
+  dropMag.name = 'pistol_mag_drop';
+  dropMag.visible = false;
+  dropMag.matrixAutoUpdate = true;
+  parent.add(dropMag);
+  const drop = {};
+  const releasePose = {};
+  const releasePos = new THREE.Vector3();
+  const releaseQuat = new THREE.Quaternion();
+  const handQuatG = new THREE.Quaternion();
 
   function captureIdle() {
     const chain = (s) => [find(`${s}_arm_`), find(`${s}_elbow_`), find(`${s}_wrist_`)];
@@ -387,13 +468,13 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
         rightFingers.push({ bone: right, grip: right.quaternion.clone(), open: bindPose.get(right.name), digit: FINGERS.indexOf(name) });
         // The support index wraps like a middle finger instead of reaching for the trigger.
         const source = name === 'point' ? finger('R', 'middle', j) : right;
-        leftFingers.push({ bone: left, grip: mirrorQuat(source.quaternion), open: bindPose.get(left.name) });
+        leftFingers.push({ bone: left, grip: mirrorQuat(source.quaternion), open: bindPose.get(left.name), digit: FINGERS.indexOf(name) });
       }
     }
     const rightPalm = find('R_palm_');
     const leftPalm = find('L_palm_');
     rightFingers.push({ bone: rightPalm, grip: rightPalm.quaternion.clone(), open: bindPose.get(rightPalm.name), digit: 2 });
-    leftFingers.push({ bone: leftPalm, grip: mirrorQuat(rightPalm.quaternion), open: bindPose.get(leftPalm.name) });
+    leftFingers.push({ bone: leftPalm, grip: mirrorQuat(rightPalm.quaternion), open: bindPose.get(leftPalm.name), digit: 2 });
 
     const idle = arms.right.idle;
     supportPos.set(-idle.pos.x, idle.pos.y, idle.pos.z).add(SUPPORT_OFFSET);
@@ -411,6 +492,13 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     const rest = handFrame(fingers, palm).invert();
     cupQuat.copy(handFrame(new THREE.Vector3(...CUP.fingers), new THREE.Vector3(...CUP.palm)));
     cupQuat.multiply(rest).multiply(supportQuat);
+
+    // Mag grip, and the new magazine held rigidly in it: the offset is taken at the seat key, so the
+    // held magazine and the seated one are the same pose at 0.98 s and it cannot drift in the hand.
+    magHoldQuat.setFromEuler(MAG_HOLD_BEND).multiply(supportQuat);
+    const seat = sampleTrack(TRACKS.reload_tac, MAG_SEAT_AT, {});
+    handToMagQuat.copy(magHoldQuat).invert();
+    handToMagPos.set(seat.lx, seat.ly, seat.lz).add(supportPos).negate().applyQuaternion(handToMagQuat);
   }
 
   const pose = {};
@@ -424,14 +512,27 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
   const carry = {};
 
   /** Left hand on its support grip, offset by (x, y, z) and rolled, all in gun space. */
-  function supportGrip(x, y, z, roll) {
+  function supportGrip(x, y, z, roll, hold = 0) {
     rig.leftPos.copy(supportPos);
     rig.leftPos.x += x;
     rig.leftPos.y += y;
     rig.leftPos.z += z;
     rig.leftPos.applyQuaternion(rig.gunQuat).add(rig.gunPos);
     _euler.set(0, 0, roll, 'YXZ');
-    rig.leftQuat.copy(rig.gunQuat).multiply(_q.setFromEuler(_euler)).multiply(supportQuat);
+    handQuatG.setFromEuler(_euler).multiply(_q2.copy(supportQuat).slerp(magHoldQuat, hold));
+    rig.leftQuat.copy(rig.gunQuat).multiply(handQuatG);
+  }
+
+  /** Gun pose in rig space for track channels `p`. */
+  function placeGun(p, ads, outPos, outQuat) {
+    for (const k in CARRY.hip) carry[k] = lerp(CARRY.hip[k], CARRY.ads[k], ads);
+    _euler.set(-(carry.pitch + p.pitch), carry.yaw + p.yaw, carry.roll + p.roll, 'YXZ');
+    outQuat.setFromEuler(_euler);
+    // Turn about the grip, then carry it into place.
+    outPos.copy(PIVOT).applyQuaternion(outQuat).multiplyScalar(-1).add(PIVOT);
+    outPos.x += carry.x + p.gx;
+    outPos.y += carry.y + p.gy;
+    outPos.z += carry.z + p.gz;
   }
 
   /** Clip pose: the gun moves first and both hands stay on it. */
@@ -444,14 +545,7 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
       for (const c of CHANNELS) pose[c] = lerp(pose[c], from[c], w);
     }
 
-    for (const k in CARRY.hip) carry[k] = lerp(CARRY.hip[k], CARRY.ads[k], ads);
-    _euler.set(-(carry.pitch + pose.pitch), carry.yaw + pose.yaw, carry.roll + pose.roll, 'YXZ');
-    rig.gunQuat.setFromEuler(_euler);
-    // Turn about the grip, then carry it into place.
-    rig.gunPos.copy(PIVOT).applyQuaternion(rig.gunQuat).multiplyScalar(-1).add(PIVOT);
-    rig.gunPos.x += carry.x + pose.gx;
-    rig.gunPos.y += carry.y + pose.gy;
-    rig.gunPos.z += carry.z + pose.gz;
+    placeGun(pose, ads, rig.gunPos, rig.gunQuat);
 
     rig.slide = locked && clip !== 'reload_empty' ? SLIDE_TRAVEL : pose.slide;
     rig.trigger = pose.trigger;
@@ -460,43 +554,53 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     rig.magQuat.identity();
     rig.magShow = pose.mag < 25;
     rig.magScale = 1;
-    if (clip === 'reload_tac' || clip === 'reload_empty') reloadMag(time);
 
     // Right hand: rigid on the grip.
     rig.rightPos.copy(arms.right.idle.pos).applyQuaternion(rig.gunQuat).add(rig.gunPos);
     rig.rightQuat.copy(rig.gunQuat).multiply(arms.right.idle.quat);
-    supportGrip(pose.lx, pose.ly, pose.lz, pose.lroll);
+    supportGrip(pose.lx, pose.ly, pose.lz, pose.lroll, pose.hold);
+    const reloading = clip === 'reload_tac' || clip === 'reload_empty';
+    if (reloading) reloadMags(track, time, ads);
+    else dropMag.visible = false;
     rig.rightPos.y -= ADS_HAND_DROP * ads;
     rig.leftPos.y -= ADS_HAND_DROP * ads;
 
     rig.rightOpen.fill(0);
-    rig.leftOpen = clamp(WRAP_SPREAD + pose.open, 0, 1);
+    const open = clamp(WRAP_SPREAD + pose.open, 0, 1);
+    for (let i = 0; i < FINGERS.length; i++) {
+      // Grab and release cascade from the little finger to the thumb.
+      const lag = (FINGERS.length - 1 - i) * FINGER_LAG;
+      const hold = reloading && blend === 0 ? sampleChannel(track, time - lag, 'hold') : pose.hold;
+      rig.leftOpen[i] = lerp(open, MAG_HOLD_OPEN[i], hold);
+    }
   }
 
-  // Old magazine: free fall out of the grip with a slight tumble, gone once out of view.
-  // New magazine: rides in the off hand (hand offset fixed to the seat pose) until it seats at 0.98 s.
-  const MAG_DROP_AT = 0.18;
-  const MAG_GRAB_AT = 0.56;
-  const MAG_SEAT_AT = 0.98;
-  const MAG_GRAVITY = 980; // cm/s^2, gun space
-  const SEAT_HAND = (() => {
-    const out = {};
-    sampleTrack(TRACKS.reload_tac, MAG_SEAT_AT, out);
-    return { x: out.lx, y: out.ly, z: out.lz };
-  })();
-  function reloadMag(time) {
-    if (time >= MAG_DROP_AT && time < MAG_GRAB_AT) {
-      const t = time - MAG_DROP_AT;
-      const fall = 8 * t + 0.5 * MAG_GRAVITY * t * t;
-      rig.magPos.copy(MAG_AXIS).multiplyScalar(Math.min(fall, 60));
-      rig.magPos.x += 9 * t;
-      _euler.set(2.2 * t, 0, -3.5 * t, 'XYZ');
-      rig.magQuat.setFromEuler(_euler);
-      rig.magShow = fall < 45;
-    } else if (time >= MAG_GRAB_AT && time < MAG_SEAT_AT) {
-      rig.magPos.set(pose.lx - SEAT_HAND.x, pose.ly - SEAT_HAND.y, pose.lz - SEAT_HAND.z);
-      rig.magShow = true;
+  /** Both magazines during a reload: the old one falling free, the new one in the off hand. */
+  function reloadMags(track, time, ads) {
+    dropMagPose(time, drop);
+    dropMag.visible = drop.show;
+    if (drop.show) {
+      // The magazine leaves the gun where the gun was when it cleared the grip.
+      sampleTrack(track, Math.min(time, DROP_MAG.free), releasePose);
+      placeGun(releasePose, ads, releasePos, releaseQuat);
+      _euler.set(drop.tx, 0, drop.tz, 'XYZ');
+      dropMag.quaternion.copy(releaseQuat).multiply(_q.setFromEuler(_euler));
+      _centre.copy(MAG_AXIS).multiplyScalar(drop.axis).add(MAG_CENTRE).applyQuaternion(releaseQuat).add(releasePos);
+      _centre.x += drop.fx;
+      _centre.y += drop.fy;
+      _centre.z += drop.fz;
+      // Tumble about its own middle.
+      dropMag.position.copy(_centre).sub(_v.copy(MAG_CENTRE).applyQuaternion(dropMag.quaternion));
+      dropMag.scale.copy(group.scale);
     }
+    if (time < DROP_MAG.release || time >= MAG_SEAT_AT) return;
+    rig.magShow = time >= NEW_MAG_SHOW;
+    // New magazine: rigid in the hand (gun space), seated exactly at the seat key.
+    rig.magPos.copy(handToMagPos).applyQuaternion(handQuatG);
+    rig.magPos.x += supportPos.x + pose.lx;
+    rig.magPos.y += supportPos.y + pose.ly;
+    rig.magPos.z += supportPos.z + pose.lz;
+    rig.magQuat.copy(handQuatG).multiply(handToMagQuat);
   }
 
   /** Trick inspect (pistolInspect.js): gun, hands and magazine each move on their own. */
@@ -565,7 +669,8 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
       const order = i === 0 ? FINGERS.length : i;
       rig.rightOpen[i] = samplePistolInspect(time - order * FINGER_LAG, curl).ropen;
     }
-    rig.leftOpen = clamp(WRAP_SPREAD + p.lopen, 0, 1);
+    rig.leftOpen.fill(clamp(WRAP_SPREAD + p.lopen, 0, 1));
+    dropMag.visible = false;
   }
 
   /**
@@ -603,7 +708,7 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     arms.left.solve(rig.leftPos, rig.leftQuat, ADS_ARMS.left, ads);
 
     for (const f of rightFingers) f.bone.quaternion.copy(f.grip).slerp(f.open, rig.rightOpen[f.digit]);
-    for (const f of leftFingers) f.bone.quaternion.copy(f.grip).slerp(f.open, rig.leftOpen);
+    for (const f of leftFingers) f.bone.quaternion.copy(f.grip).slerp(f.open, rig.leftOpen[f.digit]);
   }
 
   /** Call when a reload or melee is cut short: the next 0.12 s ease out of the current pose. */
@@ -628,11 +733,13 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
   function restoreArms() {
     arms.right.reset();
     arms.left.reset();
+    dropMag.visible = false;
   }
 
   function clearBlend() {
     blend = 0;
     release = 0;
+    dropMag.visible = false;
   }
 
   const round = (v) => Number(v.toFixed(3));
@@ -642,6 +749,7 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     leftHand: rig.leftPos.toArray().map(round),
     mag: rig.magPos.toArray().map(round),
     magShow: rig.magShow,
+    dropMag: dropMag.visible ? dropMag.position.toArray().map(round) : null,
     slide: round(rig.slide),
   });
 

@@ -164,7 +164,7 @@ try {
   check(damage.every((s) => s.d === 0 || (s.head ? s.d <= 44 : s.d <= 20)), 'pistol damage stays below the SMG', JSON.stringify(damage));
 
   // Frozen frames for judging the hands.
-  for (const [name, t] of [['idle', 0], ['draw', 0.1], ['reload_tac', 0.85], ['reload_empty', 1.2]]) {
+  for (const [name, t] of [['idle', 0], ['draw', 0.1], ['reload_tac', 0.3], ['reload_tac', 0.44], ['reload_tac', 0.7], ['reload_tac', 0.85], ['reload_tac', 0.9], ['reload_tac', 0.98], ['reload_empty', 0.4], ['reload_empty', 1.2]]) {
     await page.evaluate(([n, s]) => window.__sh.vm.seek(n, s), [name, t]);
     await shot(`seek-${name}-${t}`);
   }

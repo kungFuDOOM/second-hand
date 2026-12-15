@@ -7,6 +7,7 @@ import { createEscapement } from './escapement.js';
 import { createArmSkin } from './armSkin.js';
 import { createViewmodelFeel, SecondOrderSpring } from './feel.js';
 import { createPistol, PISTOL_CLIPS, PISTOL_RELOAD_BEATS } from './pistol.js';
+import { createSmgMagSwap } from './smgMagSwap.js';
 import { PISTOL_INSPECT_SECONDS, PISTOL_INSPECT_KICKS, pistolInspectTilt } from './pistolInspect.js';
 import { FEEL } from './feelConfig.js';
 
@@ -665,6 +666,17 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     action.setLoop(def.loop ? THREE.LoopRepeat : THREE.LoopOnce, def.loop ? Infinity : 1);
     action.clampWhenFinished = name === 'holster';
     actions[name] = action;
+  }
+
+  // The old SMG magazine drops free instead of leaving in the hand.
+  const smgMagSwap = createSmgMagSwap({
+    clipNode: nodesByName.get('clip') || null,
+    anchor: vmAnchor,
+    clips: { reload_tac: clips.reload_tac, reload_empty: clips.reload_empty },
+  });
+  function updateMagSwap(dt) {
+    const reloading = weaponId !== 'pistol' && reloadState.active && currentClipName === reloadState.type;
+    smgMagSwap.update(currentClipName, currentAction ? currentAction.time : 0, reloading, dt);
   }
 
   // Event listeners for reload beats and reload lifecycle (consumed by U7 weapon/audio).
@@ -1762,6 +1774,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     applyRigTransforms();
     applyArmPose();
     updateHierarchyMatrices();
+    updateMagSwap(dt);
   }
 
   /**
@@ -1856,6 +1869,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     applyRigTransforms();
     applyArmPose();
     updateHierarchyMatrices();
+    updateMagSwap(0);
     return getState();
   }
 
