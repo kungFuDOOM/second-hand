@@ -39,6 +39,7 @@ export async function warmupRenderer({
   beforeWarmup = null,
   afterWarmup = null,
   warmFrames = 2,
+  drawAll = true,
 }) {
   const startMs = performance.now();
 
@@ -87,6 +88,32 @@ export async function warmupRenderer({
     }
     post.render(1 / 60);
   }
+
+  // One more frame with frustum culling off, so every mesh behind or beside the start view is drawn
+  // once here: its textures upload and its draw state is built during loading, not mid fight.
+  if (drawAll) {
+    const unculled = [];
+    scene.traverse((obj) => {
+      if (obj.frustumCulled && (obj.isMesh || obj.isPoints || obj.isLine || obj.isSprite)) {
+        obj.frustumCulled = false;
+        unculled.push(obj);
+      }
+    });
+    // Drawn into a small offscreen target, so the cost is the draw calls and uploads, not the fill.
+    const target = new THREE.WebGLRenderTarget(64, 36, { type: THREE.HalfFloatType });
+    const savedTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    renderer.render(scene, camera);
+    if (vmScene && vmCamera) renderer.render(vmScene, vmCamera);
+    renderer.setRenderTarget(savedTarget);
+    target.dispose();
+    for (let i = 0; i < unculled.length; i++) unculled[i].frustumCulled = true;
+  }
+
+  // A compiled program still runs its link check and uniform lookup (blocking GPU round trips) the
+  // first time it is used. Do that now for every program, so entering a new area never stalls on it.
+  const programs = renderer.info.programs || [];
+  for (let i = 0; i < programs.length; i++) programs[i].getUniforms?.();
   const warmMs = performance.now() - warmStartMs;
 
   // Restore original active timeline, lighting, and transient mesh visibility.

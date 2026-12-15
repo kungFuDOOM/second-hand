@@ -1,7 +1,7 @@
 /**
  * Music and voice mixer, fed by the audio engine's context and master bus (so mute covers it).
  *
- * trackGain -> duckGain -> musicBus -> master
+ * trackGain -> duckGain -> shotDuck -> musicBus -> master
  * lineGain -> voiceBus -> master
  *
  * Nothing sounds until the context is running (after the first input); the wanted music state is
@@ -12,6 +12,10 @@ const MUSIC_LEVEL = 0.35; // times the musicVolume setting, well under dialogue
 const DUCK_GAIN = 0.4; // about -8 dB while a voice line plays
 const DUCK_ATTACK = 0.15;
 const DUCK_RELEASE = 0.6;
+// Gunfire sidechain: every shot dips the music for a moment so the report always sits on top.
+const SHOT_DUCK_ATTACK_TC = 0.006;
+const SHOT_DUCK_HOLD = 0.05;
+const SHOT_DUCK_RELEASE_TC = 0.2;
 const CROSSFADE = 1.5;
 const RAMP_STEPS = 8;
 // The intro score follows scene time, which runs slow below 20 fps (main.js clamps dt).
@@ -65,6 +69,7 @@ export function createMusicMixer({ assetUrl, settings = null }) {
   let ctx = null;
   let musicBus = null;
   let duckGain = null;
+  let shotDuck = null;
   let voiceBus = null;
   let disposed = false;
 
@@ -359,6 +364,18 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     duckGain.gain.linearRampToValueAtTime(on ? DUCK_GAIN : 1, now + (on ? DUCK_ATTACK : DUCK_RELEASE));
   }
 
+  /** Gunfire sidechain: dips the music to `depth` (linear) at once, then lets it back up. */
+  function duckForShot(depth = 0.6) {
+    if (!shotDuck || !running()) return;
+    const now = ctx.currentTime;
+    const g = shotDuck.gain;
+    const target = Math.min(depth, g.value);
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.setTargetAtTime(target, now, SHOT_DUCK_ATTACK_TC);
+    g.setTargetAtTime(1, now + SHOT_DUCK_HOLD, SHOT_DUCK_RELEASE_TC);
+  }
+
   function startVoice(voice) {
     const src = ctx.createBufferSource();
     src.buffer = voice.buffer;
@@ -474,7 +491,9 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     voiceBus = ctx.createGain();
     musicBus.gain.value = MUSIC_LEVEL * volume('musicVolume', 0.6);
     voiceBus.gain.value = volume('voiceVolume', 1);
-    duckGain.connect(musicBus);
+    shotDuck = ctx.createGain();
+    duckGain.connect(shotDuck);
+    shotDuck.connect(musicBus);
     musicBus.connect(master);
     voiceBus.connect(master);
     ctx.addEventListener('statechange', () => {
@@ -532,6 +551,8 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     stopVoice,
     preloadVoices,
     setCutscenePaused,
+    duckForShot,
+    isVoicePlaying: () => voices.size > 0,
     getDebug: () => ({
       musicState: rimWanted ?? desired,
       rimPlaying: Boolean(rimSource) && running(),
@@ -541,6 +562,7 @@ export function createMusicMixer({ assetUrl, settings = null }) {
       musicTrack: current?.name ?? null,
       musicPlaying: (Boolean(current) || Boolean(rimSource)) && running(),
       voicePlaying: voices.size > 0,
+      shotDuck: shotDuck ? Number(shotDuck.gain.value.toFixed(3)) : null,
       voiceRequested: Array.from(requested),
       voiceLoaded: Array.from(loaded),
       lastVoiceId,
