@@ -20,3 +20,11 @@ test('the dropped SMG magazine falls with gravity, tumbles and is gone once out 
   assert.equal(smgMagFall(SMG_MAG_SWAP.hideAfter, v, {}).show, false);
   assert.equal(smgMagFall(0.6, v, {}).show, false, 'below the view floor');
 });
+
+test('the dropped SMG magazine separates from the gun at once and stays on screen through the drop beat', () => {
+  const v = { x: 0, y: -0.77, z: 0 };
+  const early = smgMagFall(0.05, v, {});
+  assert.ok(Math.hypot(early.x, early.y, early.z) > 0.02, 'clearly apart from the magwell 50 ms after release');
+  for (const ft of [0.13, 0.21, 0.3]) assert.ok(smgMagFall(ft, v, {}).show, `still visible ${ft} s into the fall`);
+  assert.ok(smgMagFall(0.3, v, {}).z < SMG_MAG_SWAP.nearZ);
+});
