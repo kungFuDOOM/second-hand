@@ -20,7 +20,16 @@ import {
   S3_WAVE1_ENEMY_SPECS,
   S3_WAVE2_ENEMY_SPECS,
 } from '../world/sealing/thenMarket.js';
-import { S4_SPAWNS, S4_TRIGGERS, harbourZoneFor } from '../world/sealing/harbourWorks.js';
+import {
+  S4_ARMOR_SPECS,
+  S4_BREAKWATER_SPECS,
+  S4_INTAKE_NOW_SPECS,
+  S4_INTAKE_REINF_SPECS,
+  S4_INTAKE_THEN_SPECS,
+  S4_SPAWNS,
+  S4_TRIGGERS,
+  harbourZoneFor,
+} from '../world/sealing/harbourWorks.js';
 
 export const CHECKPOINT_STORAGE_KEY = 'sh-sealing-checkpoint';
 export const SHIFT_LOCKED_MESSAGE = 'The Escapement is locked. Fight through to the bulkhead.';
@@ -197,12 +206,24 @@ const S3_WAVE1_GROUP = 'sealing-s3-wave1';
 const S3_WAVE2_GROUP = 'sealing-s3-wave2';
 const S1_ARMOR_GROUP = 'sealing-s1-armor';
 const S3_ARMOR_GROUP = 'sealing-s3-armor';
+const S4_INTAKE_THEN_GROUP = 'sealing-s4-intake-then';
+const S4_INTAKE_NOW_GROUP = 'sealing-s4-intake-now';
+const S4_REINF_GROUP = 'sealing-s4-intake-reinf';
+const S4_BREAKWATER_GROUP = 'sealing-s4-breakwater';
+const S4_ARMOR_GROUP = 'sealing-s4-armor';
+const S4_GROUPS = [S4_INTAKE_THEN_GROUP, S4_INTAKE_NOW_GROUP, S4_REINF_GROUP, S4_BREAKWATER_GROUP];
+// The hall calls in its reserve once this few are left standing (or after this long).
+const REINF_AT_ALIVE = 2;
+const REINF_AFTER_SECONDS = 75;
 const stepIndexOf = (id) => SEALING_STEPS.findIndex((st) => st.id === id);
 const WAVE1_STEP_INDEX = stepIndexOf('market_wave1');
 const FIRST_SHIFT_STEP_INDEX = stepIndexOf('first_shift');
 const CORNER_STEP_INDEX = stepIndexOf('bulkhead_corner');
 const ARCADE_EXITED_STEP_INDEX = stepIndexOf('arcade_exited');
 const PUMP_GALLERY_STEP_INDEX = stepIndexOf('pump_gallery');
+const INTAKE_STEP_INDEX = stepIndexOf('intake_cross');
+const BREAKWATER_STEP_INDEX = stepIndexOf('breakwater');
+const LAMP_STACK_STEP_INDEX = stepIndexOf('lamp_stack');
 // Default era for a checkpoint at each harbour step (where its spawn is open ground).
 const HARBOUR_STEP_TIMELINE = Object.freeze({ pump_gallery: 1, intake_cross: 0, breakwater: 0, lamp_stack: 1, crew_door: 1 });
 const HARBOUR_STEP_CHECKPOINT = Object.freeze({ pump_gallery: 4, intake_cross: 4, breakwater: 5, lamp_stack: 6, crew_door: 6 });
@@ -267,10 +288,15 @@ export function createSealingMission({
     enemies.spawnGroup(S1_PUSH_GROUP, S1_PUSH_ENEMY_SPECS, { active: false });
     enemies.spawnGroup(S3_WAVE1_GROUP, S3_WAVE1_ENEMY_SPECS, { active: false });
     enemies.spawnGroup(S3_WAVE2_GROUP, S3_WAVE2_ENEMY_SPECS, { active: false });
+    enemies.spawnGroup(S4_INTAKE_THEN_GROUP, S4_INTAKE_THEN_SPECS, { active: false });
+    enemies.spawnGroup(S4_INTAKE_NOW_GROUP, S4_INTAKE_NOW_SPECS, { active: false });
+    enemies.spawnGroup(S4_REINF_GROUP, S4_INTAKE_REINF_SPECS, { active: false });
+    enemies.spawnGroup(S4_BREAKWATER_GROUP, S4_BREAKWATER_SPECS, { active: false });
   }
 
   pickups?.addGroup(S1_ARMOR_GROUP, S1_ARMOR_SPECS, { active: false });
   pickups?.addGroup(S3_ARMOR_GROUP, S3_ARMOR_SPECS, { active: false });
+  pickups?.addGroup(S4_ARMOR_GROUP, S4_ARMOR_SPECS, { active: false });
 
   let active = false;
   let stepIndex = 0;
@@ -278,6 +304,10 @@ export function createSealingMission({
   let firstShiftDone = false;
   let sectionComplete = false;
   let cacheUsed = false;
+  let intakeStarted = false;
+  let reinfReleased = false;
+  let hallCallDone = false;
+  let intakeSeconds = 0;
   let lastCheckpoint = null;
   let lastDevice = input ? input.activeDevice : 'kbm';
 
@@ -364,11 +394,13 @@ export function createSealingMission({
     return stepIndexOf(stepId) >= ARCADE_EXITED_STEP_INDEX ? 2 : 0;
   }
 
-  function countAlive(groupId) {
+  function countAlive(groupId, timeline = null) {
     if (!enemies) return 0;
     let alive = 0;
     for (const e of enemies.enemies) {
-      if (e.groupId === groupId && e.active && e.state !== 'DEAD') alive += 1;
+      if (e.groupId !== groupId || !e.active || e.state === 'DEAD') continue;
+      if (timeline !== null && e.timeline !== timeline) continue;
+      alive += 1;
     }
     return alive;
   }
@@ -401,8 +433,13 @@ export function createSealingMission({
         return 'The scrubber halls are sealed. Head east into the Harbour Works.';
       case 'pump_gallery':
         return 'The shutter is jammed. Shift: the 2411 quay runs straight through it.';
-      case 'intake_cross':
-        return 'Cross the intake trench. The 2411 fish pier spans it.';
+      case 'intake_cross': {
+        const then = countAlive(S4_INTAKE_THEN_GROUP) + countAlive(S4_REINF_GROUP, 0);
+        const now = countAlive(S4_INTAKE_NOW_GROUP) + countAlive(S4_REINF_GROUP, 1);
+        return then + now > 0
+          ? `Cross the intake trench on the 2411 fish pier. ASF: ${then} in 2411, ${now} in 2650.`
+          : 'Hall clear. Cross on the 2411 fish pier and make for the breakwater.';
+      }
       case 'breakwater':
         return 'Follow the breakwater to the lighthouse. Shift past what blocks you.';
       case 'lamp_stack':
@@ -517,6 +554,7 @@ export function createSealingMission({
     pickups?.setGroupActive('merrow', false);
     pickups?.resetGroup(S1_ARMOR_GROUP, { active: true });
     pickups?.resetGroup(S3_ARMOR_GROUP, { active: true });
+    pickups?.resetGroup(S4_ARMOR_GROUP, { active: true });
   }
 
   /** Banner and radio line of a step. */
@@ -673,11 +711,64 @@ export function createSealingMission({
   }
 
   /** Harbour doors for a step: the vestibule door is shut from the pump gallery on, the crew door opens at the end. */
-  function applyHarbourState(stepId, { immediate = false } = {}) {
+  function applyHarbourState(stepId, { immediate = false, rebuild = false } = {}) {
     const idx = stepIndexOf(stepId);
     s4Section?.setBackDoorShut?.(idx >= PUMP_GALLERY_STEP_INDEX, { immediate });
     s4Section?.setCrewDoorOpen?.(stepId === 'crew_door', { immediate });
     if (idx <= PUMP_GALLERY_STEP_INDEX) cacheUsed = false;
+    applyHarbourEnemies(stepId, rebuild);
+  }
+
+  /**
+   * Harbour fights per step. The intake hall wakes on the intake step and fights on while the
+   * player is on the breakwater (it is still in sight); a checkpoint load starts every fight fresh.
+   */
+  function applyHarbourEnemies(stepId, rebuild) {
+    if (!enemies) return;
+    const idx = stepIndexOf(stepId);
+    if (idx < INTAKE_STEP_INDEX) {
+      intakeStarted = false;
+      hallCallDone = false;
+    }
+    if (stepId === 'intake_cross' && (rebuild || !intakeStarted)) {
+      intakeStarted = true;
+      reinfReleased = false;
+      hallCallDone = false;
+      intakeSeconds = 0;
+      // The 2411 quay sees Holt come through the shutter; the 2650 hall waits for him to shift in.
+      enemies.activateGroup(S4_INTAKE_THEN_GROUP, { alertPlayer: true, resetBeforeActivate: true });
+      enemies.activateGroup(S4_INTAKE_NOW_GROUP, { alertPlayer: false, resetBeforeActivate: true });
+      enemies.deactivateGroup(S4_REINF_GROUP);
+    } else if (idx < INTAKE_STEP_INDEX || idx >= LAMP_STACK_STEP_INDEX || (rebuild && idx >= BREAKWATER_STEP_INDEX)) {
+      enemies.deactivateGroup(S4_INTAKE_THEN_GROUP);
+      enemies.deactivateGroup(S4_INTAKE_NOW_GROUP);
+      enemies.deactivateGroup(S4_REINF_GROUP);
+    }
+    if (stepId === 'breakwater') {
+      enemies.activateGroup(S4_BREAKWATER_GROUP, { alertPlayer: false, resetBeforeActivate: true });
+    } else if (idx < BREAKWATER_STEP_INDEX || idx >= LAMP_STACK_STEP_INDEX) {
+      enemies.deactivateGroup(S4_BREAKWATER_GROUP);
+    }
+  }
+
+  /** The intake hall's beats: the 2650 gantry calls Holt out, then the reserve comes up. */
+  function updateIntakeFight(dt) {
+    if (!intakeStarted || stepIndex < INTAKE_STEP_INDEX || stepIndex >= LAMP_STACK_STEP_INDEX) return;
+    intakeSeconds += dt;
+    const tl = getTimeline ? getTimeline() : 0;
+    if (!hallCallDone && tl === 1 && stepIndex === INTAKE_STEP_INDEX && countAlive(S4_INTAKE_NOW_GROUP) > 0 && player.pos.x > 40.6) {
+      hallCallDone = true;
+      hud?.radio?.('ASF', 'Gantry, he is in the hall. Hold the trench.');
+    }
+    if (reinfReleased) return;
+    const alive = countAlive(S4_INTAKE_THEN_GROUP) + countAlive(S4_INTAKE_NOW_GROUP);
+    if (alive <= REINF_AT_ALIVE || intakeSeconds >= REINF_AFTER_SECONDS) {
+      reinfReleased = true;
+      enemies?.activateGroup(S4_REINF_GROUP, { alertPlayer: true, resetBeforeActivate: true });
+      hud?.banner?.('REINFORCEMENTS', 'BREAKWATER AND CULVERT');
+      hud?.radio?.('ASF', 'Second section, up the breakwater. Both sides of it.');
+      syncHudObjective();
+    }
   }
 
   /** The crew cache in the pump gallery tops up both weapons once per visit. */
@@ -716,7 +807,6 @@ export function createSealingMission({
     }
 
     applyMarketState(step.id, { reset: teleport || fromCheckpoint });
-    applyHarbourState(step.id, { immediate: teleport || fromCheckpoint || immediateDoor });
 
     if (teleport && player) {
       const targetTimeline =
@@ -732,6 +822,7 @@ export function createSealingMission({
       syncLightingZoneForPlayer();
     }
     // After the teleport, so alerted troopers head for where the player is now.
+    applyHarbourState(step.id, { immediate: teleport || fromCheckpoint || immediateDoor, rebuild: teleport || fromCheckpoint });
     applyCorridorState(step.id, {
       rebuild: teleport || fromCheckpoint,
       fromCheckpoint,
@@ -822,6 +913,9 @@ export function createSealingMission({
     s3Section?.setExitGuideVisible?.(false);
     s4Section?.setBackDoorShut?.(false, { immediate: true });
     s4Section?.setCrewDoorOpen?.(false, { immediate: true });
+    for (const g of S4_GROUPS) enemies?.deactivateGroup(g);
+    pickups?.setGroupActive(S4_ARMOR_GROUP, false);
+    intakeStarted = false;
     s1Section?.setSideDoorOpen(false, { immediate: true });
     s1Section?.clearBreachWarning?.();
     s2Section?.clearGuidance?.();
@@ -969,6 +1063,7 @@ export function createSealingMission({
           return;
         }
         if (step.id === 'ration_contact') checkContactBroken();
+        if (step.id === 'intake_cross' || step.id === 'breakwater') syncHudObjective();
       })
     );
   }
@@ -1099,6 +1194,7 @@ export function createSealingMission({
       if (tl === 1 && x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ) advanceStep();
     }
     updateCache();
+    updateIntakeFight(dt);
     // Safety net: anything that ends up below the world counts as a fall, and the fall kills.
     if (player.pos.y < FALL_OUT_Y) {
       player.applyDamage?.(10000, { sourceId: 'fall', timeline: getTimeline ? getTimeline() : null });
@@ -1124,6 +1220,11 @@ export function createSealingMission({
       guidanceActive: Boolean(s2Section?.guidanceActive),
       exitGuideActive: Boolean(s3Section?.exitGuideActive),
       backDoorShut: Boolean(s4Section?.backDoorShut),
+      intakeThenRemaining: countAlive(S4_INTAKE_THEN_GROUP),
+      intakeNowRemaining: countAlive(S4_INTAKE_NOW_GROUP),
+      reinfReleased,
+      reinfRemaining: countAlive(S4_REINF_GROUP),
+      breakwaterRemaining: countAlive(S4_BREAKWATER_GROUP),
       crewDoorOpen: Boolean(s4Section?.crewDoorOpen),
       cacheUsed,
       wave1Remaining: countAlive(S3_WAVE1_GROUP),

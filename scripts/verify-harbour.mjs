@@ -169,7 +169,6 @@ try {
     sh.setTimeline(0);
     const path = [[100.4, -12.0], [102.2, -12.0], [102.6, -10.6], [105.6, -10.2], [105.8, -13.6], [102.4, -13.8], [102.1, -10.2], [105.5, -10.2], [105.7, -13.7], [107.9, -13.7]];
     let p = null;
-    const trace = [];
     for (const [x, z] of path) {
       p = window.__walk(x, z, 5);
       trace.push(`${p.x.toFixed(1)},${p.y.toFixed(1)},${p.z.toFixed(1)}`);
@@ -219,6 +218,52 @@ try {
     return { dead: p.dead, x: p.x, y: p.y, step: sh.mission.state.stepId, tl: sh.timeline };
   });
   check(!respawn.dead && respawn.step === 'breakwater' && Math.abs(respawn.x - 69.6) < 0.6 && respawn.y > -0.1, 'falling into the sea respawns at the breakwater checkpoint', JSON.stringify(respawn));
+
+  // 9. Encounters: the intake hall fights in both eras, the reserve comes up, the breakwater pair.
+  const intake = await page.evaluate(() => {
+    const sh = window.__sh;
+    sh.mission.skipTo('intake_cross', { teleport: true, renderNow: false });
+    const st0 = sh.mission.state;
+    const start = { then: st0.intakeThenRemaining, now: st0.intakeNowRemaining, reinf: st0.reinfRemaining, obj: st0.objective };
+    // Stand on the pier in 2411 and let the quay fight for a while (kept alive).
+    sh.setTimeline(0);
+    sh.teleport(53.0, 0, 0.0, -Math.PI / 2, 0.02);
+    const shotsBefore = sh.enemies.reduce((n, e) => n + (e.shotsFired || 0), 0);
+    let fighting = 0;
+    let respawns = 0;
+    const off = sh.on('playerRespawned', () => { respawns += 1; });
+    for (let i = 0; i < 32; i++) {
+      sh.healPlayer();
+      sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
+      fighting = Math.max(fighting, sh.enemies.filter((e) => e.active && e.timeline === 0 && e.state !== 'IDLE' && e.state !== 'DEAD').length);
+    }
+    const list = sh.enemies.filter((e) => e.groupId && e.groupId.startsWith('sealing-s4'));
+    const thenShots = list.filter((e) => e.timeline === 0).reduce((n, e) => n + (e.shotsFired || 0), 0);
+    const nowShots = list.filter((e) => e.timeline === 1).reduce((n, e) => n + (e.shotsFired || 0), 0);
+    // Thin the hall out: the reserve comes up from the breakwater and the culvert.
+    sh.killAllEnemies({ renderNow: false });
+    sh.simulate({}, 0.2, 1 / 60, { renderNow: false });
+    const st1 = sh.mission.state;
+    const reinf = { released: st1.reinfReleased, left: st1.reinfRemaining, banner: sh.hud.bannerTitle };
+    sh.killAllEnemies({ renderNow: false });
+    sh.simulate({}, 0.2, 1 / 60, { renderNow: false });
+    const clearObj = sh.mission.state.objective;
+    const detail = list.map((e) => `${e.id.slice(-2)}:${e.state}/${e.attackPhase}/${e.shotsFired}/${e.hasLineOfSight}`).join(' ') + ` dead=${sh.player.dead} respawns=${respawns} tl=${sh.timeline}`;
+    if (typeof off === 'function') off();
+    return { start, thenShots, nowShots, fighting, reinf, clearObj, shotsBefore, detail };
+  });
+  check(intake.start.then === 3 && intake.start.now === 4 && intake.start.reinf === 0 && /2411/.test(intake.start.obj), 'the intake hall wakes 3 ASF in 2411 and 4 in 2650, counted per era', JSON.stringify(intake.start));
+  check(intake.thenShots > 0 && intake.nowShots === 0 && intake.fighting >= 2, 'the 2411 quay fights the player on the pier, the 2650 hall stays out of it', `then=${intake.thenShots} now=${intake.nowShots} fighting=${intake.fighting} ${intake.detail}`);
+  check(intake.reinf.released && intake.reinf.left === 4 && /REINFORCEMENTS/.test(intake.reinf.banner || ''), 'thinning the hall brings the reserve up the breakwater and culvert', JSON.stringify(intake.reinf));
+  check(/Hall clear/.test(intake.clearObj), 'clearing the hall updates the objective', intake.clearObj);
+
+  const bw = await page.evaluate(() => {
+    const sh = window.__sh;
+    sh.mission.skipTo('breakwater', { teleport: true, renderNow: false });
+    const st = sh.mission.state;
+    return { bw: st.breakwaterRemaining, intake: st.intakeThenRemaining + st.intakeNowRemaining + st.reinfRemaining };
+  });
+  check(bw.bw === 4 && bw.intake === 0, 'the breakwater checkpoint wakes its own pair in each era and nothing from the hall', JSON.stringify(bw));
 
   const programsEnd = await page.evaluate(() => window.__sh.programCount);
   check(programsEnd === programsStart, 'the harbour adds no shader programs after warmup', `${programsStart} -> ${programsEnd}`);
