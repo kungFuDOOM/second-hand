@@ -106,32 +106,75 @@ export function harbourZoneFor(x) {
   return 'harbour-stack';
 }
 
-// Cover points for the soldiers in both eras (used by the harbour encounters).
+// Cover points for the soldiers in both eras. The soldiers pick cover in plan view and cannot climb,
+// so there are none on the gantry; each sits on the far side of its cover from the west approach.
 export const S4_COVER_POINTS = Object.freeze([
-  // NOW intake hall, west floor
+  // NOW intake hall, west floor (used when the soldiers push across)
   Object.freeze({ id: 'now-s4-cov-manifold', timeline: 1, x: 45.0, y: 0.0, z: -3.9 }),
-  Object.freeze({ id: 'now-s4-cov-cartridges', timeline: 1, x: 45.7, y: 0.0, z: 2.4 }),
-  Object.freeze({ id: 'now-s4-cov-trolley', timeline: 1, x: 47.9, y: 0.0, z: 0.9 }),
-  // NOW intake hall, east floor and gantry
-  Object.freeze({ id: 'now-s4-cov-block-n', timeline: 1, x: 60.0, y: 0.0, z: -1.9 }),
-  Object.freeze({ id: 'now-s4-cov-block-s', timeline: 1, x: 61.7, y: 0.0, z: 5.8 }),
-  Object.freeze({ id: 'now-s4-cov-block-e', timeline: 1, x: 65.0, y: 0.0, z: 1.1 }),
-  Object.freeze({ id: 'now-s4-cov-gantry-e1', timeline: 1, x: 59.0, y: 3.6, z: -14.6 }),
-  Object.freeze({ id: 'now-s4-cov-gantry-e2', timeline: 1, x: 64.5, y: 3.6, z: -14.6 }),
+  Object.freeze({ id: 'now-s4-cov-cartridges', timeline: 1, x: 47.0, y: 0.0, z: 3.8 }),
+  // NOW intake hall, east floor
+  Object.freeze({ id: 'now-s4-cov-block-n', timeline: 1, x: 61.6, y: 0.0, z: -3.3 }),
+  Object.freeze({ id: 'now-s4-cov-block-s', timeline: 1, x: 63.0, y: 0.0, z: 4.0 }),
+  Object.freeze({ id: 'now-s4-cov-block-e', timeline: 1, x: 66.6, y: 0.0, z: -0.3 }),
+  Object.freeze({ id: 'now-s4-cov-crates-se', timeline: 1, x: 67.5, y: 0.0, z: 6.0 }),
   // THEN fish quay
-  Object.freeze({ id: 'then-s4-cov-boat', timeline: 0, x: 63.5, y: 0.0, z: -2.6 }),
-  Object.freeze({ id: 'then-s4-cov-fishcrates', timeline: 0, x: 60.2, y: 0.0, z: 1.8 }),
-  Object.freeze({ id: 'then-s4-cov-netrack', timeline: 0, x: 58.6, y: 0.0, z: -8.2 }),
-  Object.freeze({ id: 'then-s4-cov-bollards-w', timeline: 0, x: 47.2, y: 0.0, z: -3.0 }),
-  // Breakwater and culvert
-  Object.freeze({ id: 'then-s4-cov-bw-lamp', timeline: 0, x: 88.6, y: 0.0, z: -10.6 }),
-  Object.freeze({ id: 'now-s4-cov-culvert-rib', timeline: 1, x: 90.6, y: 0.0, z: -13.2 }),
-  // Lamp Stack and lighthouse yard
-  Object.freeze({ id: 'now-s4-cov-stack-barrier-n', timeline: 1, x: 99.0, y: 0.0, z: -18.4 }),
-  Object.freeze({ id: 'now-s4-cov-stack-barrier-s', timeline: 1, x: 99.4, y: 0.0, z: -5.4 }),
-  Object.freeze({ id: 'now-s4-cov-stack-crates', timeline: 1, x: 110.6, y: 0.0, z: -17.6 }),
+  Object.freeze({ id: 'then-s4-cov-netrack', timeline: 0, x: 60.5, y: 0.0, z: -7.8 }),
+  Object.freeze({ id: 'then-s4-cov-fishcrates', timeline: 0, x: 61.6, y: 0.0, z: 1.8 }),
+  Object.freeze({ id: 'then-s4-cov-cratestack', timeline: 0, x: 64.2, y: 0.0, z: -0.2 }),
+  Object.freeze({ id: 'then-s4-cov-boat', timeline: 0, x: 64.2, y: 0.0, z: -4.7 }),
+  Object.freeze({ id: 'then-s4-cov-table', timeline: 0, x: 61.0, y: 0.0, z: 6.3 }),
+  // Breakwater (THEN) and culvert (NOW)
+  Object.freeze({ id: 'then-s4-cov-bw-block', timeline: 0, x: 89.8, y: 0.0, z: -10.8 }),
+  Object.freeze({ id: 'now-s4-cov-culvert-rib-a', timeline: 1, x: 82.4, y: 0.0, z: -13.4 }),
+  Object.freeze({ id: 'now-s4-cov-culvert-rib-b', timeline: 1, x: 79.4, y: 0.0, z: -10.6 }),
+  // Lamp Stack (NOW) and lighthouse yard (THEN)
+  Object.freeze({ id: 'now-s4-cov-stack-barrier-n', timeline: 1, x: 100.6, y: 0.0, z: -18.4 }),
+  Object.freeze({ id: 'now-s4-cov-stack-barrier-s', timeline: 1, x: 101.0, y: 0.0, z: -5.4 }),
+  Object.freeze({ id: 'now-s4-cov-stack-crates', timeline: 1, x: 112.6, y: 0.0, z: -17.4 }),
   Object.freeze({ id: 'then-s4-cov-cottage', timeline: 0, x: 101.0, y: 0.0, z: -4.4 }),
-  Object.freeze({ id: 'then-s4-cov-yard-wall', timeline: 0, x: 110.4, y: 0.0, z: -18.8 }),
+  Object.freeze({ id: 'then-s4-cov-yard-wall', timeline: 0, x: 110.4, y: 0.0, z: -20.0 }),
+]);
+
+const asf = (id, timeline, x, y, z, bounds, extra = {}) =>
+  Object.freeze({ id: `sealing-s4-asf-${id}`, variant: 'asf', timeline, x, y, z, yaw: Math.PI * 0.5, bounds, coverInBounds: true, ...extra });
+const route = (pts) => Object.freeze(pts.map(([x, z]) => Object.freeze({ x, z })));
+
+// Intake hall. THEN: three on the fish quay, shooting across the inlet at the pier. NOW: two behind
+// the intake blocks on the east floor and two holding the east gantry over the trench.
+const THEN_QUAY = Object.freeze({ minX: 56.8, maxX: 67.6, minZ: -15.6, maxZ: 8.0 });
+const NOW_EAST_FLOOR = Object.freeze({ minX: 56.8, maxX: 67.6, minZ: -12.4, maxZ: 9.6 });
+const NOW_GANTRY = Object.freeze({ minX: 57.6, maxX: 67.6, minZ: -15.6, maxZ: -13.4 });
+export const S4_INTAKE_THEN_SPECS = Object.freeze([
+  asf('q1', 0, 61.6, 0.0, 1.8, THEN_QUAY),
+  asf('q2', 0, 60.6, 0.0, -7.8, THEN_QUAY),
+  asf('q3', 0, 64.4, 0.0, -0.2, THEN_QUAY),
+]);
+export const S4_INTAKE_NOW_SPECS = Object.freeze([
+  asf('h1', 1, 61.8, 0.0, -3.3, NOW_EAST_FLOOR),
+  asf('h2', 1, 63.2, 0.0, 4.2, NOW_EAST_FLOOR),
+  asf('g1', 1, 60.2, 3.6, -14.4, NOW_GANTRY),
+  asf('g2', 1, 65.2, 3.6, -14.6, NOW_GANTRY),
+]);
+// Reinforcements once the hall thins out: two up the breakwater in THEN, two out of the culvert in NOW.
+export const S4_INTAKE_REINF_SPECS = Object.freeze([
+  asf('r1', 0, 74.0, 0.0, -11.4, { ...THEN_QUAY, maxX: 75.0, minZ: -14.0 }, { route: route([[67.0, -11.6], [63.0, -7.0]]) }),
+  asf('r2', 0, 75.0, 0.0, -12.8, { ...THEN_QUAY, maxX: 75.0, minZ: -14.0 }, { route: route([[67.0, -12.6], [67.1, -5.0], [67.1, 1.2], [64.8, 2.6]]) }),
+  asf('r3', 1, 74.0, 0.0, -11.2, { ...NOW_EAST_FLOOR, maxX: 75.0, minZ: -13.6 }, { route: route([[67.4, -11.6], [62.6, -6.4]]) }),
+  asf('r4', 1, 75.2, 0.0, -12.8, { ...NOW_EAST_FLOOR, maxX: 75.0, minZ: -13.6 }, { route: route([[67.4, -12.4], [66.6, -2.0], [66.8, 5.4]]) }),
+]);
+// Breakwater: two in THEN beyond the breach (a long, open sight line); two in the NOW culvert (close).
+export const S4_BREAKWATER_SPECS = Object.freeze([
+  asf('b1', 0, 89.8, 0.0, -10.8, Object.freeze({ minX: 80.8, maxX: 93.6, minZ: -14.0, maxZ: -10.0 })),
+  asf('b2', 0, 92.6, 0.0, -13.2, Object.freeze({ minX: 80.8, maxX: 93.6, minZ: -14.0, maxZ: -10.0 })),
+  asf('c1', 1, 82.6, 0.0, -13.3, Object.freeze({ minX: 69.2, maxX: 85.6, minZ: -13.6, maxZ: -10.4 })),
+  asf('c2', 1, 84.8, 0.0, -10.9, Object.freeze({ minX: 69.2, maxX: 85.6, minZ: -13.6, maxZ: -10.4 })),
+]);
+// Armor: the gallery breather, the THEN fish market, the culvert and the Lamp Stack.
+export const S4_ARMOR_SPECS = Object.freeze([
+  Object.freeze({ id: 'sealing-s4-armor-gallery', timeline: 1, x: 37.6, y: 0.0, z: -3.4 }),
+  Object.freeze({ id: 'sealing-s4-armor-market', timeline: 0, x: 60.0, y: 0.0, z: 7.4 }),
+  Object.freeze({ id: 'sealing-s4-armor-culvert', timeline: 1, x: 70.6, y: 0.0, z: -13.3 }),
+  Object.freeze({ id: 'sealing-s4-armor-stack', timeline: 1, x: 112.8, y: 0.0, z: -20.6 }),
 ]);
 
 // ---------------------------------------------------------------------------------------------
@@ -610,6 +653,10 @@ export function buildHarbourWorksSection(ctx) {
   vis(T, 'sandstoneTrim', 58.9, 0.9, 4.5, 63.1, 0.98, 5.7, noShadow);
   for (const [fx, fz] of [[59.6, 1.4], [60.6, 1.6], [60.1, 2.2]]) crate(T, fx, fz, 0.7);
   col(T, 59.2, 0, 1.0, 61.0, 0.7, 2.6, 'then-s4-fishcrates', 'cover');
+  // A stack of fish crates mid quay (cover facing the inlet).
+  crate(T, 63.1, -0.5, 1.0, 0, 'then-s4-cratestack-a');
+  crate(T, 63.2, 0.45, 0.9, 0, 'then-s4-cratestack-b');
+  crate(T, 63.1, -0.3, 0.8, 1.0);
   // A hauled up fishing boat on chocks (cover) and drying net racks.
   solid(T, 'warmWood', 62.0, 0.3, -4.0, 66.4, 1.3, -2.6, 'then-s4-boat', 'cover', { boxUvScale: 0.6 });
   vis(T, 'tramRed', 61.9, 1.1, -4.05, 66.5, 1.35, -2.55, noShadow);
