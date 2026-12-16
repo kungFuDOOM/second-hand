@@ -223,6 +223,7 @@ const STEP_WAYPOINTS = Object.freeze({
   intake_cross: () => [53.0, 0.0],
   breakwater: () => [S4_TRIGGERS.stackEnterX, -12.0],
   lamp_stack: () => [(S4_TRIGGERS.crewDoor.minX + S4_TRIGGERS.crewDoor.maxX) / 2, -2.4],
+  crew_door: () => [S4_TRIGGERS.hatch.x, S4_TRIGGERS.hatch.z],
   charge: () => [FINALE.charge.x, FINALE.charge.z],
 });
 
@@ -333,6 +334,7 @@ export function createSealingMission({
   applyTimeline,
   getTimeline,
   getCollision,
+  onComplete = null,
 }) {
   const s1Section = level?.extensions?.['sealing-s1'] || null;
   const podSection = level?.extensions?.['sealing-pod'] || null;
@@ -395,6 +397,12 @@ export function createSealingMission({
   let wakeStarted = false;
   let standWave2Released = false;
   let wakeFade = 0;
+  // The end: walking up to the crew passage hatch fades out and hands the run's stats to onComplete.
+  const END_FADE_SECONDS = 1.6;
+  let endFade = 0;
+  let ending = false;
+  let endShown = false;
+  const runStats = { seconds: 0, kills: 0, shifts: 0, deaths: 0 };
   let introPending = false; // the intro cutscene is playing; beginWake runs when it ends
   let openSeconds = 0; // from the first live wake frame to the first shift
   let shotsAtWake = 0;
@@ -535,7 +543,7 @@ export function createSealingMission({
       case 'charge':
         return `Push the charge off the lamp deck: ${formatClock(Math.ceil(chargeLeft))}. Climb the 2411 lighthouse, then shift.`;
       case 'crew_door':
-        return 'Crew door reached.';
+        return 'Go down the crew passage and through the hatch into the Scrubber Halls.';
       default:
         return '';
     }
@@ -859,6 +867,29 @@ export function createSealingMission({
     }
   }
 
+  /** The hatch at the end of the crew passage: fade out, then the end card. */
+  function updateEnding(dt) {
+    if (!ending) {
+      const h = S4_TRIGGERS.hatch;
+      const tl = getTimeline ? getTimeline() : 0;
+      const { x, z } = player.pos;
+      if (tl === 1 && Math.abs(x - h.x) <= h.halfX && z >= h.z - h.reach && player.pos.y < 1.0) {
+        ending = true;
+        endFade = 0;
+        audio?.playDoorWarning?.({ x: h.x, y: 1.3, z: h.z });
+        hud?.setObjective?.('', { visible: false });
+        hud?.setWaypoint?.(NaN, NaN);
+      }
+      return;
+    }
+    if (endShown) return;
+    endFade = Math.min(1, endFade + dt / END_FADE_SECONDS);
+    if (endFade >= 1) {
+      endShown = true;
+      onComplete?.({ ...runStats, seconds: Math.round(runStats.seconds) });
+    }
+  }
+
   /** Big blast feedback: sound, shake by distance, and the borrowed light slot flaring. */
   function blastFeedback(pos, { size = 1, shake = 1 } = {}) {
     audio?.playExplosion?.(pos, { size });
@@ -1076,6 +1107,9 @@ export function createSealingMission({
     firstShiftDone = stepIndex > FIRST_SHIFT_STEP_INDEX;
     sectionComplete = step.id === 'arcade_exited' || step.id === 'scrubber_entrance' || step.id === 'crew_door';
     stepTime = 0;
+    ending = false;
+    endShown = false;
+    endFade = 0;
 
     if (step.id === 'cross_arcade') {
       // Show the short guidance marker pointing through the sunlit THEN arcade.
@@ -1149,6 +1183,13 @@ export function createSealingMission({
   function start({ fresh = false, useSavedCheckpoint = true, renderNow = false } = {}) {
     active = true;
     cutscenes?.cancel();
+    ending = false;
+    endShown = false;
+    endFade = 0;
+    runStats.seconds = 0;
+    runStats.kills = 0;
+    runStats.shifts = 0;
+    runStats.deaths = 0;
     if (fresh) {
       clearCheckpoint();
       cutscenes?.reset();
@@ -1258,6 +1299,7 @@ export function createSealingMission({
    */
   function handleRespawn() {
     if (!active) return false;
+    runStats.deaths += 1;
     const cp = lastCheckpoint || readCheckpointFromStorage() || checkpoint(S1_SPAWNS.entrance);
     lastCheckpoint = cp;
 
@@ -1322,6 +1364,7 @@ export function createSealingMission({
     unsubs.push(
       shift.on('shift', (payload) => {
         if (!active) return;
+        runStats.shifts += 1;
         const step = getStepDef(stepIndex);
         if (step.id === 'first_shift' && payload?.to === 0) {
           // One-time first shift beat: existing surge is playing via shift.js; reveal arcade guidance marker.
@@ -1336,6 +1379,7 @@ export function createSealingMission({
     unsubs.push(
       events.on('kill', () => {
         if (!active) return;
+        runStats.kills += 1;
         const step = getStepDef(stepIndex);
         if (step.id === 'market_wave1' || step.id === 'market_wave2') {
           checkWaveClear();
@@ -1412,6 +1456,7 @@ export function createSealingMission({
     }
     if (dt > 0) {
       stepTime += dt;
+      if (!endShown) runStats.seconds += dt;
       if (step.id === 'wake' && !wakeStarted) beginWake();
       if (stepIndex <= FIRST_SHIFT_STEP_INDEX) openSeconds += dt;
       if (wakeFade > 0) wakeFade = Math.max(0, wakeFade - dt / WAKE_FADE_SECONDS);
@@ -1466,6 +1511,8 @@ export function createSealingMission({
       if (player.pos.x >= S4_TRIGGERS.breakwaterEnterX) advanceStep();
     } else if (step.id === 'breakwater') {
       if (player.pos.x >= S4_TRIGGERS.stackEnterX) advanceStep();
+    } else if (step.id === 'crew_door') {
+      updateEnding(dt);
     } else if (step.id === 'lamp_stack') {
       const tl = getTimeline ? getTimeline() : 0;
       const d = S4_TRIGGERS.crewDoor;
@@ -1510,6 +1557,10 @@ export function createSealingMission({
       reinfRemaining: countAlive(S4_REINF_GROUP),
       breakwaterRemaining: countAlive(S4_BREAKWATER_GROUP),
       crewDoorOpen: Boolean(s4Section?.crewDoorOpen),
+      runStats: { ...runStats, seconds: Math.round(runStats.seconds) },
+      ending,
+      endShown,
+      endFade: Number(endFade.toFixed(3)),
       standTime: Number(standTime.toFixed(2)),
       breached: Boolean(s4Section?.finale?.breached),
       breachAt: Number(breachAt.toFixed(2)),
@@ -1559,7 +1610,10 @@ export function createSealingMission({
     },
     /** 1 = black, 0 = clear: main.js feeds it to the existing death fade uniform. */
     get wakeFade() {
-      return active ? wakeFade : 0;
+      return active ? Math.max(wakeFade, endFade) : 0;
+    },
+    get runStats() {
+      return { ...runStats, seconds: Math.round(runStats.seconds), ending, endShown };
     },
     getState,
     start,

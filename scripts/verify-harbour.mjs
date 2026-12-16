@@ -278,8 +278,19 @@ try {
     const end = { step: st.stepId, door: st.crewDoorOpen, complete: st.sectionComplete, x: sh.player.x, z: sh.player.z, y: sh.player.y, tl: sh.timeline, cutterGone: st.cutterGone };
     // Through the door and down the crew passage.
     sh.teleport(sh.player.x, sh.player.y, sh.player.z, -Math.PI / 2, 0.02);
+    const hatchObj = sh.mission.state.objective;
+    const hatchWp = sh.hud.waypoint ? { ...sh.hud.waypoint } : null;
     const walked = window.__walk(110.8, 3.6, 4);
-    return { wpGround, onDeck, wpDeck, usedFuse, pushed, launched, held, blown, end, walkedZ: walked.z };
+    for (let i = 0; i < 10; i++) sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
+    const card = document.querySelector('#end-card');
+    const endCard = {
+      shown: Boolean(card && card.classList.contains('show')),
+      time: card?.querySelector('[data-k="time"]')?.textContent,
+      stats: sh.mission.state.runStats,
+      endShown: sh.mission.state.endShown,
+      fade: sh.mission.state.endFade,
+    };
+    return { wpGround, onDeck, wpDeck, usedFuse, pushed, launched, held, blown, end, walkedZ: walked.z, hatchObj, hatchWp, endCard };
   });
   check(shove.wpGround && shove.wpGround.x < 101.5 && shove.wpDeck && Math.abs(shove.wpDeck.x - 110.0) < 0.5, 'the waypoint leads to the old lighthouse door, then to the charge once on the deck', JSON.stringify({ g: shove.wpGround, d: shove.wpDeck }));
   check(shove.onDeck.ok && shove.onDeck.tl === 1 && Math.abs(shove.onDeck.y - 10.5) < 0.1 && shove.usedFuse < 30, 'the 2411 stair and a shift put Holt on the lamp deck with fuse to spare', JSON.stringify({ ...shove.onDeck, used: shove.usedFuse.toFixed(1) }));
@@ -288,6 +299,8 @@ try {
   check(shove.blown.phase === 'detonated' && shove.blown.boom >= 1, 'the charge lands on the cutter and goes up', JSON.stringify(shove.blown));
   check(shove.end.step === 'crew_door' && shove.end.door && shove.end.complete && shove.end.tl === 1 && shove.end.y < 0.5 && shove.end.z > -6 && shove.end.cutterGone, 'the cutter sinks and Holt is at the open crew door, section complete', JSON.stringify(shove.end));
   check(shove.walkedZ > 3.0, 'the crew passage behind the door is walkable', `z=${shove.walkedZ.toFixed(2)}`);
+  check(/hatch/.test(shove.hatchObj) && shove.hatchWp && shove.hatchWp.z > 4, 'the objective and waypoint lead down the passage to the hatch', JSON.stringify({ o: shove.hatchObj, wp: shove.hatchWp }));
+  check(shove.endCard.shown && shove.endCard.time !== '0:00' && shove.endCard.endShown && shove.endCard.fade >= 0.99 && shove.endCard.stats.shifts >= 1, 'the hatch fades out to the end card with the run stats', JSON.stringify(shove.endCard));
 
   // The fuse runs out: the stack comes down, Holt respawns at checkpoint 7 with the charge armed again.
   const fuse = await page.evaluate(() => {

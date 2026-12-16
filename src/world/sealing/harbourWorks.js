@@ -91,6 +91,8 @@ export const S4_TRIGGERS = Object.freeze({
   breakwaterEnterX: 68.6,
   stackEnterX: 95.2,
   crewDoor: Object.freeze({ minX: 109.2, maxX: 112.4, minZ: -4.4, maxZ: -2.0 }),
+  // The round hatch at the end of the crew passage, out of the section into the Scrubber Halls.
+  hatch: Object.freeze({ x: 110.8, z: 4.6, halfX: 1.4, reach: 1.5 }),
   // Crew cache in the pump gallery: walking up to it tops up both weapons.
   cache: Object.freeze({ x: 30.2, z: 4.2, radius: 1.7 }),
 });
