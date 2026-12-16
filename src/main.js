@@ -16,7 +16,8 @@ import { buildThenArcadeSection } from './world/sealing/thenArcade.js';
 import { buildThenMarketSection } from './world/sealing/thenMarket.js';
 import { buildHarbourWorksSection } from './world/sealing/harbourWorks.js';
 import { createLevelDressing } from './world/levelDressing.js';
-import { createSealingMission } from './mission/sealing.js';
+import { CHECKPOINT_STORAGE_KEY, createSealingMission } from './mission/sealing.js';
+import { createEndCard } from './ui/endCard.js';
 import { createShiftSystem } from './world/shift.js';
 import { createAudioEngine } from './fx/audio.js';
 import { createMusicDirector } from './fx/musicDirector.js';
@@ -139,6 +140,9 @@ const _aimToEnemy = new THREE.Vector3();
 // Two-step title: the first tap anywhere unlocks audio and starts the Outer Rim menu track,
 // then the overlay shows a Play button. The Play tap starts the game (intro cutscene).
 let titleAwaitingSound = true;
+// The end of mission card (created on first use); while it is up the play overlay stays hidden.
+let endCard = null;
+const endCardUp = () => Boolean(endCard?.visible);
 let titleSoundStarted = false;
 
 function updatePlayOverlayCopy(device) {
@@ -208,7 +212,7 @@ const input = createInput({
       settings.holdDynamicRes();
       appState.playing = false;
       input.setGameplayActive(false);
-      if (!appState.testMode && appState.ready) {
+      if (!appState.testMode && appState.ready && !endCardUp()) {
         updatePlayOverlayCopy(input.activeDevice);
         playOverlay.classList.remove('hidden');
       }
@@ -217,7 +221,7 @@ const input = createInput({
   },
   onLockError() {
     appState.pointerLocked = false;
-    if (input.activeDevice === 'kbm' && !appState.testMode && appState.ready) {
+    if (input.activeDevice === 'kbm' && !appState.testMode && appState.ready && !endCardUp()) {
       appState.playing = false;
       input.setGameplayActive(false);
       updatePlayOverlayCopy(input.activeDevice);
@@ -230,7 +234,7 @@ const input = createInput({
     hud?.sync();
   },
   onGamepadStart() {
-    if (!appState.ready || appState.testMode || hud?.settingsOpen || cine?.isActive) return;
+    if (!appState.ready || appState.testMode || hud?.settingsOpen || cine?.isActive || endCardUp()) return;
     settings.holdDynamicRes();
     audio.unlock();
     appState.playing = true;
@@ -246,8 +250,31 @@ const input = createInput({
 appState.activeDevice = input.activeDevice;
 updatePlayOverlayCopy(input.activeDevice);
 
+/** Through the hatch at the end of The Sealing: stop play and show the end card. */
+function showEndCard(stats) {
+  if (!endCard) {
+    endCard = createEndCard({
+      onReplay() {
+        try {
+          sessionStorage.removeItem(CHECKPOINT_STORAGE_KEY);
+        } catch {}
+        window.location.reload();
+      },
+    });
+  }
+  if (!appState.testMode) {
+    appState.playing = false;
+    input.setGameplayActive(false);
+    if (input.pointerLocked) input.exitLock();
+    playOverlay.classList.add('hidden');
+  }
+  endCard.show(stats);
+  events.emit('missionComplete', stats);
+  hud?.sync();
+}
+
 function pauseGameplay() {
-  if (appState.testMode || !appState.ready) return;
+  if (appState.testMode || !appState.ready || endCardUp()) return;
   settings.holdDynamicRes();
   appState.playing = false;
   input.setGameplayActive(false);
@@ -1129,6 +1156,7 @@ async function boot() {
     applyTimeline,
     getTimeline: () => appState.timeline,
     getCollision: () => activeCollision,
+    onComplete: showEndCard,
   });
 
   player.teleport(
