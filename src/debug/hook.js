@@ -589,6 +589,12 @@ export function createDebugHook({
       return shift ? shift.on('deny', callback) : () => {};
     },
 
+    /** Test hook: sets the music state directly (the director may change it again on its next tick). */
+    setMusicState(state) {
+      audio?.setMusicState?.(state);
+      return audio ? audio.getState().mix.musicState : null;
+    },
+
     fire(n = 1, options = {}) {
       if (onFire) {
         return onFire(n, options);

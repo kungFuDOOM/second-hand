@@ -192,6 +192,29 @@ try {
   await page.waitForTimeout(500);
   check((await sound()).state === 'running', 'quick hide and show leaves audio running');
 
+  // Gunfire sidechain: a shot dips the music and the ambience at once, and both come back up
+  // between bursts. The music has to be playing, or the browser never runs its idle gain stage.
+  await page.evaluate(() => window.__sh.setMusicState('rimFight'));
+  await page.waitForFunction(() => window.__sh.getState().audio.mix.musicPlaying, null, { timeout: 15000 }).catch(() => {});
+  await page.waitForTimeout(400);
+  const duck = await page.evaluate(async () => {
+    const sh = window.__sh;
+    const read = () => ({ music: sh.getState().audio.mix.shotDuck, amb: sh.getState().audio.ambienceShotDuck });
+    const rest = read();
+    const shots0 = sh.getState().audio.shotSoundCount;
+    sh.simulate({ fire: true }, 1 / 60, 1 / 60, { renderNow: false });
+    const shots = sh.getState().audio.shotSoundCount - shots0;
+    await new Promise((r) => setTimeout(r, 60));
+    const dipped = read();
+    sh.simulate({}, 1 / 60, 1 / 60, { renderNow: false });
+    await new Promise((r) => setTimeout(r, 1500));
+    return { rest, dipped, back: read(), shots, playing: sh.getState().audio.mix.musicPlaying };
+  });
+  console.log('shot duck ' + JSON.stringify(duck));
+  check(duck.shots === 1 && duck.rest.amb > 0.97 && duck.dipped.amb < 0.85 && duck.back.amb > 0.95, 'a gunshot dips the ambience for a moment, then it recovers', JSON.stringify(duck));
+  check(duck.rest.music > 0.97 && duck.dipped.music < 0.85 && duck.back.music > 0.95, 'a gunshot dips the music for a moment, then it recovers', JSON.stringify(duck));
+  await page.evaluate(() => window.__sh.setMusicState('off'));
+
   // Older iOS: the silent keepalive element pauses with the page.
   await page.close(); // two software-rendered games at once starve each other
   const phone = await (await browser.newContext({

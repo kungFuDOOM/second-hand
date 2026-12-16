@@ -168,6 +168,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let worldSfxBus = null;
   let ambienceBus = null;
   let ambienceDuck = null;
+  let ambienceShotDuck = null; // short dip on every shot, on top of the fight duck
   let ambienceDucked = false;
 
   // Dual always-running designed ambience loops (`amb-then.mp3`, `amb-now.mp3`).
@@ -472,8 +473,10 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     ambienceHighpass.type = 'highpass';
     ambienceHighpass.frequency.value = AMBIENCE_HIGHPASS_HZ;
     ambienceHighpass.Q.value = 0.707;
+    ambienceShotDuck = ctx.createGain();
     ambienceBus.connect(ambienceDuck);
-    ambienceDuck.connect(ambienceHighpass);
+    ambienceDuck.connect(ambienceShotDuck);
+    ambienceShotDuck.connect(ambienceHighpass);
     ambienceHighpass.connect(worldBus);
 
     // Dual crossfaded bed gain nodes for `amb-then.mp3` and `amb-now.mp3`.
@@ -1049,6 +1052,22 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let shotRoundRobin = 0;
 
   /**
+   * Gunfire sidechain: the music and the ambience (rain, wind, room tone) dip for a moment under
+   * each shot and come back up between bursts, so gunfire always reads on top of the mix.
+   */
+  function duckForShot(musicDepth, ambienceDepth) {
+    mixer.duckForShot(musicDepth);
+    if (!ambienceShotDuck || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const g = ambienceShotDuck.gain;
+    const target = Math.min(ambienceDepth, g.value);
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.setTargetAtTime(target, now, 0.006);
+    g.setTargetAtTime(1, now + 0.06, 0.25);
+  }
+
+  /**
    * Plays the next round robin variant of the firing weapon's sample with +-2% pitch,
    * starting on frame 0 so the transient matches the muzzle flash. Voice cap 6.
    */
@@ -1064,6 +1083,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     const indoor = timeline === 1;
 
     playGunTail(gunBus, now, indoor);
+    duckForShot(0.55, 0.6);
 
     if (!gunBuffer) {
       // Sample still decoding: a short noise report so the shot is never silent.
@@ -1272,6 +1292,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     const enemyBuffer = sampleSpecs.enemyShot.buffer;
     const panner = createPositionalPanner(worldPos);
     const outBus = worldSfxBus || sfxBus;
+    duckForShot(0.75, 0.8);
 
     if (enemyBuffer) {
       enforceVoiceCap(activeEnemyShotVoices, MAX_ENEMY_SHOT_VOICES, now);
@@ -1421,6 +1442,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     } else {
       out.connect(bus);
     }
+    // The blast takes the music and the rain right down for a moment, so it lands.
+    duckForShot(0.3, 0.35);
     synthBurst(out, { type: 'bandpass', f0: 2600, f1: 900, dur: 0.09, gain: 1.1, q: 0.7 });
     synthBurst(out, { type: 'lowpass', f0: 2200, f1: 140, dur: 0.9 * s, gain: 1.35, q: 0.6 });
     synthTone(out, { type: 'sine', f0: 84, f1: 34, dur: 0.42, gain: 0.95 });
@@ -1718,7 +1741,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     duckPoll -= Number(dt) || 0;
     if (ctx && ambienceDuck && duckPoll <= 0) {
       duckPoll = 0.25;
-      const ducked = Boolean(ambienceFight || mixer.getDebug().voicePlaying);
+      const ducked = Boolean(ambienceFight || mixer.isVoicePlaying());
       if (ducked !== ambienceDucked) {
         ambienceDucked = ducked;
         ambienceDuck.gain.setTargetAtTime(ducked ? AMBIENCE_DUCK : 1, ctx.currentTime, ducked ? 0.4 : 1.0);
@@ -1795,6 +1818,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       lastShiftFilterHz,
       lastDuckAmount,
       mix: mixer.getDebug(),
+      ambienceShotDuck: ambienceShotDuck ? Number(ambienceShotDuck.gain.value.toFixed(3)) : null,
     };
   }
 
