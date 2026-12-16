@@ -5,6 +5,7 @@ import { createTimeController } from './core/time.js';
 import { createEventBus } from './core/events.js';
 import { createInput, getControlPrompts, normalizeCommand } from './core/input.js';
 import { clamp } from './core/math.js';
+import { AIM_ASSIST_TUNING, createAimAssistState, stepAimAssist } from './core/aimAssist.js';
 import {
   buildLevelMerrow,
   LAYER_NOW,
@@ -333,11 +334,71 @@ function getAimFriction() {
   return 1.0 - t * 0.42;
 }
 
+// Controller and touch aim assist (see core/aimAssist.js). Mouse aim is never assisted.
+const aimAssistState = createAimAssistState();
+const _assistBest = { id: null, yaw: 0, pitch: 0, distance: 0 };
+const _assistArgs = { dt: 0, viewYaw: 0, viewPitch: 0, adsBlend: 0, steering: false, adsPressed: false, scale: 1, best: null };
+const _assistEye = new THREE.Vector3();
+const _assistAim = new THREE.Vector3();
+const _assistDir = new THREE.Vector3();
+function getAimAssist(dt, cmd, viewYaw, viewPitch, adsBlend) {
+  const device = input.activeDevice;
+  const list = enemies?.enemies;
+  let best = null;
+  if ((device === 'gamepad' || device === 'touch') && list && list.length && activeCollision && !player.dead) {
+    const tl = appState.timeline;
+    _assistEye.set(player.pos.x, player.pos.y + player.targetEyeHeight, player.pos.z);
+    let bestOff = AIM_ASSIST_TUNING.snapConeRad;
+    let bestEnemy = null;
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      if (!e.active || e.timeline !== tl || e.state === 'DEAD' || !e.getWorldAimPoint) continue;
+      e.getWorldAimPoint(_assistAim);
+      const dx = _assistAim.x - _assistEye.x;
+      const dy = _assistAim.y - _assistEye.y;
+      const dz = _assistAim.z - _assistEye.z;
+      const flat = Math.hypot(dx, dz);
+      const dist = Math.hypot(flat, dy);
+      if (dist < 1 || dist > AIM_ASSIST_TUNING.maxDistance) continue;
+      const yaw = Math.atan2(-dx, -dz);
+      const pitch = Math.atan2(dy, flat);
+      let offYaw = yaw - viewYaw;
+      if (offYaw > Math.PI) offYaw -= Math.PI * 2;
+      else if (offYaw < -Math.PI) offYaw += Math.PI * 2;
+      const off = Math.hypot(offYaw, pitch - viewPitch);
+      if (off >= bestOff) continue;
+      bestOff = off;
+      bestEnemy = e;
+      _assistBest.id = e.id;
+      _assistBest.yaw = yaw;
+      _assistBest.pitch = pitch;
+      _assistBest.distance = dist;
+    }
+    if (bestEnemy) {
+      // Only through clear air: one raycast for the chosen soldier.
+      _assistDir.set(-Math.sin(_assistBest.yaw) * Math.cos(_assistBest.pitch), Math.sin(_assistBest.pitch), -Math.cos(_assistBest.yaw) * Math.cos(_assistBest.pitch));
+      const wall = activeCollision.raycast(_assistEye, _assistDir, _assistBest.distance - 0.3);
+      if (!wall) best = _assistBest;
+    }
+  }
+  const steering = Boolean(cmd && (cmd.padX || cmd.padY || cmd.moveX || cmd.moveZ || cmd.lookX || cmd.lookY));
+  _assistArgs.dt = dt;
+  _assistArgs.viewYaw = viewYaw;
+  _assistArgs.viewPitch = viewPitch;
+  _assistArgs.adsBlend = adsBlend;
+  _assistArgs.steering = steering;
+  _assistArgs.adsPressed = Boolean(cmd?.adsPressed);
+  _assistArgs.scale = device === 'touch' ? AIM_ASSIST_TUNING.touchScale : 1;
+  _assistArgs.best = best;
+  return stepAimAssist(aimAssistState, _assistArgs);
+}
+
 const playerTickHelpers = {
   consumeRecoilPullDown(dy) {
     return cameraRig.consumeRecoilPullDown(dy);
   },
   getAimFriction,
+  getAimAssist,
 };
 
 // Subtle camera flinch on player damage (distinct from shift, which never shakes).

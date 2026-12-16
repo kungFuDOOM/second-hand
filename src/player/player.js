@@ -554,6 +554,15 @@ export function createPlayer({
       }
     }
 
+    // Controller and touch aim assist: follows a target near the crosshair while the player steers.
+    if (helpers?.getAimAssist) {
+      const assist = helpers.getAimAssist(dt, input, yaw, pitch, adsBlend);
+      if (assist && (assist.yaw || assist.pitch)) {
+        yaw = wrapAngle(yaw + assist.yaw);
+        pitch = clamp(pitch + assist.pitch, -PLAYER_TUNING.maxPitch, PLAYER_TUNING.maxPitch);
+      }
+    }
+
     // 2. Movement wish direction in world XZ from yaw (yaw = 0 faces -Z).
     const moveX = clamp(input.moveX || 0, -1, 1);
     const moveZ = clamp(input.moveZ || 0, -1, 1);

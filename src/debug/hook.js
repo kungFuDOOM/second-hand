@@ -589,6 +589,12 @@ export function createDebugHook({
       return shift ? shift.on('deny', callback) : () => {};
     },
 
+    /** Test hook: switches the active input device ('kbm', 'gamepad' or 'touch'). */
+    setInputDevice(device) {
+      input?.setActiveDevice?.(device);
+      return input ? input.activeDevice : null;
+    },
+
     /** Test hook: sets the music state directly (the director may change it again on its next tick). */
     setMusicState(state) {
       audio?.setMusicState?.(state);
