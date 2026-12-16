@@ -33,7 +33,7 @@ The Escapement pulses faintly each time it is used. Voss's sensors traced the pu
 
 Only The Sealing is built. Later maps are direction, not commitments.
 
-1. **S1 to S3, The Sealing (built).** Holt wakes from stasis in the raided base, comes out onto Line 17, breaks out through the bulkhead by shifting into 2411, crosses the arcade and market, and reaches the scrubber halls. Ends on the outro hook: someone shifted with him.
+1. **S1 to S4, The Sealing (built).** Holt wakes from stasis in the raided base, comes out onto Line 17, breaks out through the bulkhead by shifting into 2411, crosses the arcade and market, and reaches the scrubber vestibule. The halls are locked from inside, so Wren sends him round under the old harbour (the Harbour Works) to her crew door at the foot of the Lamp Stack, the Merrow lighthouse sealed inside concrete. Ends on the outro hook at the crew door: someone shifted with him.
 2. **S4, Scrubber Halls (next).** Holt meets Garrick and Wren in person. The halls hold the records of the Sealing. The first strain effects appear (bleed through, signage scramble). Wren admits she once archived the Authority's Escapement files.
 3. **S5, the second Escapement.** Voss uses his own Escapement and follows Holt across eras. Contested shifts and Recovery troopers with crossing telegraphs. Holt learns the first Escapement was Merrow Watch issue, and that it was his.
 4. **S6, Cause and effect.** What Holt does in 2411 reshapes 2650. The plaque changes. The Seal's origin is exposed: it was meant to protect Merrow, and Voss's order is the reason it never reopened. The final choice is whether to open the Seal and end the Arc.
@@ -54,6 +54,7 @@ Only The Sealing is built. Later maps are direction, not commitments.
 3. Okafor relays Voss's order and the ASF fire.
 
 ### OUTRO (17.5 s, `outro`)
+Staged in the Lamp Stack at Wren's crew door.
 1. Wren: Holt is through, the scrubber halls are behind the wall.
 2. The ASF pull out, which they never do.
 3. The Escapement ticked twice, someone shifted with Holt. The hook that sets up S5.

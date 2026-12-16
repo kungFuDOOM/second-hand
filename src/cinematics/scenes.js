@@ -194,49 +194,49 @@ const SPOTTED = {
 };
 
 // ---------------------------------------------------------------------------------------------
-// 3. OUTRO: first shift complete, scrubber halls entrance reached. About 18 s.
-// World space around the scrubber vestibule (x 18.5 to 25.7, z -3.4 to 4.2) and the market behind it.
+// 3. OUTRO: Wren's crew door reached at the foot of the Lamp Stack. About 18 s.
+// World space inside the NOW Lamp Stack (x 94.6 to 114, z -22 to -2), the crew door on its south wall.
 // ---------------------------------------------------------------------------------------------
 const OUTRO = {
   id: 'outro',
   handoff: 'blend',
   music: 'explore',
   shots: [
-    // 1. Looking back out of the gate at the market the ASF are leaving.
+    // 1. From Wren's crew door, looking back across the Lamp Stack as the ASF leave by the culvert.
     {
       dur: 5.0,
       cam: {
-        pos: [[21.4, 1.5, 1.6], [22.4, 1.6, 1.0]],
-        look: [[8.0, 1.3, 0.2]],
+        pos: [[110.6, 1.5, -4.0], [110.2, 1.6, -4.6]],
+        look: [[100.0, 1.4, -7.0], [97.6, 1.4, -7.6]],
         fov: [50, 44],
       },
     },
-    // 2. Slow arc around the vestibule.
+    // 2. Slow arc past the encased lighthouse, the old red band showing through the concrete.
     {
       dur: 5.0,
       cam: {
-        pos: [[21.4, 1.55, 2.7], [23.4, 1.5, 0.6], [21.6, 1.5, -1.9]],
-        look: [[20.4, 1.4, 0.4]],
+        pos: [[98.4, 1.6, -5.6], [97.0, 2.6, -9.0], [97.4, 3.6, -13.0]],
+        look: [[100.6, 5.2, -11.4]],
         fov: [50, 46],
       },
     },
-    // 3. Pull back and up to a wide of the hall.
+    // 3. Pull back and up to a wide of the stack, the crew door open below.
     {
       dur: 7.5,
       cam: {
-        pos: [[22.8, 1.6, 0.4], [19.6, 3.5, 0.5]],
-        look: [[25.4, 1.6, 0.4]],
+        pos: [[109.6, 2.0, -6.0], [104.0, 7.5, -19.0]],
+        look: [[110.8, 1.4, -2.0]],
         fov: [56, 64],
       },
     },
   ],
   actors: [
-    { id: 'o1', variant: 'asf', at: [10.2, 0, -0.6], yaw: -HALF_PI, clip: 'Walk' },
-    { id: 'o2', variant: 'asf', at: [11.8, 0, 1.0], yaw: -HALF_PI, clip: 'Walk' },
+    { id: 'o1', variant: 'asf', at: [104.4, 0, -6.6], yaw: HALF_PI, clip: 'Walk' },
+    { id: 'o2', variant: 'asf', at: [106.0, 0, -7.4], yaw: HALF_PI, clip: 'Walk' },
   ],
   cues: [
-    { t: 0.0, type: 'move', id: 'o1', path: [[2.0, 0, -0.6]], speed: 1.5, clip: 'Walk' },
-    { t: 0.0, type: 'move', id: 'o2', path: [[3.6, 0, 1.0]], speed: 1.5, clip: 'Walk' },
+    { t: 0.0, type: 'move', id: 'o1', path: [[97.6, 0, -7.2], [96.2, 0, -11.4], [90.0, 0, -12.0]], speed: 1.5, clip: 'Walk' },
+    { t: 0.0, type: 'move', id: 'o2', path: [[98.8, 0, -7.8], [97.0, 0, -12.4], [90.0, 0, -12.2]], speed: 1.5, clip: 'Walk' },
     { t: 5.0, type: 'despawn', id: 'o1' },
     { t: 5.0, type: 'despawn', id: 'o2' },
   ],

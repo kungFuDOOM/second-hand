@@ -2321,6 +2321,7 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
 
   // Run optional modular map section extensions (e.g. Sealing corridor) before flushing merged batches.
   const extensionHandles = {};
+  let harbourSkylineClaimed = false;
   const extraDisposers = [];
   const extraMaterials = [];
   const extraTextures = [];
@@ -2345,6 +2346,14 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
     },
     openNowEastPortal() {
       nowEastPortalOpened = true;
+    },
+    // A section with its own batcher flushes into its own group, so it can be hidden as a zone.
+    createBatcher() {
+      return new GeometryBatcher(materials);
+    },
+    // The harbour section builds the real breakwater and lighthouse, so the skyline stand ins go.
+    claimHarbourSkyline() {
+      harbourSkylineClaimed = true;
     },
     addCoverPoints(list) {
       if (Array.isArray(list)) extraCoverPoints.push(...list);
@@ -2477,14 +2486,17 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
     batcher.addBox(LAYER_THEN, 'brick', cx, cy, cz, 0.92, 1.85, 0.92, { bevel: 0.03, castShadow: false });
     batcher.addBox(LAYER_THEN, 'sandstoneTrim', cx, cy + 0.98, cz, 1.08, 0.16, 1.08, { bevel: 0.02, castShadow: false });
   }
-  // 3) Distant THEN coastal breakwater pier, jetty, and harbour lighthouse silhouette beyond the east seawall.
-  batcher.addBox(LAYER_THEN, 'sandstone', 52.0, -0.8, -24.0, 38.0, 2.8, 5.2, { castShadow: false, receiveShadow: false });
-  batcher.addBox(LAYER_THEN, 'sandstoneTrim', 52.0, 0.72, -24.0, 38.6, 0.32, 5.6, { castShadow: false, receiveShadow: false });
-  batcher.addCylinder(LAYER_THEN, 'sandstoneTrim', 67.2, 4.6, -24.0, 1.35, 1.95, 8.6, 10, { castShadow: false, receiveShadow: false });
-  batcher.addCylinder(LAYER_THEN, 'tramRed', 67.2, 6.2, -24.0, 1.56, 1.68, 1.8, 10, { castShadow: false, receiveShadow: false });
-  batcher.addCylinder(LAYER_THEN, 'ironWork', 67.2, 9.25, -24.0, 1.25, 1.35, 0.55, 10, { castShadow: false, receiveShadow: false });
-  batcher.addCylinder(LAYER_THEN, 'thenLampGlow', 67.2, 9.85, -24.0, 0.92, 0.92, 0.85, 10, { castShadow: false, receiveShadow: false });
-  batcher.addCylinder(LAYER_THEN, 'ironWork', 67.2, 10.65, -24.0, 0.12, 1.38, 0.95, 10, { castShadow: false, receiveShadow: false });
+  // 3) Distant THEN coastal breakwater pier, jetty, and harbour lighthouse silhouette beyond the east seawall
+  //    (only when no section builds the real harbour).
+  if (!harbourSkylineClaimed) {
+    batcher.addBox(LAYER_THEN, 'sandstone', 52.0, -0.8, -24.0, 38.0, 2.8, 5.2, { castShadow: false, receiveShadow: false });
+    batcher.addBox(LAYER_THEN, 'sandstoneTrim', 52.0, 0.72, -24.0, 38.6, 0.32, 5.6, { castShadow: false, receiveShadow: false });
+    batcher.addCylinder(LAYER_THEN, 'sandstoneTrim', 67.2, 4.6, -24.0, 1.35, 1.95, 8.6, 10, { castShadow: false, receiveShadow: false });
+    batcher.addCylinder(LAYER_THEN, 'tramRed', 67.2, 6.2, -24.0, 1.56, 1.68, 1.8, 10, { castShadow: false, receiveShadow: false });
+    batcher.addCylinder(LAYER_THEN, 'ironWork', 67.2, 9.25, -24.0, 1.25, 1.35, 0.55, 10, { castShadow: false, receiveShadow: false });
+    batcher.addCylinder(LAYER_THEN, 'thenLampGlow', 67.2, 9.85, -24.0, 0.92, 0.92, 0.85, 10, { castShadow: false, receiveShadow: false });
+    batcher.addCylinder(LAYER_THEN, 'ironWork', 67.2, 10.65, -24.0, 0.12, 1.38, 0.95, 10, { castShadow: false, receiveShadow: false });
+  }
   // South harbour mole pier framing the distant coastal horizon.
   batcher.addBox(LAYER_THEN, 'sandstone', 58.0, -1.0, 29.0, 44.0, 2.4, 4.4, { castShadow: false, receiveShadow: false });
 
@@ -2506,15 +2518,26 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
   const allMaterials = [...Object.values(materials), ...Object.values(signMaterials), ...extraMaterials];
 
   // Pod room view: draw only what lies west of the bulkhead (draw range, so no extra meshes).
+  // Deep in the sealed NOW harbour the whole city block is out of sight, so it can be skipped.
   let sealedView = false;
+  let cityHidden = false;
+  function syncCityMeshes() {
+    for (const mesh of mergedMeshes) {
+      const count = mesh.userData.sealedCount;
+      mesh.geometry.setDrawRange(0, sealedView ? count : Infinity);
+      mesh.visible = !cityHidden && (!sealedView || count > 0);
+    }
+    signGroup.visible = !cityHidden;
+  }
+  function setCityHidden(hidden) {
+    if (Boolean(hidden) === cityHidden) return;
+    cityHidden = Boolean(hidden);
+    syncCityMeshes();
+  }
   function setSealedView(sealed) {
     if (sealed === sealedView) return;
     sealedView = sealed;
-    for (const mesh of mergedMeshes) {
-      const count = mesh.userData.sealedCount;
-      mesh.geometry.setDrawRange(0, sealed ? count : Infinity);
-      mesh.visible = !sealed || count > 0;
-    }
+    syncCityMeshes();
     for (const mesh of signGroup.children) {
       mesh.geometry.computeBoundingBox();
       mesh.visible = !sealed || mesh.geometry.boundingBox.min.x < SEALED_VIEW_X;
@@ -2613,6 +2636,10 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
     extensions: extensionHandles,
     setQuality,
     setSealedView,
+    setCityHidden,
+    get cityHidden() {
+      return cityHidden;
+    },
     tick,
     dispose,
   };

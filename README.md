@@ -29,6 +29,9 @@ URL query flags for testing:
 - Section 1 (Ration Corridor): a cold open in NOW 2650. After the intro (Holt woken from a stasis pod in the raided Watch base), the player starts on Line 17 mid raid with a part magazine, fights one ASF group head on, and is cornered at the sealed bulkhead by a second group from the side door until the Escapement unlocks. Controls are taught by one line prompts as they matter (worded for keyboard, gamepad or touch).
 - Section 2 (First Shift): Shifting at the sealed bulkhead reveals an open sunlit 2411 stone arcade with arches, lanterns, plants, and a first-shift guidance beat leading onto Merrow market street.
 - Section 3 (THEN Market): stalls, awnings and bunting in 2411 with two ASF patrol waves; a NOW service passage and the east gate are walls in THEN and open in NOW, so shifting is the flank route out to the scrubber halls.
+- Section 4 (Harbour Works): the scrubber halls are locked, so Holt goes round under the old harbour to Wren's crew door at the foot of the Lamp Stack. The door shuts behind him in the NOW pump gallery (a crew cache restocks ammunition). In 2411 this is open harbour: the Customs Quay, the fish quay and its timber pier over the inlet, the breakwater and the lighthouse seen from the market. In 2650 it is sealed rooms: the intake hall with its open trench, Culvert 9 and the Lamp Stack. The shift rules: open 2411 water refuses a shift, the 2411 pier crosses the 2650 trench, the 2650 culvert floor crosses the 2411 storm breach, the jammed culvert shutter is open breakwater in 2411, and the 2411 lighthouse stair climbs to the 2650 lamp deck.
+
+Checks for Section 4: `node scripts/verify-harbour.mjs` (route, shift rules, doors, cache, stair, checkpoints, culling). `node scripts/measure-level.mjs` reports draw calls and triangles per viewpoint in both eras.
 
 ## Documentation
 

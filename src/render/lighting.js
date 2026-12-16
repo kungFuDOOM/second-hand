@@ -122,6 +122,67 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
       Object.freeze({ position: [-29.9, 3.6, 0.0], color: '#ff8c2c', intensity: 34.0, distance: 13, decay: 2, flicker: 0.03 }),
     ]),
   }),
+  // The Harbour Works under the Arc: enclosed, so the moon key is all but gone.
+  'harbour-gallery': Object.freeze({
+    keyIntensity: 0.12,
+    hemiIntensity: 0.34,
+    envIntensity: 0.46,
+    fogColor: '#0d1722',
+    fogDensity: 0.022,
+    shadowTarget: Object.freeze([33, 0, 0]),
+    shadowBounds: Object.freeze([-12, 12, 10, -10]),
+    points: Object.freeze([
+      Object.freeze({ position: [30.5, 5.2, 2.9], color: '#ff8a30', intensity: 44.0, distance: 16, decay: 2, flicker: 0.05 }),
+      Object.freeze({ position: [36.5, 5.2, -2.0], color: '#6ad8ff', intensity: 46.0, distance: 16, decay: 2, flicker: 0.016 }),
+      Object.freeze({ position: [39.0, 4.2, 0.4], color: '#1ef2e8', intensity: 16.0, distance: 9, decay: 2, flicker: 0.02 }),
+      Object.freeze({ position: [27.2, 3.6, 0.4], color: '#ff8c2c', intensity: 22.0, distance: 11, decay: 2, flicker: 0.03 }),
+    ]),
+  }),
+  'harbour-intake': Object.freeze({
+    keyIntensity: 0.12,
+    hemiIntensity: 0.36,
+    envIntensity: 0.5,
+    fogColor: '#0d1722',
+    fogDensity: 0.02,
+    shadowTarget: Object.freeze([54, 0, -3]),
+    shadowBounds: Object.freeze([-18, 18, 16, -16]),
+    points: Object.freeze([
+      Object.freeze({ position: [45.0, 7.4, -1.5], color: '#ff8a30', intensity: 120.0, distance: 30, decay: 2, flicker: 0.05 }),
+      Object.freeze({ position: [61.0, 7.4, -4.0], color: '#6ad8ff', intensity: 110.0, distance: 30, decay: 2, flicker: 0.016 }),
+      Object.freeze({ position: [53.0, -1.0, 0.0], color: '#1ef2e8', intensity: 26.0, distance: 14, decay: 2, flicker: 0.02 }),
+      Object.freeze({ position: [66.4, 3.2, -12.0], color: '#ff8c2c', intensity: 36.0, distance: 14, decay: 2, flicker: 0.03 }),
+    ]),
+  }),
+  'harbour-breakwater': Object.freeze({
+    keyIntensity: 0.1,
+    hemiIntensity: 0.3,
+    envIntensity: 0.42,
+    fogColor: '#0c151f',
+    fogDensity: 0.026,
+    shadowTarget: Object.freeze([82, 0, -12]),
+    shadowBounds: Object.freeze([-16, 16, 8, -8]),
+    points: Object.freeze([
+      Object.freeze({ position: [72.5, 3.2, -12.0], color: '#6ad8ff', intensity: 30.0, distance: 12, decay: 2, flicker: 0.016 }),
+      Object.freeze({ position: [80.0, 3.2, -12.0], color: '#6ad8ff', intensity: 30.0, distance: 12, decay: 2, flicker: 0.02 }),
+      Object.freeze({ position: [85.6, 3.0, -12.0], color: '#ff7814', intensity: 28.0, distance: 11, decay: 2, flicker: 0.05 }),
+      Object.freeze({ position: [91.0, 3.2, -12.0], color: '#6ad8ff', intensity: 30.0, distance: 12, decay: 2, flicker: 0.016 }),
+    ]),
+  }),
+  'harbour-stack': Object.freeze({
+    keyIntensity: 0.12,
+    hemiIntensity: 0.36,
+    envIntensity: 0.48,
+    fogColor: '#0d1722',
+    fogDensity: 0.02,
+    shadowTarget: Object.freeze([104, 0, -12]),
+    shadowBounds: Object.freeze([-14, 14, 14, -14]),
+    points: Object.freeze([
+      Object.freeze({ position: [98.0, 8.4, -18.0], color: '#ff8a30', intensity: 110.0, distance: 28, decay: 2, flicker: 0.05 }),
+      Object.freeze({ position: [112.6, 12.8, -12.0], color: '#6ad8ff', intensity: 90.0, distance: 26, decay: 2, flicker: 0.016 }),
+      Object.freeze({ position: [101.0, 6.0, -6.0], color: '#6acaff', intensity: 46.0, distance: 18, decay: 2, flicker: 0.02 }),
+      Object.freeze({ position: [110.8, 3.6, -3.2], color: '#ff8c2c', intensity: 30.0, distance: 12, decay: 2, flicker: 0.03 }),
+    ]),
+  }),
 });
 
 const THEN_ARCADE_POINTS = Object.freeze([
@@ -146,6 +207,47 @@ const THEN_ZONE_OVERRIDES = Object.freeze({
     shadowTarget: Object.freeze([-18, 0, 0]),
     shadowBounds: Object.freeze([-18, 18, 16, -16]),
     points: THEN_ARCADE_POINTS,
+  }),
+  // The open 2411 harbour: the sun does the work, the lamps only warm the shade.
+  'harbour-gallery': Object.freeze({
+    shadowTarget: Object.freeze([34, 0, 0]),
+    shadowBounds: Object.freeze([-20, 20, 16, -16]),
+    points: Object.freeze([
+      Object.freeze({ position: [33.0, 3.5, 7.6], color: '#ffc259', intensity: 7.0, distance: 12, decay: 2 }),
+      Object.freeze({ position: [43.0, 3.5, 7.6], color: '#ffc259', intensity: 7.0, distance: 12, decay: 2 }),
+      Object.freeze({ position: [35.3, 3.0, -8.2], color: '#ffba48', intensity: 8.0, distance: 12, decay: 2 }),
+      Object.freeze({ position: [29.0, 2.6, 0.0], color: '#ffce6e', intensity: 4.0, distance: 12, decay: 2 }),
+    ]),
+  }),
+  'harbour-intake': Object.freeze({
+    shadowTarget: Object.freeze([56, 0, -3]),
+    shadowBounds: Object.freeze([-20, 20, 16, -16]),
+    points: Object.freeze([
+      Object.freeze({ position: [49.2, 3.5, 0.0], color: '#ffc259', intensity: 7.0, distance: 12, decay: 2 }),
+      Object.freeze({ position: [57.0, 3.5, 0.0], color: '#ffc259', intensity: 7.0, distance: 12, decay: 2 }),
+      Object.freeze({ position: [61.0, 3.6, 5.2], color: '#ffba48', intensity: 9.0, distance: 12, decay: 2 }),
+      Object.freeze({ position: [67.4, 3.5, -12.0], color: '#ffce6e', intensity: 6.0, distance: 12, decay: 2 }),
+    ]),
+  }),
+  'harbour-breakwater': Object.freeze({
+    shadowTarget: Object.freeze([82, 0, -12]),
+    shadowBounds: Object.freeze([-18, 18, 12, -12]),
+    points: Object.freeze([
+      Object.freeze({ position: [71.5, 3.1, -10.6], color: '#ffc259', intensity: 6.0, distance: 12, decay: 2 }),
+      Object.freeze({ position: [84.0, 3.1, -10.6], color: '#ffc259', intensity: 6.0, distance: 12, decay: 2 }),
+      Object.freeze({ position: [91.0, 3.1, -10.6], color: '#ffc259', intensity: 6.0, distance: 12, decay: 2 }),
+      Object.freeze({ position: [78.0, 1.5, -12.0], color: '#ffce6e', intensity: 3.0, distance: 10, decay: 2 }),
+    ]),
+  }),
+  'harbour-stack': Object.freeze({
+    shadowTarget: Object.freeze([104, 0, -12]),
+    shadowBounds: Object.freeze([-16, 16, 16, -16]),
+    points: Object.freeze([
+      Object.freeze({ position: [104.0, 18.9, -12.0], color: '#ffd27a', intensity: 40.0, distance: 22, decay: 2 }),
+      Object.freeze({ position: [104.0, 5.6, -12.0], color: '#ffba48', intensity: 12.0, distance: 10, decay: 2 }),
+      Object.freeze({ position: [105.6, 12.2, -13.0], color: '#ffc259', intensity: 9.0, distance: 9, decay: 2 }),
+      Object.freeze({ position: [98.0, 3.0, -8.0], color: '#ffce6e', intensity: 6.0, distance: 12, decay: 2 }),
+    ]),
   }),
 });
 

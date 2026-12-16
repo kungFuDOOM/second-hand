@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { harbourZoneFor } from '../world/sealing/harbourWorks.js';
 import { PLAYER_TUNING } from '../player/player.js';
 
 /**
@@ -56,6 +57,8 @@ export function createDebugHook({
       denialSpots: lvl.denialSpots,
       vantages: lvl.vantages,
       stats: lvl.stats,
+      cityHidden: Boolean(lvl.cityHidden),
+      harbourVisible: Boolean(lvl.extensions?.['sealing-s4']?.group?.visible),
     };
   }
 
@@ -459,7 +462,7 @@ export function createDebugHook({
               ? 'ration-corridor'
               : player.pos.x < -16.2
                 ? 'then-arcade'
-                : 'merrow';
+                : harbourZoneFor(player.pos.x) || 'merrow';
         lightRig.setZone(zone);
       }
       if (cameraRig) cameraRig.snap(player);

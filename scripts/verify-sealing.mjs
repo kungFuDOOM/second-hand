@@ -674,7 +674,8 @@ async function main() {
       const sh = window.__sh;
       sh.setPaused(true);
       const tl = sh.timeline;
-      sh.simulate({ moveZ: 1 }, 3.0, 1 / 60, { renderNow: false });
+      // Far enough to enter the vestibule, short of the harbour pump gallery beyond it.
+      sh.simulate({ moveZ: 1 }, 1.4, 1 / 60, { renderNow: false });
       return {
         tl,
         x: sh.player.x,
