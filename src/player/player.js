@@ -132,6 +132,8 @@ export function createPlayer({
   let slideBoostCooldownTimer = 0;
   let sprintToFireTimer = 0;
   let strafeInput = 0;
+  // World XZ direction the player is trying to move this frame, scaled by stick or key amount.
+  const wish = { x: 0, z: 0 };
 
   // Per-tick collision & motion event signals consumed by camera.js / audio / tests.
   let lastLanded = false;
@@ -574,6 +576,8 @@ export function createPlayer({
       wishDirX = wishX / rawWishLen;
       wishDirZ = wishZ / rawWishLen;
     }
+    wish.x = wishDirX * wishScale;
+    wish.z = wishDirZ * wishScale;
 
     // 3. Timers: coyote time, jump buffer, slide boost cooldown.
     if (grounded) {
@@ -868,6 +872,7 @@ export function createPlayer({
     pos,
     vel,
     tuning: PLAYER_TUNING,
+    wish,
 
     get yaw() {
       return yaw;

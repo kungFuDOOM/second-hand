@@ -21,11 +21,17 @@ import {
   S3_WAVE2_ENEMY_SPECS,
 } from '../world/sealing/thenMarket.js';
 import {
+  FINALE,
   S4_ARMOR_SPECS,
   S4_BREAKWATER_SPECS,
+  S4_STACK_DECK_SPECS,
+  S4_STACK_RETREAT,
+  S4_STACK_WAVE1_SPECS,
+  S4_STACK_WAVE2_SPECS,
   S4_INTAKE_NOW_SPECS,
   S4_INTAKE_REINF_SPECS,
   S4_INTAKE_THEN_SPECS,
+  S4_BOUNDS,
   S4_SPAWNS,
   S4_TRIGGERS,
   harbourZoneFor,
@@ -143,6 +149,18 @@ export const SEALING_STEPS = Object.freeze([
     sectionTitle: 'Harbour Works',
   }),
   Object.freeze({
+    id: 'last_stand',
+    label: 'hold the Lamp Stack',
+    sectionId: 's4-harbour-works',
+    sectionTitle: 'Harbour Works',
+  }),
+  Object.freeze({
+    id: 'charge',
+    label: 'send the charge back',
+    sectionId: 's4-harbour-works',
+    sectionTitle: 'Harbour Works',
+  }),
+  Object.freeze({
     id: 'crew_door',
     label: 'crew door reached',
     sectionId: 's4-harbour-works',
@@ -176,6 +194,17 @@ const STEP_CALLOUTS = Object.freeze({
     radio: ['CONTROL', 'See the lighthouse? In my time it is the Lamp Stack. Culvert 9 runs under the old breakwater. Use both.'],
   },
   lamp_stack: { banner: ['THE LAMP STACK', 'MERROW LIGHT, SEALED 2411'], radio: ['CONTROL', 'You are inside the stack. My door is on the south wall. Move.'] },
+  last_stand: {
+    banner: ['LAST STAND', 'HOLD THE LAMP STACK'],
+    radio: ['CONTROL', 'The door is seized in its frame. I am cutting it from my side. Give me a minute, and keep them off me.'],
+  },
+  charge: {
+    banner: ['THE CHARGE', 'SEND IT BACK'],
+    radio: [
+      'CONTROL',
+      'They set a breaching charge on the lamp deck. When it goes, the stack comes down on both of us. My stair is gone. Yours is not: climb the old lighthouse in 2411, shift onto the deck, and push it back out of their hole.',
+    ],
+  },
   crew_door: { banner: ['SECTION 4 COMPLETE', 'SCRUBBER HALLS'] },
 });
 
@@ -194,6 +223,7 @@ const STEP_WAYPOINTS = Object.freeze({
   intake_cross: () => [53.0, 0.0],
   breakwater: () => [S4_TRIGGERS.stackEnterX, -12.0],
   lamp_stack: () => [(S4_TRIGGERS.crewDoor.minX + S4_TRIGGERS.crewDoor.maxX) / 2, -2.4],
+  charge: () => [FINALE.charge.x, FINALE.charge.z],
 });
 
 // Retained alias for S1 consumers.
@@ -211,7 +241,21 @@ const S4_INTAKE_NOW_GROUP = 'sealing-s4-intake-now';
 const S4_REINF_GROUP = 'sealing-s4-intake-reinf';
 const S4_BREAKWATER_GROUP = 'sealing-s4-breakwater';
 const S4_ARMOR_GROUP = 'sealing-s4-armor';
-const S4_GROUPS = [S4_INTAKE_THEN_GROUP, S4_INTAKE_NOW_GROUP, S4_REINF_GROUP, S4_BREAKWATER_GROUP];
+const S4_STACK_W1_GROUP = 'sealing-s4-stack-w1';
+const S4_STACK_DECK_GROUP = 'sealing-s4-stack-deck';
+const S4_STACK_W2_GROUP = 'sealing-s4-stack-w2';
+const S4_STACK_GROUPS = [S4_STACK_W1_GROUP, S4_STACK_DECK_GROUP, S4_STACK_W2_GROUP];
+const S4_GROUPS = [S4_INTAKE_THEN_GROUP, S4_INTAKE_NOW_GROUP, S4_REINF_GROUP, S4_BREAKWATER_GROUP, ...S4_STACK_GROUPS];
+// The last stand: the cutter blows the wall once the first wave thins (or at the latest), a second
+// wave follows, and the ASF pull out when Wren's door is nearly through (or everyone is down).
+const LAST_STAND_SECONDS = 75;
+const BREACH_EARLIEST = 18;
+const BREACH_LATEST = 30;
+const WAVE2_AFTER_BREACH = 9;
+const REVEAL_HOLD = 7.5;
+// The charge: time on the fuse from the moment Wren spots it, then the payoff before the door opens.
+const CHARGE_SECONDS = 45;
+const PAYOFF_HOLD = 6.5;
 // The hall calls in its reserve once this few are left standing (or after this long).
 const REINF_AT_ALIVE = 2;
 const REINF_AFTER_SECONDS = 75;
@@ -225,8 +269,27 @@ const INTAKE_STEP_INDEX = stepIndexOf('intake_cross');
 const BREAKWATER_STEP_INDEX = stepIndexOf('breakwater');
 const LAMP_STACK_STEP_INDEX = stepIndexOf('lamp_stack');
 // Default era for a checkpoint at each harbour step (where its spawn is open ground).
-const HARBOUR_STEP_TIMELINE = Object.freeze({ pump_gallery: 1, intake_cross: 0, breakwater: 0, lamp_stack: 1, crew_door: 1 });
-const HARBOUR_STEP_CHECKPOINT = Object.freeze({ pump_gallery: 4, intake_cross: 4, breakwater: 5, lamp_stack: 6, crew_door: 6 });
+const LAST_STAND_STEP_INDEX = stepIndexOf('last_stand');
+const CHARGE_STEP_INDEX = stepIndexOf('charge');
+const CREW_DOOR_STEP_INDEX = stepIndexOf('crew_door');
+const HARBOUR_STEP_TIMELINE = Object.freeze({
+  pump_gallery: 1,
+  intake_cross: 0,
+  breakwater: 0,
+  lamp_stack: 1,
+  last_stand: 1,
+  charge: 1,
+  crew_door: 1,
+});
+const HARBOUR_STEP_CHECKPOINT = Object.freeze({
+  pump_gallery: 4,
+  intake_cross: 4,
+  breakwater: 5,
+  lamp_stack: 6,
+  last_stand: 6,
+  charge: 7,
+  crew_door: 7,
+});
 
 function cloneSpawn(sp) {
   return {
@@ -292,6 +355,9 @@ export function createSealingMission({
     enemies.spawnGroup(S4_INTAKE_NOW_GROUP, S4_INTAKE_NOW_SPECS, { active: false });
     enemies.spawnGroup(S4_REINF_GROUP, S4_INTAKE_REINF_SPECS, { active: false });
     enemies.spawnGroup(S4_BREAKWATER_GROUP, S4_BREAKWATER_SPECS, { active: false });
+    enemies.spawnGroup(S4_STACK_W1_GROUP, S4_STACK_WAVE1_SPECS, { active: false });
+    enemies.spawnGroup(S4_STACK_DECK_GROUP, S4_STACK_DECK_SPECS, { active: false });
+    enemies.spawnGroup(S4_STACK_W2_GROUP, S4_STACK_WAVE2_SPECS, { active: false });
   }
 
   pickups?.addGroup(S1_ARMOR_GROUP, S1_ARMOR_SPECS, { active: false });
@@ -308,13 +374,26 @@ export function createSealingMission({
   let reinfReleased = false;
   let hallCallDone = false;
   let intakeSeconds = 0;
+  // Finale state.
+  let standTime = 0;
+  let breachAt = -1;
+  let wave2Released = false;
+  let revealAt = -1;
+  let revealLineAt = -1;
+  let chargeLeft = CHARGE_SECONDS;
+  let chargeBeepAt = 0;
+  let payoffAt = -1;
+  let payoffBlown = false;
+  let payoffInScene = false;
+  let blastLight = 0;
+  const blastLightPos = { x: 0, y: 0, z: 0 };
   let lastCheckpoint = null;
   let lastDevice = input ? input.activeDevice : 'kbm';
 
   // Cold open state. Time runs on the world clock, so it holds behind the title and pause overlay.
   let stepTime = 0;
   let wakeStarted = false;
-  let wave2Released = false;
+  let standWave2Released = false;
   let wakeFade = 0;
   let introPending = false; // the intro cutscene is playing; beginWake runs when it ends
   let openSeconds = 0; // from the first live wake frame to the first shift
@@ -361,6 +440,7 @@ export function createSealingMission({
       }
       if (normalized === 'checkpoint5') return stepIndexOf('breakwater');
       if (normalized === 'checkpoint6') return stepIndexOf('lamp_stack');
+      if (normalized === 'checkpoint7') return CHARGE_STEP_INDEX;
     }
     return -1;
   }
@@ -377,7 +457,9 @@ export function createSealingMission({
     if (stepId === 'pump_gallery') return S4_SPAWNS.pumpGallery;
     if (stepId === 'intake_cross') return S4_SPAWNS.intakeWest;
     if (stepId === 'breakwater') return S4_SPAWNS.breakwater;
-    if (stepId === 'lamp_stack' || stepId === 'crew_door') return S4_SPAWNS.lampStack;
+    if (stepId === 'lamp_stack' || stepId === 'last_stand') return S4_SPAWNS.lampStack;
+    if (stepId === 'charge') return S4_SPAWNS.chargeStart;
+    if (stepId === 'crew_door') return S4_SPAWNS.crewDoor;
     return S1_SPAWNS.entrance;
   }
 
@@ -444,11 +526,24 @@ export function createSealingMission({
         return 'Follow the breakwater to the lighthouse. Shift past what blocks you.';
       case 'lamp_stack':
         return "Reach Wren's crew door at the foot of the Lamp Stack (NOW).";
+      case 'last_stand': {
+        const left = Math.max(0, Math.ceil(LAST_STAND_SECONDS - standTime));
+        const asf = countAlive(S4_STACK_W1_GROUP) + countAlive(S4_STACK_DECK_GROUP) + countAlive(S4_STACK_W2_GROUP);
+        if (revealAt >= 0) return 'The ASF are pulling out. Why?';
+        return `Hold the stack while Wren cuts the door: ${formatClock(left)}. ASF: ${asf}.`;
+      }
+      case 'charge':
+        return `Push the charge off the lamp deck: ${formatClock(Math.ceil(chargeLeft))}. Climb the 2411 lighthouse, then shift.`;
       case 'crew_door':
         return 'Crew door reached.';
       default:
         return '';
     }
+  }
+
+  function formatClock(sec) {
+    const s = Math.max(0, sec | 0);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   }
 
   function syncHudObjective() {
@@ -472,7 +567,11 @@ export function createSealingMission({
                 ? 'RATION LINE 17'
                 : 'THE SEALING';
     hud.setObjective(getObjectiveLine(), { kicker, visible: true });
-    const wp = STEP_WAYPOINTS[step.id]?.();
+    // The charge: point at the old lighthouse door until Holt is up at deck height, then at the cart.
+    const wp =
+      step.id === 'charge' && player && player.pos.y < S4_BOUNDS.deckY - 1.5
+        ? [S4_SPAWNS.towerFoot.x - 2.0, S4_SPAWNS.towerFoot.z - 0.8]
+        : STEP_WAYPOINTS[step.id]?.();
     if (wp) hud.setWaypoint?.(wp[0], wp[1]);
     else hud.setWaypoint?.(NaN, NaN);
     hud.setProgress?.(stepIndex / (SEALING_STEPS.length - 1), 'THE SEALING');
@@ -714,9 +813,188 @@ export function createSealingMission({
   function applyHarbourState(stepId, { immediate = false, rebuild = false } = {}) {
     const idx = stepIndexOf(stepId);
     s4Section?.setBackDoorShut?.(idx >= PUMP_GALLERY_STEP_INDEX, { immediate });
-    s4Section?.setCrewDoorOpen?.(stepId === 'crew_door', { immediate });
+    s4Section?.setCrewDoorOpen?.(idx >= CREW_DOOR_STEP_INDEX, { immediate });
     if (idx <= PUMP_GALLERY_STEP_INDEX) cacheUsed = false;
     applyHarbourEnemies(stepId, rebuild);
+    applyFinale(stepId, rebuild);
+  }
+
+  /**
+   * The finale's set pieces for a step: the east wall whole until the last stand blows it, the
+   * charge on the deck for the charge step, and both gone (cutter sunk) after it.
+   */
+  function applyFinale(stepId, rebuild) {
+    const idx = stepIndexOf(stepId);
+    const fin = s4Section?.finale;
+    if (idx === LAST_STAND_STEP_INDEX) {
+      standTime = 0;
+      breachAt = -1;
+      standWave2Released = false;
+      revealAt = -1;
+      revealLineAt = -1;
+      fin?.setBreached(false);
+      fin?.resetCharge(false);
+      enemies?.activateGroup(S4_STACK_W1_GROUP, { alertPlayer: true, resetBeforeActivate: true });
+      enemies?.deactivateGroup(S4_STACK_DECK_GROUP);
+      enemies?.deactivateGroup(S4_STACK_W2_GROUP);
+    } else if (idx === CHARGE_STEP_INDEX) {
+      chargeLeft = CHARGE_SECONDS;
+      chargeBeepAt = 0;
+      payoffAt = -1;
+      payoffBlown = false;
+      payoffInScene = false;
+      if (!fin?.breached) fin?.setBreached(true);
+      fin?.resetCharge(true);
+      // Walking in, the troopers who are still falling back finish leaving; a reload clears them.
+      if (rebuild) for (const g of S4_STACK_GROUPS) enemies?.deactivateGroup(g);
+    } else {
+      if (idx > CHARGE_STEP_INDEX) {
+        fin?.setBreached(true);
+        if (fin?.chargePhase !== 'detonated') fin?.setSpent();
+      } else {
+        fin?.setBreached(false);
+        fin?.resetCharge(false);
+      }
+      if (rebuild || idx < LAST_STAND_STEP_INDEX) for (const g of S4_STACK_GROUPS) enemies?.deactivateGroup(g);
+    }
+  }
+
+  /** Big blast feedback: sound, shake by distance, and the borrowed light slot flaring. */
+  function blastFeedback(pos, { size = 1, shake = 1 } = {}) {
+    audio?.playExplosion?.(pos, { size });
+    const d = player ? Math.hypot(player.pos.x - pos.x, player.pos.y - pos.y, player.pos.z - pos.z) : 30;
+    cameraRig?.addShakeTrauma?.(Math.min(1, shake * (1.1 - Math.min(1, d / 40))));
+    blastLight = 1;
+    blastLightPos.x = pos.x;
+    blastLightPos.y = pos.y;
+    blastLightPos.z = pos.z;
+  }
+
+  function updateBlastLight(dt) {
+    if (blastLight <= 0) return;
+    blastLight = Math.max(0, blastLight - dt * 0.9);
+    lighting?.setBlastLight?.(blastLightPos, blastLight * blastLight);
+  }
+
+  /** The last stand: hold, the wall goes, the deck fills, then the ASF suddenly pull out. */
+  function updateLastStand(dt) {
+    const fin = s4Section?.finale;
+    const before = Math.ceil(LAST_STAND_SECONDS - standTime);
+    standTime += dt;
+    if (breachAt < 0 && standTime >= BREACH_EARLIEST && (countAlive(S4_STACK_W1_GROUP) <= 1 || standTime >= BREACH_LATEST)) {
+      breachAt = standTime;
+      fin?.setBreached(true, { blast: true });
+      fin?.resetCharge(true);
+      if (fin) blastFeedback(fin.breachCenter, { size: 1, shake: 0.9 });
+      enemies?.activateGroup(S4_STACK_DECK_GROUP, { alertPlayer: true, resetBeforeActivate: true });
+      hud?.banner?.('BREACH', 'BOARDERS ON THE LAMP DECK');
+      hud?.radio?.('CONTROL', 'They blew the east wall! A cutter is tied up under it, and they are on the deck over your head.');
+    }
+    if (breachAt >= 0 && !standWave2Released && standTime >= breachAt + WAVE2_AFTER_BREACH) {
+      standWave2Released = true;
+      enemies?.activateGroup(S4_STACK_W2_GROUP, { alertPlayer: true, resetBeforeActivate: true });
+      hud?.radio?.('ASF', 'Culvert team, in. Keep him off that door.');
+    }
+    const alive = countAlive(S4_STACK_W1_GROUP) + countAlive(S4_STACK_DECK_GROUP) + countAlive(S4_STACK_W2_GROUP);
+    if (revealAt < 0 && breachAt >= 0 && (standTime >= LAST_STAND_SECONDS || (standWave2Released && alive === 0 && standTime >= breachAt + 14))) {
+      revealAt = standTime;
+      // Every trooper still standing breaks off at once: the floor into the culvert, the deck out of the hole.
+      enemies?.retreatGroup?.(S4_STACK_W1_GROUP, S4_STACK_RETREAT.floor);
+      enemies?.retreatGroup?.(S4_STACK_W2_GROUP, S4_STACK_RETREAT.floor);
+      enemies?.retreatGroup?.(S4_STACK_DECK_GROUP, S4_STACK_RETREAT.deck);
+      hud?.radio?.('ASF', 'Charge is armed. All teams off the stack, now.');
+      revealLineAt = standTime + 2.2;
+      syncHudObjective();
+    }
+    if (revealLineAt >= 0 && standTime >= revealLineAt) {
+      revealLineAt = -1;
+      hud?.radio?.('CONTROL', 'The ASF are pulling out. They never pull out.');
+      audio?.playVoice?.('outro_wren_02');
+    }
+    if (revealAt >= 0 && standTime >= revealAt + REVEAL_HOLD) {
+      advanceStep();
+      return;
+    }
+    if (Math.ceil(LAST_STAND_SECONDS - standTime) !== before) syncHudObjective();
+  }
+
+  /** The charge: fuse running, Holt climbs, shifts and shoves it out; then the cutter goes. */
+  function updateChargeStep(dt) {
+    const fin = s4Section?.finale;
+    if (!fin) return;
+    const tl = getTimeline ? getTimeline() : 1;
+    if (payoffAt < 0) {
+      const before = Math.ceil(chargeLeft);
+      fin.updatePush(dt, player, tl);
+      if (fin.chargePhase === 'armed') {
+        chargeLeft -= dt;
+        // Short, level beeps from the device: slow, then quicker as the fuse burns down.
+        chargeBeepAt -= dt;
+        if (chargeBeepAt <= 0) {
+          chargeBeepAt = chargeLeft > 20 ? 1.0 : chargeLeft > 8 ? 0.5 : 0.25;
+          audio?.playChargeBeep?.(fin.getChargePosition(), { urgent: chargeLeft <= 8 });
+        }
+        if (chargeLeft <= 0) {
+          const at = fin.detonateInPlace();
+          if (at) blastFeedback(at, { size: 1.4, shake: 1 });
+          player.applyDamage?.(10000, { sourceId: 'charge', timeline: tl });
+          return;
+        }
+        if (Math.ceil(chargeLeft) !== before) syncHudObjective();
+      } else {
+        // Over the edge. The fall, the blast and the sinking play out in the world; with cutscenes
+        // on the sendoff frames them and hands straight on to the outro at the crew door.
+        payoffAt = 0;
+        syncHudObjective();
+        if (cutscenes?.canPlay('sendoff')) {
+          payoffInScene = cutscenes.play('sendoff', { onEnd: finishFinale });
+        }
+        if (!payoffInScene) hud?.radio?.('ASF', 'Charge over the side. It is coming down on the deck.');
+      }
+      return;
+    }
+    updatePayoff(dt);
+    if (!payoffInScene && payoffBlown && fin.cutterAge >= PAYOFF_HOLD) finishFinale();
+  }
+
+  /** The charge's fall and the cutter going up; runs in play and under the sendoff scene. */
+  function updatePayoff(dt) {
+    const fin = s4Section?.finale;
+    if (!fin || payoffAt < 0) return;
+    payoffAt += dt;
+    if (!payoffBlown && fin.chargePhase === 'detonated') {
+      payoffBlown = true;
+      blastFeedback(fin.getChargePosition(), { size: 2.2, shake: 1 });
+      if (!payoffInScene) hud?.banner?.('DIRECT HIT', 'ASF CUTTER');
+    }
+  }
+
+  /**
+   * The finale is done (scene ended or skipped, or the in play payoff has had its moment): the
+   * cutter is at the bottom, Holt is at Wren's open door, and walking in plays the outro.
+   */
+  function finishFinale() {
+    if (!active || getStepDef(stepIndex).id !== 'charge') return;
+    const fin = s4Section?.finale;
+    if (fin && !fin.cutterGone) fin.setSpent();
+    payoffInScene = false;
+    applyTimeline(1, { renderNow: false });
+    const sp = S4_SPAWNS.crewDoor;
+    player.teleport(sp.x, sp.y, sp.z, sp.yaw, sp.pitch, getCollision ? getCollision() : null);
+    cameraRig?.snap(player);
+    syncLightingZoneForPlayer();
+    advanceStep();
+  }
+
+  /**
+   * Called every frame a cutscene holds the world still: keeps the finale's set piece moving
+   * (fall, blast, fire, sinking, doors) under the sendoff.
+   */
+  function tickCinematic(dt) {
+    if (!active || !payoffInScene || dt <= 0) return;
+    s4Section?.tick?.(dt);
+    updatePayoff(dt);
+    updateBlastLight(dt);
   }
 
   /**
@@ -840,7 +1118,8 @@ export function createSealingMission({
         step.id === 'scrubber_entrance' ||
         step.id === 'pump_gallery' ||
         step.id === 'breakwater' ||
-        step.id === 'lamp_stack')
+        step.id === 'lamp_stack' ||
+        step.id === 'charge')
     ) {
       checkpoint(getSpawnForStep(step.id));
     }
@@ -1063,7 +1342,7 @@ export function createSealingMission({
           return;
         }
         if (step.id === 'ration_contact') checkContactBroken();
-        if (step.id === 'intake_cross' || step.id === 'breakwater') syncHudObjective();
+        if (step.id === 'intake_cross' || step.id === 'breakwater' || step.id === 'last_stand') syncHudObjective();
       })
     );
   }
@@ -1191,8 +1470,13 @@ export function createSealingMission({
       const tl = getTimeline ? getTimeline() : 0;
       const d = S4_TRIGGERS.crewDoor;
       const { x, z } = player.pos;
-      if (tl === 1 && x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ) advanceStep();
+      if (tl === 1 && x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ && player.pos.y < 1.0) advanceStep();
+    } else if (step.id === 'last_stand') {
+      updateLastStand(dt);
+    } else if (step.id === 'charge') {
+      updateChargeStep(dt);
     }
+    updateBlastLight(dt);
     updateCache();
     updateIntakeFight(dt);
     // Safety net: anything that ends up below the world counts as a fall, and the fall kills.
@@ -1226,6 +1510,18 @@ export function createSealingMission({
       reinfRemaining: countAlive(S4_REINF_GROUP),
       breakwaterRemaining: countAlive(S4_BREAKWATER_GROUP),
       crewDoorOpen: Boolean(s4Section?.crewDoorOpen),
+      standTime: Number(standTime.toFixed(2)),
+      breached: Boolean(s4Section?.finale?.breached),
+      breachAt: Number(breachAt.toFixed(2)),
+      standWave2Released,
+      revealAt: Number(revealAt.toFixed(2)),
+      stackRemaining:
+        countAlive(S4_STACK_W1_GROUP) + countAlive(S4_STACK_DECK_GROUP) + countAlive(S4_STACK_W2_GROUP),
+      chargeLeft: Number(chargeLeft.toFixed(2)),
+      chargePhase: s4Section?.finale?.chargePhase ?? null,
+      chargeX: Number((s4Section?.finale?.chargeX ?? 0).toFixed(3)),
+      chargePushing: Boolean(s4Section?.finale?.pushing),
+      cutterGone: Boolean(s4Section?.finale?.cutterGone),
       cacheUsed,
       wave1Remaining: countAlive(S3_WAVE1_GROUP),
       wave2Remaining: countAlive(S3_WAVE2_GROUP),
@@ -1270,6 +1566,7 @@ export function createSealingMission({
     stop,
     skipTo,
     completeStep,
+    tickCinematic,
     checkpoint,
     clearCheckpoint,
     resetSection: handleRespawn,

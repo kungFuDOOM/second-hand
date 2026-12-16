@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { FINALE, buildStackFinale } from './stackFinale.js';
+
+export { FINALE };
 
 // The Sealing, Section 4: the Harbour Works, east of the scrubber vestibule.
 // THEN 2411 is the open harbour: Customs Quay, the fish quay and its timber pier over the inlet,
@@ -76,6 +79,10 @@ export const S4_SPAWNS = Object.freeze({
   towerTop: Object.freeze({ x: 108.0, y: 10.5, z: -13.7, yaw: -Math.PI * 0.5, pitch: 0.0 }),
   // Wren's crew door at the foot of the stack (NOW).
   crewDoor: Object.freeze({ x: 110.8, y: 0.0, z: -4.6, yaw: 0.0, pitch: 0.02 }),
+  // Checkpoint 7: west of the stack's core, facing the sealed lighthouse door (open in 2411).
+  chargeStart: Object.freeze({ x: 98.4, y: 0.0, z: -12.0, yaw: -Math.PI * 0.5, pitch: 0.06 }),
+  // On the lamp deck behind the charge, facing the breach.
+  chargePush: Object.freeze({ x: 108.6, y: 10.5, z: -18.0, yaw: -Math.PI * 0.5, pitch: -0.05 }),
 });
 
 export const S4_TRIGGERS = Object.freeze({
@@ -131,6 +138,10 @@ export const S4_COVER_POINTS = Object.freeze([
   Object.freeze({ id: 'now-s4-cov-stack-barrier-n', timeline: 1, x: 100.6, y: 0.0, z: -18.4 }),
   Object.freeze({ id: 'now-s4-cov-stack-barrier-s', timeline: 1, x: 101.0, y: 0.0, z: -5.4 }),
   Object.freeze({ id: 'now-s4-cov-stack-crates', timeline: 1, x: 112.6, y: 0.0, z: -17.4 }),
+  // West faces too, for the troopers coming out of the culvert at Holt by the crew door.
+  Object.freeze({ id: 'now-s4-cov-stack-barrier-n-w', timeline: 1, x: 97.4, y: 0.0, z: -18.4 }),
+  Object.freeze({ id: 'now-s4-cov-stack-barrier-s-w', timeline: 1, x: 97.8, y: 0.0, z: -5.4 }),
+  Object.freeze({ id: 'now-s4-cov-stack-rubble-w', timeline: 1, x: 100.4, y: 0.0, z: -3.2 }),
   Object.freeze({ id: 'then-s4-cov-cottage', timeline: 0, x: 101.0, y: 0.0, z: -4.4 }),
   Object.freeze({ id: 'then-s4-cov-yard-wall', timeline: 0, x: 110.4, y: 0.0, z: -20.0 }),
 ]);
@@ -169,6 +180,30 @@ export const S4_BREAKWATER_SPECS = Object.freeze([
   asf('c1', 1, 82.6, 0.0, -13.3, Object.freeze({ minX: 69.2, maxX: 85.6, minZ: -13.6, maxZ: -10.4 })),
   asf('c2', 1, 84.8, 0.0, -10.9, Object.freeze({ minX: 69.2, maxX: 85.6, minZ: -13.6, maxZ: -10.4 })),
 ]);
+// The last stand in the Lamp Stack (NOW). They come out of the culvert mouth in two waves, and a
+// boarding party comes in through the blown east wall onto the lamp deck over Holt's head.
+const STACK_FLOOR = Object.freeze({ minX: 86.0, maxX: 113.4, minZ: -21.6, maxZ: -2.6 });
+const STACK_DECK = Object.freeze({ minX: 108.0, maxX: 113.6, minZ: -21.6, maxZ: -2.4 });
+export const S4_STACK_WAVE1_SPECS = Object.freeze([
+  asf('s1', 1, 90.6, 0.0, -11.4, STACK_FLOOR, { route: route([[96.4, -11.6], [97.6, -16.4]]) }),
+  asf('s2', 1, 89.4, 0.0, -12.8, STACK_FLOOR, { route: route([[96.4, -12.6], [97.6, -7.0]]) }),
+  asf('s3', 1, 88.2, 0.0, -12.0, STACK_FLOOR, { route: route([[96.6, -12.0], [99.4, -13.0]]) }),
+]);
+export const S4_STACK_DECK_SPECS = Object.freeze([
+  asf('d1', 1, 113.2, S4_BOUNDS.deckY, -19.2, STACK_DECK, { yaw: -Math.PI * 0.5, route: route([[111.4, -19.6], [109.2, -20.6]]) }),
+  asf('d2', 1, 113.2, S4_BOUNDS.deckY, -16.6, STACK_DECK, { yaw: -Math.PI * 0.5, route: route([[111.6, -15.6], [109.0, -7.0]]) }),
+  asf('d3', 1, 113.0, S4_BOUNDS.deckY, -17.9, STACK_DECK, { yaw: -Math.PI * 0.5, route: route([[111.8, -17.0], [109.4, -4.0]]) }),
+]);
+export const S4_STACK_WAVE2_SPECS = Object.freeze([
+  asf('s4', 1, 90.0, 0.0, -11.0, STACK_FLOOR, { route: route([[96.2, -11.0], [99.0, -19.6]]) }),
+  asf('s5', 1, 88.8, 0.0, -13.2, STACK_FLOOR, { route: route([[96.2, -13.0], [97.0, -4.0]]) }),
+]);
+// Where they fall back to once the charge is set: the floor into the culvert, the deck out of the hole.
+export const S4_STACK_RETREAT = Object.freeze({
+  floor: route([[96.6, -12.0], [91.0, -12.0]]),
+  deck: route([[112.4, -18.0], [113.6, -18.0]]),
+});
+
 // Armor: the gallery breather, the THEN fish market, the culvert and the Lamp Stack.
 export const S4_ARMOR_SPECS = Object.freeze([
   Object.freeze({ id: 'sealing-s4-armor-gallery', timeline: 1, x: 37.6, y: 0.0, z: -3.4 }),
@@ -908,7 +943,14 @@ export function buildHarbourWorksSection(ctx) {
   solid(N, 'nowConcrete', 94.6, 0, -2.0, CD0, 18.0, -1.4, 'now-s4-stack-wall-s-w', 'wall', { boxUvScale: 0.26 });
   solid(N, 'nowConcrete', CD1, 0, -2.0, 114.6, 18.0, -1.4, 'now-s4-stack-wall-s-e', 'wall', { boxUvScale: 0.26 });
   solid(N, 'nowConcrete', CD0, 3.0, -2.0, CD1, 18.0, -1.4, 'now-s4-stack-wall-s-lintel', 'wall', { boxUvScale: 0.26 });
-  solid(N, 'nowConcrete', 114.0, 0, -22.0, 114.6, 18.0, -2.0, 'now-s4-stack-wall-e', 'wall', { boxUvScale: 0.26 });
+  // East wall, built round the panel the cutter blows in at deck height (FINALE.breach).
+  {
+    const b = FINALE.breach;
+    solid(N, 'nowConcrete', 114.0, 0, -22.0, 114.6, b.y0, -2.0, 'now-s4-stack-wall-e', 'wall', { boxUvScale: 0.26 });
+    solid(N, 'nowConcrete', 114.0, b.y1, -22.0, 114.6, 18.0, -2.0, 'now-s4-stack-wall-e-top', 'wall', { boxUvScale: 0.26 });
+    solid(N, 'nowConcrete', 114.0, b.y0, -22.0, 114.6, b.y1, b.z0, 'now-s4-stack-wall-e-n', 'wall', { boxUvScale: 0.26 });
+    solid(N, 'nowConcrete', 114.0, b.y0, b.z1, 114.6, b.y1, -2.0, 'now-s4-stack-wall-e-s', 'wall', { boxUvScale: 0.26 });
+  }
   // The encased lighthouse: a concrete column, spalled to show a strip of the old red band.
   solid(N, 'nowConcreteDark', TX - 3.4, 0, TZ - 3.4, TX + 3.4, 18.0, TZ + 3.4, 'now-s4-stack-column', 'wall', { boxUvScale: 0.26 });
   vis(N, 'tramRed', TX - 3.45, 5.3, TZ - 1.6, TX - 3.38, 6.9, TZ + 0.4, noShadow);
@@ -918,7 +960,13 @@ export function buildHarbourWorksSection(ctx) {
   // Buttress ribs up the walls.
   for (let rz = -19.0; rz < -3; rz += 4.0) {
     vis(N, 'nowConcreteDark', 94.6, 0, rz - 0.35, 95.1, 18.0, rz + 0.35, { boxUvScale: 0.3 });
-    vis(N, 'nowConcreteDark', 113.5, 0, rz - 0.35, 114.0, 18.0, rz + 0.35, { boxUvScale: 0.3 });
+    if (rz > FINALE.breach.z0 && rz < FINALE.breach.z1) {
+      // This rib crosses the breach panel: the part in the panel goes with it.
+      vis(N, 'nowConcreteDark', 113.5, 0, rz - 0.35, 114.0, FINALE.breach.y0, rz + 0.35, { boxUvScale: 0.3 });
+      vis(N, 'nowConcreteDark', 113.5, FINALE.breach.y1, rz - 0.35, 114.0, 18.0, rz + 0.35, { boxUvScale: 0.3 });
+    } else {
+      vis(N, 'nowConcreteDark', 113.5, 0, rz - 0.35, 114.0, 18.0, rz + 0.35, { boxUvScale: 0.3 });
+    }
   }
   // Lamp deck at 10.5 m along the east side, over the ground floor.
   solid(N, 'darkSteel', S4_BOUNDS.deckMinX, DY - 0.4, -22.0, 114.0, DY, -2.0, 'now-s4-deck', 'floor', flat);
@@ -964,6 +1012,15 @@ export function buildHarbourWorksSection(ctx) {
   vis(N, 'sodiumEmissive', CD0 + 0.02, 2.2, 0.2, CD0 + 0.08, 2.34, 3.8, noShadow);
   for (const pz of [0.6, 2.2, 3.8]) cyl(N, 'ductMetal', CD1 - 0.25, 1.2 + pz * 0.2, pz, 0.12, 0.12, 2.4, 8, { castShadow: false });
   crate(N, CD0 + 0.5, 3.4, 0.7);
+
+  // The finale pieces: the breach panel, the cutter outside it and the ASF charge on the deck.
+  const finale = buildStackFinale({
+    createBatcher: ctx.createBatcher,
+    materials,
+    collisionNow,
+    parent: nowGroups[NOW_ZONES.length - 1],
+    layer: N,
+  });
 
   // =============================================================================================
   // Dynamic pieces: the vestibule door that shuts behind, and the crew door
@@ -1061,10 +1118,12 @@ export function buildHarbourWorksSection(ctx) {
   function setWarmupVisible(visible) {
     warmupVisible = Boolean(visible);
     syncVisibility();
+    finale.setWarmupVisible(warmupVisible);
   }
 
   function tick(dt) {
     if (dt <= 0) return;
+    finale.tick(dt);
     const backTarget = backDoorShut ? 1 : 0;
     if (backDoorProgress !== backTarget) {
       backDoorProgress = backTarget > backDoorProgress ? Math.min(1, backDoorProgress + dt * 1.6) : Math.max(0, backDoorProgress - dt * 1.6);
@@ -1086,6 +1145,7 @@ export function buildHarbourWorksSection(ctx) {
     for (const mesh of signMeshes) mesh.geometry.dispose();
     doorGeom.dispose();
     crewGeom.dispose();
+    finale.dispose();
     root.remove(group);
   }
 
@@ -1110,6 +1170,7 @@ export function buildHarbourWorksSection(ctx) {
     },
     setBackDoorShut,
     setCrewDoorOpen,
+    finale,
     setVisible,
     setWarmupVisible,
     tick,

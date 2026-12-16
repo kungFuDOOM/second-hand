@@ -10,8 +10,9 @@
  * - cues (scene time t): spawn, despawn, play { clip }, face { yaw | lookAt }, move { path[], speed, clip, after }.
  * - subtitles: { t, dur, speaker, text, voice? }. voices: { t, voice, volume?, overlap? } plays with no text.
  * - music: audio music state set when the scene starts. stageTime(t): scene time to staging set time.
- * - sfx: { t, name: enemyShot | telegraph | tick | deny | bodyHit }.
- *   events: { t, name: 'shake', trauma } or { t, name: 'stage', id } (stage: true scenes only).
+ * - sfx: { t, name: enemyShot | telegraph | tick | deny | bodyHit | explosion | chargeBeep, at?, size?, urgent? }.
+ *   events: { t, name: 'shake', trauma }, { t, name: 'stage', id } (stage: true scenes only), or
+ *   { t, name: 'hook', id }, which calls the onEvent(id) given to play().
  * - titles: { t, dur, title, place } large title card.
  * Text is user facing: plain commas and periods only.
  */
@@ -194,65 +195,114 @@ const SPOTTED = {
 };
 
 // ---------------------------------------------------------------------------------------------
-// 3. OUTRO: Wren's crew door reached at the foot of the Lamp Stack. About 18 s.
+// 3. SENDOFF: Holt shoves the ASF charge out of the breach onto their cutter. About 11 s.
+// Starts the moment the cart tips over the lip; the fall, the blast and the sinking are the real
+// finale pieces (stackFinale.js) animating in the world, the camera only frames them.
+// Breach x 114.3, y 10.5 to 14.5, z -20 to -16. Cutter deck y 2.2, bridge house x 117.2 to 122.6.
+// ---------------------------------------------------------------------------------------------
+const SENDOFF = {
+  id: 'sendoff',
+  handoff: 'fade',
+  fadeOut: 0.8,
+  shots: [
+    // 1. On the cutter's bow, looking up the stack as the cart comes out of the hole and drops.
+    {
+      dur: 2.5,
+      cam: {
+        pos: [[117.0, 3.9, -31.0], [117.2, 3.7, -30.2]],
+        look: [[115.2, 11.6, -18.2], [115.8, 6.2, -18.1], [116.4, 3.0, -18.0]],
+        fov: [52, 46],
+        ease: 'linear',
+        sway: 0.01,
+      },
+    },
+    // 2. Far out on the basin: the cutter goes up at the foot of the stack, under the Arc's sea wall.
+    {
+      dur: 4.5,
+      cam: {
+        pos: [[148.0, 8.0, -46.0], [152.0, 11.5, -50.0]],
+        look: [[118.0, 6.0, -18.0], [117.0, 7.0, -17.0]],
+        fov: [46, 50],
+        sway: 0.012,
+      },
+    },
+    // 3. From the breach, Holt's eye line: the wreck burning and rolling under.
+    {
+      dur: 4.6,
+      cam: {
+        pos: [[113.3, 12.2, -18.1], [113.7, 12.4, -17.7]],
+        look: [[119.0, 1.4, -18.4], [120.0, -1.2, -17.6]],
+        fov: [54, 50],
+        sway: 0.008,
+      },
+    },
+  ],
+  actors: [],
+  cues: [],
+  subtitles: [
+    { t: 0.2, dur: 2.2, speaker: 'ASF CUTTER', text: 'Charge over the side. It is coming down on the deck.' },
+    { t: 3.2, dur: 3.4, speaker: 'ASF CMDR VOSS', text: 'All hands, off the cutter. Leave it.' },
+    { t: 7.2, dur: 3.8, speaker: 'CONTROL', text: 'You gave it back to them. Remind me never to leave anything on your deck, Holt.' },
+  ],
+  events: [
+    { t: 2.3, name: 'shake', trauma: 0.9 },
+    { t: 3.6, name: 'shake', trauma: 0.4 },
+  ],
+};
+
+// ---------------------------------------------------------------------------------------------
+// 4. OUTRO: Wren's crew door is open at the foot of the Lamp Stack. About 15 s.
 // World space inside the NOW Lamp Stack (x 94.6 to 114, z -22 to -2), the crew door on its south wall.
+// Plays straight after the sendoff, so it fades in from its dip to black.
 // ---------------------------------------------------------------------------------------------
 const OUTRO = {
   id: 'outro',
   handoff: 'blend',
   music: 'explore',
+  fadeIn: 0.8,
   shots: [
-    // 1. From Wren's crew door, looking back across the Lamp Stack as the ASF leave by the culvert.
+    // 1. Walking up to the open crew door, the crew passage lit orange beyond it.
     {
       dur: 5.0,
       cam: {
-        pos: [[110.6, 1.5, -4.0], [110.2, 1.6, -4.6]],
-        look: [[100.0, 1.4, -7.0], [97.6, 1.4, -7.6]],
-        fov: [50, 44],
+        pos: [[109.6, 1.7, -9.0], [110.5, 1.65, -5.6]],
+        look: [[110.8, 1.5, -1.0], [110.8, 1.4, 1.5]],
+        fov: [50, 46],
       },
     },
     // 2. Slow arc past the encased lighthouse, the old red band showing through the concrete.
     {
-      dur: 5.0,
+      dur: 4.8,
       cam: {
         pos: [[98.4, 1.6, -5.6], [97.0, 2.6, -9.0], [97.4, 3.6, -13.0]],
         look: [[100.6, 5.2, -11.4]],
         fov: [50, 46],
       },
     },
-    // 3. Pull back and up to a wide of the stack, the crew door open below.
+    // 3. Pull back and up across the stack to the breach, fire light from the wreck outside.
     {
-      dur: 7.5,
+      dur: 5.4,
       cam: {
-        pos: [[109.6, 2.0, -6.0], [104.0, 7.5, -19.0]],
-        look: [[110.8, 1.4, -2.0]],
-        fov: [56, 64],
+        pos: [[106.0, 1.8, -6.0], [101.0, 6.5, -12.5]],
+        look: [[112.0, 9.0, -14.0], [114.3, 12.4, -18.0]],
+        fov: [54, 60],
       },
     },
   ],
-  actors: [
-    { id: 'o1', variant: 'asf', at: [104.4, 0, -6.6], yaw: HALF_PI, clip: 'Walk' },
-    { id: 'o2', variant: 'asf', at: [106.0, 0, -7.4], yaw: HALF_PI, clip: 'Walk' },
-  ],
-  cues: [
-    { t: 0.0, type: 'move', id: 'o1', path: [[97.6, 0, -7.2], [96.2, 0, -11.4], [90.0, 0, -12.0]], speed: 1.5, clip: 'Walk' },
-    { t: 0.0, type: 'move', id: 'o2', path: [[98.8, 0, -7.8], [97.0, 0, -12.4], [90.0, 0, -12.2]], speed: 1.5, clip: 'Walk' },
-    { t: 5.0, type: 'despawn', id: 'o1' },
-    { t: 5.0, type: 'despawn', id: 'o2' },
-  ],
+  actors: [],
+  cues: [],
   subtitles: [
     { t: 0.4, dur: 4.55, speaker: 'CONTROL', voice: 'outro_wren_01', text: "Holt, you're through. Scrubber halls, behind that wall." },
-    { t: 4.8, dur: 4.45, speaker: 'CONTROL', voice: 'outro_wren_02', text: 'The ASF are pulling out. They never pull out.' },
-    { t: 9.1, dur: 4.48, speaker: 'CONTROL', voice: 'outro_wren_03', text: 'Your Escapement ticked twice. Someone shifted with you.' },
-    { t: 13.5, dur: 3.95, speaker: 'ASF CMDR VOSS', voice: 'outro_voss_01', text: 'Run, Holt. The second hand always catches up.' },
+    { t: 5.0, dur: 4.48, speaker: 'CONTROL', voice: 'outro_wren_03', text: 'Your Escapement ticked twice. Someone shifted with you.' },
+    { t: 10.4, dur: 3.95, speaker: 'ASF CMDR VOSS', voice: 'outro_voss_01', text: 'Run, Holt. The second hand always catches up.' },
   ],
   sfx: [
-    { t: 10.3, name: 'tick' },
-    { t: 11.0, name: 'tick' },
+    { t: 6.2, name: 'tick' },
+    { t: 6.9, name: 'tick' },
   ],
 };
 
-export const CUTSCENES = Object.freeze({ intro: INTRO, spotted: SPOTTED, outro: OUTRO });
+export const CUTSCENES = Object.freeze({ intro: INTRO, spotted: SPOTTED, sendoff: SENDOFF, outro: OUTRO });
 /** Voice line ids a scene plays, for preloading. */
 export const sceneVoiceIds = ({ subtitles = [], voices = [] }) =>
   [...subtitles, ...voices].map((line) => line.voice).filter(Boolean);

@@ -123,6 +123,7 @@ export function createCinematicDirector({
   let duration = 0;
   let shotIndex = 0;
   let onEnd = null;
+  let onHook = null;
   let cues = [];
   let cueCursor = 0;
   let subs = [];
@@ -462,6 +463,12 @@ export function createCinematicDirector({
       case 'bodyHit':
         audio.playBodyHit?.(false);
         break;
+      case 'explosion':
+        audio.playExplosion?.(cue.at ? resolvePoint(cue.at) : camPos, { size: cue.size ?? 1 });
+        break;
+      case 'chargeBeep':
+        audio.playChargeBeep?.(cue.at ? resolvePoint(cue.at) : camPos, { urgent: Boolean(cue.urgent) });
+        break;
       default:
         break;
     }
@@ -470,6 +477,8 @@ export function createCinematicDirector({
   function runEvent(cue) {
     if (cue.name === 'shake') shakeAmp = cue.trauma ?? 0.4;
     if (cue.name === 'stage' && scene?.stage) stage?.show(cue.id);
+    // Hooks hand a named beat back to whoever started the scene (the mission's set pieces).
+    if (cue.name === 'hook') onHook?.(cue.id);
   }
 
   // ---------------------------------------------------------------------------
@@ -493,7 +502,7 @@ export function createCinematicDirector({
     return Boolean(isEnabled && CUTSCENES[id] && !scene && !played.has(id) && !player.dead);
   }
 
-  function play(id, { onEnd: cb = null, force = false } = {}) {
+  function play(id, { onEnd: cb = null, onEvent = null, force = false } = {}) {
     const def = CUTSCENES[id];
     if (!isEnabled || !def || scene || player.dead) return false;
     if (played.has(id) && !force) return false;
@@ -502,6 +511,7 @@ export function createCinematicDirector({
     scene = def;
     sceneId = id;
     onEnd = cb;
+    onHook = onEvent;
     t = 0;
     shotIndex = 0;
     sceneSeed = (id.length * 1.7) % 6.28;
@@ -556,6 +566,7 @@ export function createCinematicDirector({
     scene = null;
     sceneId = null;
     onEnd = null;
+    onHook = null;
     clearActors();
     if (def.stage) stage?.end();
     setTitle(null);

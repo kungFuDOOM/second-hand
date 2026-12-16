@@ -637,6 +637,9 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   // Dedicated slot in the existing 4-light pool reused momentarily for muzzle flashes
   // so no light is ever added to or removed from the scene.
   const MUZZLE_POOL_INDEX = 3;
+  // A second borrowed slot for big set piece blasts (the finale), so it never fights the muzzle flash.
+  const BLAST_POOL_INDEX = 2;
+  let blastLightActive = false;
 
   function getActivePoints(timeline = currentTimeline) {
     if (timeline === 1 && NOW_ZONE_OVERRIDES[currentZone]?.points) {
@@ -708,6 +711,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
 
     for (let i = 0; i < pointLights.length; i++) {
       if (i === MUZZLE_POOL_INDEX && muzzleLightActive) continue;
+      if (i === BLAST_POOL_INDEX && blastLightActive) continue;
       restorePointLightSlot(i);
     }
   }
@@ -740,6 +744,23 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     }
   }
 
+  /** Borrows a pooled light for an explosion flash: hot orange, fading with `strength` (0 hands it back). */
+  function setBlastLight(worldPos, strength = 0) {
+    const dst = pointLights[BLAST_POOL_INDEX];
+    if (!dst) return;
+    if (strength > 0.01 && worldPos) {
+      blastLightActive = true;
+      dst.position.set(worldPos.x, worldPos.y, worldPos.z);
+      dst.color.set('#ff9a4a');
+      dst.intensity = 140.0 * strength;
+      dst.distance = 46.0;
+      dst.decay = 1.6;
+    } else if (blastLightActive) {
+      blastLightActive = false;
+      restorePointLightSlot(BLAST_POOL_INDEX);
+    }
+  }
+
   function setTimeline(timeline) {
     const t = timeline === 1 || timeline === 'NOW' ? 1 : 0;
     currentTimeline = t;
@@ -757,6 +778,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
 
     // Swap the 4 pooled point lights in place (also cancels any transient muzzle flash borrow).
     muzzleLightActive = false;
+    blastLightActive = false;
     for (let i = 0; i < pointLights.length; i++) {
       restorePointLightSlot(i);
     }
@@ -886,7 +908,9 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     /** Puts borrowed pooled lights back on the active zone preset. */
     restorePointLights() {
       for (let i = 0; i < pointLights.length; i++) {
-        if (!(i === MUZZLE_POOL_INDEX && muzzleLightActive)) restorePointLightSlot(i);
+        if (i === MUZZLE_POOL_INDEX && muzzleLightActive) continue;
+        if (i === BLAST_POOL_INDEX && blastLightActive) continue;
+        restorePointLightSlot(i);
       }
     },
     skyDome: skyDome.mesh,
@@ -904,6 +928,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     setZone,
     setTimeline,
     setMuzzleFlashLight,
+    setBlastLight,
     tick,
     invalidateShadows,
     scheduleShadows,

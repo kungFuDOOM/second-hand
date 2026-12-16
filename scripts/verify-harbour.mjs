@@ -197,16 +197,112 @@ try {
   });
   check(culling.nowHidden === true && culling.thenHidden === false, 'the city block is culled in the sealed NOW harbour only', JSON.stringify(culling));
 
-  // 8. The crew door ends the section; a death in the harbour respawns at checkpoint 6.
-  const end = await page.evaluate(() => {
+  // 8. The finale. Reaching Wren's door starts the last stand: hold, the breach, the boarders, the
+  // second wave, then the ASF pull out and the charge is found.
+  const stand = await page.evaluate(() => {
     const sh = window.__sh;
     sh.mission.skipTo('lamp_stack', { teleport: true, renderNow: false });
     window.__walk(110.8, -5.0, 5);
-    const r = window.__walk(110.8, -2.6, 3);
-    const st = sh.mission.state;
-    return { step: r.step, door: st.crewDoorOpen, complete: st.sectionComplete };
+    window.__walk(110.8, -2.6, 3);
+    const st0 = sh.mission.state;
+    const start = { step: st0.stepId, door: st0.crewDoorOpen, left: st0.stackRemaining, obj: st0.objective, breached: st0.breached };
+    const explosions0 = sh.getState().audio.explosionSoundCount;
+    // Hold by the door (kept alive) until the wall goes.
+    let banner = '';
+    for (let i = 0; i < 31 * 4 && !sh.mission.state.breached; i++) {
+      sh.healPlayer();
+      sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
+    }
+    const st1 = sh.mission.state;
+    banner = sh.hud.bannerTitle;
+    const deckUp = sh.enemies.filter((e) => e.groupId === 'sealing-s4-stack-deck' && e.active).length;
+    const breach = { breached: st1.breached, at: st1.breachAt, deckUp, banner, boom: sh.getState().audio.explosionSoundCount - explosions0 };
+    for (let i = 0; i < 10 * 4; i++) {
+      sh.healPlayer();
+      sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
+    }
+    const wave2 = sh.mission.state.standWave2Released;
+    // Hold to the end of the clock: whoever is left breaks off and falls back.
+    for (let i = 0; i < 80 * 4 && sh.mission.state.revealAt < 0; i++) {
+      sh.healPlayer();
+      sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
+    }
+    const retreating = sh.enemies.filter((e) => e.groupId && e.groupId.startsWith('sealing-s4-stack') && e.active && e.retreating).length;
+    const st2 = sh.mission.state;
+    const reveal = { at: st2.revealAt, retreating, obj: st2.objective };
+    for (let i = 0; i < 9 * 4 && sh.mission.state.stepId === 'last_stand'; i++) {
+      sh.healPlayer();
+      sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
+    }
+    const st3 = sh.mission.state;
+    const stored = JSON.parse(sessionStorage.getItem('sh-sealing-checkpoint') || 'null');
+    const chargeStep = { step: st3.stepId, cp: stored?.checkpointNumber, phase: st3.chargePhase, left: st3.chargeLeft, wp: sh.hud.waypoint };
+    return { start, breach, wave2, reveal, chargeStep };
   });
-  check(end.step === 'crew_door' && end.door === true && end.complete === true, "reaching Wren's crew door completes the section and opens it", JSON.stringify(end));
+  check(stand.start.step === 'last_stand' && stand.start.door === false && stand.start.left === 3 && /Hold/.test(stand.start.obj) && !stand.start.breached, "reaching Wren's door starts the last stand with the door still shut", JSON.stringify(stand.start));
+  check(stand.breach.breached && stand.breach.at >= 18 && stand.breach.at <= 30.5 && stand.breach.deckUp === 3 && /BREACH/.test(stand.breach.banner) && stand.breach.boom >= 1, 'the cutter blows the east wall and boarders take the lamp deck', JSON.stringify(stand.breach));
+  check(stand.wave2 === true, 'a second wave comes out of the culvert after the breach', String(stand.wave2));
+  check(stand.reveal.at > 0 && stand.reveal.retreating >= 1 && /pulling out/.test(stand.reveal.obj), 'at the end of the clock the ASF break off and fall back', JSON.stringify(stand.reveal));
+  check(stand.chargeStep.step === 'charge' && stand.chargeStep.cp === 7 && stand.chargeStep.phase === 'armed' && stand.chargeStep.left > 40, 'the charge is found, checkpoint 7 saved, the fuse running', JSON.stringify(stand.chargeStep));
+
+  // The climb and the shove: up the 2411 stair, shift onto the 2650 deck, push the cart out of the hole.
+  const shove = await page.evaluate(() => {
+    const sh = window.__sh;
+    sh.mission.skipTo('charge', { teleport: true, renderNow: false });
+    const wpGround = sh.hud.waypoint ? { ...sh.hud.waypoint } : null;
+    sh.setTimeline(0);
+    const path = [[100.4, -12.0], [102.2, -12.0], [102.6, -10.6], [105.6, -10.2], [105.8, -13.6], [102.4, -13.8], [102.1, -10.2], [105.5, -10.2], [105.7, -13.7], [107.9, -13.7]];
+    for (const [x, z] of path) window.__walk(x, z, 5);
+    const s = window.__shift();
+    sh.simulate({}, 0.3, 1 / 60, { renderNow: false });
+    const onDeck = { ok: s.ok, y: sh.player.y, tl: sh.timeline };
+    window.__walk(108.7, -16.0, 3);
+    window.__walk(108.7, -18.0, 3);
+    const wpDeck = sh.hud.waypoint ? { ...sh.hud.waypoint } : null;
+    const usedFuse = 45 - sh.mission.state.chargeLeft;
+    // Lean on it: straight east into the cart.
+    let pushed = false;
+    for (let i = 0; i < 6 * 60 && sh.mission.state.chargePhase === 'armed'; i++) {
+      sh.simulate({ moveZ: 1, moveX: 0 }, 1 / 60, 1 / 60, { renderNow: false });
+      pushed = pushed || sh.mission.state.chargePushing;
+    }
+    const launched = { phase: sh.mission.state.chargePhase, x: sh.mission.state.chargeX, px: sh.player.x, py: sh.player.y };
+    // Keep walking into the hole: the lip holds Holt on the deck.
+    for (let i = 0; i < 60; i++) sh.simulate({ moveZ: 1, moveX: 0 }, 1 / 60, 1 / 60, { renderNow: false });
+    const held = { x: sh.player.x, y: sh.player.y };
+    const boom0 = sh.getState().audio.explosionSoundCount;
+    for (let i = 0; i < 3 * 4; i++) sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
+    const blown = { phase: sh.mission.state.chargePhase, boom: sh.getState().audio.explosionSoundCount - boom0 };
+    for (let i = 0; i < 9 * 4 && sh.mission.state.stepId === 'charge'; i++) sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
+    const st = sh.mission.state;
+    const end = { step: st.stepId, door: st.crewDoorOpen, complete: st.sectionComplete, x: sh.player.x, z: sh.player.z, y: sh.player.y, tl: sh.timeline, cutterGone: st.cutterGone };
+    // Through the door and down the crew passage.
+    sh.teleport(sh.player.x, sh.player.y, sh.player.z, -Math.PI / 2, 0.02);
+    const walked = window.__walk(110.8, 3.6, 4);
+    return { wpGround, onDeck, wpDeck, usedFuse, pushed, launched, held, blown, end, walkedZ: walked.z };
+  });
+  check(shove.wpGround && shove.wpGround.x < 101.5 && shove.wpDeck && Math.abs(shove.wpDeck.x - 110.0) < 0.5, 'the waypoint leads to the old lighthouse door, then to the charge once on the deck', JSON.stringify({ g: shove.wpGround, d: shove.wpDeck }));
+  check(shove.onDeck.ok && shove.onDeck.tl === 1 && Math.abs(shove.onDeck.y - 10.5) < 0.1 && shove.usedFuse < 30, 'the 2411 stair and a shift put Holt on the lamp deck with fuse to spare', JSON.stringify({ ...shove.onDeck, used: shove.usedFuse.toFixed(1) }));
+  check(shove.pushed && shove.launched.phase !== 'armed' && shove.launched.x >= 114.0, 'walking into the cart shoves it out of the breach', JSON.stringify(shove.launched));
+  check(shove.held.x < 114.0 && Math.abs(shove.held.y - 10.5) < 0.1, 'Holt stays on the deck behind the lip', JSON.stringify(shove.held));
+  check(shove.blown.phase === 'detonated' && shove.blown.boom >= 1, 'the charge lands on the cutter and goes up', JSON.stringify(shove.blown));
+  check(shove.end.step === 'crew_door' && shove.end.door && shove.end.complete && shove.end.tl === 1 && shove.end.y < 0.5 && shove.end.z > -6 && shove.end.cutterGone, 'the cutter sinks and Holt is at the open crew door, section complete', JSON.stringify(shove.end));
+  check(shove.walkedZ > 3.0, 'the crew passage behind the door is walkable', `z=${shove.walkedZ.toFixed(2)}`);
+
+  // The fuse runs out: the stack comes down, Holt respawns at checkpoint 7 with the charge armed again.
+  const fuse = await page.evaluate(() => {
+    const sh = window.__sh;
+    sh.mission.skipTo('charge', { teleport: true, renderNow: false });
+    let died = false;
+    for (let i = 0; i < 50 * 4 && !died; i++) {
+      sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
+      died = died || sh.player.dead;
+    }
+    for (let i = 0; i < 8 * 4 && sh.player.dead; i++) sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
+    const st = sh.mission.state;
+    return { died, dead: sh.player.dead, step: st.stepId, phase: st.chargePhase, left: st.chargeLeft, x: sh.player.x, y: sh.player.y };
+  });
+  check(fuse.died && !fuse.dead && fuse.step === 'charge' && fuse.phase === 'armed' && fuse.left > 40 && Math.abs(fuse.x - 98.4) < 0.6, 'if the fuse runs out Holt dies and the charge step restarts', JSON.stringify(fuse));
 
   const respawn = await page.evaluate(() => {
     const sh = window.__sh;
