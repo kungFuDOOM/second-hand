@@ -238,6 +238,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let playerHurtSoundCount = 0;
   let armorPickupSoundCount = 0;
   let doorWarningSoundCount = 0;
+  let explosionSoundCount = 0;
+  let chargeBeepSoundCount = 0;
   let reloadBeatSoundCount = 0;
   let reloadSampleVoiceCount = 0;
   let reloadMagOutPlayCount = 0;
@@ -1395,6 +1397,54 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   }
 
   /**
+   * A big explosion (the finale's breach and the charge): a hard crack, a falling noise body,
+   * a short sub thump, a long low rumble and scattered debris ticks. `size` scales length and
+   * weight. Positional, but with a wide reference distance because it is meant to be heard far off.
+   * No tones are held: everything is filtered noise or a sub thump under half a second.
+   */
+  function playExplosion(worldPos, { size = 1 } = {}) {
+    explosionSoundCount += 1;
+    if (!unlock() || !ctx || !whiteNoiseBuffer) return;
+    const s = Math.max(0.5, Math.min(2.5, Number(size) || 1));
+    const panner = createPositionalPanner(worldPos);
+    if (panner) {
+      panner.refDistance = 14.0;
+      panner.maxDistance = 140.0;
+      panner.rolloffFactor = 0.7;
+    }
+    const out = ctx.createGain();
+    out.gain.value = 0.95;
+    const bus = worldSfxBus || sfxBus;
+    if (panner) {
+      out.connect(panner);
+      panner.connect(bus);
+    } else {
+      out.connect(bus);
+    }
+    synthBurst(out, { type: 'bandpass', f0: 2600, f1: 900, dur: 0.09, gain: 1.1, q: 0.7 });
+    synthBurst(out, { type: 'lowpass', f0: 2200, f1: 140, dur: 0.9 * s, gain: 1.35, q: 0.6 });
+    synthTone(out, { type: 'sine', f0: 84, f1: 34, dur: 0.42, gain: 0.95 });
+    synthBurst(out, { type: 'lowpass', f0: 420, f1: 55, dur: 2.4 * s, gain: 0.7, q: 0.5, delay: 0.08 });
+    for (let i = 0; i < 6; i++) {
+      const delay = 0.25 + Math.random() * 1.1 * s;
+      synthBurst(out, { type: 'bandpass', f0: 1800 + Math.random() * 2400, f1: 700, dur: 0.05, gain: 0.25 + Math.random() * 0.2, q: 2.0, delay });
+    }
+    setTimeout(() => {
+      out.disconnect();
+      panner?.disconnect();
+    }, Math.ceil((2.8 * s + 0.6) * 1000));
+  }
+
+  /** The charge's warning beep: a short flat blip (two when urgent). No sweep, no wail. */
+  function playChargeBeep(worldPos, { urgent = false } = {}) {
+    chargeBeepSoundCount += 1;
+    if (!unlock() || !ctx) return;
+    const o = synthOut(0.55, createPositionalPanner(worldPos));
+    synthTone(o, { type: 'square', f0: 1320, dur: 0.07, gain: 0.32 });
+    if (urgent) synthTone(o, { type: 'square', f0: 1320, dur: 0.07, gain: 0.32, delay: 0.11 });
+  }
+
+  /**
    * Plays a grounded, low-end chest impact thud when the player takes damage.
    */
   function playPlayerHurt(amount = 10) {
@@ -1729,6 +1779,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       playerHurtSoundCount,
       armorPickupSoundCount,
       doorWarningSoundCount,
+      explosionSoundCount,
+      chargeBeepSoundCount,
       reloadBeatSoundCount,
       reloadMagOutLoaded: Boolean(reloadMagOutBuffer),
       reloadMagInLoaded: Boolean(reloadMagInBuffer),
@@ -1836,6 +1888,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     playEnemyShot,
     playEnemyTelegraph,
     playDoorWarning,
+    playExplosion,
+    playChargeBeep,
     playPlayerHurt,
     playReloadBeat,
     stopReloadFoley,

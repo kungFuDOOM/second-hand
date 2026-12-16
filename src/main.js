@@ -556,6 +556,8 @@ function tickCombatStage(dt, cmd) {
   pickups?.tick(worldDt, appState.timeline);
   if (mission) {
     mission.tick(worldDt);
+    // A set piece that plays under a cutscene (the finale's sendoff) keeps moving while the rest holds.
+    if (cineActive && (appState.playing || appState.testMode)) mission.tickCinematic?.(time.scaleDt(dt));
   }
 }
 

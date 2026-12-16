@@ -192,30 +192,39 @@ async function desktopRun(browser, baseUrl) {
   await advance(page, 1);
   check((await cine(page)).blending === false, 'blend finishes', '');
 
-  // 4. Outro on reaching Wren's crew door at the end of the harbour, before the banner.
+  // 4. The finale: shoving the charge out of the breach plays the sendoff, which hands straight on
+  // to the outro at Wren's open crew door, and the banner waits for both.
   await page.evaluate(() => {
-    window.__sh.mission.skipTo('lamp_stack');
+    window.__sh.mission.skipTo('charge');
     window.__sh.setTimeline(1);
-    window.__sh.teleport(110.8, 0, -4.6, 0, 0);
+    window.__sh.teleport(108.7, 10.5, -18.0, -Math.PI / 2, 0);
     window.__sh.healPlayer();
   });
   await frames(page, 3);
-  await page.evaluate(() => window.__sh.mission.completeStep());
-  await frames(page, 2);
-  const out0 = await cine(page);
-  check(out0.current === 'outro', 'outro triggers on crew_door', out0.current);
+  const pushed = await page.evaluate(() => {
+    const sh = window.__sh;
+    for (let i = 0; i < 360 && !sh.cinematics.current; i++) sh.simulate({ moveZ: 1, moveX: 0 }, 1 / 60, 1 / 60, { renderNow: false });
+    return { current: sh.cinematics.current, phase: sh.mission.state.chargePhase };
+  });
+  check(pushed.current === 'sendoff' && pushed.phase === 'falling', 'sendoff plays as the charge goes over the lip', JSON.stringify(pushed));
+  await advance(page, 4.0);
+  const send1 = await page.evaluate(() => ({ c: window.__sh.cinematics.state, phase: window.__sh.mission.state.chargePhase, banner: window.__sh.hud.bannerVisible }));
+  check(send1.c.current === 'sendoff' && send1.phase === 'detonated' && send1.banner === false, 'the charge goes up on the cutter under the sendoff', JSON.stringify({ c: send1.c.current, phase: send1.phase }));
+  await advance(page, 8.0);
+  const out0 = await page.evaluate(() => ({ c: window.__sh.cinematics.state, step: window.__sh.mission.state.stepId, door: window.__sh.mission.state.crewDoorOpen, z: window.__sh.player.z }));
+  check(out0.c.current === 'outro' && out0.step === 'crew_door' && out0.door === true && out0.z > -6, 'outro follows the sendoff at the open crew door', JSON.stringify({ c: out0.c.current, step: out0.step, z: out0.z }));
   await advance(page, 4.5);
   const out1 = await page.evaluate(() => ({ c: window.__sh.cinematics.state, banner: window.__sh.hud.bannerVisible }));
   check(out1.banner === false, 'banner held back during the outro', String(out1.banner));
   await page.screenshot({ path: path.join(SHOTS_DIR, 'cine-outro.png') });
-  await advance(page, 14.5);
+  await advance(page, 11.8);
   const out2 = await page.evaluate(() => ({ c: window.__sh.cinematics.state, banner: window.__sh.hud.bannerVisible, title: window.__sh.hud.bannerTitle }));
   check(out2.c.current === null && out2.banner === true && /SECTION 4/.test(out2.title), 'banner shows after the outro', `${out2.title}`);
 
   // 5. Once per run, durations, reset.
   const list = await page.evaluate(() => window.__sh.cinematics.list());
   const dur = Object.fromEntries(list.map((x) => [x.id, x.duration]));
-  check(dur.intro >= 45 && dur.intro <= 50 && dur.spotted >= 7 && dur.spotted <= 8.5 && dur.outro >= 15 && dur.outro <= 18, 'durations in range', JSON.stringify(dur));
+  check(dur.intro >= 45 && dur.intro <= 50 && dur.spotted >= 7 && dur.spotted <= 8.5 && dur.outro >= 14 && dur.outro <= 18 && dur.sendoff >= 10 && dur.sendoff <= 14, 'durations in range', JSON.stringify(dur));
   const again = await page.evaluate(() => window.__sh.cinematics.play('outro'));
   check(again === false, 'scene does not replay in the same run', String(again));
   const forced = await page.evaluate(() => { window.__sh.cinematics.reset(); return window.__sh.cinematics.play('outro'); });

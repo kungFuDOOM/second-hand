@@ -1259,6 +1259,9 @@ export function createEnemies({
     let wallAvoidSign = spec.timeline === 1 ? 1 : -1;
     let routeIndex = 0;
     let wallAvoidTimer = 0;
+    // Scripted fall back (orderRetreat): walk out without fighting, then stand down.
+    let retreatRoute = null;
+    let retreatIndex = 0;
 
     // Attack / telegraph / burst state
     let attackPhase = 'idle'; // 'telegraph' | 'burst' | 'cooldown'
@@ -1621,7 +1624,7 @@ export function createEnemies({
       }
 
       // Clamp to navigable bounds (optional per-spec bounds for Sealing sections, or Merrow block default).
-      if (spec.bounds) {
+      if (spec.bounds && !retreatRoute) {
         pos.x = clamp(pos.x, spec.bounds.minX, spec.bounds.maxX);
         pos.z = clamp(pos.z, spec.bounds.minZ, spec.bounds.maxZ);
       } else if (groupId === 'merrow') {
@@ -1913,6 +1916,27 @@ export function createEnemies({
 
       // 1. Perception update (strictly within enemy's own timeline).
       updatePerception(dt, collision, activeTimeline);
+
+      // Scripted fall back: no fighting, walk the points, then stand down on arrival.
+      if (retreatRoute) {
+        attackPhase = 'idle';
+        hasLineOfSight = false;
+        const wp = retreatRoute[retreatIndex];
+        if (!wp || Math.hypot(wp.x - pos.x, wp.z - pos.z) < 0.7) {
+          retreatIndex += 1;
+          if (retreatIndex >= retreatRoute.length) {
+            retreatRoute = null;
+            setActive(false);
+            return;
+          }
+        }
+        const next = retreatRoute[retreatIndex];
+        yaw = dampAngle(yaw, Math.atan2(next.x - pos.x, next.z - pos.z), ENEMY_TUNING.turnRate, dt);
+        enterState(ENEMY_STATES.CHASE);
+        moveTowards(next.x, next.z, ENEMY_TUNING.chaseSpeed * 1.15, dt, collision);
+        updateVisuals(dt);
+        return;
+      }
 
       // Scripted entry (spec.route): walk the waypoints before fighting, since there is no pathfinding.
       // Once on the ground, sighting the player ends it early.
@@ -2358,6 +2382,8 @@ export function createEnemies({
       patrolWaitTimer = 1.6;
       wallAvoidTimer = 0;
       routeIndex = 0;
+      retreatRoute = null;
+      retreatIndex = 0;
 
       attackPhase = 'idle';
       telegraphTimer = 0;
@@ -2413,6 +2439,14 @@ export function createEnemies({
       return active;
     }
 
+    function orderRetreat(points) {
+      if (!active || state === ENEMY_STATES.DEAD || !Array.isArray(points) || points.length === 0) return false;
+      retreatRoute = points.map((p) => (Array.isArray(p) ? { x: p[0], z: p[1] } : { x: p.x, z: p.z }));
+      retreatIndex = 0;
+      routeIndex = spec.route ? spec.route.length : 0;
+      return true;
+    }
+
     function alertToward(targetPos) {
       if (!active || state === ENEMY_STATES.DEAD || !targetPos) return;
       lastKnownPos.set(targetPos.x, targetPos.y ?? 0, targetPos.z);
@@ -2450,6 +2484,7 @@ export function createEnemies({
         },
         yaw: Number(yaw.toFixed(4)),
         hasLineOfSight,
+        retreating: Boolean(retreatRoute),
         attackPhase,
         telegraphActive: state === ENEMY_STATES.ATTACK && attackPhase === 'telegraph',
         telegraphRemaining: Number(Math.max(0, telegraphTimer).toFixed(3)),
@@ -2501,6 +2536,7 @@ export function createEnemies({
       },
       setActive,
       alertToward,
+      orderRetreat,
       getWorldAimPoint,
       raycast,
       hit,
@@ -2561,6 +2597,19 @@ export function createEnemies({
       if (e.groupId !== groupId) continue;
       e.setActive(false);
       count += 1;
+    }
+    return count;
+  }
+
+  // Orders every live soldier in a group to fall back along a route. pickRoute(state) may return a
+  // per soldier route; they stop fighting and stand down when they reach the last point.
+  function retreatGroup(groupId, pickRoute) {
+    let count = 0;
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (e.groupId !== groupId || !e.active) continue;
+      const route = typeof pickRoute === 'function' ? pickRoute(e.getState()) : pickRoute;
+      if (e.orderRetreat(route)) count += 1;
     }
     return count;
   }
@@ -2867,6 +2916,7 @@ export function createEnemies({
     spawnGroup,
     activateGroup,
     deactivateGroup,
+    retreatGroup,
     resetGroup,
     getGroup,
     raycast,
