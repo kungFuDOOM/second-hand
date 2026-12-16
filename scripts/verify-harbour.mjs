@@ -169,6 +169,7 @@ try {
     sh.setTimeline(0);
     const path = [[100.4, -12.0], [102.2, -12.0], [102.6, -10.6], [105.6, -10.2], [105.8, -13.6], [102.4, -13.8], [102.1, -10.2], [105.5, -10.2], [105.7, -13.7], [107.9, -13.7]];
     let p = null;
+    const trace = [];
     for (const [x, z] of path) {
       p = window.__walk(x, z, 5);
       trace.push(`${p.x.toFixed(1)},${p.y.toFixed(1)},${p.z.toFixed(1)}`);
