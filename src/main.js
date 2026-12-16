@@ -14,6 +14,7 @@ import {
 import { buildRationCorridorSection } from './world/sealing/rationCorridor.js';
 import { buildThenArcadeSection } from './world/sealing/thenArcade.js';
 import { buildThenMarketSection } from './world/sealing/thenMarket.js';
+import { buildHarbourWorksSection } from './world/sealing/harbourWorks.js';
 import { createLevelDressing } from './world/levelDressing.js';
 import { createSealingMission } from './mission/sealing.js';
 import { createShiftSystem } from './world/shift.js';
@@ -788,6 +789,13 @@ function syncSealedView() {
     inPodRoom ||
     (appState.timeline === 1 && camera.position.x < -20.5 && Math.abs(camera.position.z) < 26);
   level?.setSealedView(inSealedWest);
+  // Zone culling: the harbour is drawn only from the city eastwards, and the whole city block is
+  // skipped once the player is sealed into the NOW harbour behind the pump gallery door.
+  const harbour = level?.extensions?.['sealing-s4'];
+  if (harbour) {
+    harbour.setVisible(!inSealedWest && camera.position.x > -17, camera.position.x);
+    level.setCityHidden?.(appState.timeline === 1 && harbour.backDoorShut && camera.position.x > 27.0);
+  }
   dressing?.setSealedView?.(inSealedWest, { inPodRoom });
   atmosphere?.setSealedView?.(inSealedWest);
   pickups?.setSealedView?.(inSealedWest);
@@ -1024,7 +1032,7 @@ async function boot() {
         renderer,
         scene,
         settings,
-        extensions: [buildRationCorridorSection, buildPodBaySection, buildThenArcadeSection, buildThenMarketSection],
+        extensions: [buildRationCorridorSection, buildPodBaySection, buildThenArcadeSection, buildThenMarketSection, buildHarbourWorksSection],
       })
     ),
     createViewmodel({ vmScene, vmCamera, renderer, initialTimeline: appState.timeline, quality: settings.quality }),
@@ -1155,6 +1163,7 @@ async function boot() {
       level?.extensions?.['sealing-pod']?.setWarmupVisible(true);
       level?.extensions?.['sealing-s2']?.setWarmupVisible?.(true);
       level?.extensions?.['sealing-s3']?.setWarmupVisible?.(true);
+      level?.extensions?.['sealing-s4']?.setWarmupVisible?.(true);
       if (cutscenesEnabled) introStage.setWarmupVisible(true, camera);
       post.uniforms.uFlash.value = 0.12;
       post.uniforms.uSweepIntensity.value = 0.5;
@@ -1175,6 +1184,7 @@ async function boot() {
       level?.extensions?.['sealing-pod']?.setWarmupVisible(false);
       level?.extensions?.['sealing-s2']?.setWarmupVisible?.(false);
       level?.extensions?.['sealing-s3']?.setWarmupVisible?.(false);
+      level?.extensions?.['sealing-s4']?.setWarmupVisible?.(false);
       if (cutscenesEnabled) introStage.setWarmupVisible(false, camera);
       post.uniforms.uFlash.value = 0.0;
       post.uniforms.uSweepIntensity.value = 0.0;

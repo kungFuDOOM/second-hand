@@ -20,6 +20,7 @@ import {
   S3_WAVE1_ENEMY_SPECS,
   S3_WAVE2_ENEMY_SPECS,
 } from '../world/sealing/thenMarket.js';
+import { S4_SPAWNS, S4_TRIGGERS, harbourZoneFor } from '../world/sealing/harbourWorks.js';
 
 export const CHECKPOINT_STORAGE_KEY = 'sh-sealing-checkpoint';
 export const SHIFT_LOCKED_MESSAGE = 'The Escapement is locked. Fight through to the bulkhead.';
@@ -31,6 +32,7 @@ const OPEN_MAG = 15; // partial magazine, so the first contact really drains it
 const OPEN_RESERVE = 120;
 const LOW_MAG = 5;
 const WAKE_FADE_SECONDS = 1.1;
+const FALL_OUT_Y = -7.0; // below every floor (the trench water sits at -3.2)
 const WAKE_MAX_SECONDS = 20; // a player who stays in the pod room still gets attacked
 const POD_EXIT_X = -65.6; // past the pod room doorway
 const WAKE_END_X = -61.5; // inside the atrium, so the first contact starts there
@@ -107,6 +109,36 @@ export const SEALING_STEPS = Object.freeze([
     sectionId: 's3-market-fight',
     sectionTitle: 'Market Fight',
   }),
+  Object.freeze({
+    id: 'pump_gallery',
+    label: 'pump gallery reached',
+    sectionId: 's4-harbour-works',
+    sectionTitle: 'Harbour Works',
+  }),
+  Object.freeze({
+    id: 'intake_cross',
+    label: 'cross the intake trench',
+    sectionId: 's4-harbour-works',
+    sectionTitle: 'Harbour Works',
+  }),
+  Object.freeze({
+    id: 'breakwater',
+    label: 'follow the breakwater',
+    sectionId: 's4-harbour-works',
+    sectionTitle: 'Harbour Works',
+  }),
+  Object.freeze({
+    id: 'lamp_stack',
+    label: 'reach the lamp stack',
+    sectionId: 's4-harbour-works',
+    sectionTitle: 'Harbour Works',
+  }),
+  Object.freeze({
+    id: 'crew_door',
+    label: 'crew door reached',
+    sectionId: 's4-harbour-works',
+    sectionTitle: 'Harbour Works',
+  }),
 ]);
 
 // HUD callouts per step: the big centre banner (title, subtitle) and a radio line (speaker, text, voice id).
@@ -121,7 +153,21 @@ const STEP_CALLOUTS = Object.freeze({
   market_wave1: { banner: ['WAVE 1', 'ASF PATROL'], radio: ['ASF', 'Contact. Hold the chokepoint.', 'radio_wave1'] },
   market_wave2: { banner: ['WAVE 2', 'REINFORCEMENTS'], radio: ['ASF', 'Flank them. Walkway and alley.', 'radio_wave2'] },
   market_clear: { banner: ['MARKET CLEAR', 'SHIFT TO NOW'], radio: ['CONTROL', 'The east gate is open in NOW.', 'radio_gate'] },
-  scrubber_entrance: { banner: ['SECTION 3 COMPLETE', 'SCRUBBER HALLS'] },
+  scrubber_entrance: {
+    banner: ['SECTION 3 COMPLETE', 'HARBOUR WORKS'],
+    radio: ['CONTROL', 'The halls are locked down from inside. Go round under the old harbour. My crew door is at the foot of the Lamp Stack.'],
+  },
+  pump_gallery: {
+    banner: ['PUMP GALLERY', 'CREW CACHE'],
+    radio: ['CONTROL', 'That door will not open again. Take what you need from the cache. The shutter is jammed, but the old quay runs straight through it.'],
+  },
+  intake_cross: { radio: ['CONTROL', 'Intake hall. The trench has no bridge in your time. In 2411 the fish pier crossed right there.'] },
+  breakwater: {
+    banner: ['THE BREAKWATER', 'LAMP STACK AHEAD'],
+    radio: ['CONTROL', 'See the lighthouse? In my time it is the Lamp Stack. Culvert 9 runs under the old breakwater. Use both.'],
+  },
+  lamp_stack: { banner: ['THE LAMP STACK', 'MERROW LIGHT, SEALED 2411'], radio: ['CONTROL', 'You are inside the stack. My door is on the south wall. Move.'] },
+  crew_door: { banner: ['SECTION 4 COMPLETE', 'SCRUBBER HALLS'] },
 });
 
 // Where the radar ping and compass marker point for each step (x, z). Steps without one show none.
@@ -134,6 +180,11 @@ const STEP_WAYPOINTS = Object.freeze({
   cross_arcade: () => [S2_TRIGGERS.arcadeExitX, 0],
   arcade_exited: () => [S3_TRIGGERS.marketEngageX, 0],
   market_clear: () => [S3_TRIGGERS.scrubberEnterX, 0],
+  scrubber_entrance: () => [S4_TRIGGERS.galleryEnterX + 2, 0.4],
+  pump_gallery: () => [40.0, 0.4],
+  intake_cross: () => [53.0, 0.0],
+  breakwater: () => [S4_TRIGGERS.stackEnterX, -12.0],
+  lamp_stack: () => [(S4_TRIGGERS.crewDoor.minX + S4_TRIGGERS.crewDoor.maxX) / 2, -2.4],
 });
 
 // Retained alias for S1 consumers.
@@ -151,6 +202,10 @@ const WAVE1_STEP_INDEX = stepIndexOf('market_wave1');
 const FIRST_SHIFT_STEP_INDEX = stepIndexOf('first_shift');
 const CORNER_STEP_INDEX = stepIndexOf('bulkhead_corner');
 const ARCADE_EXITED_STEP_INDEX = stepIndexOf('arcade_exited');
+const PUMP_GALLERY_STEP_INDEX = stepIndexOf('pump_gallery');
+// Default era for a checkpoint at each harbour step (where its spawn is open ground).
+const HARBOUR_STEP_TIMELINE = Object.freeze({ pump_gallery: 1, intake_cross: 0, breakwater: 0, lamp_stack: 1, crew_door: 1 });
+const HARBOUR_STEP_CHECKPOINT = Object.freeze({ pump_gallery: 4, intake_cross: 4, breakwater: 5, lamp_stack: 6, crew_door: 6 });
 
 function cloneSpawn(sp) {
   return {
@@ -199,6 +254,7 @@ export function createSealingMission({
   const podSection = level?.extensions?.['sealing-pod'] || null;
   const s2Section = level?.extensions?.['sealing-s2'] || null;
   const s3Section = level?.extensions?.['sealing-s3'] || null;
+  const s4Section = level?.extensions?.['sealing-s4'] || null;
 
   // Register every S1 group up front (dormant until the mission is active so sandbox tests see the
   // original 6 Merrow enemies and 0 new shaders compile at runtime). The S1 range plates stay
@@ -221,6 +277,7 @@ export function createSealingMission({
   let escapementUnlocked = false;
   let firstShiftDone = false;
   let sectionComplete = false;
+  let cacheUsed = false;
   let lastCheckpoint = null;
   let lastDevice = input ? input.activeDevice : 'kbm';
 
@@ -269,6 +326,11 @@ export function createSealingMission({
       if (normalized === 'checkpoint3' || normalized === 'scrubber') {
         return stepIndexOf('scrubber_entrance');
       }
+      if (normalized === 's4' || normalized === 's4-harbour-works' || normalized === 'checkpoint4' || normalized === 'harbour') {
+        return PUMP_GALLERY_STEP_INDEX;
+      }
+      if (normalized === 'checkpoint5') return stepIndexOf('breakwater');
+      if (normalized === 'checkpoint6') return stepIndexOf('lamp_stack');
     }
     return -1;
   }
@@ -282,10 +344,15 @@ export function createSealingMission({
     if (stepId === 'market_wave1' || stepId === 'market_wave2') return S3_SPAWNS.wave1Start;
     if (stepId === 'market_clear') return S3_SPAWNS.gateApproach;
     if (stepId === 'scrubber_entrance') return S3_SPAWNS.scrubberEntrance;
+    if (stepId === 'pump_gallery') return S4_SPAWNS.pumpGallery;
+    if (stepId === 'intake_cross') return S4_SPAWNS.intakeWest;
+    if (stepId === 'breakwater') return S4_SPAWNS.breakwater;
+    if (stepId === 'lamp_stack' || stepId === 'crew_door') return S4_SPAWNS.lampStack;
     return S1_SPAWNS.entrance;
   }
 
   function getDefaultTimelineForStep(stepId) {
+    if (stepId in HARBOUR_STEP_TIMELINE) return HARBOUR_STEP_TIMELINE[stepId];
     return stepIndexOf(stepId) <= FIRST_SHIFT_STEP_INDEX || stepId === 'scrubber_entrance' ? 1 : 0;
   }
 
@@ -293,6 +360,7 @@ export function createSealingMission({
   function getCheckpointNumberForStep(stepId) {
     if (stepId === 'bulkhead_corner' || stepId === 'first_shift') return 1;
     if (stepId === 'scrubber_entrance') return 3;
+    if (stepId in HARBOUR_STEP_CHECKPOINT) return HARBOUR_STEP_CHECKPOINT[stepId];
     return stepIndexOf(stepId) >= ARCADE_EXITED_STEP_INDEX ? 2 : 0;
   }
 
@@ -330,7 +398,17 @@ export function createSealingMission({
       case 'market_clear':
         return 'Market clear. Shift to NOW: the east gate is open there.';
       case 'scrubber_entrance':
-        return 'Scrubber halls entrance reached.';
+        return 'The scrubber halls are sealed. Head east into the Harbour Works.';
+      case 'pump_gallery':
+        return 'The shutter is jammed. Shift: the 2411 quay runs straight through it.';
+      case 'intake_cross':
+        return 'Cross the intake trench. The 2411 fish pier spans it.';
+      case 'breakwater':
+        return 'Follow the breakwater to the lighthouse. Shift past what blocks you.';
+      case 'lamp_stack':
+        return "Reach Wren's crew door at the foot of the Lamp Stack (NOW).";
+      case 'crew_door':
+        return 'Crew door reached.';
       default:
         return '';
     }
@@ -349,9 +427,13 @@ export function createSealingMission({
         ? 'SECTION 2 COMPLETE'
         : step.id === 'scrubber_entrance'
           ? 'SECTION 3 COMPLETE'
-          : stepIndex < FIRST_SHIFT_STEP_INDEX
-            ? 'RATION LINE 17'
-            : 'THE SEALING';
+          : step.id === 'crew_door'
+            ? 'SECTION 4 COMPLETE'
+            : stepIndex >= PUMP_GALLERY_STEP_INDEX
+              ? 'HARBOUR WORKS'
+              : stepIndex < FIRST_SHIFT_STEP_INDEX
+                ? 'RATION LINE 17'
+                : 'THE SEALING';
     hud.setObjective(getObjectiveLine(), { kicker, visible: true });
     const wp = STEP_WAYPOINTS[step.id]?.();
     if (wp) hud.setWaypoint?.(wp[0], wp[1]);
@@ -445,7 +527,7 @@ export function createSealingMission({
     if (callout.radio) {
       const [speaker, text, voice] = callout.radio;
       hud.radio?.(speaker, text);
-      if (!cutscenes?.isActive) audio?.playVoice?.(voice);
+      if (voice && !cutscenes?.isActive) audio?.playVoice?.(voice);
     }
   }
 
@@ -566,7 +648,7 @@ export function createSealingMission({
     } else if (player.pos.x < S2_BOUNDS.zoneCutoffX) {
       lighting.setZone('then-arcade');
     } else {
-      lighting.setZone('merrow');
+      lighting.setZone(harbourZoneFor(player.pos.x) || 'merrow');
     }
   }
 
@@ -590,6 +672,27 @@ export function createSealingMission({
     s3Section?.setExitGuideVisible?.(stepId === 'market_clear');
   }
 
+  /** Harbour doors for a step: the vestibule door is shut from the pump gallery on, the crew door opens at the end. */
+  function applyHarbourState(stepId, { immediate = false } = {}) {
+    const idx = stepIndexOf(stepId);
+    s4Section?.setBackDoorShut?.(idx >= PUMP_GALLERY_STEP_INDEX, { immediate });
+    s4Section?.setCrewDoorOpen?.(stepId === 'crew_door', { immediate });
+    if (idx <= PUMP_GALLERY_STEP_INDEX) cacheUsed = false;
+  }
+
+  /** The crew cache in the pump gallery tops up both weapons once per visit. */
+  function updateCache() {
+    if (cacheUsed || !weapon?.restock || stepIndex < PUMP_GALLERY_STEP_INDEX) return;
+    if ((getTimeline ? getTimeline() : 1) !== 1) return;
+    const c = S4_TRIGGERS.cache;
+    if (Math.hypot(player.pos.x - c.x, player.pos.z - c.z) > c.radius || player.pos.y > 1.2) return;
+    cacheUsed = true;
+    weapon.restock();
+    audio?.playArmorPickup?.();
+    hud?.hint?.('Crew cache: ammunition topped up.', 2.6);
+    hud?.sync();
+  }
+
   /**
    * Configures the side door, enemies, weapon ammo, guidance marker,
    * and shift lock for a mission step.
@@ -602,7 +705,7 @@ export function createSealingMission({
     const step = getStepDef(stepIndex);
     escapementUnlocked = stepIndex >= FIRST_SHIFT_STEP_INDEX;
     firstShiftDone = stepIndex > FIRST_SHIFT_STEP_INDEX;
-    sectionComplete = step.id === 'arcade_exited' || step.id === 'scrubber_entrance';
+    sectionComplete = step.id === 'arcade_exited' || step.id === 'scrubber_entrance' || step.id === 'crew_door';
     stepTime = 0;
 
     if (step.id === 'cross_arcade') {
@@ -613,6 +716,7 @@ export function createSealingMission({
     }
 
     applyMarketState(step.id, { reset: teleport || fromCheckpoint });
+    applyHarbourState(step.id, { immediate: teleport || fromCheckpoint || immediateDoor });
 
     if (teleport && player) {
       const targetTimeline =
@@ -642,7 +746,10 @@ export function createSealingMission({
         step.id === 'first_shift' ||
         step.id === 'arcade_exited' ||
         step.id === 'market_clear' ||
-        step.id === 'scrubber_entrance')
+        step.id === 'scrubber_entrance' ||
+        step.id === 'pump_gallery' ||
+        step.id === 'breakwater' ||
+        step.id === 'lamp_stack')
     ) {
       checkpoint(getSpawnForStep(step.id));
     }
@@ -653,8 +760,8 @@ export function createSealingMission({
     let calloutDeferred = false;
     if (step.id === 'ration_contact' && walkedIn) {
       cutscenes?.play('spotted');
-    } else if (step.id === 'scrubber_entrance' && walkedIn && cutscenes?.canPlay('outro')) {
-      calloutDeferred = cutscenes.play('outro', { onEnd: () => showCallout('scrubber_entrance') });
+    } else if (step.id === 'crew_door' && walkedIn && cutscenes?.canPlay('outro')) {
+      calloutDeferred = cutscenes.play('outro', { onEnd: () => showCallout('crew_door') });
     }
     if (step.id !== 'wake' && !calloutDeferred) showCallout(step.id);
 
@@ -713,6 +820,8 @@ export function createSealingMission({
     pickups?.setGroupActive(S1_ARMOR_GROUP, false);
     pickups?.setGroupActive(S3_ARMOR_GROUP, false);
     s3Section?.setExitGuideVisible?.(false);
+    s4Section?.setBackDoorShut?.(false, { immediate: true });
+    s4Section?.setCrewDoorOpen?.(false, { immediate: true });
     s1Section?.setSideDoorOpen(false, { immediate: true });
     s1Section?.clearBreachWarning?.();
     s2Section?.clearGuidance?.();
@@ -892,6 +1001,7 @@ export function createSealingMission({
     s1Section?.tick?.(dt);
     s2Section?.tick?.(dt);
     s3Section?.tick?.(dt);
+    s4Section?.tick?.(dt);
     if (podSection && player) {
       podSection.tick(dt, player);
       if (active && stepIndex > 0 && !podSection.doorClosed && player.pos.x > POD_EXIT_X) podSection.setDoorClosed(true);
@@ -973,6 +1083,25 @@ export function createSealingMission({
       if (tl === 1 && player.pos.x >= S3_TRIGGERS.scrubberEnterX) {
         advanceStep();
       }
+    } else if (step.id === 'scrubber_entrance') {
+      const tl = getTimeline ? getTimeline() : 0;
+      if (tl === 1 && player.pos.x >= S4_TRIGGERS.galleryEnterX) advanceStep();
+    } else if (step.id === 'pump_gallery') {
+      if (player.pos.x >= S4_TRIGGERS.intakeEnterX) advanceStep();
+    } else if (step.id === 'intake_cross') {
+      if (player.pos.x >= S4_TRIGGERS.breakwaterEnterX) advanceStep();
+    } else if (step.id === 'breakwater') {
+      if (player.pos.x >= S4_TRIGGERS.stackEnterX) advanceStep();
+    } else if (step.id === 'lamp_stack') {
+      const tl = getTimeline ? getTimeline() : 0;
+      const d = S4_TRIGGERS.crewDoor;
+      const { x, z } = player.pos;
+      if (tl === 1 && x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ) advanceStep();
+    }
+    updateCache();
+    // Safety net: anything that ends up below the world counts as a fall, and the fall kills.
+    if (player.pos.y < FALL_OUT_Y) {
+      player.applyDamage?.(10000, { sourceId: 'fall', timeline: getTimeline ? getTimeline() : null });
     }
   }
 
@@ -994,6 +1123,9 @@ export function createSealingMission({
       firstShiftDone,
       guidanceActive: Boolean(s2Section?.guidanceActive),
       exitGuideActive: Boolean(s3Section?.exitGuideActive),
+      backDoorShut: Boolean(s4Section?.backDoorShut),
+      crewDoorOpen: Boolean(s4Section?.crewDoorOpen),
+      cacheUsed,
       wave1Remaining: countAlive(S3_WAVE1_GROUP),
       wave2Remaining: countAlive(S3_WAVE2_GROUP),
       sectionComplete,
@@ -1010,6 +1142,7 @@ export function createSealingMission({
         s1: S1_SPAWNS,
         s2: S2_SPAWNS,
         s3: S3_SPAWNS,
+        s4: S4_SPAWNS,
       },
     };
   }

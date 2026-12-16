@@ -265,6 +265,17 @@ export function createWeapon({
     return { ammo, reserve };
   }
 
+  /** Tops both weapons' reserves back up (a resupply cache). Returns the rounds added. */
+  function restock() {
+    const before = reserve + (stowed.pistol && active !== 'pistol' ? stowed.pistol.reserve : 0) + (stowed.smg && active !== 'smg' ? stowed.smg.reserve : 0);
+    reserve = tuning.maxReserve;
+    for (const id of Object.keys(stowed)) {
+      if (id !== active) stowed[id].reserve = WEAPONS[id].maxReserve;
+    }
+    const after = reserve + (stowed.pistol && active !== 'pistol' ? stowed.pistol.reserve : 0) + (stowed.smg && active !== 'smg' ? stowed.smg.reserve : 0);
+    return after - before;
+  }
+
   /** The pistol's slide stays back while its magazine is empty. */
   function syncSlide() {
     getViewmodel?.()?.setSlideLocked?.(active === 'pistol' && ammo === 0);
@@ -957,6 +968,7 @@ export function createWeapon({
     cancelReload,
     fireRound,
     setAmmo,
+    restock,
     tick,
     reset,
     getState,

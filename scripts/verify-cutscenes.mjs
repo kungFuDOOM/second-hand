@@ -192,25 +192,25 @@ async function desktopRun(browser, baseUrl) {
   await advance(page, 1);
   check((await cine(page)).blending === false, 'blend finishes', '');
 
-  // 4. Outro on reaching the scrubber entrance, before the banner.
+  // 4. Outro on reaching Wren's crew door at the end of the harbour, before the banner.
   await page.evaluate(() => {
-    window.__sh.mission.skipTo('market_clear');
+    window.__sh.mission.skipTo('lamp_stack');
     window.__sh.setTimeline(1);
-    window.__sh.teleport(19.4, 0, 0.4, -Math.PI / 2, 0);
+    window.__sh.teleport(110.8, 0, -4.6, 0, 0);
     window.__sh.healPlayer();
   });
   await frames(page, 3);
   await page.evaluate(() => window.__sh.mission.completeStep());
   await frames(page, 2);
   const out0 = await cine(page);
-  check(out0.current === 'outro', 'outro triggers on scrubber_entrance', out0.current);
+  check(out0.current === 'outro', 'outro triggers on crew_door', out0.current);
   await advance(page, 4.5);
   const out1 = await page.evaluate(() => ({ c: window.__sh.cinematics.state, banner: window.__sh.hud.bannerVisible }));
   check(out1.banner === false, 'banner held back during the outro', String(out1.banner));
   await page.screenshot({ path: path.join(SHOTS_DIR, 'cine-outro.png') });
   await advance(page, 14.5);
   const out2 = await page.evaluate(() => ({ c: window.__sh.cinematics.state, banner: window.__sh.hud.bannerVisible, title: window.__sh.hud.bannerTitle }));
-  check(out2.c.current === null && out2.banner === true && /SECTION 3/.test(out2.title), 'banner shows after the outro', `${out2.title}`);
+  check(out2.c.current === null && out2.banner === true && /SECTION 4/.test(out2.title), 'banner shows after the outro', `${out2.title}`);
 
   // 5. Once per run, durations, reset.
   const list = await page.evaluate(() => window.__sh.cinematics.list());

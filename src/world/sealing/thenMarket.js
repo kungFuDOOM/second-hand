@@ -921,7 +921,7 @@ export function buildThenMarketSection(ctx) {
 
   // THEN: the vestibule footprint is unreachable harbour edge, so a shift from inside it is denied
   // (invisible: it lies beyond the seawall, outside anything the player can see).
-  collisionThen.addFromCenterSize(23.0, 1.5, 0.4, 7.6, 3.0, 8.4, { id: 'then-s3-vestibule-denial', tag: 'bound' });
+  collisionThen.addFromCenterSize(22.55, 1.5, 0.4, 6.7, 3.0, 8.4, { id: 'then-s3-vestibule-denial', tag: 'bound' });
 
   // NOW: Enclosed Scrubber Halls Entrance Vestibule (x = 18.8..25.8, z = -3.4..+4.2, y = 0..4.3).
   addNowSolid(
@@ -968,24 +968,7 @@ export function buildThenMarketSection(ctx) {
     { id: 'now-s3-scrubber-wall-s', tag: 'wall' },
     { bevel: 0.04, boxUvScale: 0.3 }
   );
-  // Far East continuation bulkhead (sealed for S3, ready for S4 Scrubber Halls to open next PR).
-  addNowSolid(
-    'nowConcrete',
-    26.0,
-    2.2,
-    0.4,
-    0.6,
-    4.4,
-    8.6,
-    { id: 'now-s3-scrubber-end-wall', tag: 'bulkhead' },
-    { bevel: 0.05, boxUvScale: 0.3 }
-  );
-  batcher.addBox(LAYER_NOW, 'authoritySteel', 25.62, 1.9, 0.4, 0.24, 3.6, 4.2, { bevel: 0.03 });
-  batcher.addBox(LAYER_NOW, 'darkSteel', 25.48, 1.9, 0.4, 0.12, 3.6, 0.18, {});
-  batcher.addBox(LAYER_NOW, 'safetyYellow', 25.56, 0.16, 0.4, 0.28, 0.22, 4.4, {
-    castShadow: false,
-    boxUvScale: 0.9,
-  });
+  // The east end of the vestibule is the Harbour Works doorway, built by sealing/harbourWorks.js.
 
   // Interior scrubber vestibule ribs, overhead intake ducts, lighting strips, and floor guides.
   for (const rx of [20.6, 23.4]) {
@@ -1015,7 +998,6 @@ export function buildThenMarketSection(ctx) {
   });
   // Stencilled Scrubber Halls sign above the NOW East blast portal & on far end wall.
   addSignPlane(LAYER_NOW, 'noticeServicePassage', 3.4, 1.45, [17.48, 5.2, 0.4], -Math.PI * 0.5);
-  addSignPlane(LAYER_NOW, 'noticeServicePassage', 3.0, 1.3, [25.44, 2.55, 0.4], -Math.PI * 0.5);
 
   // Add all market flowers, ivy, and balcony greenery into Merrow's single instanced foliage mesh.
   addFoliageInstances(marketFoliage);
