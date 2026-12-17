@@ -2493,9 +2493,9 @@ async function main() {
     assertCheck(
       checkFailures,
       u7aChecks.initialWeapon?.ammo === 30 &&
-        u7aChecks.initialWeapon?.reserve === 120 &&
+        u7aChecks.initialWeapon?.reserve === 240 &&
         u7aChecks.initialWeapon?.reloading === false,
-      'U7a initial Sexton-45 30/120 ammo state',
+      'U7a initial Sexton-45 30/240 ammo state',
       `got ${JSON.stringify(u7aChecks.initialWeapon)}`
     );
     assertCheck(
@@ -2539,7 +2539,7 @@ async function main() {
         u7aChecks.afterDryPress?.reloadType === 'reload_empty' &&
         u7aChecks.reloadBeforeBeat?.ammo === 0 &&
         u7aChecks.reloadAfterBeat?.ammo === 30 &&
-        u7aChecks.reloadAfterBeat?.reserve === 90 &&
+        u7aChecks.reloadAfterBeat?.reserve === 210 &&
         u7aChecks.reloadComplete?.reloading === false,
       'U7a dry fire click + empty auto-reload commits on beat',
       `dry=${JSON.stringify(u7aChecks.afterDryPress)}, beforeBeat=${JSON.stringify(u7aChecks.reloadBeforeBeat)}, afterBeat=${JSON.stringify(u7aChecks.reloadAfterBeat)}, complete=${JSON.stringify(u7aChecks.reloadComplete)}`
@@ -2549,7 +2549,7 @@ async function main() {
       u7aChecks.beforeTacReload?.ammo === 25 &&
         u7aChecks.tacBeforeBeat?.ammo === 25 &&
         u7aChecks.tacAfterBeat?.ammo === 30 &&
-        u7aChecks.tacAfterBeat?.reserve === 85 &&
+        u7aChecks.tacAfterBeat?.reserve === 205 &&
         u7aChecks.tacComplete?.reloading === false,
       'U7a tactical reload commits on beat',
       `before=${JSON.stringify(u7aChecks.beforeTacReload)}, mid=${JSON.stringify(u7aChecks.tacBeforeBeat)}, after=${JSON.stringify(u7aChecks.tacAfterBeat)}, done=${JSON.stringify(u7aChecks.tacComplete)}`
@@ -2775,7 +2775,7 @@ async function main() {
         u7bChecks.postRespawnPlayer.health === 100 &&
         u7bChecks.postRespawnPlayer.armor === 50 &&
         u7bChecks.postRespawnWeapon.ammo === 30 &&
-        u7bChecks.postRespawnWeapon.reserve === 120 &&
+        u7bChecks.postRespawnWeapon.reserve === 240 &&
         u7bChecks.allEnemiesResetOnRespawn === true,
       'U7b __sh.damagePlayer(200) locks input during death drop then respawns with 100 HP, full ammo, and reset enemies',
       `death=${JSON.stringify(u7bChecks.stateRightAfterDeath)}, mid=${JSON.stringify(u7bChecks.midDeathPlayer)}, respawn=${JSON.stringify(u7bChecks.postRespawnPlayer)}, weapon=${JSON.stringify(u7bChecks.postRespawnWeapon)}, enemiesReset=${u7bChecks.allEnemiesResetOnRespawn}`

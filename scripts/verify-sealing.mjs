@@ -144,7 +144,7 @@ async function main() {
 
     const programsStart = await page.evaluate(() => window.__sh.programCount);
 
-    // Cold open boot state: awake in the NOW queue, gun in hand with a part magazine, ASF down the corridor.
+    // Cold open boot state: awake in the NOW queue, gun in hand with a full magazine, ASF down the corridor.
     const initState = await page.evaluate(() => ({
       timeline: window.__sh.timeline,
       player: window.__sh.player,
@@ -165,10 +165,10 @@ async function main() {
         initState.hud?.objectiveVisible === true &&
         initState.player?.armor === 50 &&
         initState.hud?.armor === 50 &&
-        initState.weapon.ammo === 15 &&
-        initState.weapon.reserve === 120 &&
+        initState.weapon.ammo === 30 &&
+        initState.weapon.reserve === 240 &&
         initState.storedCp?.stepId === 'wake',
-      'S1 wakes in the NOW ration line with a part magazine, locked Escapement, objective and start checkpoint',
+      'S1 wakes in the NOW ration line with a full magazine, locked Escapement, objective and start checkpoint',
       `tl=${initState.timeline}, step=${initState.mission?.stepId}, ammo=${initState.weapon.ammo}/${initState.weapon.reserve}, obj="${initState.hud?.objective}"`
     );
     assertCheck(
@@ -228,7 +228,7 @@ async function main() {
     );
 
     // Scripted competent run through the real command path: turn at a human rate, fire bursts with
-    // real spread and hitscan, reload when told to, walk on. Stops once cornered.
+    // real spread and hitscan, reload when told to (after the fight, whenever the magazine is not full), walk on. Stops once cornered.
     const run = await page.evaluate(() => {
       const sh = window.__sh;
       const steps = [];
@@ -246,7 +246,7 @@ async function main() {
             // The second wave is left alone until the corner, so all three must still be there to corner the player.
             : sh.enemies.find((e) => e.id.startsWith('sealing-s1-asf') && (step === 'bulkhead_corner' || !/asf-[346]$/.test(e.id)) && e.state !== 'DEAD' && e.hasLineOfSight);
         if (w.reloading) return foe ? { moveX: Math.sin(t * 3) } : {};
-        if (w.ammo <= 5 || (!foe && step === 'push_through' && w.ammo < 15)) return { reload: true, reloadPressed: true };
+        if (w.ammo <= 5 || (!foe && step === 'push_through' && w.ammo < 30)) return { reload: true, reloadPressed: true };
         if (!foe) {
           // Waypoints round the hall dogleg and the kiosk to the atrium exit, then the bulkhead.
           const [goalX, goalZ] =
@@ -774,7 +774,7 @@ async function main() {
       failures,
       respawned(openCheck.start) &&
         openCheck.start.step === 'wake' &&
-        openCheck.start.ammo === 15 &&
+        openCheck.start.ammo === 30 &&
         openCheck.start.contact === 3 &&
         openCheck.start.push === 0 &&
         openCheck.start.x < -64 &&

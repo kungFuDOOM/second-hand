@@ -36,6 +36,7 @@ const HEAD_ICON =
 
 const ARMOR_ABSORB_FLASH = 0.3;
 const ARMOR_PICKUP_FLASH = 0.7;
+const AMMO_PICKUP_FLASH = 0.65;
 const RADIO_LIFE_MS = 7000;
 const MAX_RADIO_LINES = 3;
 const BANNER_SECONDS = 3.2;
@@ -283,7 +284,7 @@ export function createHud({
       <div class="hud-ammo-counts">
         <span id="hud-ammo-mag" class="hud-ammo-mag">30</span>
         <span class="hud-ammo-sep">/</span>
-        <span id="hud-ammo-reserve" class="hud-ammo-reserve">120</span>
+        <span id="hud-ammo-reserve" class="hud-ammo-reserve">240</span>
       </div>
     </div>
 
@@ -739,6 +740,7 @@ export function createHud({
   let lowHealthIntensity = 0;
   let armorAbsorbTimer = 0;
   let armorPickupTimer = 0;
+  let ammoPickupTimer = 0;
 
   let hitmarkerTimer = 0;
   let hitmarkerDuration = HITMARKER_DURATION;
@@ -1395,6 +1397,7 @@ export function createHud({
     elAmmo.classList.toggle('is-low', mag > 0 && mag <= lowThreshold);
     elAmmo.classList.toggle('is-empty', mag === 0);
     elAmmo.classList.toggle('is-reloading', isReloading);
+    elAmmo.classList.toggle('is-pickup', ammoPickupTimer > 0);
 
     if (isReloading && !wasReloading) reloadWasEmpty = mag === 0;
     wasReloading = isReloading;
@@ -1543,10 +1546,25 @@ export function createHud({
 
     unsubs.push(
       events.on('pickup', (ev) => {
-        if (ev?.kind !== 'armor') return;
-        armorPickupTimer = ARMOR_PICKUP_FLASH;
-        pushTimed(elPopups, `<b>+${Math.round(ev.amount)} ARMOR</b>`, 'hud-popup is-armor', POPUP_LIFE_MS, 3);
-        syncDom();
+        if (ev?.kind === 'armor') {
+          armorPickupTimer = ARMOR_PICKUP_FLASH;
+          pushTimed(elPopups, `<b>+${Math.round(ev.amount)} ARMOR</b>`, 'hud-popup is-armor', POPUP_LIFE_MS, 3);
+          syncDom();
+          return;
+        }
+        if (ev?.kind === 'ammo') {
+          ammoPickupTimer = AMMO_PICKUP_FLASH;
+          const parts = [];
+          if (ev.smg > 0) parts.push(`+${Math.round(ev.smg)} SMG`);
+          if (ev.pistol > 0) parts.push(`+${Math.round(ev.pistol)} PISTOL`);
+          const label = ev.restock
+            ? 'AMMO RESTOCKED'
+            : parts.length > 0
+              ? parts.join(' / ')
+              : `+${Math.round(ev.amount || 0)} AMMO`;
+          pushTimed(elPopups, `<b>${label}</b>`, 'hud-popup is-ammo', POPUP_LIFE_MS, 3);
+          syncDom();
+        }
       })
     );
 
@@ -1629,6 +1647,7 @@ export function createHud({
       }
       if (armorAbsorbTimer > 0) armorAbsorbTimer = Math.max(0, armorAbsorbTimer - dt);
       if (armorPickupTimer > 0) armorPickupTimer = Math.max(0, armorPickupTimer - dt);
+      if (ammoPickupTimer > 0) ammoPickupTimer = Math.max(0, ammoPickupTimer - dt);
       for (let i = 0; i < damageArcSlots.length; i++) {
         if (damageArcSlots[i].timer > 0) {
           damageArcSlots[i].timer = Math.max(0, damageArcSlots[i].timer - dt);
@@ -1694,6 +1713,7 @@ export function createHud({
     damageFlashAlpha = 0;
     armorAbsorbTimer = 0;
     armorPickupTimer = 0;
+    ammoPickupTimer = 0;
     lowHealthIntensity = 0;
     hitmarkerTimer = 0;
     hitmarkerIsKill = false;

@@ -93,8 +93,10 @@ export const S4_TRIGGERS = Object.freeze({
   crewDoor: Object.freeze({ minX: 109.2, maxX: 112.4, minZ: -4.4, maxZ: -2.0 }),
   // The round hatch at the end of the crew passage, out of the section into the Scrubber Halls.
   hatch: Object.freeze({ x: 110.8, z: 4.6, halfX: 1.4, reach: 1.5 }),
-  // Crew cache in the pump gallery: walking up to it tops up both weapons.
-  cache: Object.freeze({ x: 30.2, z: 4.2, radius: 1.7 }),
+  // Crew caches: pump gallery (NOW), harbour start on Customs Quay (THEN), and Lamp Stack south wall before last stand (NOW).
+  cache: Object.freeze({ id: 'gallery', timeline: 1, x: 30.2, z: 4.2, radius: 1.7 }),
+  harbourCache: Object.freeze({ id: 'harbour', timeline: 0, x: 42.4, z: 3.8, radius: 2.0 }),
+  stackCache: Object.freeze({ id: 'stack', timeline: 1, x: 106.4, z: -2.6, radius: 1.7 }),
 });
 
 // The sealed NOW rooms, west to east: each is its own batch, drawn only while the camera is
@@ -558,6 +560,12 @@ export function buildHarbourWorksSection(ctx) {
   vis(T, 'ironWork', 40.9, 1.4, 6.88, 40.94, 3.0, 6.92, noShadow);
   vis(T, 'warmWood', 40.5, 0.9, 6.5, 41.3, 1.4, 7.3);
   col(T, 37.7, 0, 6.6, 38.3, 3.2, 7.2, 'then-s4-crane', 'cover');
+  // Crew cache at the start of the harbour quay (THEN): steel pallet, yellow/steel crates, and glowing salvage mark.
+  const hCache = S4_TRIGGERS.harbourCache;
+  solid(T, 'darkSteel', hCache.x - 0.75, 0, hCache.z - 0.5, hCache.x + 0.75, 0.58, hCache.z + 0.5, 'then-s4-cache-harbour', 'cover');
+  vis(T, 'safetyYellow', hCache.x - 0.68, 0.58, hCache.z - 0.42, hCache.x - 0.04, 0.88, hCache.z + 0.42);
+  vis(T, 'authoritySteel', hCache.x + 0.08, 0.58, hCache.z - 0.38, hCache.x + 0.68, 0.96, hCache.z + 0.38);
+  vis(T, 'sodiumEmissive', hCache.x - 0.62, 0.88, hCache.z - 0.36, hCache.x - 0.1, 0.94, hCache.z + 0.36, noShadow);
 
   // =============================================================================================
   // NOW 2650: the Intake Hall (x 40.6..68, z -16..10), a combat bowl with an open trench
@@ -1001,6 +1009,13 @@ export function buildHarbourWorksSection(ctx) {
   vis(N, 'darkSteel', CD0 - 0.15, 3.0, -2.05, CD1 + 0.15, 3.15, -1.9);
   vis(N, 'sodiumEmissive', CD0 + 0.3, 3.24, -2.06, CD1 - 0.3, 3.36, -1.96, noShadow);
   sign(N, 's4Crew', 2.0, 1.0, (CD0 + CD1) / 2, 4.2, -2.06, Math.PI);
+  // Crew cache on the Lamp Stack south wall just west of Wren's door: crates under a sprayed orange mark.
+  const sCache = S4_TRIGGERS.stackCache;
+  solid(N, 'darkSteel', sCache.x - 0.8, 0, -2.8, sCache.x + 0.8, 0.62, -2.0, 'now-s4-cache-stack', 'cover');
+  vis(N, 'safetyYellow', sCache.x - 0.74, 0.62, -2.72, sCache.x - 0.04, 0.9, -2.1);
+  vis(N, 'authoritySteel', sCache.x + 0.06, 0.62, -2.7, sCache.x + 0.74, 1.0, -2.1);
+  vis(N, 'sodiumEmissive', sCache.x - 0.7, 2.1, -2.04, sCache.x + 0.7, 2.32, -1.98, noShadow);
+  vis(N, 'sodiumEmissive', sCache.x - 0.12, 1.4, -2.04, sCache.x + 0.12, 3.0, -1.98, noShadow);
 
   // Behind the crew door: the crew passage, lit orange, down to the round hatch into the halls.
   solid(N, 'asphalt', CD0 - 0.4, -0.5, -1.4, CD1 + 0.4, 0, 5.2, 'now-s4-crew-floor', 'floor', flat);
