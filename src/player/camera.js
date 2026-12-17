@@ -119,8 +119,8 @@ export function createCameraRig({ camera, settings }) {
     sinceShot: 9,
   };
   let recoilFireInterval = 0.098;
-  let damagePitch = 0;
-  let damageRoll = 0;
+  const damagePitch = new SecondOrderSpring(FEEL.damage.camera);
+  const damageRoll = new SecondOrderSpring(FEEL.damage.camera);
   let roll = 0;
   // Visual-only punches (fire kick, reload dip). Never read by getAimRay, so aim is unchanged.
   const punchPitch = new SecondOrderSpring(FEEL.camera);
@@ -213,7 +213,7 @@ export function createCameraRig({ camera, settings }) {
         dipPitch +
         pitchBump +
         recoilState.recP +
-        damagePitch +
+        damagePitch.value +
         lastShakePitch +
         punchPitch.value +
         firePitch.value +
@@ -226,7 +226,7 @@ export function createCameraRig({ camera, settings }) {
       finalPitch,
       player.yaw + recoilState.recY + lastShakeYaw,
       roll +
-        damageRoll +
+        damageRoll.value +
         lastShakeRoll +
         punchRoll.value +
         fireRoll.value +
@@ -260,8 +260,8 @@ export function createCameraRig({ camera, settings }) {
     recoilState.kickY = 0;
     recoilState.recY = 0;
     recoilState.sinceShot = 9;
-    damagePitch = 0;
-    damageRoll = 0;
+    damagePitch.reset(0);
+    damageRoll.reset(0);
     roll = 0;
     punchPitch.reset(0);
     punchRoll.reset(0);
@@ -367,8 +367,8 @@ export function createCameraRig({ camera, settings }) {
     pitchBump = damp(pitchBump, 0, PITCH_BUMP_RATE, dt);
     shiftDip = damp(shiftDip, 0, SHIFT_DIP_RATE, dt);
     stepRecoilState(recoilState, dt, recoilFireInterval);
-    damagePitch = damp(damagePitch, 0, 14, dt);
-    damageRoll = damp(damageRoll, 0, 12, dt);
+    damagePitch.step(0, dt);
+    damageRoll.step(0, dt);
 
     // Subtle camera roll on slide and strafe (suppressed during ADS).
     const strafeRoll = -player.strafeInput * 0.014 * (1 - player.adsBlend);
@@ -480,11 +480,19 @@ export function createCameraRig({ camera, settings }) {
   }
 
   /**
-   * Adds a brief directional damage flinch punch (distinct from shift, which never shakes).
+   * Adds a brief directional damage flinch punch and optional trauma shake (view-only).
    */
-  function addDamageKick(pitchRad = -0.018, rollRad = 0.025) {
-    damagePitch = clamp(damagePitch + pitchRad, -0.05, 0.05);
-    damageRoll = clamp(damageRoll + rollRad, -0.07, 0.07);
+  function addDamageKick(pitchRad = FEEL.damage.pitchBase, rollRad = FEEL.damage.rollBase, opts = null) {
+    const shakeScale = getShakeScale();
+    const scale = 0.35 + 0.65 * shakeScale;
+    const maxPitch = Math.abs(FEEL.damage.pitchMax);
+    const maxRoll = Math.abs(FEEL.damage.rollMax);
+    damagePitch.punch(clamp(pitchRad * scale, -maxPitch, maxPitch));
+    damageRoll.punch(clamp(rollRad * scale, -maxRoll, maxRoll));
+    const trauma = opts && opts.trauma ? opts.trauma : 0;
+    if (trauma > 0 && shakeScale > 0) {
+      addShakeTrauma(clamp(trauma, 0, FEEL.damage.traumaMax));
+    }
   }
 
   /**
@@ -533,6 +541,8 @@ export function createCameraRig({ camera, settings }) {
       recoilPitch: Number(recoilState.recP.toFixed(5)),
       recoilYaw: Number(recoilState.recY.toFixed(5)),
       roll: Number(roll.toFixed(4)),
+      damagePitch: Number(damagePitch.value.toFixed(5)),
+      damageRoll: Number(damageRoll.value.toFixed(5)),
       punchPitch: Number(punchPitch.value.toFixed(5)),
       firePunchPitch: Number(firePitch.value.toFixed(5)),
       viewTilt: Number(viewTilt.toFixed(5)),

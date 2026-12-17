@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, damp } from '../core/math.js';
+import { clamp, damp, lerp } from '../core/math.js';
 import { PLAYER_HEALTH_TUNING } from '../player/player.js';
 import { QUALITY_MODES } from '../core/settings.js';
 import { WEAPON_STATES, WEAPON_TUNING } from '../combat/weapon.js';
@@ -9,6 +9,8 @@ const KILL_HITMARKER_DURATION = 0.28;
 const DENY_VIGNETTE_DURATION = 0.4;
 const DENY_VIGNETTE_MAX_ALPHA = 0.15;
 const DAMAGE_FLASH_DURATION = 0.34;
+const DAMAGE_FLASH_MIN_ALPHA = 0.24;
+const DAMAGE_FLASH_MAX_ALPHA = 0.48;
 const DAMAGE_ARC_DURATION = 0.85;
 const DAMAGE_ARC_POOL_SIZE = 4;
 
@@ -732,6 +734,8 @@ export function createHud({
 
   let displayHealthTrail = player ? player.health : PLAYER_HEALTH_TUNING.maxHealth;
   let damageFlashTimer = 0;
+  let damageFlashPeak = DAMAGE_FLASH_MIN_ALPHA;
+  let damageFlashAlpha = 0;
   let lowHealthIntensity = 0;
   let armorAbsorbTimer = 0;
   let armorPickupTimer = 0;
@@ -1355,11 +1359,18 @@ export function createHud({
     elArmor.classList.toggle('is-absorb', armorAbsorbTimer > 0);
     elArmor.classList.toggle('is-pickup', armorPickupTimer > 0);
 
-    const dmgVigAlpha =
-      damageFlashTimer > 0
-        ? clamp((damageFlashTimer / DAMAGE_FLASH_DURATION) * 0.22, 0, 0.22)
-        : 0;
-    elVigDamage.style.opacity = dmgVigAlpha.toFixed(4);
+    if (damageFlashTimer > 0) {
+      const norm = clamp(damageFlashTimer / DAMAGE_FLASH_DURATION, 0, 1);
+      const flashScale = Math.max(getFlashScale(), settings?.state?.reducedFlash ? 0.25 : 0.35);
+      damageFlashAlpha = clamp(
+        damageFlashPeak * Math.pow(norm, 1.4) * flashScale,
+        0,
+        DAMAGE_FLASH_MAX_ALPHA
+      );
+    } else {
+      damageFlashAlpha = 0;
+    }
+    elVigDamage.style.opacity = damageFlashAlpha.toFixed(4);
     elVigLowHealth.style.opacity = clamp(lowHealthIntensity * 0.24, 0, 0.24).toFixed(4);
 
     // 3. Ammo readout, low-ammo warning, weapon state machine, device-correct RELOAD prompt.
@@ -1515,6 +1526,10 @@ export function createHud({
 
     unsubs.push(
       events.on('playerDamaged', (ev) => {
+        const amount = Number(ev?.amount) || 0;
+        const absorbed = Number(ev?.absorbed) || 0;
+        const hitNorm = clamp((amount - absorbed * 0.55) / 30, 0, 1);
+        damageFlashPeak = lerp(DAMAGE_FLASH_MIN_ALPHA, DAMAGE_FLASH_MAX_ALPHA, hitNorm);
         damageFlashTimer = DAMAGE_FLASH_DURATION;
         if (ev?.absorbed > 0) armorAbsorbTimer = ARMOR_ABSORB_FLASH;
         const slot = damageArcSlots[nextArcIndex];
@@ -1675,6 +1690,8 @@ export function createHud({
     areaClear = false;
     displayHealthTrail = player ? player.health : PLAYER_HEALTH_TUNING.maxHealth;
     damageFlashTimer = 0;
+    damageFlashPeak = DAMAGE_FLASH_MIN_ALPHA;
+    damageFlashAlpha = 0;
     armorAbsorbTimer = 0;
     armorPickupTimer = 0;
     lowHealthIntensity = 0;
@@ -1732,6 +1749,7 @@ export function createHud({
       reloadPromptVisible: !elReloadPrompt.hidden,
       reloadPromptText: elReloadPrompt.textContent || '',
       lowHealthIntensity: Number(lowHealthIntensity.toFixed(3)),
+      damageFlashAlpha: Number(damageFlashAlpha.toFixed(4)),
       radarEnemies: radarEnemyCount,
       compassEnemies: compassEnemyCount,
       radarPickups: radarPickupCount,

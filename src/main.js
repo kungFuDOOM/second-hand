@@ -340,10 +340,14 @@ const playerTickHelpers = {
   getAimFriction,
 };
 
-// Subtle camera flinch on player damage (distinct from shift, which never shakes).
+// Severity-scaled camera flinch and brief trauma shake on player damage.
 events.on('playerDamaged', (ev) => {
-  const dirSign = ev.yaw >= 0 ? 1 : -1;
-  cameraRig.addDamageKick(-0.015, dirSign * 0.022);
+  const dirSign = (ev?.yaw ?? 0) >= 0 ? 1 : -1;
+  const amount = Number(ev?.amount) || 0;
+  const absorbed = Number(ev?.absorbed) || 0;
+  const severity = clamp((amount - absorbed * 0.55) / 22, 0.45, 1.6);
+  const trauma = clamp((severity / 1.6) * 0.3, 0, 0.3);
+  cameraRig.addDamageKick(-0.015 * severity, dirSign * 0.022 * severity, { trauma });
 });
 
 // Build post-processing composer stack.

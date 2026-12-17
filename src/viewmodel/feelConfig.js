@@ -96,6 +96,17 @@ export const FEEL = Object.freeze({
   fireCamera: { omega: 75, zeta: 0.85 },
   fireShakeSeconds: 0.08,
 
+  // Damage flinch: view-only camera spring kick scaled by hit severity.
+  damage: {
+    camera: { omega: 24, zeta: 0.58 },
+    pitchBase: -0.018,
+    pitchMax: -0.052,
+    rollBase: 0.024,
+    rollMax: 0.068,
+    traumaMax: 0.34,
+    gun: { y: -0.01, z: 0.014, pitch: -0.026, roll: 0.038 },
+  },
+
   // A reload or weapon-use press that lands while the hands are busy is kept this long.
   inputBufferSeconds: 0.12,
 
