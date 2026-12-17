@@ -228,7 +228,7 @@ async function main() {
     );
 
     // Scripted competent run through the real command path: turn at a human rate, fire bursts with
-    // real spread and hitscan, reload when told to, walk on. Stops once cornered.
+    // real spread and hitscan, reload when told to (after the fight, whenever the magazine is not full), walk on. Stops once cornered.
     const run = await page.evaluate(() => {
       const sh = window.__sh;
       const steps = [];
@@ -246,7 +246,7 @@ async function main() {
             // The second wave is left alone until the corner, so all three must still be there to corner the player.
             : sh.enemies.find((e) => e.id.startsWith('sealing-s1-asf') && (step === 'bulkhead_corner' || !/asf-[346]$/.test(e.id)) && e.state !== 'DEAD' && e.hasLineOfSight);
         if (w.reloading) return foe ? { moveX: Math.sin(t * 3) } : {};
-        if (w.ammo <= 5 || (!foe && step === 'push_through' && w.ammo < 15)) return { reload: true, reloadPressed: true };
+        if (w.ammo <= 5 || (!foe && step === 'push_through' && w.ammo < 30)) return { reload: true, reloadPressed: true };
         if (!foe) {
           // Waypoints round the hall dogleg and the kiosk to the atrium exit, then the bulkhead.
           const [goalX, goalZ] =
