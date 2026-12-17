@@ -283,7 +283,7 @@ async function main() {
       !run.dead &&
         run.steps.join() === 'wake,ration_contact,push_through,bulkhead_corner' &&
         run.kills >= 2 &&
-        run.reloads >= 0         run.reloads >= 1 &&        run.reloads >= 1 &&
+        run.reloads >= 1 &&
         run.mission.sideDoorOpen === true &&
         run.mission.pushRemaining === 3 &&
         run.stored?.checkpointNumber === 1,
