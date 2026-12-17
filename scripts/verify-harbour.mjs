@@ -103,7 +103,7 @@ try {
     const after = sh.getState().weapon.reserve;
     return { spent, after, used: sh.mission.state.cacheUsed };
   });
-  check(cache.used === true && cache.spent < cache.after && cache.after === 120, 'the crew cache restocks ammunition', `reserve ${cache.spent} -> ${cache.after}`);
+  check(cache.used === true && cache.spent < cache.after && cache.after === 240, 'the crew cache restocks ammunition', `reserve ${cache.spent} -> ${cache.after}`);
 
   // 3. The shutter: solid in NOW, open quay in THEN.
   const shutter = await page.evaluate(() => {

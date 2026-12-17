@@ -78,7 +78,7 @@ try {
   check(w.state === 'EQUIP' && w.switchingTo === 'pistol', 'switch holsters under EQUIP', `${w.state} ${w.switchingTo}`);
   await sim({}, 0.5);
   w = await weapon();
-  check(w.active === 'pistol' && w.state === 'IDLE' && w.ammo === 12 && w.reserve === 48 && w.name === 'Verger-9', 'pistol drawn with its own ammo', JSON.stringify(w));
+  check(w.active === 'pistol' && w.state === 'IDLE' && w.ammo === 12 && w.reserve === 96 && w.name === 'Verger-9', 'pistol drawn with its own ammo', JSON.stringify(w));
   check((await vm()).weapon === 'pistol', 'viewmodel shows the pistol');
   await sim({}, 1);
   await shot('hip');
@@ -101,7 +101,7 @@ try {
   await heldShot('reload-insert', {}, 0.42);
   await sim({}, 1.7); // the reload now runs 2.2 s (mag swap, then the overhand rack)
   w = await weapon();
-  check(!w.reloading && w.ammo === 12 && w.reserve === 46, 'tactical reload tops up', `${w.ammo}/${w.reserve}`);
+  check(!w.reloading && w.ammo === 12 && w.reserve === 94, 'tactical reload tops up', `${w.ammo}/${w.reserve}`);
 
   // Empty the magazine: slide locks back.
   for (let i = 0; i < 12; i++) {

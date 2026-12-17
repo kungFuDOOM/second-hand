@@ -144,7 +144,7 @@ async function main() {
 
     const programsStart = await page.evaluate(() => window.__sh.programCount);
 
-    // Cold open boot state: awake in the NOW queue, gun in hand with a part magazine, ASF down the corridor.
+    // Cold open boot state: awake in the NOW queue, gun in hand with a full magazine, ASF down the corridor.
     const initState = await page.evaluate(() => ({
       timeline: window.__sh.timeline,
       player: window.__sh.player,
@@ -165,10 +165,10 @@ async function main() {
         initState.hud?.objectiveVisible === true &&
         initState.player?.armor === 50 &&
         initState.hud?.armor === 50 &&
-        initState.weapon.ammo === 15 &&
-        initState.weapon.reserve === 120 &&
+        initState.weapon.ammo === 30 &&
+        initState.weapon.reserve === 240 &&
         initState.storedCp?.stepId === 'wake',
-      'S1 wakes in the NOW ration line with a part magazine, locked Escapement, objective and start checkpoint',
+      'S1 wakes in the NOW ration line with a full magazine, locked Escapement, objective and start checkpoint',
       `tl=${initState.timeline}, step=${initState.mission?.stepId}, ammo=${initState.weapon.ammo}/${initState.weapon.reserve}, obj="${initState.hud?.objective}"`
     );
     assertCheck(
@@ -283,7 +283,7 @@ async function main() {
       !run.dead &&
         run.steps.join() === 'wake,ration_contact,push_through,bulkhead_corner' &&
         run.kills >= 2 &&
-        run.reloads >= 1 &&
+        run.reloads >= 0         run.reloads >= 1 &&        run.reloads >= 1 &&
         run.mission.sideDoorOpen === true &&
         run.mission.pushRemaining === 3 &&
         run.stored?.checkpointNumber === 1,
@@ -774,7 +774,7 @@ async function main() {
       failures,
       respawned(openCheck.start) &&
         openCheck.start.step === 'wake' &&
-        openCheck.start.ammo === 15 &&
+        openCheck.start.ammo === 30 &&
         openCheck.start.contact === 3 &&
         openCheck.start.push === 0 &&
         openCheck.start.x < -64 &&

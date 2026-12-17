@@ -43,8 +43,8 @@ export const SHIFT_CYCLING_MESSAGE = 'The Escapement is cycling. Hold at the bul
 export const FIRST_SHIFT_OBJECTIVE = 'Shift. The wall is a door in 2411.';
 
 // Cold open pacing.
-const OPEN_MAG = 15; // partial magazine, so the first contact really drains it
-const OPEN_RESERVE = 120;
+const OPEN_MAG = 30;
+const OPEN_RESERVE = 240;
 const LOW_MAG = 5;
 const WAKE_FADE_SECONDS = 1.1;
 const FALL_OUT_Y = -7.0; // below every floor (the trench water sits at -3.2)
@@ -371,7 +371,8 @@ export function createSealingMission({
   let escapementUnlocked = false;
   let firstShiftDone = false;
   let sectionComplete = false;
-  let cacheUsed = false;
+  const cachesUsed = { gallery: false, harbour: false, stack: false };
+  const S4_CACHES = [S4_TRIGGERS.cache, S4_TRIGGERS.harbourCache, S4_TRIGGERS.stackCache];
   let intakeStarted = false;
   let reinfReleased = false;
   let hallCallDone = false;
@@ -658,6 +659,7 @@ export function createSealingMission({
 
   /** Puts every mission armor pickup back (section start, skip, or checkpoint restore). */
   function resetMissionPickups() {
+    pickups?.clearAmmoDrops?.();
     pickups?.setGroupActive('merrow', false);
     pickups?.resetGroup(S1_ARMOR_GROUP, { active: true });
     pickups?.resetGroup(S3_ARMOR_GROUP, { active: true });
@@ -769,7 +771,7 @@ export function createSealingMission({
       if (px >= z.minX && px <= z.maxX && pz >= z.minZ && pz <= z.maxZ) return 'cover';
     }
     // The lull after the first contact is the moment to top up.
-    if (step.id === 'push_through' && canReload && w.ammo <= OPEN_MAG && !hintsDone.has('reload')) return 'reload';
+    if (step.id === 'push_through' && canReload && w.ammo < w.magSize && !hintsDone.has('reload')) return 'reload';
     return hintsDone.has('move') ? '' : 'move';
   }
 
@@ -822,7 +824,11 @@ export function createSealingMission({
     const idx = stepIndexOf(stepId);
     s4Section?.setBackDoorShut?.(idx >= PUMP_GALLERY_STEP_INDEX, { immediate });
     s4Section?.setCrewDoorOpen?.(idx >= CREW_DOOR_STEP_INDEX, { immediate });
-    if (idx <= PUMP_GALLERY_STEP_INDEX) cacheUsed = false;
+    if (idx <= PUMP_GALLERY_STEP_INDEX || rebuild) {
+      if (idx <= PUMP_GALLERY_STEP_INDEX) cachesUsed.gallery = false;
+      if (idx <= INTAKE_STEP_INDEX) cachesUsed.harbour = false;
+      if (idx <= LAST_STAND_STEP_INDEX) cachesUsed.stack = false;
+    }
     applyHarbourEnemies(stepId, rebuild);
     applyFinale(stepId, rebuild);
   }
@@ -1080,17 +1086,30 @@ export function createSealingMission({
     }
   }
 
-  /** The crew cache in the pump gallery tops up both weapons once per visit. */
+  /** Each crew cache in Harbour Works tops up both weapons once per run/checkpoint reset. */
   function updateCache() {
-    if (cacheUsed || !weapon?.restock || stepIndex < PUMP_GALLERY_STEP_INDEX) return;
-    if ((getTimeline ? getTimeline() : 1) !== 1) return;
-    const c = S4_TRIGGERS.cache;
-    if (Math.hypot(player.pos.x - c.x, player.pos.z - c.z) > c.radius || player.pos.y > 1.2) return;
-    cacheUsed = true;
-    weapon.restock();
-    audio?.playArmorPickup?.();
-    hud?.hint?.('Crew cache: ammunition topped up.', 2.6);
-    hud?.sync();
+    if (!weapon?.restock || stepIndex < PUMP_GALLERY_STEP_INDEX) return;
+    const tl = getTimeline ? getTimeline() : 1;
+    for (let i = 0; i < S4_CACHES.length; i++) {
+      const c = S4_CACHES[i];
+      if (cachesUsed[c.id] || c.timeline !== tl) continue;
+      if (Math.hypot(player.pos.x - c.x, player.pos.z - c.z) > c.radius || player.pos.y > 1.2) continue;
+      cachesUsed[c.id] = true;
+      const added = weapon.restock();
+      audio?.playAmmoPickup?.();
+      events?.emit('pickup', {
+        id: `cache-${c.id}`,
+        kind: 'ammo',
+        smg: added,
+        pistol: 0,
+        restock: true,
+        amount: added,
+        timeline: tl,
+      });
+      hud?.hint?.('Crew cache: ammunition topped up.', 2.6);
+      hud?.sync();
+      break;
+    }
   }
 
   /**
@@ -1235,6 +1254,7 @@ export function createSealingMission({
     s4Section?.setCrewDoorOpen?.(false, { immediate: true });
     for (const g of S4_GROUPS) enemies?.deactivateGroup(g);
     pickups?.setGroupActive(S4_ARMOR_GROUP, false);
+    pickups?.clearAmmoDrops?.();
     intakeStarted = false;
     s1Section?.setSideDoorOpen(false, { immediate: true });
     s1Section?.clearBreachWarning?.();
@@ -1318,7 +1338,7 @@ export function createSealingMission({
     syncLightingZoneForPlayer();
 
     // Reset weapon cleanly before entering the checkpoint step (the opening sets its own partial magazine).
-    weapon?.reset({ nextAmmo: 30, nextReserve: 120 });
+    weapon?.reset({ nextAmmo: 30, nextReserve: OPEN_RESERVE });
 
     const idx = resolveStepIndex(cp.stepId);
     enterStep(idx === -1 ? 0 : idx, {
@@ -1573,7 +1593,8 @@ export function createSealingMission({
       chargeX: Number((s4Section?.finale?.chargeX ?? 0).toFixed(3)),
       chargePushing: Boolean(s4Section?.finale?.pushing),
       cutterGone: Boolean(s4Section?.finale?.cutterGone),
-      cacheUsed,
+      cacheUsed: cachesUsed.gallery,
+      cachesUsed: { ...cachesUsed },
       wave1Remaining: countAlive(S3_WAVE1_GROUP),
       wave2Remaining: countAlive(S3_WAVE2_GROUP),
       sectionComplete,

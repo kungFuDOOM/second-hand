@@ -205,6 +205,10 @@ export function createDebugHook({
       return getPickups && getPickups() ? getPickups().getList() : [];
     },
 
+    get ammoDrops() {
+      return getPickups && getPickups() ? getPickups().getAmmoDrops?.() ?? [] : [];
+    },
+
     get hud() {
       return hud ? hud.getState() : null;
     },

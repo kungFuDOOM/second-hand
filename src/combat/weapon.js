@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp, damp, lerp } from '../core/math.js';
 import { PLAYER_TUNING } from '../player/player.js';
 import { FEEL } from '../viewmodel/feelConfig.js';
+import { computeReserveAddition } from './ammoMath.js';
 
 /**
  * Explicit weapon state machine states (modeled after GASShooter state separation).
@@ -22,7 +23,7 @@ export const WEAPON_TUNING = Object.freeze({
   auto: true,
   reloadSoundRate: 1,
   magSize: 30,
-  maxReserve: 120,
+  maxReserve: 240,
   fireInterval: 0.098, // ~612 RPM full auto
   maxRange: 120,
   // Damage model ported from the BVS rifle: body 25, head 56, each roll varies by 8 percent.
@@ -65,7 +66,7 @@ export const PISTOL_TUNING = Object.freeze({
   name: 'Verger-9',
   auto: false,
   magSize: 12,
-  maxReserve: 48,
+  maxReserve: 96,
   fireInterval: 0.17,
   damage: 18,
   headDamage: 40,
@@ -274,6 +275,30 @@ export function createWeapon({
     }
     const after = reserve + (stowed.pistol && active !== 'pistol' ? stowed.pistol.reserve : 0) + (stowed.smg && active !== 'smg' ? stowed.smg.reserve : 0);
     return after - before;
+  }
+
+  /** Adds rounds to SMG and pistol reserves up to each weapon's max cap. */
+  function addReserve({ smg = 0, pistol = 0 } = {}) {
+    const smgReserve = active === 'smg' ? reserve : (stowed.smg?.reserve ?? WEAPON_TUNING.maxReserve);
+    const pistolReserve = active === 'pistol' ? reserve : (stowed.pistol?.reserve ?? PISTOL_TUNING.maxReserve);
+    const res = computeReserveAddition({
+      smgReserve,
+      smgMaxReserve: WEAPON_TUNING.maxReserve,
+      pistolReserve,
+      pistolMaxReserve: PISTOL_TUNING.maxReserve,
+      addSmg: smg,
+      addPistol: pistol,
+    });
+    if (res.total > 0) {
+      if (active === 'smg') {
+        reserve = res.smgNext;
+        if (stowed.pistol) stowed.pistol.reserve = res.pistolNext;
+      } else {
+        reserve = res.pistolNext;
+        if (stowed.smg) stowed.smg.reserve = res.smgNext;
+      }
+    }
+    return res;
   }
 
   /** The pistol's slide stays back while its magazine is empty. */
@@ -969,6 +994,7 @@ export function createWeapon({
     fireRound,
     setAmmo,
     restock,
+    addReserve,
     tick,
     reset,
     getState,

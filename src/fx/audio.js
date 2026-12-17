@@ -238,6 +238,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let telegraphSoundCount = 0;
   let playerHurtSoundCount = 0;
   let armorPickupSoundCount = 0;
+  let ammoPickupSoundCount = 0;
   let doorWarningSoundCount = 0;
   let explosionSoundCount = 0;
   let chargeBeepSoundCount = 0;
@@ -1273,6 +1274,16 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     synthTone(o, { type: 'triangle', f0: 780, f1: 800, dur: 0.16, gain: 0.35, delay: 0.1 });
   }
 
+  /** Ammunition box / cache pickup: crisp magazine latch snap plus a short brass chime. */
+  function playAmmoPickup() {
+    ammoPickupSoundCount += 1;
+    if (!unlock() || !ctx) return;
+    const o = synthOut(0.75);
+    synthBurst(o, { type: 'bandpass', f0: 2600, f1: 1200, dur: 0.045, gain: 0.72, q: 2.4 });
+    synthTone(o, { type: 'triangle', f0: 660, f1: 680, dur: 0.075, gain: 0.28, delay: 0.025 });
+    synthTone(o, { type: 'triangle', f0: 990, f1: 1020, dur: 0.12, gain: 0.26, delay: 0.075 });
+  }
+
   /** Short bright ricochet sizzle for rounds that hit the world (BVS ricochet). */
   function playRicochet() {
     if (!unlock() || !ctx) return;
@@ -1801,6 +1812,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       telegraphSoundCount,
       playerHurtSoundCount,
       armorPickupSoundCount,
+      ammoPickupSoundCount,
       doorWarningSoundCount,
       explosionSoundCount,
       chargeBeepSoundCount,
@@ -1909,6 +1921,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     playKillConfirm,
     playRicochet,
     playArmorPickup,
+    playAmmoPickup,
     playEnemyShot,
     playEnemyTelegraph,
     playDoorWarning,

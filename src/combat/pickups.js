@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { LAYER_NOW, LAYER_THEN } from '../world/levelMerrow.js';
+import { AMMO_DROP_TUNING, allocateAmmoPoolSlot, shouldAutoPickupAmmo } from './ammoMath.js';
+
+export { AMMO_DROP_TUNING };
 
 export const ARMOR_PICKUP_TUNING = Object.freeze({
   amount: 25,
@@ -18,6 +21,7 @@ export const MERROW_ARMOR_SPECS = Object.freeze([
 
 const PLATE_W = 0.46;
 const PLATE_H = 0.56;
+const _warmupRight = new THREE.Vector3();
 
 /** Chest plate outline, extruded and bevelled, with UVs mapped 0..1 across the face. */
 function createPlateGeometry() {
@@ -83,15 +87,50 @@ function createPlateTexture() {
   return tex;
 }
 
+/** High-visibility bright steel-and-amber ammunition crate texture (1 draw call per box). */
+function createAmmoBoxTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#d4cbb8';
+  g.fillRect(0, 0, 128, 128);
+  g.fillStyle = '#2d353c';
+  g.fillRect(0, 0, 128, 22);
+  g.fillRect(0, 106, 128, 22);
+  // Bright brass-gold center band with crisp stencil stripes so it reads in dark interiors and sunlight.
+  g.fillStyle = '#f4b942';
+  g.fillRect(0, 42, 128, 44);
+  g.fillStyle = '#1b2026';
+  for (const bx of [32, 60, 88]) {
+    g.fillRect(bx, 50, 10, 28);
+    g.beginPath();
+    g.moveTo(bx, 50);
+    g.lineTo(bx + 5, 43);
+    g.lineTo(bx + 10, 50);
+    g.fill();
+  }
+  g.strokeStyle = '#fff1b8';
+  g.lineWidth = 4;
+  g.strokeRect(4, 4, 120, 120);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /**
- * Walk-over armor pickups in groups, each bound to one timeline layer like the enemies.
- * Groups are switched on and refilled by the mission; every plate shares one geometry and one
- * MeshStandardMaterial, drawn once during warmup so nothing compiles at runtime.
+ * Walk-over armor pickups and pooled soldier ammo drops, each bound to one timeline layer.
+ * Every armor plate shares one geometry/material, and every ammo drop box is pre-allocated at load
+ * from a fixed pool so combat triggers zero allocations and zero shader compiles.
  */
-export function createPickups({ scene, player, audio = null, events = null } = {}) {
+export function createPickups({ scene, player, weapon = null, audio = null, events = null } = {}) {
   const root = new THREE.Group();
   root.name = 'pickups';
   scene.add(root);
+
+  const ammoRoot = new THREE.Group();
+  ammoRoot.name = 'ammo-drops';
+  scene.add(ammoRoot);
 
   const geometry = createPlateGeometry();
   const texture = createPlateTexture();
@@ -103,7 +142,18 @@ export function createPickups({ scene, player, audio = null, events = null } = {
     emissiveIntensity: 0.3,
   });
 
+  const ammoGeometry = new THREE.BoxGeometry(0.42, 0.26, 0.3);
+  const ammoTexture = createAmmoBoxTexture();
+  const ammoMaterial = new THREE.MeshStandardMaterial({
+    map: ammoTexture,
+    roughness: 0.34,
+    metalness: 0.26,
+    emissive: '#e69d24',
+    emissiveIntensity: 0.85,
+  });
+
   const items = [];
+  const ammoDrops = [];
   let clock = 0;
   let warming = false;
 
@@ -115,14 +165,83 @@ export function createPickups({ scene, player, audio = null, events = null } = {
     return mesh;
   }
 
-  // Shared layer 0 copy shown only while the renderer warms up.
+  // Shared layer 0 copies shown only while the renderer warms up.
   const warmupMesh = createMesh(0);
+  const ammoWarmupMesh = new THREE.Mesh(ammoGeometry, ammoMaterial);
+  ammoWarmupMesh.layers.set(0);
+  ammoWarmupMesh.visible = false;
+  ammoRoot.add(ammoWarmupMesh);
+
+  for (let i = 0; i < AMMO_DROP_TUNING.poolSize; i++) {
+    const mesh = new THREE.Mesh(ammoGeometry, ammoMaterial);
+    mesh.name = `ammo-drop-${i}`;
+    mesh.layers.set(LAYER_THEN);
+    mesh.visible = false;
+    ammoRoot.add(mesh);
+    ammoDrops.push({
+      id: `ammo-drop-${i}`,
+      kind: 'ammo',
+      active: false,
+      timeline: 0,
+      x: 0,
+      y: 0,
+      z: 0,
+      ttl: 0,
+      phase: i * 1.13,
+      mesh,
+    });
+  }
 
   function syncMesh(item, i) {
     const t = ARMOR_PICKUP_TUNING;
     item.mesh.visible = item.available;
     item.mesh.position.set(item.x, item.y + t.hoverY + Math.sin(clock * t.bobRate + i) * t.bobHeight, item.z);
     item.mesh.rotation.y = clock * t.spinRate + i;
+  }
+
+  function syncAmmoMesh(drop) {
+    const t = AMMO_DROP_TUNING;
+    drop.mesh.visible = drop.active;
+    if (!drop.active) return;
+    drop.mesh.position.set(
+      drop.x,
+      drop.y + t.hoverY + Math.sin(clock * t.bobRate + drop.phase) * t.bobHeight,
+      drop.z
+    );
+    drop.mesh.rotation.y = clock * t.spinRate + drop.phase;
+    // Gentle scale pulse in the final 5 seconds before despawning (zero material swaps).
+    if (drop.ttl > 0 && drop.ttl < 5) {
+      const s = 0.88 + 0.14 * Math.sin(drop.ttl * 14);
+      drop.mesh.scale.setScalar(s);
+    } else if (drop.mesh.scale.x !== 1) {
+      drop.mesh.scale.setScalar(1);
+    }
+  }
+
+  function spawnAmmoDrop(x, y = 0, z = 0, timeline = 0) {
+    const slot = allocateAmmoPoolSlot(ammoDrops);
+    if (!slot) return null;
+    const tl = timeline === 1 || timeline === 'NOW' ? 1 : 0;
+    slot.active = true;
+    slot.timeline = tl;
+    slot.x = Number(x) || 0;
+    slot.y = Number(y) || 0;
+    slot.z = Number(z) || 0;
+    slot.ttl = AMMO_DROP_TUNING.despawnSeconds;
+    slot.mesh.layers.set(tl === 1 ? LAYER_NOW : LAYER_THEN);
+    slot.mesh.scale.setScalar(1);
+    syncAmmoMesh(slot);
+    return slot;
+  }
+
+  function clearAmmoDrops() {
+    for (let i = 0; i < ammoDrops.length; i++) {
+      const drop = ammoDrops[i];
+      drop.active = false;
+      drop.ttl = 0;
+      drop.mesh.visible = false;
+      drop.mesh.scale.setScalar(1);
+    }
   }
 
   function addGroup(groupId, specs, { active = true } = {}) {
@@ -172,6 +291,7 @@ export function createPickups({ scene, player, audio = null, events = null } = {
 
   function resetAll() {
     resetGroup(null);
+    clearAmmoDrops();
   }
 
   function tick(dt, activeTimeline = 0) {
@@ -204,14 +324,50 @@ export function createPickups({ scene, player, audio = null, events = null } = {
         timeline: item.timeline,
       });
     }
+
+    for (let i = 0; i < ammoDrops.length; i++) {
+      const drop = ammoDrops[i];
+      if (!drop.active) continue;
+      drop.ttl -= dt;
+      if (drop.ttl <= 0) {
+        drop.active = false;
+        drop.ttl = 0;
+        drop.mesh.visible = false;
+        continue;
+      }
+      if (drop.timeline !== tl) continue;
+      syncAmmoMesh(drop);
+      if (!player || player.dead || !weapon?.addReserve) continue;
+      if (!shouldAutoPickupAmmo(player.pos, drop, tl)) continue;
+      const res = weapon.addReserve({
+        smg: AMMO_DROP_TUNING.smgAmount,
+        pistol: AMMO_DROP_TUNING.pistolAmount,
+      });
+      if (res.total <= 0) continue;
+      drop.active = false;
+      drop.ttl = 0;
+      drop.mesh.visible = false;
+      audio?.playAmmoPickup?.();
+      events?.emit('pickup', {
+        id: drop.id,
+        kind: 'ammo',
+        smg: res.smgAdded,
+        pistol: res.pistolAdded,
+        amount: res.total,
+        timeline: drop.timeline,
+      });
+    }
   }
 
   function setWarmupVisible(visible, camera = null) {
     warming = Boolean(visible);
     warmupMesh.visible = warming;
+    ammoWarmupMesh.visible = warming;
     if (warming && camera) {
       camera.updateMatrixWorld(true);
       camera.getWorldDirection(warmupMesh.position).multiplyScalar(2.2).add(camera.position);
+      _warmupRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
+      ammoWarmupMesh.position.copy(warmupMesh.position).addScaledVector(_warmupRight, 0.45);
     }
   }
 
@@ -231,26 +387,62 @@ export function createPickups({ scene, player, audio = null, events = null } = {
     }));
   }
 
+  function getAmmoDrops() {
+    const out = [];
+    for (let i = 0; i < ammoDrops.length; i++) {
+      const d = ammoDrops[i];
+      if (!d.active) continue;
+      out.push({
+        id: d.id,
+        kind: d.kind,
+        active: d.active,
+        timeline: d.timeline,
+        x: d.x,
+        y: d.y,
+        z: d.z,
+        ttl: Number(d.ttl.toFixed(2)),
+        visible: d.mesh.visible,
+      });
+    }
+    return out;
+  }
+
+  const unsubKill = events?.on?.('kill', (ev) => {
+    if (!ev?.position) return;
+    spawnAmmoDrop(ev.position.x, ev.position.y ?? 0, ev.position.z, ev.timeline ?? 0);
+  });
+
   function dispose() {
+    unsubKill?.();
     scene.remove(root);
+    scene.remove(ammoRoot);
     geometry.dispose();
     material.dispose();
     texture.dispose();
+    ammoGeometry.dispose();
+    ammoMaterial.dispose();
+    ammoTexture.dispose();
     items.length = 0;
+    ammoDrops.length = 0;
   }
 
-  function setSealedView(sealed) {
+  function setSealedView(sealed, { inPodRoom = sealed } = {}) {
     root.visible = !sealed;
+    ammoRoot.visible = !inPodRoom;
   }
 
   addGroup('merrow', MERROW_ARMOR_SPECS);
 
   return {
     items,
+    ammoDrops,
     addGroup,
     setGroupActive,
     resetGroup,
     resetAll,
+    spawnAmmoDrop,
+    clearAmmoDrops,
+    getAmmoDrops,
     tick,
     setWarmupVisible,
     setSealedView,

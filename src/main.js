@@ -375,7 +375,7 @@ if (isFpsMode) {
 // Web Audio engine (preloaded shift/gun/hit/enemy samples, positional panners, dual ambience beds).
 const audio = createAudioEngine({ initialTimeline: appState.timeline, settings });
 
-// Sexton-45 weapon state machine (30/120 ammo, hitscan, spread, 10-shot recoil, clip-synced reload).
+// Sexton-45 weapon state machine (30/240 ammo, hitscan, spread, 10-shot recoil, clip-synced reload).
 const weapon = createWeapon({
   player,
   cameraRig,
@@ -831,7 +831,7 @@ function syncSealedView() {
   }
   dressing?.setSealedView?.(inSealedWest, { inPodRoom });
   atmosphere?.setSealedView?.(inSealedWest);
-  pickups?.setSealedView?.(inSealedWest);
+  pickups?.setSealedView?.(inSealedWest, { inPodRoom });
   if (enemies?.updateViewLod) {
     enemies.updateViewLod(camera.position, inSealedWest, inPodRoom);
   } else {
@@ -1118,7 +1118,7 @@ async function boot() {
     soldierAsset,
     quality: settings.quality,
   });
-  pickups = createPickups({ scene, player, audio, events });
+  pickups = createPickups({ scene, player, weapon, audio, events });
   weapon.attachViewmodel(viewmodel);
 
   level.extensions['sealing-pod']?.setQuality(settings.quality);
