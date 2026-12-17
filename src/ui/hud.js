@@ -46,6 +46,13 @@ const RADAR_ORANGE = '#f7931a';
 const COMPASS_W = 720;
 const COMPASS_H = 52;
 const COMPASS_SPAN = 120; // degrees across the strip
+const COMPASS_THREAT_RANGE = 38;
+const COMPASS_PIP_Y = 41;
+const COMPASS_PIP_RADIUS = 4.2;
+const COMPASS_ATTACK_RADIUS = 5.4;
+const COMPASS_EDGE_PAD = 12;
+const COMPASS_PIP_COLOR = '#ff3b30';
+const COMPASS_ATTACK_HALO = 'rgba(255, 59, 48, 0.38)';
 const COMPASS_POINTS = Object.freeze({ 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' });
 
 const _projectVec = new THREE.Vector3();
@@ -822,6 +829,7 @@ export function createHud({
   let radarBoxCount = -1;
   let radarBoxes = [];
   let radarEnemyCount = 0;
+  let compassEnemyCount = 0;
   let radarPickupCount = 0;
   let radarClock = 0;
 
@@ -1049,6 +1057,50 @@ export function createHud({
       g.lineTo(x + 9, 33);
       g.lineTo(x, 49);
       g.fill();
+    }
+    compassEnemyCount = 0;
+    const enemyMgr = getEnemies ? getEnemies() : null;
+    const list = enemyMgr && enemyMgr.getList ? enemyMgr.getList() : null;
+    if (Array.isArray(list)) {
+      const px = player.pos.x;
+      const pz = player.pos.z;
+      const tl = getTimeline() === 1 ? 1 : 0;
+      const maxRangeSq = COMPASS_THREAT_RANGE * COMPASS_THREAT_RANGE;
+      const minX = COMPASS_EDGE_PAD;
+      const maxX = W - COMPASS_EDGE_PAD;
+      const pipY = COMPASS_PIP_Y;
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i];
+        if (e.state === 'DEAD' || e.timeline !== tl || !e.position) continue;
+        const dx = e.position.x - px;
+        const dz = e.position.z - pz;
+        if (dx * dx + dz * dz > maxRangeSq) continue;
+        const bearing = (Math.atan2(dx, -dz) * 180) / Math.PI;
+        const rawX = xOf(bearing);
+        const attacking = e.state === 'ATTACK';
+        if (!attacking && (rawX < minX || rawX > maxX)) continue;
+        const x = attacking ? clamp(rawX, minX, maxX) : rawX;
+        compassEnemyCount += 1;
+        if (attacking) {
+          g.fillStyle = COMPASS_ATTACK_HALO;
+          g.beginPath();
+          g.arc(x, pipY, COMPASS_ATTACK_RADIUS + 3.6, 0, Math.PI * 2);
+          g.fill();
+          g.fillStyle = COMPASS_PIP_COLOR;
+          g.beginPath();
+          g.moveTo(x, pipY - COMPASS_ATTACK_RADIUS);
+          g.lineTo(x + COMPASS_ATTACK_RADIUS, pipY);
+          g.lineTo(x, pipY + COMPASS_ATTACK_RADIUS);
+          g.lineTo(x - COMPASS_ATTACK_RADIUS, pipY);
+          g.closePath();
+          g.fill();
+        } else {
+          g.fillStyle = COMPASS_PIP_COLOR;
+          g.beginPath();
+          g.arc(x, pipY, COMPASS_PIP_RADIUS, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
     }
     g.fillStyle = RADAR_ORANGE;
     g.fillRect(W / 2 - 1.5, 0, 3, 9);
@@ -1681,6 +1733,7 @@ export function createHud({
       reloadPromptText: elReloadPrompt.textContent || '',
       lowHealthIntensity: Number(lowHealthIntensity.toFixed(3)),
       radarEnemies: radarEnemyCount,
+      compassEnemies: compassEnemyCount,
       radarPickups: radarPickupCount,
       radarBoxes: radarBoxes.length,
       waypoint: waypoint ? { x: waypoint.x, z: waypoint.z } : null,
