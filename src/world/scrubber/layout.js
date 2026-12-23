@@ -203,6 +203,18 @@ export const COVER_POINTS = Object.freeze([
   cp('ct4', 0, 96.4, 8.4),
 ]);
 
+/** Glow pools for the height fog pass (render/fogVolumes.js, at most 8): sodium lamps, algae, the hot pit. */
+export const FOG_VOLUMES = Object.freeze([
+  { x: X(4.5), y: 5.0, z: 0, r: 5.0, color: [0.5, 0.2, 0.05], strength: 0.34 },
+  { x: X(26), y: 4.8, z: -5.0, r: 5.5, color: [0.52, 0.18, 0.04], strength: 0.36 },
+  { x: X(47), y: -3.2, z: 0, r: 8.5, color: [0.05, 0.3, 0.27], strength: 0.4 },
+  { x: X(60.4), y: 5.0, z: -3.6, r: 5.5, color: [0.52, 0.18, 0.04], strength: 0.38 },
+  { x: X(75), y: 7.0, z: -6, r: 6.5, color: [0.5, 0.2, 0.05], strength: 0.34 },
+  { x: X(86), y: -2.4, z: 0, r: 9.5, color: [0.56, 0.17, 0.03], strength: 0.46 },
+  { x: X(97.4), y: 7.6, z: 0, r: 6.5, color: [0.52, 0.18, 0.04], strength: 0.34 },
+  { x: X(103.6), y: 3.4, z: 0, r: 4.0, color: [0.05, 0.3, 0.28], strength: 0.3 },
+]);
+
 /** Lighting zone (render/lighting.js) for a world x inside this level. */
 export function scrubberZoneFor(x) {
   if (x < X(30.3)) return 'scrubber-intake';

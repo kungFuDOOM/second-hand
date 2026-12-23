@@ -11,6 +11,7 @@ const STYLE = `
   font-family: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
   padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
 #end-card.show { opacity: 1; pointer-events: auto; }
+#end-card:not(.show) { transition-duration: 0.35s; }
 #end-card .ec-box { display: flex; flex-direction: column; align-items: center; gap: 1.6dvh; text-align: center;
   max-width: min(92vw, 760px); }
 #end-card .ec-kicker { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 12px;
@@ -164,6 +165,7 @@ export function createEndCard({ onAction = null } = {}) {
 
   function hide() {
     visible = false;
+    if (root.contains(document.activeElement)) document.activeElement.blur();
     root.classList.remove('show');
     root.setAttribute('aria-hidden', 'true');
     if (padRaf) cancelAnimationFrame(padRaf);

@@ -13,7 +13,7 @@ import { createLightShafts, createMotes } from './ambience.js';
 import { createScrubberMaterials } from './materials.js';
 import {
   AIRLOCK, ARMOR, BASIN_Y, CACHES, CONSOLE, CORE, COVER_POINTS, DOORS, DOOR_H, DOOR_HALF, DRUMS, DRUM_RADIUS,
-  GALLERY, INTAKE, ORIGIN_X, RING_Y, SPAWNS, VALVE,
+  FOG_VOLUMES, GALLERY, INTAKE, ORIGIN_X, RING_Y, SPAWNS, VALVE,
 } from './layout.js';
 
 const N = LAYER_NOW;
@@ -996,6 +996,19 @@ export function buildScrubberLevel({ scene, kit, quality = 'High' }) {
     motesNow.material.uniforms.uTime.value = t;
   }
 
+  // Soft effects must stay out of the ambient occlusion depth pass.
+  const softFx = [shaftsThen, shaftsNow, motesThen, motesNow, vents.object, purgeSteam.object, purgeEmbers.object];
+  let softFxShown = null;
+  function setDepthProxy(on) {
+    if (on && !softFxShown) {
+      softFxShown = softFx.map((o) => o.visible);
+      for (const o of softFx) o.visible = false;
+    } else if (!on && softFxShown) {
+      softFx.forEach((o, i) => (o.visible = softFxShown[i]));
+      softFxShown = null;
+    }
+  }
+
   root.visible = false;
   scene.add(root);
 
@@ -1008,6 +1021,8 @@ export function buildScrubberLevel({ scene, kit, quality = 'High' }) {
     denialSpots: [{ id: 'gallery-shaft', x: ORIGIN_X + 47, y: 0, z: 0, description: 'Glass walk in THEN, open shaft in NOW' }],
     coverPoints: COVER_POINTS,
     armorSpecs: ARMOR,
+    fogVolumes: FOG_VOLUMES,
+    setDepthProxy,
     vantages: {},
     extensions: {},
     stats: {

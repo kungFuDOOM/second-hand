@@ -10,6 +10,7 @@
     "verify": "node scripts/verify.mjs",
     "verify:jump": "node scripts/verify-jump.mjs",
     "verify:cutscenes": "node scripts/verify-cutscenes.mjs",
+    "verify:level2": "node scripts/verify-level2.mjs",
     "verify:audio": "node scripts/verify-audio.mjs",
     "verify:audio-sync": "node scripts/verify-audio-sync.mjs"
   },

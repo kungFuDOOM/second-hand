@@ -679,7 +679,8 @@ export function createInput({
         if (pressed) {
           anyActivity = true;
           if (!prevRawPadButtons[i]) {
-            _padResult.anyButtonPressedEdge = true;
+            // The d-pad picks a mission on the title, so it does not start the game.
+            if (i < 12 || i > 15) _padResult.anyButtonPressedEdge = true;
             latchedInterrupt = true;
           }
         }

@@ -16,7 +16,10 @@ import { buildThenArcadeSection } from './world/sealing/thenArcade.js';
 import { buildThenMarketSection } from './world/sealing/thenMarket.js';
 import { buildHarbourWorksSection } from './world/sealing/harbourWorks.js';
 import { createLevelDressing } from './world/levelDressing.js';
-import { CHECKPOINT_STORAGE_KEY, createSealingMission } from './mission/sealing.js';
+import { createSealingMission } from './mission/sealing.js';
+import { createScrubberMission, SCRUBBER_VOICE_IDS } from './mission/scrubberHalls.js';
+import { buildScrubberLevel } from './world/scrubber/scrubberLevel.js';
+import { S4_SPAWNS, S4_TRIGGERS } from './world/sealing/harbourWorks.js';
 import { createEndCard } from './ui/endCard.js';
 import { createShiftSystem } from './world/shift.js';
 import { createAudioEngine } from './fx/audio.js';
@@ -38,6 +41,7 @@ import { createViewmodel } from './viewmodel/viewmodel.js';
 import { createHud } from './ui/hud.js';
 import { createCinematicDirector } from './cinematics/director.js';
 import { CUTSCENES, sceneVoiceIds } from './cinematics/scenes.js';
+import { createSceneFx } from './cinematics/sceneFx.js';
 import { createIntroStage } from './cinematics/introSet.js';
 import { loadBaseKit } from './world/sealing/baseKit.js';
 import { buildPodBaySection } from './world/sealing/podBay.js';
@@ -48,10 +52,12 @@ const isTestMode = params.get('test') === '1';
 const isProfileMode = params.get('profile') === '1';
 const isFpsMode = params.get('fps') === '1';
 const missionParam = params.get('mission');
+const MISSION_IDS = ['sealing', 'scrubber'];
+const MISSION_STORAGE_KEY = 'sh-mission'; // last mission played, so a reload comes back to it
 const isSandboxMode = params.get('sandbox') === '1';
 // Cutscenes: off in ?test=1 sandbox runs unless ?cutscenes=1, and off everywhere with ?nocutscenes=1.
 const cutscenesEnabled = params.get('nocutscenes') !== '1' && (!isTestMode || params.get('cutscenes') === '1');
-const startInSealingMission = missionParam === 'sealing' || (!isTestMode && !isSandboxMode);
+const startInMission = MISSION_IDS.includes(missionParam) || (!isTestMode && !isSandboxMode);
 
 const canvas = document.getElementById('viewport');
 const loadingScreen = document.getElementById('loading-screen');
@@ -115,7 +121,8 @@ const vmCamera = new THREE.PerspectiveCamera(
 );
 
 // Runtime world references populated during async boot().
-let level = null;
+let level = null; // the world being played: levels.sealing (Merrow) or levels.scrubber
+const levels = { sealing: null, scrubber: null };
 let dressing = null;
 let lighting = null;
 let atmosphere = null;
@@ -126,7 +133,9 @@ let pickups = null;
 let fx = null;
 let hud = null;
 let fpsOverlay = null;
-let mission = null;
+let mission = null; // the active one of `missions`
+const missions = { sealing: null, scrubber: null };
+let sceneFx = null;
 let cine = null;
 let activeCollision = null;
 
@@ -145,6 +154,10 @@ let endCard = null;
 const endCardUp = () => Boolean(endCard?.visible);
 let titleSoundStarted = false;
 
+// Title mission choice. `pending`: Play has to load the chosen mission instead of resuming this run.
+const missionPick = { selected: 'sealing', loaded: null, finished: false, inRun: false, pending: false };
+const missionButtons = [...document.querySelectorAll('#mission-select [data-mission]')];
+
 function updatePlayOverlayCopy(device) {
   const prompts = getControlPrompts(device);
   if (titleAwaitingSound) {
@@ -153,8 +166,8 @@ function updatePlayOverlayCopy(device) {
     playControls.textContent = prompts.controls;
     return;
   }
-  if (titleSoundStarted) {
-    playCta.textContent = 'PLAY';
+  if (titleSoundStarted || missionPick.pending) {
+    playCta.textContent = missionPick.pending && missionPick.inRun ? `START MISSION ${MISSION_IDS.indexOf(missionPick.selected) + 1}` : 'PLAY';
     playStatus.textContent = prompts.status;
     playControls.textContent = prompts.controls;
     return;
@@ -235,40 +248,146 @@ const input = createInput({
   },
   onGamepadStart() {
     if (!appState.ready || appState.testMode || hud?.settingsOpen || cine?.isActive || endCardUp()) return;
-    settings.holdDynamicRes();
     audio.unlock();
-    appState.playing = true;
-    input.setActiveDevice('gamepad');
-    input.setGameplayActive(true);
-    playOverlay.classList.add('hidden');
-    hud?.sync();
-    // Try pointer lock for desktop browser parity, but continue seamlessly if denied.
-    input.requestLock();
+    commitMissionPick();
+    resumePlay('gamepad');
   },
 });
 
 appState.activeDevice = input.activeDevice;
 updatePlayOverlayCopy(input.activeDevice);
 
-/** Through the hatch at the end of The Sealing: stop play and show the end card. */
-function showEndCard(stats) {
-  if (!endCard) {
-    endCard = createEndCard({
-      onReplay() {
-        try {
-          sessionStorage.removeItem(CHECKPOINT_STORAGE_KEY);
-        } catch {}
-        window.location.reload();
-      },
-    });
+/** Hands control to the player on the device they used. Call inside the gesture that asked for it. */
+function resumePlay(device) {
+  settings.holdDynamicRes();
+  input.setActiveDevice(device);
+  if (device === 'kbm') {
+    input.requestLock(); // play starts when the lock is granted (onLockChange)
+    return;
   }
+  appState.playing = true;
+  input.setGameplayActive(true);
+  playOverlay.classList.add('hidden');
+  hud?.sync();
+  if (device === 'touch') tryFullscreenLandscape();
+  // Try pointer lock for desktop browser parity, but continue seamlessly if denied.
+  else input.requestLock();
+}
+
+function selectMission(id) {
+  if (!MISSION_IDS.includes(id)) return;
+  missionPick.selected = id;
+  missionPick.pending = missionPick.loaded !== null && (id !== missionPick.loaded || missionPick.finished);
+  for (const button of missionButtons) {
+    const on = button.dataset.mission === id;
+    button.setAttribute('aria-checked', String(on));
+    button.tabIndex = on ? 0 : -1;
+  }
+  updatePlayOverlayCopy(input.activeDevice);
+}
+
+function commitMissionPick() {
+  if (missionPick.pending) startMission(missionPick.selected, { fresh: missionPick.finished && missionPick.selected === missionPick.loaded });
+  missionPick.inRun = true;
+}
+
+/** Makes a level the world: what is drawn, collided with, lit and fogged. The other one stays loaded but hidden. */
+function enterLevel(id) {
+  const next = levels[id];
+  if (!next || level === next) return;
+  const isScrubber = id === 'scrubber';
+  level = next;
+  levels.sealing.root.visible = !isScrubber;
+  levels.scrubber.setVisible(isScrubber);
+  dressing?.setAway(isScrubber ? levels.scrubber.fogVolumes : null);
+  if (atmosphere) atmosphere.group.visible = !isScrubber;
+  activeCollision = appState.timeline === 0 ? level.collision.then : level.collision.now;
+  lighting?.invalidateShadows?.();
+}
+
+/**
+ * Loads a mission in place (both levels are built and warmed at boot, so there is no loading screen).
+ * `fresh` ignores and clears the saved checkpoint.
+ */
+function startMission(id, { fresh = false, useSavedCheckpoint = true, renderNow = false } = {}) {
+  if (!missions[id]) return null;
+  cine?.reset();
+  if (mission?.isActive) mission.stop({ restoreSandbox: false });
+  endCard?.hide();
+  time.reset();
+  audio.setTimeScale(1.0);
+  audio.stopVoice?.();
+  audio.stopStings?.();
+  player.resetHealth();
+  weapon.reset();
+  post.setDeathFade(0);
+  hud?.reset();
+  mission = missions[id];
+  enterLevel(id);
+  Object.assign(missionPick, { loaded: id, finished: false });
+  selectMission(id);
+  try {
+    sessionStorage.setItem(MISSION_STORAGE_KEY, id);
+  } catch {
+    // Storage can be blocked; a reload then starts at mission 1.
+  }
+  audio.preloadVoices?.(id === 'scrubber' ? SCRUBBER_VOICE_IDS : [...sceneVoiceIds(CUTSCENES.sendoff), ...sceneVoiceIds(CUTSCENES.outro)]);
+  const state = mission.start({ fresh, useSavedCheckpoint, renderNow });
+  hud?.sync();
+  return state;
+}
+
+const END_CARDS = {
+  sealing: {
+    kicker: 'Merrow Arc / 2411 : 2650',
+    title: 'THE SEALING',
+    nextTitle: 'NEXT SHIFT',
+    nextText: 'Voss came through the same tear. The Scrubber Halls are the only way on.',
+    actions: [
+      { id: 'next', label: 'Next shift: The Scrubber Halls' },
+      { id: 'replay', label: 'Replay' },
+      { id: 'select', label: 'Mission select' },
+    ],
+  },
+  scrubber: {
+    kicker: 'Merrow Arc / Mission 2',
+    title: 'THE SCRUBBER HALLS',
+    nextTitle: 'TO BE CONTINUED',
+    nextText: 'The relay is running. Wren is taking you up to the Spine.',
+    actions: [
+      { id: 'replay', label: 'Replay' },
+      { id: 'select', label: 'Mission select' },
+    ],
+  },
+};
+
+function onEndCardAction(action) {
+  audio.unlock();
+  if (action === 'select') {
+    endCard.hide();
+    missionPick.inRun = false;
+    selectMission(missionPick.loaded === 'sealing' ? 'scrubber' : 'sealing');
+    if (!appState.testMode) playOverlay.classList.remove('hidden');
+    hud?.sync();
+    return;
+  }
+  startMission(action === 'next' ? 'scrubber' : missionPick.loaded, { fresh: true });
+  if (!appState.testMode) resumePlay(input.activeDevice);
+}
+
+/** The end of a mission: stop play and show its end card. */
+function showEndCard(stats) {
+  endCard ??= createEndCard({ onAction: onEndCardAction });
+  // The run is over, so the next start of this mission is from the top.
+  mission?.clearCheckpoint();
+  missionPick.finished = true;
   if (!appState.testMode) {
     appState.playing = false;
     input.setGameplayActive(false);
     if (input.pointerLocked) input.exitLock();
     playOverlay.classList.add('hidden');
   }
-  endCard.show(stats);
+  endCard.show(stats, END_CARDS[missionPick.loaded] ?? END_CARDS.sealing);
   events.emit('missionComplete', stats);
   hud?.sync();
 }
@@ -490,8 +609,9 @@ settings.onChange((state, changedKey) => {
   if (changedKey === 'quality') {
     lighting?.updateShadowResolution();
     atmosphere?.setQuality?.(state.quality);
-    level?.setQuality?.(state.quality);
-    level?.extensions?.['sealing-pod']?.setQuality(state.quality);
+    levels.sealing?.setQuality?.(state.quality);
+    levels.scrubber?.setQuality(state.quality);
+    levels.sealing?.extensions?.['sealing-pod']?.setQuality(state.quality);
     enemies?.setQuality?.(state.quality);
     viewmodel?.setQuality(state.quality);
     hud?.sync();
@@ -586,7 +706,7 @@ function tickCombatStage(dt, cmd) {
   }
   pickups?.tick(worldDt, appState.timeline);
   if (mission) {
-    mission.tick(worldDt);
+    mission.tick(worldDt, cineActive ? null : cmd);
     // A set piece that plays under a cutscene (the finale's sendoff) keeps moving while the rest holds.
     if (cineActive && (appState.playing || appState.testMode)) mission.tickCinematic?.(time.scaleDt(dt));
   }
@@ -678,6 +798,7 @@ function tickPresentationStage(dt, cmd) {
 loop = createLoop({
   sampleInput(dt) {
     const cmd = input.sample(dt);
+    pollMissionPad();
     if (cmd.pausePressed && appState.playing && !appState.testMode && appState.ready) {
       pauseGameplay();
     }
@@ -743,6 +864,7 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60, options = {}) {
         if (raw.crouch && raw.crouchPressed !== false) scratchCmd.crouchPressed = true;
         if (raw.shift && raw.shiftPressed !== false) scratchCmd.shiftPressed = true;
         if (raw.reload && raw.reloadPressed !== false) scratchCmd.reloadPressed = true;
+        if (raw.use && raw.usePressed !== false) scratchCmd.usePressed = true;
         if (raw.melee && raw.meleePressed !== false) scratchCmd.meleePressed = true;
         if (raw.inspect && raw.inspectPressed !== false) scratchCmd.inspectPressed = true;
         if (raw.fire && raw.firePressed !== false) scratchCmd.firePressed = true;
@@ -760,6 +882,7 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60, options = {}) {
         scratchCmd.firePressed = false;
         scratchCmd.reloadPressed = false;
         scratchCmd.shiftPressed = false;
+        scratchCmd.usePressed = false;
         scratchCmd.meleePressed = false;
         scratchCmd.inspectPressed = false;
         scratchCmd.interrupt = false;
@@ -817,6 +940,13 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60, options = {}) {
 }
 
 function syncSealedView() {
+  if (level === levels.scrubber) {
+    // Merrow and its culling zones are switched off as a whole; only soldier detail follows the camera.
+    enemies?.updateViewLod?.(camera.position, false, false);
+    pickups?.setSealedView?.(false);
+    targets?.setVisible(false);
+    return false;
+  }
   const inPodRoom = level?.extensions?.['sealing-pod']?.updateView(camera) ?? false;
   const inSealedWest =
     inPodRoom ||
@@ -868,6 +998,9 @@ createDebugHook({
   getFx: () => fx,
   getMission: () => mission,
   getCinematics: () => cine,
+  getMissionId: () => (mission?.isActive ? missionPick.loaded : null),
+  onLoadMission: startMission,
+  onJump: jumpTo,
   simulate,
   onTeleport() {
     syncSealedView();
@@ -950,8 +1083,9 @@ createDebugHook({
   onQualityChange(tier) {
     lighting?.updateShadowResolution();
     atmosphere?.setQuality?.(tier);
-    level?.setQuality?.(tier);
-    level?.extensions?.['sealing-pod']?.setQuality(tier);
+    levels.sealing?.setQuality?.(tier);
+    levels.scrubber?.setQuality(tier);
+    levels.sealing?.extensions?.['sealing-pod']?.setQuality(tier);
     enemies?.setQuality?.(tier);
     viewmodel?.setQuality(tier);
   },
@@ -994,29 +1128,96 @@ function handleOverlayActivate() {
     updatePlayOverlayCopy(input.activeDevice);
     return;
   }
-  titleSoundStarted = false;
-  if (!appState.testMode && appState.ready) musicDirector.startMenu();
   if (appState.testMode || !appState.ready || hud?.settingsOpen) return;
+  titleSoundStarted = false;
+  musicDirector.startMenu();
 
   const isTouchTap =
     lastOverlayPointerType === 'touch' ||
     (lastOverlayPointerType !== 'mouse' && input.isTouchDevice);
   lastOverlayPointerType = null;
 
-  if (isTouchTap) {
-    settings.holdDynamicRes();
-    appState.playing = true;
-    input.setActiveDevice('touch');
-    input.setGameplayActive(true);
-    playOverlay.classList.add('hidden');
-    hud?.sync();
-    tryFullscreenLandscape();
-    return;
-  }
+  commitMissionPick();
+  resumePlay(isTouchTap ? 'touch' : 'kbm');
+}
 
-  settings.holdDynamicRes();
-  input.setActiveDevice('kbm');
-  input.requestLock();
+// Mission choice on the title and pause overlay. Mouse and touch: tap a mission to choose it, tap it
+// again (or anywhere else) to play. Keys: arrows, or 1 and 2, then Enter. Pad: d-pad, then any button.
+function stepMission(delta, { focus = false } = {}) {
+  const i = Math.max(0, Math.min(MISSION_IDS.length - 1, MISSION_IDS.indexOf(missionPick.selected) + delta));
+  selectMission(MISSION_IDS[i]);
+  if (focus) missionButtons[i]?.focus({ preventScroll: true });
+}
+for (const button of missionButtons) {
+  button.addEventListener('click', (event) => {
+    if (titleAwaitingSound || button.dataset.mission === missionPick.selected) {
+      if (appState.ready) selectMission(button.dataset.mission);
+      return; // the overlay handles it: sound on the first tap, then play
+    }
+    event.stopPropagation();
+    if (appState.ready) selectMission(button.dataset.mission);
+  });
+}
+
+const titleOpen = () => appState.ready && !appState.testMode && !playOverlay.classList.contains('hidden') && !hud?.settingsOpen;
+let missionPadPrev = false;
+function pollMissionPad() {
+  if (!titleOpen()) return;
+  const back = input.isPadButtonDown([12, 14]);
+  const next = input.isPadButtonDown([13, 15]);
+  if ((back || next) && !missionPadPrev) stepMission(next ? 1 : -1);
+  missionPadPrev = back || next;
+}
+const MISSION_KEYS = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
+window.addEventListener('keydown', (event) => {
+  if (!titleOpen()) return;
+  if (MISSION_KEYS[event.code]) {
+    event.preventDefault();
+    stepMission(MISSION_KEYS[event.code], { focus: true });
+  } else if (event.code === 'Digit1' || event.code === 'Digit2') {
+    stepMission(event.code === 'Digit1' ? -1 : 1, { focus: true });
+  } else if ((event.code === 'Enter' || event.code === 'NumpadEnter') && document.activeElement === document.body && !event.repeat) {
+    // Nothing focused yet: Enter plays, as it does on the overlay itself.
+    event.preventDefault();
+    lastOverlayPointerType = 'mouse';
+    handleOverlayActivate();
+  }
+});
+
+/**
+ * Debug jump (window.__sh.jump, scripts): 'sendoff', 'outro' and 'l1-end' run level 1's ending through the
+ * real mission flow, 'scrubber' or 'scrubber:<step>' loads level 2, 'sealing:<step>' level 1.
+ */
+function jumpTo(target) {
+  const [id, stepId] = String(target).split(':');
+  if (MISSION_IDS.includes(id)) {
+    startMission(id, { fresh: true });
+    return stepId ? mission.skipTo(stepId, { renderNow: false }) : { ok: true, state: mission.getState() };
+  }
+  if (!['sendoff', 'outro', 'l1-end'].includes(id)) return { ok: false, reason: `Unknown jump: ${target}` };
+  startMission('sealing', { fresh: true });
+  cine.setEnabled(true);
+  const place = (sp) => {
+    player.teleport(sp.x, sp.y, sp.z, sp.yaw, sp.pitch, activeCollision);
+    cameraRig.snap(player);
+  };
+  if (id === 'sendoff') {
+    mission.skipTo('charge', { renderNow: false });
+    applyTimeline(1);
+    place({ x: 108.7, y: 10.5, z: -18, yaw: -Math.PI / 2, pitch: 0 });
+    // Walk the charge out of the breach; the scene starts as it goes over the lip.
+    for (let i = 0; i < 480 && !cine.isActive; i++) simulate({ moveZ: 1 }, 1 / 60, 1 / 60, { renderNow: false });
+  } else if (id === 'outro') {
+    mission.skipTo('charge', { renderNow: false });
+    applyTimeline(1);
+    place(S4_SPAWNS.crewDoor);
+    mission.completeStep({ renderNow: false });
+  } else {
+    mission.skipTo('crew_door', { renderNow: false });
+    place({ ...S4_SPAWNS.crewDoor, z: S4_TRIGGERS.hatch.z - 0.6 });
+  }
+  const ok = id === 'l1-end' || cine.getState().current === id;
+  return { ok, state: mission.getState(), cinematics: cine.getState() };
 }
 
 playOverlay.addEventListener('click', (event) => {
@@ -1044,6 +1245,42 @@ window.addEventListener('resize', () => {
   post.resize(width, height);
   atmosphere?.resize?.(height, Math.min(window.devicePixelRatio || 1, settings.getMaxPixelRatio()));
 });
+
+function getBootMission() {
+  if (MISSION_IDS.includes(missionParam)) return missionParam;
+  try {
+    const last = sessionStorage.getItem(MISSION_STORAGE_KEY);
+    if (MISSION_IDS.includes(last)) return last;
+  } catch {
+    // Storage can be blocked.
+  }
+  return 'sealing';
+}
+
+/** Draws level 2 once per era behind the loading card, so switching to it uploads and compiles nothing. */
+function warmScrubberLevel() {
+  const era = appState.timeline;
+  const zone = lighting.zone;
+  const { x, y, z } = levels.scrubber.spawn;
+  enterLevel('scrubber');
+  levels.scrubber.setWarmupVisible(true);
+  camera.position.set(x, y + 1.6, z);
+  camera.rotation.set(0, -Math.PI / 2, 0);
+  camera.updateMatrixWorld(true);
+  // Each zone has its own shadow frustum: the 2411 gallery casts leaf shadows the core does not.
+  for (const [t, shadowZone] of [[1, 'scrubber-core'], [0, 'scrubber-core'], [0, 'scrubber-gallery']]) {
+    lighting.setZone(shadowZone);
+    applyTimelineSwap(t);
+    post.setTimeline(t);
+    lighting.invalidateShadows();
+    post.render(1 / 60);
+  }
+  levels.scrubber.setWarmupVisible(false);
+  enterLevel('sealing');
+  lighting.setZone(zone);
+  applyTimeline(era);
+  cameraRig.snap(player);
+}
 
 // Bootstrap: load HDRIs, PBR textures, Merrow block, and authored arms GLB, warm shaders, then start loop.
 async function boot() {
@@ -1076,7 +1313,10 @@ async function boot() {
 
   lighting = loadedLighting;
   level = loadedLevel;
+  levels.sealing = loadedLevel;
   viewmodel = loadedViewmodel;
+  // Level 2 borrows level 1's textures, materials and batcher; it stays hidden until it is played.
+  levels.scrubber = buildScrubberLevel({ scene, kit: loadedLevel, quality: settings.quality });
   activeCollision = level.collision.then;
 
   // Blender prop dressing, storm, fire, fog and reflections (before warmup so shaders compile once).
@@ -1091,10 +1331,12 @@ async function boot() {
     onBeforeDepthExtra: () => {
       enemies?.setDepthProxy?.(true);
       level?.extensions?.['sealing-pod']?.setDepthProxy?.(true);
+      if (level === levels.scrubber) level.setDepthProxy(true);
     },
     onAfterDepthExtra: () => {
       enemies?.setDepthProxy?.(false);
       level?.extensions?.['sealing-pod']?.setDepthProxy?.(false);
+      levels.scrubber?.setDepthProxy(false);
     },
   });
 
@@ -1125,8 +1367,20 @@ async function boot() {
   const introStage = createIntroStage({ scene, lighting, getTier: () => settings.quality });
   if (cutscenesEnabled) await introStage.load();
 
+  // Cutscene effects (flash, lamps, sparks, steam, wreck fires). Built hidden here so they warm up with the rest.
+  sceneFx = createSceneFx({
+    scenes: CUTSCENES,
+    scene,
+    post,
+    lighting,
+    fx,
+    getTimeline: () => appState.timeline,
+    getTier: () => settings.quality,
+  });
+
   cine = createCinematicDirector({
     stage: introStage,
+    sceneFx,
     camera,
     cameraRig,
     player,
@@ -1140,9 +1394,7 @@ async function boot() {
     enabled: cutscenesEnabled,
   });
 
-  mission = createSealingMission({
-    cutscenes: cine,
-    level,
+  const missionDeps = {
     player,
     cameraRig,
     weapon,
@@ -1161,7 +1413,10 @@ async function boot() {
     getTimeline: () => appState.timeline,
     getCollision: () => activeCollision,
     onComplete: showEndCard,
-  });
+  };
+  missions.sealing = createSealingMission({ ...missionDeps, cutscenes: cine, level: levels.sealing });
+  missions.scrubber = createScrubberMission({ ...missionDeps, level: levels.scrubber });
+  mission = missions.sealing;
 
   player.teleport(
     level.spawn.x,
@@ -1199,6 +1454,7 @@ async function boot() {
       level?.extensions?.['sealing-s3']?.setWarmupVisible?.(true);
       level?.extensions?.['sealing-s4']?.setWarmupVisible?.(true);
       if (cutscenesEnabled) introStage.setWarmupVisible(true, camera);
+      sceneFx.setWarmupVisible(true);
       post.uniforms.uFlash.value = 0.12;
       post.uniforms.uSweepIntensity.value = 0.5;
       post.uniforms.uSweepProgress.value = 0.5;
@@ -1220,6 +1476,7 @@ async function boot() {
       level?.extensions?.['sealing-s3']?.setWarmupVisible?.(false);
       level?.extensions?.['sealing-s4']?.setWarmupVisible?.(false);
       if (cutscenesEnabled) introStage.setWarmupVisible(false, camera);
+      sceneFx.setWarmupVisible(false);
       post.uniforms.uFlash.value = 0.0;
       post.uniforms.uSweepIntensity.value = 0.0;
       post.uniforms.uSweepProgress.value = 0.0;
@@ -1233,14 +1490,17 @@ async function boot() {
     warmFrames: 2,
   });
 
+  warmScrubberLevel();
+
   // Clear warmup AO history before the first live frame.
   post.resetTemporalHistory();
   audio.unlock();
 
-  // Start "The Sealing" mission on normal launch or ?mission=sealing; keep ?test=1 in Merrow sandbox.
-  if (startInSealingMission && mission) {
-    mission.start({ useSavedCheckpoint: true, renderNow: false });
-  }
+  // Set piece samples load in the background; until they are in, the synthesized sounds stand in.
+  audio.preloadStings?.();
+
+  // Start the mission from ?mission=, else the last one played; keep ?test=1 in the Merrow sandbox.
+  if (startInMission) startMission(getBootMission());
 
   // Play authored weapon draw animation on start (enters EQUIP weapon state).
   weapon.startEquip();

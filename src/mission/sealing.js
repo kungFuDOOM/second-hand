@@ -1263,7 +1263,10 @@ export function createSealingMission({
 
   function stop({ restoreSandbox = true } = {}) {
     cutscenes?.cancel();
-    outroPlaying = false;
+    // Left in the middle of the finale: put its set pieces back.
+    if (outroPlaying) endOutroStaging();
+    payoffInScene = false;
+    payoffAt = -1;
     introPending = false;
     active = false;
     escapementUnlocked = false;
