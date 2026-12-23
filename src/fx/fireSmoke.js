@@ -20,7 +20,7 @@ attribute vec4 aOrigin;   // xyz, size
 attribute vec4 aSeed;     // phase, rate, burst seconds, random
 uniform float uTime;
 uniform int uKind;        // 0 flame, 1 smoke, 2 ember
-varying vec2 vUv; varying float vLife; varying float vRand;
+varying vec2 vUv; varying float vLife; varying float vRand; varying float vGround; varying float vGain;
 float hh(float n) { return fract(sin(n * 91.345) * 47453.5453); }
 void main() {
   float burst = aSeed.z;
@@ -56,16 +56,24 @@ void main() {
   mat2 rot = mat2(cos(spin), sin(spin), -sin(spin), cos(spin));
   mv.xy += rot * position.xy * dim;
   gl_Position = projectionMatrix * mv;
+  // Depth is taken a little nearer than the card stands, so a wall behind it does not slice it off in a line.
+  vec4 near = projectionMatrix * vec4(mv.xy, min(mv.z + 0.6 * dim.y, -0.12), 1.0);
+  gl_Position.z = near.z / near.w * gl_Position.w;
+  // Height of this corner over the emitter's own ground, so cards melt into the deck instead of being cut by it.
+  float up = dot(viewMatrix[1].xyz, mv.xyz) + cameraPosition.y;
+  vGround = burst > 0.0 || uKind == 2 ? 1.0 : (up - (modelMatrix * vec4(aOrigin.xyz, 1.0)).y) / (0.32 * s);
+  vGain = burst > 0.0 ? 0.36 : 0.64; // a burst stacks every card in one spot
   vUv = uv; vLife = life; vRand = aSeed.w;
 }`;
 
 const FRAG = `
 uniform float uTime;
 uniform int uKind;
-varying vec2 vUv; varying float vLife; varying float vRand;
+varying vec2 vUv; varying float vLife; varying float vRand; varying float vGround; varying float vGain;
 ${NOISE}
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
+  float ground = smoothstep(0.0, 1.0, vGround);
   if (uKind == 0) {
     float n1 = fbm(vUv * vec2(3.4, 2.5) + vec2(vRand * 17.0, -uTime * 2.8));
     float n2 = vn(vUv * vec2(7.5, 5.5) + vec2(vRand * 43.0 + n1 * 0.6, -uTime * 5.2));
@@ -78,7 +86,7 @@ void main() {
     // Linear HDR blackbody ramp so UnrealBloomPass lifts incandescent cores while edges stay fiery crimson.
     vec3 col = mix(vec3(0.75, 0.035, 0.005), vec3(2.15, 0.42, 0.025), smoothstep(0.06, 0.46, heat));
     col = mix(col, vec3(4.2, 2.25, 0.68), smoothstep(0.52, 0.96, heat));
-    gl_FragColor = vec4(col, a * 0.64);
+    gl_FragColor = vec4(col, a * vGain * ground);
   } else if (uKind == 1) {
     float n1 = fbm(vUv * 3.2 + vec2(vRand * 29.0, -uTime * 0.38));
     float n2 = vn(vUv * 7.2 + vec2(vRand * 11.0, -uTime * 0.75));
@@ -91,7 +99,7 @@ void main() {
     vec3 soot = vec3(0.022, 0.024, 0.030) * (0.72 + n * 0.65);
     vec3 rim = vec3(0.042, 0.048, 0.058) * smoothstep(0.25, 0.9, vUv.y) * n1;
     vec3 fireBounce = vec3(0.42, 0.12, 0.025) * underGlow * (0.65 + n * 0.6);
-    gl_FragColor = vec4(soot + rim + fireBounce, a * 0.82);
+    gl_FragColor = vec4(soot + rim + fireBounce, a * 0.82 * ground);
   } else {
     float d = length(p);
     float core = smoothstep(0.65, 0.0, d);

@@ -33,6 +33,9 @@ void main() {
   mat2 rot = mat2(cos(spin), sin(spin), -sin(spin), cos(spin));
   mv.xy += rot * position.xy * dim;
   gl_Position = projectionMatrix * mv;
+  // Depth is taken a little nearer than the card stands, so a wall behind it does not slice it off in a line.
+  vec4 near = projectionMatrix * vec4(mv.xy, min(mv.z + 0.5 * dim, -0.12), 1.0);
+  gl_Position.z = near.z / near.w * gl_Position.w;
   vUv = uv; vLife = life; vRand = aSeed.z; vColor = aColor;
   // Fade out against the lens so a puff never fills the screen.
   vAlpha = aSeed.w * uStrength * smoothstep(0.3, 1.8, -mv.z);

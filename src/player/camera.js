@@ -54,20 +54,29 @@ const ROLL_RATE = 10;
 // Trauma-based screenshake (game-feel.md pattern: trauma^2 curve, deterministic noise, hard cap).
 const SHAKE_TRAUMA_MAX = 1.0;
 const SHAKE_TRAUMA_DECAY = 2.5; // 0.62 trauma decays over ~0.25 s
-const SHAKE_NOISE_FREQ = 38.0;
-const SHAKE_MAX_POS = 0.026;
-const SHAKE_MAX_PITCH = 0.011;
-const SHAKE_MAX_YAW = 0.009;
-const SHAKE_MAX_ROLL = 0.015;
+const SHAKE_NOISE_FREQ = 27.0; // noise knots per second
+const SHAKE_MAX_POS = 0.031;
+const SHAKE_MAX_PITCH = 0.013;
+const SHAKE_MAX_YAW = 0.0105;
+const SHAKE_MAX_ROLL = 0.018;
+
+const SHOVE_LIMIT = FEEL.shove.maxPos * 1.4; // several hits at once must not push the lens into a wall
 
 const _aimEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
+function noiseKnot(i, seed) {
+  const x = Math.sin(i * 12.9898 + seed * 78.233) * 43758.5453;
+  return (x - Math.floor(x)) * 2 - 1;
+}
+
 /**
- * Deterministic value noise in [-1, 1] keyed by accumulated game time and axis seed.
+ * Deterministic value noise in [-1, 1] keyed by accumulated game time and axis seed. Smooth between its
+ * knots, so a shake is the same motion at 30, 60 and 120 fps instead of new static every frame.
  */
 function pseudoNoise(t, seed) {
-  const x = Math.sin(t * 12.9898 + seed * 78.233) * 43758.5453;
-  return (x - Math.floor(x)) * 2 - 1;
+  const i = Math.floor(t);
+  const f = t - i;
+  return lerp(noiseKnot(i, seed), noiseKnot(i + 1, seed), f * f * (3 - 2 * f));
 }
 
 function easeOutBack(t) {
@@ -131,6 +140,9 @@ export function createCameraRig({ camera, settings }) {
   let fireShake = 0;
   let fireShakeRoll = 0;
   let fireShakePos = 0;
+  // World space shove away from blasts and hits. View only, like the shake.
+  const shoveX = new SecondOrderSpring(FEEL.shove.spring);
+  const shoveZ = new SecondOrderSpring(FEEL.shove.spring);
   let viewTilt = 0; // weapon inspect follow, view only
 
   function getShakeScale() {
@@ -203,9 +215,9 @@ export function createCameraRig({ camera, settings }) {
     const deathRollOffset = 0.54 * deathEase;
 
     camera.position.set(
-      player.pos.x + rightX * (bobSide + shakePosX),
+      player.pos.x + rightX * (bobSide + shakePosX) + clamp(shoveX.value, -SHOVE_LIMIT, SHOVE_LIMIT),
       player.pos.y + activeEyeY,
-      player.pos.z + rightZ * (bobSide + shakePosX)
+      player.pos.z + rightZ * (bobSide + shakePosX) + clamp(shoveZ.value, -SHOVE_LIMIT, SHOVE_LIMIT)
     );
 
     const finalPitch = clamp(
@@ -268,6 +280,8 @@ export function createCameraRig({ camera, settings }) {
     firePitch.reset(0);
     fireRoll.reset(0);
     fireShake = 0;
+    shoveX.reset(0);
+    shoveZ.reset(0);
     viewTilt = 0;
     applyTransform(player);
   }
@@ -378,6 +392,8 @@ export function createCameraRig({ camera, settings }) {
     punchRoll.step(0, dt);
     firePitch.step(0, dt);
     fireRoll.step(0, dt);
+    shoveX.step(0, dt);
+    shoveZ.step(0, dt);
     fireShake = Math.max(0, fireShake - dt / FEEL.fireShakeSeconds);
 
     applyTransform(player);
@@ -407,6 +423,21 @@ export function createCameraRig({ camera, settings }) {
    */
   function addShakeTrauma(amount = 0.62) {
     shakeTrauma = clamp(shakeTrauma + amount, 0, SHAKE_TRAUMA_MAX);
+  }
+
+  /**
+   * Shoves the view from a world position (a blast, a shooter): the lens is thrown away from it and
+   * springs back. `strength` is 0..1. Off when the Screen shake setting is zero.
+   */
+  function addShove(fromPos, player, strength = 1) {
+    if (!fromPos || !player) return;
+    const dx = player.pos.x - fromPos.x;
+    const dz = player.pos.z - fromPos.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 1e-3) return;
+    const push = FEEL.shove.maxPos * clamp(strength, 0, 1) * getShakeScale();
+    shoveX.punch((dx / d) * push);
+    shoveZ.punch((dz / d) * push);
   }
 
   /**
@@ -555,6 +586,7 @@ export function createCameraRig({ camera, settings }) {
     punchFov,
     settleShiftFov,
     addShakeTrauma,
+    addShove,
     triggerShiftSurge,
     addPitchBump,
     addRecoilKick,

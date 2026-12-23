@@ -238,6 +238,10 @@ const GradeShader = {
           dot(texture2D(tDiffuse, vUv - px).rgb, LUMA) +
           dot(texture2D(tDiffuse, vUv + vec2(px.x, -px.y)).rgb, LUMA) +
           dot(texture2D(tDiffuse, vUv + vec2(-px.x, px.y)).rgb, LUMA));
+        // Fireflies: a lone pixel far above all four neighbours is a sub-pixel glint on a coat seam or a wet
+        // edge, not a light. Cap it before it is sharpened and bloomed into a sparkle.
+        float glint = dot(color, LUMA);
+        color *= min(1.0, (around * 3.0 + 0.14) / max(glint, 1e-4));
         float ratio = clamp((dot(color, LUMA) + 0.012) / (around + 0.012), 0.72, 1.32);
         color *= 1.0 + (ratio - 1.0) * 0.38;
       }

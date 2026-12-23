@@ -22,7 +22,7 @@ const port = await new Promise((resolve) => {
 });
 const preview = spawn(
   path.join(REPO_ROOT, 'node_modules', '.bin', 'vite'),
-  ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
+  ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort', '--bypass-lock'],
   { cwd: REPO_ROOT, stdio: 'ignore' }
 );
 const url = `http://127.0.0.1:${port}/second-hand/?test=1&sandbox=1`;

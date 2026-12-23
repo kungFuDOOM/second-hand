@@ -97,7 +97,7 @@ async function run(browser, baseUrl, kind) {
 
 const port = await free();
 const baseUrl = `http://127.0.0.1:${port}/second-hand/`;
-const preview = spawn(path.join(REPO_ROOT, 'node_modules/.bin/vite'), ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: REPO_ROOT, stdio: 'ignore' });
+const preview = spawn(path.join(REPO_ROOT, 'node_modules/.bin/vite'), ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort', '--bypass-lock'], { cwd: REPO_ROOT, stdio: 'ignore' });
 let browser;
 try {
   await waitHttp(baseUrl);

@@ -27,6 +27,7 @@ const END_FADE_SECONDS = 1.8;
 const FALL_OUT_Y = -5.0; // the water in the gallery shaft and the core pit sits at -5.5
 const SLAM_LEAD = 3.35; // the hit in sfx-bulkhead-slam.mp3 is 3.6 s in, so it starts part way
 const CACHE_RADIUS = 1.9;
+const USE_BUFFER_SECONDS = 0.2; // like the shift's: a press just out of reach or mid shift still counts
 
 // Pacing.
 const AMBUSH_SECONDS = 3.2; // the vanguard opens up after this, or once Holt leaves the hatch
@@ -72,7 +73,7 @@ const STEP_START = Object.freeze({
   relay_airlock: [SPAWNS.coreEast, 1],
 });
 /** Steps that save, with their checkpoint number. */
-const CHECKPOINTS = Object.freeze({ intake: 0, gallery_cross: 1, core_enter: 2, core_fight: 3, core_purge: 4, breach: 5 });
+const CHECKPOINTS = Object.freeze({ intake: 0, gallery_cross: 1, core_enter: 2, core_fight: 3, core_purge: 4, breach: 5, relay_airlock: 6 });
 
 const CALLOUTS = Object.freeze({
   intake: { banner: ['THE SCRUBBER HALLS', 'INTAKE SUMP, MERROW ARC 2650'] },
@@ -137,6 +138,7 @@ export function createScrubberMission({
   let breachOut = false;
   let rumbleAt = 0;
   let usePrompt = '';
+  let useBuffer = 0; // seconds a USE press is still good for
   let lines = []; // radio lines waiting for their moment: { at, speaker, text, voice }
   const spoken = new Set(); // voices play once per run; a respawn only repeats the text
   const cachesUsed = {};
@@ -255,7 +257,9 @@ export function createScrubberMission({
     const at = doorPos(id);
     if (!audio?.playSting?.('bulkheadSlam', { at, volume, offset: SLAM_LEAD })) audio?.playDoorWarning?.(at);
     const d = Math.hypot(player.pos.x - at.x, player.pos.z - at.z);
-    cameraRig?.addShakeTrauma?.(shake * Math.max(0.25, 1 - d / 40));
+    const near = shake * Math.max(0.25, 1 - d / 40);
+    cameraRig?.addShakeTrauma?.(near);
+    cameraRig?.addShove?.(at, player, near * 0.7);
   }
 
   function setPurgeState(on, { immediate = false } = {}) {
@@ -306,7 +310,8 @@ export function createScrubberMission({
   function applyEnemies(stepId, rebuild) {
     const idx = AT[stepId];
     if (rebuild) dropGroups(ALL_GROUPS);
-    if (idx >= AT.gallery_edge) dropGroups(INTAKE_GROUPS);
+    // The last intake kill opens the gallery, so its bodies stay until Holt has left them behind.
+    if (idx >= AT.fan_override) dropGroups(INTAKE_GROUPS);
     if (idx >= AT.core_fight) dropGroups(GALLERY_GROUPS);
     if (stepId === 'intake') {
       reinforced = false;
@@ -345,6 +350,7 @@ export function createScrubberMission({
     const { id } = currentStep();
     const rebuild = load || fromCheckpoint;
     stepTime = 0;
+    useBuffer = 0;
     ending = false;
     endShown = false;
     endFade = 0;
@@ -428,7 +434,7 @@ export function createScrubberMission({
     else hud?.clearHint?.();
   }
 
-  function updateUse(cmd, tl) {
+  function updateUse(tl) {
     const target = USABLES[currentStep().id];
     const s = target?.spec;
     const near = s && Math.hypot(player.pos.x - s.x, player.pos.z - s.z) <= s.reach && Math.abs(player.pos.y - s.y) < 1.2;
@@ -437,11 +443,13 @@ export function createScrubberMission({
       return;
     }
     if (tl !== s.timeline) {
+      useBuffer = 0; // answered here; it must not go off after a shift
       setUsePrompt(target.wrongEra, false);
       return;
     }
     setUsePrompt(`${getControlPrompts(input ? input.activeDevice : 'kbm').hints.use} ${target.text}`, true);
-    if (!cmd?.usePressed) return;
+    if (useBuffer <= 0) return;
+    useBuffer = 0;
     setUsePrompt('', false);
     activateUsable();
   }
@@ -520,6 +528,8 @@ export function createScrubberMission({
       setUsePrompt('', false);
       return;
     }
+    // Kept before the early out: a press during the shift's freeze frames has no world time to land in.
+    if (cmd?.usePressed) useBuffer = USE_BUFFER_SECONDS;
     if (dt <= 0) return;
     const tl = timelineNow();
     clock += dt;
@@ -550,7 +560,8 @@ export function createScrubberMission({
     else if (id === 'breach') updateBreach();
     else if (id === 'relay_airlock') updateAirlock(tl);
 
-    updateUse(cmd, tl);
+    updateUse(tl);
+    useBuffer = Math.max(0, useBuffer - dt);
     updateCaches(tl);
     // The objective names the era, the ring and the head count, so it follows them.
     const device = input ? input.activeDevice : 'kbm';
@@ -668,6 +679,7 @@ export function createScrubberMission({
     const { id } = currentStep();
     if (id === 'core_purge') startPurge();
     else if (stepIndex < SCRUBBER_STEPS.length - 1) {
+      if (id === 'intake') dropGroups(INTAKE_GROUPS);
       if (id === 'core_fight') dropGroups(CORE_GROUPS);
       if (id === 'breach') dropGroups([GROUPS.breach]);
       advanceStep();

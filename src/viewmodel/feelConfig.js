@@ -110,6 +110,12 @@ export const FEEL = Object.freeze({
   // A reload or weapon-use press that lands while the hands are busy is kept this long.
   inputBufferSeconds: 0.12,
 
+  // World-only hit stop on a kill, in seconds (core/time.js). Aim, movement and sound run on.
+  hitStop: { kill: 0.035, headshot: 0.06 },
+
+  // Directional shove of the view, away from a blast or a hit (metres at full strength).
+  shove: { spring: { omega: 20, zeta: 0.6 }, maxPos: 0.05 },
+
   // Rendered frames held on a headshot kill (0 = never stall rendering on kills).
   headshotHitStopFrames: 0,
 });

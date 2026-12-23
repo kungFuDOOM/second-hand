@@ -57,7 +57,7 @@ function startPreviewServer(port) {
   const viteBin = path.join(REPO_ROOT, 'node_modules', '.bin', 'vite');
   const child = spawn(
     viteBin,
-    ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
+    ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort', '--bypass-lock'],
     { cwd: REPO_ROOT, stdio: ['ignore', 'pipe', 'pipe'] }
   );
   return {

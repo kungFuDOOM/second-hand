@@ -901,7 +901,9 @@ export function createSealingMission({
   function blastFeedback(pos, { size = 1, shake = 1 } = {}) {
     audio?.playExplosion?.(pos, { size });
     const d = player ? Math.hypot(player.pos.x - pos.x, player.pos.y - pos.y, player.pos.z - pos.z) : 30;
-    cameraRig?.addShakeTrauma?.(Math.min(1, shake * (1.1 - Math.min(1, d / 40))));
+    const near = Math.min(1, shake * (1.1 - Math.min(1, d / 40)));
+    cameraRig?.addShakeTrauma?.(near);
+    cameraRig?.addShove?.(pos, player, near);
     blastLight = 1;
     blastLightPos.x = pos.x;
     blastLightPos.y = pos.y;
@@ -1267,6 +1269,9 @@ export function createSealingMission({
     if (outroPlaying) endOutroStaging();
     payoffInScene = false;
     payoffAt = -1;
+    // Only a running mission fades the blast flash, so a restart mid blast has to hand its light back.
+    blastLight = 0;
+    lighting?.setBlastLight?.(null, 0);
     introPending = false;
     active = false;
     escapementUnlocked = false;

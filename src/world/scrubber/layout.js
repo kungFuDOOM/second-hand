@@ -210,7 +210,7 @@ export const FOG_VOLUMES = Object.freeze([
   { x: X(47), y: -3.2, z: 0, r: 8.5, color: [0.05, 0.3, 0.27], strength: 0.4 },
   { x: X(60.4), y: 5.0, z: -3.6, r: 5.5, color: [0.52, 0.18, 0.04], strength: 0.38 },
   { x: X(75), y: 7.0, z: -6, r: 6.5, color: [0.5, 0.2, 0.05], strength: 0.34 },
-  { x: X(86), y: -2.4, z: 0, r: 9.5, color: [0.56, 0.17, 0.03], strength: 0.46 },
+  { x: X(86), y: -2.4, z: 0, r: 8.0, color: [0.5, 0.14, 0.02], strength: 0.27 },
   { x: X(97.4), y: 7.6, z: 0, r: 6.5, color: [0.52, 0.18, 0.04], strength: 0.34 },
   { x: X(103.6), y: 3.4, z: 0, r: 4.0, color: [0.05, 0.3, 0.28], strength: 0.3 },
 ]);

@@ -11,6 +11,7 @@ import { createSteamSystem } from '../../fx/steam.js';
 import { createFireSystem } from '../../fx/fireSmoke.js';
 import { createLightShafts, createMotes } from './ambience.js';
 import { createScrubberMaterials } from './materials.js';
+import { createWear } from './wear.js';
 import {
   AIRLOCK, ARMOR, BASIN_Y, CACHES, CONSOLE, CORE, COVER_POINTS, DOORS, DOOR_H, DOOR_HALF, DRUMS, DRUM_RADIUS,
   FOG_VOLUMES, GALLERY, INTAKE, ORIGIN_X, RING_Y, SPAWNS, VALVE,
@@ -307,7 +308,7 @@ export function buildScrubberLevel({ scene, kit, quality = 'High' }) {
       cyl(N, 'rust', dx, h / 2 - 0.8, dz, DRUM_RADIUS, DRUM_RADIUS, h + 1.6, 24, { boxUvScale: 0.3 });
       cyl(T, 'ceramic', dx, h / 2 - 0.8, dz, DRUM_RADIUS, DRUM_RADIUS, h + 1.6, 28);
       for (const y of [0.9, 3.4, 5.9, 8.2]) {
-        cyl(N, 'darkSteel', dx, y, dz, DRUM_RADIUS + 0.1, DRUM_RADIUS + 0.1, 0.24, 24, NO_SHADOW);
+        cyl(N, 'bandSteel', dx, y, dz, DRUM_RADIUS + 0.1, DRUM_RADIUS + 0.1, 0.24, 24, NO_SHADOW);
         cyl(T, 'brass', dx, y, dz, DRUM_RADIUS + 0.06, DRUM_RADIUS + 0.06, 0.12, 28, NO_SHADOW);
       }
       cyl(T, 'tealTile', dx, 2.1, dz, DRUM_RADIUS + 0.03, DRUM_RADIUS + 0.03, 1.3, 28, NO_SHADOW);
@@ -882,7 +883,7 @@ export function buildScrubberLevel({ scene, kit, quality = 'High' }) {
       e.set(f.tilt, f.ry, f.tilt * 0.6, 'YXZ');
       m.compose(p.set(f.x, f.y, f.z), q.setFromEuler(e), s.set(f.s, f.sy, f.s));
       plantMesh.setMatrixAt(i, m);
-      plantMesh.setColorAt(i, c.copy(f.color).multiplyScalar(0.85 + rand() * 0.3));
+      plantMesh.setColorAt(i, c.copy(f.color).multiplyScalar(0.6 + rand() * 0.24));
     });
     plantMesh.name = 'scrubber-plants';
     plantMesh.layers.set(T);
@@ -892,6 +893,49 @@ export function buildScrubberLevel({ scene, kit, quality = 'High' }) {
     root.add(plantMesh);
   }
 
+  // Wear. Its own random stream, so adding a mark never moves a plant.
+  const wearRand = seededRandom(7741);
+  const wearNow = [];
+  const wearThen = [];
+  {
+    const at = (lo, hi) => lo + (hi - lo) * wearRand();
+    /** Marks scattered over a patch of solid floor. */
+    const scatter = (list, x0, z0, x1, z1, count, kinds, size = [0.9, 2.2]) => {
+      for (let i = 0; i < count; i++) {
+        const w = at(size[0], size[1]);
+        const half = w * 0.71; // any turn stays on the patch
+        list.push({
+          kind: kinds[Math.floor(wearRand() * kinds.length)], w, h: w, turn: wearRand() * Math.PI * 2,
+          x: ORIGIN_X + at(x0 + half, x1 - half), y: 0.009, z: at(z0 + half, z1 - half),
+        });
+      }
+    };
+    const GRIME = ['oil', 'scuff', 'scuff', 'scorch'];
+    scatter(wearNow, 0, -8, 8, 8, 11, GRIME);
+    scatter(wearNow, 22.2, -8, 30, 8, 12, GRIME);
+    scatter(wearNow, 31, -8, 37.6, 8, 9, GRIME);
+    scatter(wearNow, 56.4, -8, 65.8, 8, 12, GRIME);
+    scatter(wearNow, 70, -9, 78, 9, 12, GRIME);
+    scatter(wearNow, 94, -9, 102, 9, 12, GRIME);
+    // Traffic through the doorways, and what the breach squad's charge left at the airlock.
+    for (const x of [28.6, 32.2, 64.4, 68.6]) wearNow.push({ kind: 'scuff', x: ORIGIN_X + x, y: 0.01, z: at(-0.4, 0.4), w: 2.8, h: 2.2 });
+    wearNow.push({ kind: 'scorch', x: ORIGIN_X + 102.6, y: 0.01, z: 0.3, w: 3.4, h: 3.4, turn: 0.7 });
+    // Rust running down the walls from the pipe brackets.
+    for (const room of [INTAKE, GALLERY]) {
+      for (const s of [-1, 1]) {
+        for (let x = room.minX + 1.6; x < room.maxX - 1.4; x += 3) {
+          if (wearRand() < 0.3) continue;
+          const h = at(2.4, 3.6);
+          wearNow.push({ kind: 'rust', x: x + at(-0.1, 0.5), y: 4.8 - h / 2, z: s * (room.halfZ - 0.012), w: at(1.1, 1.7), h, wall: [0, -s] });
+        }
+      }
+    }
+    // 2411 is looked after: only the traces of feet.
+    for (const [x0, x1] of [[1, 8], [22.2, 30], [31, 38], [56.2, 65.6], [70, 78], [94, 102]]) scatter(wearThen, x0, -3, x1, 3, 2, ['scuff'], [1.0, 1.6]);
+  }
+  const wear = createWear([[T, wearThen], [N, wearNow]], wearRand);
+  root.add(...wear.meshes);
+
   // Sun through the 2411 roofs: down along the key light (render/lighting.js), +X and +Z.
   const sunShafts = [];
   const SUN = [17, -19, 11];
@@ -899,9 +943,9 @@ export function buildScrubberLevel({ scene, kit, quality = 'High' }) {
     const k = (top - 0.05) / -SUN[1];
     sunShafts.push({ top: [x, top, z], bottom: [x + SUN[0] * k, 0.05, z + SUN[2] * k], width, color: '#ffe6b8', gain, across: [0.55, -0.85] });
   }
-  for (let x = 1; x < 24; x += 4.5) sunShaft(ORIGIN_X + x, -8.5, INTAKE.height - 0.4, 2.0, 0.075);
-  for (let x = 30; x < 60; x += 4.5) sunShaft(ORIGIN_X + x, -8.6, GALLERY.height - 0.4, 2.2, 0.085);
-  for (const [dx, z] of [[-14, -10], [-9, -14], [-4, -9], [-12, -3], [-3, -16], [2, -12]]) sunShaft(cx + dx, z, CH - 0.4, 2.8, 0.07);
+  for (let x = 1; x < 24; x += 4.5) sunShaft(ORIGIN_X + x, -8.5, INTAKE.height - 0.4, 2.0, 0.05);
+  for (let x = 30; x < 60; x += 4.5) sunShaft(ORIGIN_X + x, -8.6, GALLERY.height - 0.4, 2.2, 0.05);
+  for (const [dx, z] of [[-14, -10], [-9, -14], [-4, -9], [-12, -3], [-3, -16], [2, -12]]) sunShaft(cx + dx, z, CH - 0.4, 2.8, 0.05);
   // Sodium cones under the 2650 lamps.
   const lampCones = [];
   for (const [x, y, z, w] of [[4.5, 7.6, 0, 2.2], [26, 7.4, -6, 2.0], [26.4, 7.0, 6.4, 1.8], [34.2, 8.2, -3, 2.0], [60.4, 8.2, -3.6, 2.2], [75, 11.4, -6, 3.0], [97.4, 11.8, 0, 3.0]]) {
@@ -985,7 +1029,7 @@ export function buildScrubberLevel({ scene, kit, quality = 'High' }) {
     valveTurn += (valveTarget - valveTurn) * Math.min(1, dt * 3.2);
     valveWheel.rotation.x = valveTurn;
     palette.own.alarmGlow.emissiveIntensity = purge > 0.05 ? 0.4 + 5 * purge * (0.5 + 0.5 * Math.sin(t * 7.5)) : 0.25;
-    palette.own.emberGlow.emissiveIntensity = 2.6 + 0.35 * Math.sin(t * 3.1) + purge * 1.6;
+    palette.own.emberGlow.emissiveIntensity = 0.6 + 0.09 * Math.sin(t * 3.1) + purge * 0.9;
     vents.update(t);
     purgeSteam.update(t);
     purgeSteam.setStrength(purge * 1.25);
@@ -1066,6 +1110,7 @@ export function buildScrubberLevel({ scene, kit, quality = 'High' }) {
         m.material.dispose();
       }
       plantMesh.dispose();
+      wear.dispose();
       for (const s of [vents, purgeSteam, purgeEmbers]) s.dispose();
       palette.dispose();
     },

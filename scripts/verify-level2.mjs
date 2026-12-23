@@ -16,20 +16,49 @@ const CHROME_ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '
 // BASE_URL points parts that run side by side at one shared preview server; without it this starts its own.
 let url = process.env.BASE_URL;
 let server = null;
-if (!url) {
-  const port = await new Promise((resolve) => {
+if (!url) ({ url, server } = await startPreview());
+
+/** A port the OS says is free right now. Another process can still take it first, so the caller retries. */
+function freePort() {
+  return new Promise((resolve, reject) => {
     const s = net.createServer();
+    s.once('error', reject);
     s.listen(0, '127.0.0.1', () => {
-      const { port: p } = s.address();
-      s.close(() => resolve(p));
+      const { port } = s.address();
+      s.close(() => resolve(port));
     });
   });
-  url = `http://127.0.0.1:${port}/`;
-  server = spawn(path.join(ROOT, 'node_modules/.bin/vite'), ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: ROOT, stdio: 'ignore' });
 }
-for (let i = 0; i < 100; i++) {
-  if (await fetch(url).then((r) => r.ok, () => false)) break;
-  await new Promise((r) => setTimeout(r, 150));
+
+/**
+ * Serves dist on its own port. `--bypass-lock`: vite otherwise refuses to start a second preview of the same
+ * project, whatever the port. If the child still exits before it answers, try again on another port.
+ */
+async function startPreview(tries = 5) {
+  let log = '';
+  for (let n = 0; n < tries; n++) {
+    const port = await freePort();
+    const args = ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort', '--bypass-lock'];
+    const child = spawn(path.join(ROOT, 'node_modules/.bin/vite'), args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+    let gone = false;
+    log = '';
+    const keep = (d) => (log = (log + d).slice(-2000));
+    child.stdout.on('data', keep);
+    child.stderr.on('data', keep);
+    child.once('error', (e) => {
+      gone = true;
+      keep(e.message);
+    });
+    child.once('exit', () => (gone = true));
+    process.once('exit', () => child.kill());
+    const base = `http://127.0.0.1:${port}/second-hand/`;
+    for (let i = 0; i < 200 && !gone; i++) {
+      if ((await fetch(base).then((r) => r.ok, () => false)) && !gone) return { url: base, server: child };
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    child.kill();
+  }
+  throw new Error(`vite preview did not start after ${tries} tries:\n${log}`);
 }
 
 const failures = [];

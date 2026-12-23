@@ -113,7 +113,7 @@ async function scenario(browser, baseUrl, opts, shotName, failures) {
 async function main() {
   mkdirSync(SHOTS_DIR, { recursive: true });
   const port = await freePort();
-  const server = spawn(path.join(REPO_ROOT, 'node_modules/.bin/vite'), ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
+  const server = spawn(path.join(REPO_ROOT, 'node_modules/.bin/vite'), ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort', '--bypass-lock'], {
     cwd: REPO_ROOT,
     stdio: 'ignore',
   });

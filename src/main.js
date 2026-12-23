@@ -42,6 +42,7 @@ import { createHud } from './ui/hud.js';
 import { createCinematicDirector } from './cinematics/director.js';
 import { CUTSCENES, sceneVoiceIds } from './cinematics/scenes.js';
 import { createSceneFx } from './cinematics/sceneFx.js';
+import { FEEL } from './viewmodel/feelConfig.js';
 import { createIntroStage } from './cinematics/introSet.js';
 import { loadBaseKit } from './world/sealing/baseKit.js';
 import { buildPodBaySection } from './world/sealing/podBay.js';
@@ -249,6 +250,9 @@ const input = createInput({
   onGamepadStart() {
     if (!appState.ready || appState.testMode || hud?.settingsOpen || cine?.isActive || endCardUp()) return;
     audio.unlock();
+    // A pad starts straight away, so the sound step is over: pause must offer Play, not sound.
+    titleAwaitingSound = false;
+    titleSoundStarted = false;
     commitMissionPick();
     resumePlay('gamepad');
   },
@@ -320,6 +324,7 @@ function startMission(id, { fresh = false, useSavedCheckpoint = true, renderNow 
   audio.stopStings?.();
   player.resetHealth();
   weapon.reset();
+  fx?.clear();
   post.setDeathFade(0);
   hud?.reset();
   mission = missions[id];
@@ -467,6 +472,15 @@ events.on('playerDamaged', (ev) => {
   const severity = clamp((amount - absorbed * 0.55) / 22, 0.45, 1.6);
   const trauma = clamp((severity / 1.6) * 0.3, 0, 0.3);
   cameraRig.addDamageKick(-0.015 * severity, dirSign * 0.022 * severity, { trauma });
+  cameraRig.addShove(ev?.sourcePos, player, severity * 0.4);
+  if (input.activeDevice === 'touch') input.vibrate(severity > 1 ? 34 : 20);
+  else if (input.activeDevice === 'gamepad') input.rumble(0.5, 0.35, 90);
+});
+
+// Kills land: the world hitches for a couple of frames and a phone taps the hand.
+events.on('kill', (ev) => {
+  time.hitStop(ev?.isHead ? FEEL.hitStop.headshot : FEEL.hitStop.kill);
+  if (input.activeDevice === 'touch') input.vibrate(ev?.isHead ? [14, 24, 26] : 18);
 });
 
 // Build post-processing composer stack.

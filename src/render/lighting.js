@@ -183,10 +183,11 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
       Object.freeze({ position: [110.8, 3.6, -3.2], color: '#ff8c2c', intensity: 30.0, distance: 12, decay: 2, flicker: 0.03 }),
     ]),
   }),
-  // Level 2, THE SCRUBBER HALLS (world/scrubber): sodium beacons over black water.
+  // Level 2, THE SCRUBBER HALLS (world/scrubber): sodium beacons over black water, and a cold key
+  // through the roof seams (the 2650 roofs cast nothing) so drums, rails and blades throw real shadows.
   'scrubber-intake': Object.freeze({
-    keyIntensity: 0.16,
-    hemiIntensity: 0.4,
+    keyIntensity: 0.62,
+    hemiIntensity: 0.33,
     envIntensity: 0.5,
     fogColor: '#141a1e',
     fogDensity: 0.02,
@@ -200,8 +201,8 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
     ]),
   }),
   'scrubber-gallery': Object.freeze({
-    keyIntensity: 0.14,
-    hemiIntensity: 0.38,
+    keyIntensity: 0.6,
+    hemiIntensity: 0.32,
     envIntensity: 0.46,
     fogColor: '#10181d',
     fogDensity: 0.022,
@@ -215,8 +216,8 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
     ]),
   }),
   'scrubber-core': Object.freeze({
-    keyIntensity: 0.16,
-    hemiIntensity: 0.4,
+    keyIntensity: 0.62,
+    hemiIntensity: 0.33,
     envIntensity: 0.5,
     fogColor: '#15191b',
     fogDensity: 0.016,
@@ -224,9 +225,9 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
     shadowBounds: Object.freeze([-20, 20, 20, -20]),
     points: Object.freeze([
       Object.freeze({ position: [475.0, 7.6, -6.0], color: '#ff8a30', intensity: 150.0, distance: 32, decay: 2, flicker: 0.05 }),
-      Object.freeze({ position: [486, -3.2, 0], color: '#ff6a18', intensity: 150.0, distance: 26, decay: 2, flicker: 0.08 }),
-      Object.freeze({ position: [497.4, 8.4, 0.0], color: '#ff7a1c', intensity: 150.0, distance: 30, decay: 2, flicker: 0.05 }),
-      Object.freeze({ position: [486, 9.6, 9.0], color: '#6ad0ff', intensity: 110.0, distance: 32, decay: 2, flicker: 0.016 }),
+      Object.freeze({ position: [486, -3.2, 0], color: '#ff6a18', intensity: 100.0, distance: 26, decay: 2, flicker: 0.08 }),
+      Object.freeze({ position: [497.4, 8.4, 0.0], color: '#ff7a1c', intensity: 95.0, distance: 30, decay: 2, flicker: 0.05 }),
+      Object.freeze({ position: [486, 9.6, 9.0], color: '#6ad0ff', intensity: 85.0, distance: 32, decay: 2, flicker: 0.016 }),
     ]),
   }),
 });
@@ -297,10 +298,11 @@ const THEN_ZONE_OVERRIDES = Object.freeze({
   }),
   // Level 2 in 2411: glass roofs, so the sun does the work and the lamps only warm the shade.
   'scrubber-intake': Object.freeze({
-    keyIntensity: 3.2,
-    hemiIntensity: 1.0,
-    fogColor: '#cfe3e6',
-    fogDensity: 0.0065,
+    keyIntensity: 2.3,
+    hemiIntensity: 0.6,
+    envIntensity: 0.62,
+    fogColor: '#b8d0da',
+    fogDensity: 0.005,
     shadowTarget: Object.freeze([415, 0, 0]),
     shadowBounds: Object.freeze([-18, 18, 15, -15]),
     points: Object.freeze([
@@ -311,24 +313,26 @@ const THEN_ZONE_OVERRIDES = Object.freeze({
     ]),
   }),
   'scrubber-gallery': Object.freeze({
-    keyIntensity: 3.4,
-    hemiIntensity: 1.05,
-    fogColor: '#d6e8dc',
-    fogDensity: 0.0075,
+    keyIntensity: 2.3,
+    hemiIntensity: 0.58,
+    envIntensity: 0.6,
+    fogColor: '#b9d2c8',
+    fogDensity: 0.005,
     shadowTarget: Object.freeze([448, 0, 0]),
     shadowBounds: Object.freeze([-21, 21, 13, -13]),
     points: Object.freeze([
       Object.freeze({ position: [434, 3.6, 0.0], color: '#ffd9a0', intensity: 10.0, distance: 12, decay: 2 }),
-      Object.freeze({ position: [447, -1.0, 0], color: '#8cf0d8', intensity: 18.0, distance: 16, decay: 2 }),
+      Object.freeze({ position: [447, -0.6, 0], color: '#8cf0d8', intensity: 7.0, distance: 16, decay: 2 }),
       Object.freeze({ position: [460, 3.6, -5.0], color: '#ffd9a0', intensity: 14.0, distance: 13, decay: 2 }),
       Object.freeze({ position: [464, 3.6, 3.0], color: '#ffe2b4', intensity: 10.0, distance: 12, decay: 2 }),
     ]),
   }),
   'scrubber-core': Object.freeze({
-    keyIntensity: 3.2,
-    hemiIntensity: 1.0,
+    keyIntensity: 2.3,
+    hemiIntensity: 0.6,
+    envIntensity: 0.62,
     fogColor: '#dfe4d2',
-    fogDensity: 0.0065,
+    fogDensity: 0.005,
     shadowTarget: Object.freeze([486, 0, 0]),
     shadowBounds: Object.freeze([-21, 21, 21, -21]),
     points: Object.freeze([

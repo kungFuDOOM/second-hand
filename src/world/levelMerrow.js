@@ -161,6 +161,8 @@ export function createFoliageClusterGeometry() {
 /**
  * Applies world-space box-projected UVs onto an already-transformed BufferGeometry
  * so every beveled box, extrusion, wall, and bulkhead shares crisp, unstretched texel density.
+ * The plane is picked per triangle, not per vertex: on a drum or a bevel, corners that disagree would smear
+ * the texture across the face. Needs non-indexed geometry (normalizeForMerge makes it so).
  */
 function applyWorldBoxUVs(geometry, uvScale = 0.4) {
   const pos = geometry.attributes.position;
@@ -171,13 +173,18 @@ function applyWorldBoxUVs(geometry, uvScale = 0.4) {
   }
 
   const uvs = new Float32Array(pos.count * 2);
+  let ax = 0;
+  let ay = 0;
+  let az = 0;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
-    const ax = Math.abs(norm.getX(i));
-    const ay = Math.abs(norm.getY(i));
-    const az = Math.abs(norm.getZ(i));
+    if (i % 3 === 0) {
+      ax = Math.abs(norm.getX(i) + norm.getX(i + 1) + norm.getX(i + 2));
+      ay = Math.abs(norm.getY(i) + norm.getY(i + 1) + norm.getY(i + 2));
+      az = Math.abs(norm.getZ(i) + norm.getZ(i + 1) + norm.getZ(i + 2));
+    }
 
     let u;
     let v;

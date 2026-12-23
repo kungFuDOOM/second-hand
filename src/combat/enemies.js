@@ -1487,6 +1487,7 @@ export function createEnemies({
       let hitPoint = null;
       let hitNormal = null;
       let didHitWorld = false;
+      let hitDoor = false;
 
       if (willHitPlayer) {
         // Apply small tight spread that still lands on player's torso, then apply damage.
@@ -1522,6 +1523,7 @@ export function createEnemies({
           hitPoint = worldHit.point;
           hitNormal = worldHit.normal;
           didHitWorld = true;
+          hitDoor = worldHit.box?.tag === 'door';
         } else {
           hitPoint = _vecC.copy(muzzlePos).addScaledVector(_vecB, 42);
         }
@@ -1537,6 +1539,7 @@ export function createEnemies({
         hitPoint,
         hitNormal,
         didHit: didHitWorld,
+        decal: !hitDoor,
         timeline: spec.timeline,
       });
       audio?.playEnemyShot?.(muzzlePos, { timeline: spec.timeline });

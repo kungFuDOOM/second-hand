@@ -477,6 +477,11 @@ export function createPlayer({
       sprintLock = false;
       sliding = false;
       deferredSlide = false;
+      // One frame events: left set, a death on a landing or a step would feed the camera every frame.
+      lastLanded = false;
+      lastLandSpeed = 0;
+      lastLandImpact = 0;
+      lastStepDeltaY = 0;
       ads = false;
       adsProgress = 0;
       adsBlend = damp(adsBlend, 0, 12, dt);
