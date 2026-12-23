@@ -1243,7 +1243,9 @@ export function createEnemies({
     let peekPhase = Math.random() * 2;
     let peekAmount = 0;
     let grounded = true;
-    let health = ENEMY_TUNING.maxHealth;
+    // Armored troopers carry more health (spec.health) and only duck for cover once it is really low.
+    const maxHealth = spec.health ?? ENEMY_TUNING.maxHealth;
+    let health = maxHealth;
     let state = ENEMY_STATES.IDLE;
     let stateTime = 0;
 
@@ -2369,7 +2371,7 @@ export function createEnemies({
       peekAmount = 0;
       pose.death.active = false;
       grounded = true;
-      health = ENEMY_TUNING.maxHealth;
+      health = maxHealth;
       state = ENEMY_STATES.IDLE;
       stateTime = 0;
 
@@ -2466,7 +2468,8 @@ export function createEnemies({
         timelineLabel: spec.timeline === 1 ? 'NOW' : 'THEN',
         state,
         health,
-        maxHealth: ENEMY_TUNING.maxHealth,
+        maxHealth,
+        armored: Boolean(spec.armored),
         position: {
           x: Number(pos.x.toFixed(3)),
           y: Number(pos.y.toFixed(3)),

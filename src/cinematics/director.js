@@ -45,6 +45,13 @@ const STYLE = `
 #cine-title b { display: block; font-size: clamp(48px, 10vw, 128px); line-height: 0.95; letter-spacing: 0.1em; }
 #cine-title span { display: block; font-size: clamp(15px, 2.4vw, 28px); font-weight: 700; letter-spacing: 0.5em;
   color: #46d8d2; border-top: 1px solid rgba(238, 246, 250, 0.5); padding-top: 6px; }
+#cine-title.sting { left: 0; right: 0; text-align: center; bottom: calc(var(--cine-bar) + 20dvh); transition: opacity 220ms ease;
+  text-shadow: 0 0 26px rgba(255, 130, 40, 0.55), 0 2px 6px #000; }
+#cine-title.sting b { font-size: clamp(34px, 7.2vw, 96px); letter-spacing: 0.08em; }
+#cine-title.sting.show b { animation: cine-sting 520ms cubic-bezier(0.1, 0.8, 0.2, 1) both; }
+#cine-title.sting span { display: inline-block; margin-top: 10px; padding: 8px 0 0 0.5em; color: #f4b942; border-top-color: rgba(244, 185, 66, 0.6); }
+@keyframes cine-sting { from { letter-spacing: 0.34em; opacity: 0; } to { letter-spacing: 0.08em; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { #cine-title.sting.show b { animation: none; } }
 #cine-sub .cine-spk { display: block; font-size: 0.72em; letter-spacing: 0.16em; font-weight: 700;
   color: #46d8d2; text-transform: uppercase; }
 #cine-sub.asf .cine-spk { color: #f4b942; }
@@ -111,6 +118,7 @@ export function createCinematicDirector({
   isPlaying = () => true,
   enabled = true,
   stage = null,
+  sceneFx = null,
 }) {
   let isEnabled = Boolean(enabled);
   const played = new Set();
@@ -188,6 +196,7 @@ export function createCinematicDirector({
     if (card) {
       elTitle.firstElementChild.textContent = card.title;
       elTitle.lastElementChild.textContent = card.place;
+      elTitle.classList.toggle('sting', card.style === 'sting');
     }
     elTitle.classList.toggle('show', Boolean(card));
   }
@@ -262,7 +271,8 @@ export function createCinematicDirector({
         pos: makeCurve((cam.pos || [[0, 1.6, 0]]).map((p) => resolvePoint(p))),
         look: makeCurve((cam.look || [[0, 1.6, 1]]).map((p) => resolvePoint(p))),
         fov: makeScalarCurve(cam.fov, 50),
-        roll: cam.roll || 0,
+        // A single value rolls from level to that angle; a list is a curve over the shot.
+        roll: Array.isArray(cam.roll) ? makeScalarCurve(cam.roll, 0) : cam.roll ? (e) => cam.roll * e : null,
       };
       start += shot.dur;
       return compiled;
@@ -309,11 +319,14 @@ export function createCinematicDirector({
       const a = shakeAmp * shakeAmp * 0.3 * shakeScale;
       _eye.x += Math.sin(time * 53) * a;
       _eye.y += Math.sin(time * 41 + 1.3) * a;
+      _look.x += Math.sin(time * 37 + 0.7) * a * 0.8;
+      _look.y += Math.sin(time * 47 + 2.1) * a * 0.8;
     }
     _m.lookAt(_eye, _look, _up);
     outQuat.setFromRotationMatrix(_m);
-    if (shot.roll) {
-      _q.setFromAxisAngle(_zAxis, shot.roll * e);
+    const shakeRoll = shakeAmp > 0.001 ? Math.sin(time * 33 + 0.4) * shakeAmp * shakeAmp * 0.035 * shakeScale : 0;
+    if (shot.roll || shakeRoll) {
+      _q.setFromAxisAngle(_zAxis, (shot.roll ? shot.roll(e) : 0) + shakeRoll);
       outQuat.multiply(_q);
     }
     outPos.copy(_eye);
@@ -351,6 +364,7 @@ export function createCinematicDirector({
   function releaseActorEntry(id) {
     const entry = actors.get(id);
     if (!entry) return;
+    entry.actor.root.rotation.x = 0;
     enemiesApi()?.releaseActor?.(entry.actor);
     actors.delete(id);
   }
@@ -403,7 +417,16 @@ export function createCinematicDirector({
       // Smooth turn toward the target yaw.
       const diff = wrapAngle(entry.yawTarget - entry.yaw);
       entry.yaw += diff * Math.min(1, dt * (entry.path ? 14 : 7));
-      entry.actor.setPose(entry.pos.x, entry.pos.y, entry.pos.z, entry.yaw);
+      let lift = 0;
+      if (entry.dive) {
+        // Head first through a hatch: up off the back foot, over, and down.
+        entry.dive.age += dt;
+        const u = Math.min(1, entry.dive.age / entry.dive.dur);
+        lift = Math.sin(Math.min(1, u * 1.15) * Math.PI) * entry.dive.height;
+        entry.actor.root.rotation.order = 'YXZ';
+        entry.actor.root.rotation.x = smooth(u) * 1.35;
+      }
+      entry.actor.setPose(entry.pos.x, entry.pos.y + lift, entry.pos.z, entry.yaw);
       entry.actor.update(dt);
     }
   }
@@ -429,6 +452,11 @@ export function createCinematicDirector({
       case 'move': {
         const entry = actors.get(cue.id);
         if (entry) startMove(entry, cue);
+        break;
+      }
+      case 'dive': {
+        const entry = actors.get(cue.id);
+        if (entry) entry.dive = { age: 0, dur: cue.dur ?? 0.7, height: cue.height ?? 0.6 };
         break;
       }
       case 'sfx':
@@ -470,12 +498,15 @@ export function createCinematicDirector({
         audio.playChargeBeep?.(cue.at ? resolvePoint(cue.at) : camPos, { urgent: Boolean(cue.urgent) });
         break;
       default:
+        // Set piece samples: cutterBlast, temporalBreach, bulkheadSlam, scrubberPurge.
+        audio.playSting?.(cue.name, { at: cue.at ? resolvePoint(cue.at) : null, volume: cue.volume ?? 1, offset: cue.offset ?? 0 });
         break;
     }
   }
 
   function runEvent(cue) {
-    if (cue.name === 'shake') shakeAmp = cue.trauma ?? 0.4;
+    if (sceneFx?.run(cue, t)) return;
+    if (cue.name === 'shake') shakeAmp = Math.max(shakeAmp, cue.trauma ?? 0.4);
     if (cue.name === 'stage' && scene?.stage) stage?.show(cue.id);
     // Hooks hand a named beat back to whoever started the scene (the mission's set pieces).
     if (cue.name === 'hook') onHook?.(cue.id);
@@ -522,6 +553,7 @@ export function createCinematicDirector({
     if (def.music) audio?.setMusicState?.(def.music);
     setTitle(null);
     if (def.stage) stage?.begin();
+    sceneFx?.begin(id);
     setLocked(true);
     setSubtitle('', '');
     setViewmodelHidden(true);
@@ -558,7 +590,10 @@ export function createCinematicDirector({
   function finish({ silent = false, ended = false } = {}) {
     if (!scene) return;
     const def = scene;
-    if (!ended) audio?.stopVoice?.();
+    if (!ended) {
+      audio?.stopVoice?.();
+      audio?.stopStings?.();
+    }
     if (def.music === 'cutscene') audio?.setMusicState?.('explore', { fade: ended ? 1.5 : 0.8 });
     audio?.setCutscenePaused?.(false);
     audio?.setSceneClock?.(null);
@@ -569,6 +604,7 @@ export function createCinematicDirector({
     onHook = null;
     clearActors();
     if (def.stage) stage?.end();
+    sceneFx?.end();
     setTitle(null);
     enemiesApi()?.setCutsceneHidden?.(false);
     setSubtitle('', '');
@@ -758,6 +794,7 @@ export function createCinematicDirector({
   /** Called after the lighting tick: animates the scene's staging set and its borrowed lights. */
   function lateTick() {
     if (scene?.stage) stage?.update(scene.stageTime?.(t) ?? t, camera);
+    if (scene) sceneFx?.update(t);
   }
 
   return {

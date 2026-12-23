@@ -1999,6 +1999,23 @@
         bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
       }
 
+      .touch-btn-use {
+        display: none;
+        width: 74px;
+        height: 74px;
+        right: calc(env(safe-area-inset-right, 0px) + 262px);
+        bottom: calc(env(safe-area-inset-bottom, 0px) + 172px);
+        border-color: #f4b942;
+        background: rgba(244, 185, 66, 0.28);
+        color: #ffe2a0;
+        font: 800 16px "Barlow Condensed", "Arial Narrow", Arial, sans-serif;
+        letter-spacing: 0.12em;
+      }
+
+      .touch-btn-use.available {
+        display: flex;
+      }
+
       .touch-btn-small {
         width: 40px;
         height: 40px;

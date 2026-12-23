@@ -35,6 +35,7 @@ export const ACTIONS = Object.freeze([
   'weapon1',
   'weapon2',
   'weaponNext',
+  'use',
 ]);
 
 const KEY_TO_ACTION = {
@@ -48,6 +49,7 @@ const KEY_TO_ACTION = {
   KeyQ: 'shift',
   KeyV: 'melee',
   KeyF: 'inspect',
+  KeyE: 'use',
   Digit1: 'weapon1',
   Digit2: 'weapon2',
   Escape: 'pause',
@@ -79,6 +81,7 @@ const PAD_BUTTON_TO_ACTION = {
   9: 'pause',  // Start / Options
   10: 'sprint',  // L3
   11: 'melee',   // R3
+  12: 'use',     // D-pad Up
   13: 'inspect', // D-pad Down
   15: 'weaponNext', // D-pad Right
 };
@@ -109,7 +112,7 @@ const DEVICE_PROMPTS = Object.freeze({
     cta: 'CLICK TO PLAY',
     status: 'Pointer lock required for first-person look',
     controls:
-      'WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | 1/2 or Wheel Swap Gun | F Inspect | Space Jump | Shift Sprint | C Crouch | V Melee | Esc Pause',
+      'WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | 1/2 or Wheel Swap Gun | F Inspect | Space Jump | Shift Sprint | C Crouch | V Melee | E Use | Esc Pause',
     shiftPrompt: 'SHIFT: Q',
     hints: Object.freeze({
       move: 'WASD to move, mouse to look',
@@ -117,13 +120,14 @@ const DEVICE_PROMPTS = Object.freeze({
       reload: 'Press R to reload',
       cover: 'Hold C to crouch behind cover',
       shift: 'Press Q to SHIFT',
+      use: 'Press E',
     }),
   }),
   gamepad: Object.freeze({
     cta: 'PRESS ANY BUTTON TO PLAY',
     status: 'Controller active',
     controls:
-      'L-Stick Move | R-Stick Look | RT Fire | LT Aim | Y / LB Shift | X Reload | D-Pad Right Swap Gun | D-Pad Down / Hold Y Inspect | A Jump | L3 Sprint | R3 / B Melee | Start Pause',
+      'L-Stick Move | R-Stick Look | RT Fire | LT Aim | Y / LB Shift | X Reload | D-Pad Right Swap Gun | D-Pad Down / Hold Y Inspect | D-Pad Up Use | A Jump | L3 Sprint | R3 / B Melee | Start Pause',
     shiftPrompt: 'SHIFT: Y',
     hints: Object.freeze({
       move: 'Left stick to move, right stick to look',
@@ -131,6 +135,7 @@ const DEVICE_PROMPTS = Object.freeze({
       reload: 'Press X to reload',
       cover: 'Hold RB to crouch behind cover',
       shift: 'Press Y to SHIFT',
+      use: 'D-pad up',
     }),
   }),
   touch: Object.freeze({
@@ -145,6 +150,7 @@ const DEVICE_PROMPTS = Object.freeze({
       reload: 'Tap RELOAD',
       cover: 'Tap CROUCH behind cover',
       shift: 'Tap SHIFT',
+      use: 'Tap USE',
     }),
   }),
 });
@@ -404,7 +410,7 @@ export function createInput({
 
   function isOverlayTarget(target) {
     if (!target || typeof target.closest !== 'function') return false;
-    return Boolean(target.closest('#play-overlay, #loading-screen, #settings-panel, #settings-toggle, #cine'));
+    return Boolean(target.closest('#play-overlay, #loading-screen, #settings-panel, #settings-toggle, #cine, #end-card'));
   }
 
   function onPointerLockChange() {
@@ -808,6 +814,10 @@ export function createInput({
       return isTouchDevice;
     },
 
+    /** Shows the touch USE button while something in reach can be used. */
+    setUseAvailable(available) {
+      touchControls.setUseAvailable(available);
+    },
     get touchUIVisible() {
       return touchControls.visible;
     },
@@ -1082,6 +1092,7 @@ export function createInput({
           meleePressed: cmd.meleePressed,
           inspectPressed: cmd.inspectPressed,
           pausePressed: cmd.pausePressed,
+          usePressed: cmd.usePressed,
         },
         counts: {
           ...actionCounts,

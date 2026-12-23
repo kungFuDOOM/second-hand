@@ -130,6 +130,8 @@ const GradeShader = {
     uCaScale: { value: 1.0 },
     uLowHealth: { value: 0.0 },
     uDeathFade: { value: 0.0 },
+    uWash: { value: new THREE.Color(0, 0, 0) }, // cutscene flash, added over the whole frame
+    uSceneVignette: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -160,6 +162,8 @@ const GradeShader = {
     uniform float uCaScale;
     uniform float uLowHealth;
     uniform float uDeathFade;
+    uniform vec3 uWash;
+    uniform float uSceneVignette;
 
     varying vec2 vUv;
 
@@ -355,6 +359,10 @@ const GradeShader = {
       float vig = 1.0 - smoothstep(0.18, 0.76, distSq) * activeVignette;
       color *= vig;
 
+      // Cutscene pulse: a coloured flash that lifts the frame, and a vignette that closes in behind it.
+      color *= 1.0 - smoothstep(0.05, 0.5, distSq) * uSceneVignette;
+      color += uWash * (0.35 + 0.65 * (1.0 - smoothstep(0.0, 0.5, distSq)));
+
       // Shadow floor (both tiers, after the vignette so corners keep detail): gain deep shadows to
       // recover texture, plus a small tinted toe so nothing lands on pure black. Fades out by mid-grey.
       float floorLuma = dot(color, LUMA);
@@ -545,6 +553,19 @@ export function createPostStack({
     renderer.toneMappingExposure = BASE_EXPOSURE * exposureMultiplier;
   }
 
+  /**
+   * Cutscene and set piece pulse: `color` (THREE.Color, linear) added over the frame, extra bloom and a
+   * tighter vignette. Scaled by the flash settings, so Reduced flash turns the wash off.
+   */
+  let bloomBase = 0.28;
+  function setScenePulse(color, { bloom = 0, vignette = 0 } = {}) {
+    const scale = gradePass.uniforms.uFlashScale.value;
+    if (color) gradePass.uniforms.uWash.value.copy(color).multiplyScalar(scale);
+    else gradePass.uniforms.uWash.value.setRGB(0, 0, 0);
+    gradePass.uniforms.uSceneVignette.value = Math.max(0, Math.min(0.9, vignette));
+    bloomPass.strength = bloomBase + bloom * Math.max(0.25, scale);
+  }
+
   function setTimeline(timeline) {
     const t = timeline >= 0.5 ? 1.0 : 0.0;
     gradePass.uniforms.uTimeline.value = t;
@@ -554,14 +575,15 @@ export function createPostStack({
     // Timeline-calibrated bloom: NOW lets emissive screens, beacons, sodium lamps, cyan LEDs & embers glow richly;
     // THEN keeps sunlit coastal stonework & foliage sharp with only sun corona & specular highlights blooming.
     if (t >= 0.5) {
-      bloomPass.strength = 0.28;
+      bloomBase = 0.28;
       bloomPass.radius = 0.52;
       bloomPass.threshold = 1.22;
     } else {
-      bloomPass.strength = 0.18;
+      bloomBase = 0.18;
       bloomPass.radius = 0.5;
       bloomPass.threshold = 1.58;
     }
+    bloomPass.strength = bloomBase;
   }
 
   function setLowHealth(amount) {
@@ -800,6 +822,8 @@ export function createPostStack({
       gradePass.uniforms.uLowHealth.value > 0.005 ||
       gradePass.uniforms.uDeathFade.value > 0.005 ||
       gradePass.uniforms.uFlash.value > 0.005 ||
+      gradePass.uniforms.uSceneVignette.value > 0.005 ||
+      gradePass.uniforms.uWash.value.r + gradePass.uniforms.uWash.value.g + gradePass.uniforms.uWash.value.b > 0.005 ||
       gradePass.uniforms.uSurgeIntensity.value > 0.005
     );
   }
@@ -867,6 +891,7 @@ export function createPostStack({
     setTimeline,
     setLowHealth,
     setDeathFade,
+    setScenePulse,
     triggerShiftEffects,
     triggerExitCue,
     tickEffects,

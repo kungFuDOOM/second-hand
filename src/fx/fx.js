@@ -783,6 +783,14 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     }
   }
 
+  /** Loose burst of sparks with a flash at its root: cutscene impacts, muzzle pops, broken wiring. */
+  function spawnBurst({ point, normal, count = 8, scale = 1, dust = 0, timeline = 0 }) {
+    const bank = banks[timeline === 1 || timeline === 'NOW' ? 1 : 0];
+    spawnImpactFlash(bank, point, normal, 0.32 * scale);
+    if (count > 0) spawnSparks(bank, point, normal, count, scale);
+    if (dust > 0) spawnDust(bank, point, normal, dust);
+  }
+
   function updateBank(bank, dt) {
     // Update tracers.
     let anyTracerActive = false;
@@ -1073,6 +1081,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     muzzleSprite,
     spawnShot,
     spawnEnemyShot,
+    spawnBurst,
     tick,
     setWarmupVisible,
     getState,

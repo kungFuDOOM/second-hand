@@ -1,7 +1,7 @@
 /**
- * End of mission card. Shown when Holt goes down the crew passage hatch at the end of The Sealing:
- * the mission title, a few run stats, the next shift teased, and one button to play again.
- * Owns its own DOM and style; works with mouse, touch, keyboard (Enter, Space) and a pad (A, Start).
+ * End of mission card, shared by both missions: the title, a few run stats, a line on what comes next,
+ * a primary button and smaller secondary ones. Owns its own DOM and style. Works with mouse, touch,
+ * keyboard (Enter or Space on the focused button, arrows to move) and a pad (A or Start, d-pad to move).
  */
 
 const STYLE = `
@@ -30,6 +30,12 @@ const STYLE = `
   border: 1px solid rgba(244, 185, 66, 0.7); background: rgba(15, 18, 22, 0.85); color: #f4b942;
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 13px; letter-spacing: 0.22em;
   text-transform: uppercase; touch-action: manipulation; }
+#end-card .ec-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px; margin-top: 1.6dvh; }
+#end-card .ec-actions button { margin-top: 0; }
+#end-card button.ec-primary { background: #f4b942; border-color: #f4b942; color: #0c0f12; font-weight: 700; padding: 13px 30px;
+  box-shadow: 0 0 26px rgba(244, 146, 36, 0.35); }
+#end-card button.ec-secondary { border-color: rgba(199, 207, 214, 0.4); color: #c7cfd6; font-size: 12px; padding: 10px 20px; }
+#end-card button:hover { filter: brightness(1.12); }
 #end-card button:focus-visible { outline: 2px solid #46d8d2; outline-offset: 3px; }
 @media (max-height: 420px) {
   #end-card .ec-box { gap: 1dvh; }
@@ -45,7 +51,9 @@ function formatTime(seconds) {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
 }
 
-export function createEndCard({ onReplay = null } = {}) {
+const INPUT_LOCKOUT_MS = 700; // a trigger or key still held from play must not press a button
+
+export function createEndCard({ onAction = null } = {}) {
   const style = document.createElement('style');
   style.textContent = STYLE;
   document.head.appendChild(style);
@@ -55,8 +63,8 @@ export function createEndCard({ onReplay = null } = {}) {
   root.setAttribute('aria-hidden', 'true');
   root.innerHTML = `
     <div class="ec-box">
-      <div class="ec-kicker">Merrow Arc / 2411 : 2650</div>
-      <div class="ec-title">THE SEALING</div>
+      <div class="ec-kicker" data-k="kicker">Merrow Arc / 2411 : 2650</div>
+      <div class="ec-title" data-k="title">THE SEALING</div>
       <div class="ec-sub">Shift complete</div>
       <div class="ec-stats">
         <div class="ec-stat"><b data-k="time">0:00</b><span>Time</span></div>
@@ -64,27 +72,42 @@ export function createEndCard({ onReplay = null } = {}) {
         <div class="ec-stat"><b data-k="shifts">0</b><span>Shifts</span></div>
         <div class="ec-stat"><b data-k="deaths">0</b><span>Deaths</span></div>
       </div>
-      <div class="ec-next"><em>NEXT SHIFT</em>The Scrubber Halls. Wren is waiting, and someone shifted with you.</div>
-      <button type="button" data-k="replay">Play again</button>
+      <div class="ec-next"><em data-k="nextTitle"></em><span data-k="nextText"></span></div>
+      <div class="ec-actions"></div>
     </div>`;
   document.body.appendChild(root);
   const fields = {};
   for (const el of root.querySelectorAll('[data-k]')) fields[el.dataset.k] = el;
 
-  let visible = false;
-  let padPrev = true;
-  let padRaf = 0;
+  const actions = root.querySelector('.ec-actions');
 
-  function replay() {
-    if (!visible) return;
-    if (typeof onReplay === 'function') onReplay();
+  let visible = false;
+  let shownAt = 0;
+  let padPrev = { press: true, prev: true, next: true };
+  let padRaf = 0;
+  let buttons = [];
+
+  function activate(id) {
+    if (!visible || performance.now() - shownAt < INPUT_LOCKOUT_MS) return;
+    onAction?.(id);
   }
-  fields.replay.addEventListener('click', replay);
+
+  /** The focused button, or the primary one when focus is elsewhere. */
+  const focused = () => buttons.find((b) => b === document.activeElement) ?? buttons[0];
+  function moveFocus(step) {
+    const i = Math.max(0, buttons.indexOf(document.activeElement));
+    buttons[(i + step + buttons.length) % buttons.length]?.focus({ preventScroll: true });
+  }
+
+  const KEY_STEPS = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
   function onKey(event) {
     if (!visible) return;
     if (event.code === 'Enter' || event.code === 'NumpadEnter' || event.code === 'Space') {
       event.preventDefault();
-      replay();
+      if (!event.repeat) activate(focused()?.dataset.k);
+    } else if (KEY_STEPS[event.code]) {
+      event.preventDefault();
+      moveFocus(KEY_STEPS[event.code]);
     }
   }
   window.addEventListener('keydown', onKey);
@@ -92,31 +115,50 @@ export function createEndCard({ onReplay = null } = {}) {
   function pollPad() {
     padRaf = 0;
     if (!visible) return;
-    let down = false;
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    for (const pad of pads) {
+    const now = { press: false, prev: false, next: false };
+    for (const pad of navigator.getGamepads ? navigator.getGamepads() : []) {
       if (!pad) continue;
-      if (pad.buttons[0]?.pressed || pad.buttons[9]?.pressed) down = true;
+      const down = (i) => Boolean(pad.buttons[i]?.pressed);
+      now.press ||= down(0) || down(9);
+      now.prev ||= down(12) || down(14) || pad.axes[0] < -0.6;
+      now.next ||= down(13) || down(15) || pad.axes[0] > 0.6;
     }
     // A press already held when the card came up must be released first.
-    if (down && !padPrev) replay();
-    padPrev = down;
+    if (now.prev && !padPrev.prev) moveFocus(-1);
+    if (now.next && !padPrev.next) moveFocus(1);
+    if (now.press && !padPrev.press) activate(focused()?.dataset.k);
+    padPrev = now;
     padRaf = requestAnimationFrame(pollPad);
   }
 
-  function show(stats = {}) {
+  /** copy: { kicker, title, nextTitle, nextText, actions: [{ id, label }] }, the first action is primary. */
+  function show(stats = {}, copy = {}) {
+    for (const key of ['kicker', 'title', 'nextTitle', 'nextText']) {
+      if (copy[key] !== undefined) fields[key].textContent = copy[key];
+    }
+    buttons = (copy.actions ?? [{ id: 'replay', label: 'Play again' }]).map(({ id, label }, i) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.k = id;
+      button.className = i === 0 ? 'ec-primary' : 'ec-secondary';
+      button.textContent = label;
+      button.addEventListener('click', () => activate(id));
+      return button;
+    });
+    actions.replaceChildren(...buttons);
+    shownAt = performance.now();
     fields.time.textContent = formatTime(stats.seconds || 0);
     fields.kills.textContent = String(stats.kills || 0);
     fields.shifts.textContent = String(stats.shifts || 0);
     fields.deaths.textContent = String(stats.deaths || 0);
     visible = true;
-    padPrev = true;
+    padPrev = { press: true, prev: true, next: true };
     root.classList.add('show');
     root.setAttribute('aria-hidden', 'false');
     if (!padRaf) padRaf = requestAnimationFrame(pollPad);
     // Focus after the fade starts so a held key does not fire it.
     setTimeout(() => {
-      if (visible) fields.replay.focus({ preventScroll: true });
+      if (visible) buttons[0]?.focus({ preventScroll: true });
     }, 900);
   }
 

@@ -97,7 +97,7 @@ function mulberry32(seed) {
  * upward-biased spherical vertex normals. Keeps overdraw low for phones while
  * preventing DoubleSide normal-flipping into dark ground shade.
  */
-function createFoliageClusterGeometry() {
+export function createFoliageClusterGeometry() {
   const cards = [];
   const configs = [
     { rotY: 0, rotX: 0.22, rotZ: 0.06 },
@@ -2632,6 +2632,9 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
       thenBoxCount: collisionThen.boxes.length,
       nowBoxCount: collisionNow.boxes.length,
     },
+    // Shared palette and batcher, so another level reuses the same textures and shader programs.
+    materials,
+    createBatcher: () => new GeometryBatcher(materials),
     // Modular map section handles registered via extensions.
     extensions: extensionHandles,
     setQuality,

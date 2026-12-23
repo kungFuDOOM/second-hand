@@ -1064,6 +1064,8 @@ export function buildHarbourWorksSection(ctx) {
   nowGroups[NOW_ZONES.length - 1].add(crewDoor);
   let crewDoorOpen = false;
   let crewDoorProgress = 0;
+  let crewDoorSlam = false;
+  let crewDoorHeld = false; // the outro holds it shut until the slam
   let crewDoorCollider = collisionNow.addBox(CD0, 0, -2.0, CD1, 3.0, -1.4, { id: 'now-s4-crew-door', tag: 'door' });
 
   function syncBackDoorCollider() {
@@ -1085,6 +1087,15 @@ export function buildHarbourWorksSection(ctx) {
     return backDoorShut;
   }
 
+  /** Outro staging: holds the (already open) door shut on camera, then lets it slam up. */
+  function holdCrewDoor(held) {
+    crewDoorHeld = Boolean(held);
+    if (crewDoorHeld) {
+      crewDoorProgress = 0;
+      crewDoor.position.y = 1.5;
+    }
+  }
+
   function setCrewDoorOpen(open, { immediate = false } = {}) {
     crewDoorOpen = Boolean(open);
     if (crewDoorOpen && crewDoorCollider) {
@@ -1093,7 +1104,9 @@ export function buildHarbourWorksSection(ctx) {
     } else if (!crewDoorOpen && !crewDoorCollider) {
       crewDoorCollider = collisionNow.addBox(CD0, 0, -2.0, CD1, 3.0, -1.4, { id: 'now-s4-crew-door', tag: 'door' });
     }
+    if (!crewDoorOpen || immediate) crewDoorSlam = false;
     if (immediate) {
+      crewDoorHeld = false;
       crewDoorProgress = crewDoorOpen ? 1 : 0;
       crewDoor.position.y = 1.5 + crewDoorProgress * 2.9;
     }
@@ -1148,8 +1161,8 @@ export function buildHarbourWorksSection(ctx) {
       backDoor.position.y = THREE.MathUtils.lerp(BACK_DOOR_OPEN_Y, BACK_DOOR_SHUT_Y, e);
     }
     const crewTarget = crewDoorOpen ? 1 : 0;
-    if (crewDoorProgress !== crewTarget) {
-      crewDoorProgress = crewTarget > crewDoorProgress ? Math.min(1, crewDoorProgress + dt * 0.7) : Math.max(0, crewDoorProgress - dt * 0.7);
+    if (crewDoorProgress !== crewTarget && !crewDoorHeld) {
+      crewDoorProgress = crewTarget > crewDoorProgress ? Math.min(1, crewDoorProgress + dt * (crewDoorSlam ? 5 : 0.7)) : Math.max(0, crewDoorProgress - dt * 0.7);
       const e = crewDoorProgress * crewDoorProgress * (3 - 2 * crewDoorProgress);
       crewDoor.position.y = 1.5 + e * 2.9;
     }
@@ -1187,6 +1200,11 @@ export function buildHarbourWorksSection(ctx) {
     },
     setBackDoorShut,
     setCrewDoorOpen,
+    holdCrewDoor,
+    slamCrewDoor() {
+      crewDoorHeld = false;
+      crewDoorSlam = true;
+    },
     finale,
     setVisible,
     setWarmupVisible,

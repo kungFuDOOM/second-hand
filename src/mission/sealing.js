@@ -388,6 +388,7 @@ export function createSealingMission({
   let payoffAt = -1;
   let payoffBlown = false;
   let payoffInScene = false;
+  let outroPlaying = false;
   let blastLight = 0;
   const blastLightPos = { x: 0, y: 0, z: 0 };
   let lastCheckpoint = null;
@@ -921,6 +922,7 @@ export function createSealingMission({
     if (breachAt < 0 && standTime >= BREACH_EARLIEST && (countAlive(S4_STACK_W1_GROUP) <= 1 || standTime >= BREACH_LATEST)) {
       breachAt = standTime;
       fin?.setBreached(true, { blast: true });
+      audio?.playSting?.('cutterBlast', { volume: 0.55 });
       fin?.resetCharge(true);
       if (fin) blastFeedback(fin.breachCenter, { size: 1, shake: 0.9 });
       enemies?.activateGroup(S4_STACK_DECK_GROUP, { alertPlayer: true, resetBeforeActivate: true });
@@ -1002,7 +1004,10 @@ export function createSealingMission({
     if (!payoffBlown && fin.chargePhase === 'detonated') {
       payoffBlown = true;
       blastFeedback(fin.getChargePosition(), { size: 2.2, shake: 1 });
-      if (!payoffInScene) hud?.banner?.('DIRECT HIT', 'ASF CUTTER');
+      if (!payoffInScene) {
+        audio?.playSting?.('cutterBlast', { volume: 0.85 });
+        hud?.banner?.('DIRECT HIT', 'ASF CUTTER');
+      }
     }
   }
 
@@ -1023,12 +1028,32 @@ export function createSealingMission({
     advanceStep();
   }
 
+  /** Set piece beats of the outro: the crew door slams on cue, the wreck burns for the last shot. */
+  function onOutroEvent(id) {
+    if (id === 'outro_start') s4Section?.holdCrewDoor?.(true);
+    else if (id === 'door_slam') s4Section?.slamCrewDoor?.();
+    else if (id === 'wreck_on') s4Section?.finale?.setWreck?.(true);
+  }
+
+  function endOutroStaging() {
+    outroPlaying = false;
+    s4Section?.finale?.setWreck?.(false);
+    s4Section?.setCrewDoorOpen?.(true, { immediate: true });
+  }
+
+  function endOutro() {
+    endOutroStaging();
+    showCallout('crew_door');
+  }
+
   /**
    * Called every frame a cutscene holds the world still: keeps the finale's set piece moving
-   * (fall, blast, fire, sinking, doors) under the sendoff.
+   * (fall, blast, fire, sinking) under the sendoff, and the crew door and the wreck under the outro.
    */
   function tickCinematic(dt) {
-    if (!active || !payoffInScene || dt <= 0) return;
+    if (!active || dt <= 0) return;
+    if (outroPlaying) s4Section?.tick?.(dt);
+    if (!payoffInScene) return;
     s4Section?.tick?.(dt);
     updatePayoff(dt);
     updateBlastLight(dt);
@@ -1184,7 +1209,9 @@ export function createSealingMission({
     if (step.id === 'ration_contact' && walkedIn) {
       cutscenes?.play('spotted');
     } else if (step.id === 'crew_door' && walkedIn && cutscenes?.canPlay('outro')) {
-      calloutDeferred = cutscenes.play('outro', { onEnd: () => showCallout('crew_door') });
+      outroPlaying = true; // before play(), which already runs the scene's first cues
+      calloutDeferred = cutscenes.play('outro', { onEnd: endOutro, onEvent: onOutroEvent });
+      if (!calloutDeferred) outroPlaying = false;
     }
     if (step.id !== 'wake' && !calloutDeferred) showCallout(step.id);
 
@@ -1236,6 +1263,7 @@ export function createSealingMission({
 
   function stop({ restoreSandbox = true } = {}) {
     cutscenes?.cancel();
+    outroPlaying = false;
     introPending = false;
     active = false;
     escapementUnlocked = false;
@@ -1274,6 +1302,7 @@ export function createSealingMission({
       return { ok: false, reason: `Unknown mission step: ${stepIdOrIndex}`, state: getState() };
     }
     cutscenes?.cancel();
+    if (outroPlaying) endOutroStaging();
     if (!active) {
       active = true;
       enemies?.deactivateGroup('merrow');
