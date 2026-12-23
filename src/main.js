@@ -1111,9 +1111,12 @@ for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'])
 
 // Play overlay wiring: touch starts directly without pointer lock; desktop uses pointer lock.
 let lastOverlayPointerType = null;
+const lastOverlayPoint = { x: 0, y: 0 };
 
 playOverlay.addEventListener('pointerdown', (event) => {
   lastOverlayPointerType = event.pointerType || null;
+  lastOverlayPoint.x = event.clientX;
+  lastOverlayPoint.y = event.clientY;
   event.stopPropagation();
 });
 
@@ -1141,8 +1144,16 @@ function handleOverlayActivate() {
   resumePlay(isTouchTap ? 'touch' : 'kbm');
 }
 
-// Mission choice on the title and pause overlay. Mouse and touch: tap a mission to choose it, tap it
-// again (or anywhere else) to play. Keys: arrows, or 1 and 2, then Enter. Pad: d-pad, then any button.
+/** Mobile browsers move a near miss onto the closest button; true when the finger was really on this one. */
+function touchedInside(button) {
+  const r = button.getBoundingClientRect();
+  const { x, y } = lastOverlayPoint;
+  return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
+
+// Mission choice on the title and pause overlay. Mouse: click a mission to choose it, click it again (or
+// anywhere else) to play. Touch: tapping a mission only ever chooses it; PLAY or anywhere else plays.
+// Keys: arrows, or 1 and 2, then Enter. Pad: d-pad, then any button.
 function stepMission(delta, { focus = false } = {}) {
   const i = Math.max(0, Math.min(MISSION_IDS.length - 1, MISSION_IDS.indexOf(missionPick.selected) + delta));
   selectMission(MISSION_IDS[i]);
@@ -1150,6 +1161,15 @@ function stepMission(delta, { focus = false } = {}) {
 }
 for (const button of missionButtons) {
   button.addEventListener('click', (event) => {
+    if (lastOverlayPointerType === 'touch') {
+      if (!touchedInside(button)) return; // a tap beside the cards is a tap on the overlay
+      if (appState.ready) selectMission(button.dataset.mission);
+      if (!titleAwaitingSound) {
+        lastOverlayPointerType = null;
+        event.stopPropagation();
+      }
+      return;
+    }
     if (titleAwaitingSound || button.dataset.mission === missionPick.selected) {
       if (appState.ready) selectMission(button.dataset.mission);
       return; // the overlay handles it: sound on the first tap, then play
