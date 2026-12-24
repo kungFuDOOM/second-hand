@@ -13,6 +13,7 @@ const ATLAS = 1024;
 const PATCH = Object.freeze({
   plate: Object.freeze([228, 306, 254, 332]), // x0, y0, x1, y1 in atlas pixels: bare painted plate
   accent: Object.freeze([785, 104, 793, 112]), // accent paint
+  cloth: Object.freeze([117, 597, 131, 611]), // dark undersuit weave
 });
 
 const _p = new THREE.Vector3();
@@ -21,15 +22,18 @@ const _r = new THREE.Vector3();
 const _n = new THREE.Vector3();
 
 function createSink() {
-  return { pos: [], nor: [], uv: [], bone: [], idx: [] };
+  return { pos: [], nor: [], uv: [], bone: [], hang: [], idx: [] };
 }
 
-function pushVertex(sink, p, n, patch, u, v, bone) {
+function pushVertex(sink, p, n, patch, u, v, bone, hang) {
   const [x0, y0, x1, y1] = PATCH[patch];
   sink.pos.push(p.x, p.y, p.z);
   sink.nor.push(n.x, n.y, n.z);
   sink.uv.push((x0 + (x1 - x0) * u) / ATLAS, (y0 + (y1 - y0) * v) / ATLAS);
   sink.bone.push(bone);
+  // Hanging cloth hands over from its bone to `hang.bone` between two heights.
+  const w = hang ? Math.min(1, Math.max(0, (hang.from - p.y) / (hang.from - hang.to))) : 0;
+  sink.hang.push(w > 0 ? [hang.bone, w] : null);
   return sink.bone.length - 1;
 }
 
@@ -37,7 +41,7 @@ function pushVertex(sink, p, n, patch, u, v, bone) {
  * A curved plate of even thickness over surface(u, v, out), u and v in 0..1. `center(u, v, out)` is a
  * point behind the plate and tells the outside from the inside.
  */
-function addShell(sink, { surface, center, thickness, nu, nv, bone, patch = 'plate' }) {
+function addShell(sink, { surface, center, thickness, nu, nv, bone, hang = null, patch = 'plate' }) {
   const outer = [];
   const inner = [];
   const normals = [];
@@ -67,7 +71,7 @@ function addShell(sink, { surface, center, thickness, nu, nv, bone, patch = 'pla
     _n.normalize();
     if (flip) _n.negate();
     const flat = _n.clone();
-    const ids = pts.map((p, k) => pushVertex(sink, p, smooth ? smooth[k] : flat, patch, uvs[k][0], uvs[k][1], bone));
+    const ids = pts.map((p, k) => pushVertex(sink, p, smooth ? smooth[k] : flat, patch, uvs[k][0], uvs[k][1], bone, hang));
     if (flip) sink.idx.push(ids[0], ids[2], ids[1], ids[0], ids[3], ids[2]);
     else sink.idx.push(ids[0], ids[1], ids[2], ids[0], ids[2], ids[3]);
   };
@@ -199,9 +203,160 @@ function buildPlates(low) {
   return sink;
 }
 
+/**
+ * Command dress for Colonel Garrick: a high collar, one tall banded pauldron on the left, a brimmed and
+ * crested helmet, and a long cape over coat skirts. Built like the plates above, so he is still one mesh.
+ */
+function buildOfficerDress(low) {
+  const sink = createSink();
+  const HANG = { bone: 'Body', from: 1.2, to: 0.75 };
+  const seg = low ? 6 : 14;
+
+  // Pauldrons. The left one carries three rank bars and stands above the shoulder line.
+  for (const side of [1, -1]) {
+    const lame = (x0, x1, r0, r1, thickness, patch, reach) =>
+      addShell(sink, {
+        surface: (u, v, out) => {
+          const a = mix(-reach, reach, u);
+          const r = mix(r0, r1, v);
+          return out.set(side * mix(x0, x1, v), 1.418 + r * Math.cos(a), 0.038 + r * 0.98 * Math.sin(a));
+        },
+        center: (u, v, out) => out.set(side * mix(x0, x1, v), 1.418, 0.038),
+        thickness,
+        nu: seg,
+        nv: low ? 1 : 3,
+        bone: side > 0 ? 'UpperArmL' : 'UpperArmR',
+        patch,
+      });
+    if (side > 0) {
+      lame(0.135, 0.275, 0.128, 0.158, 0.02, 'plate', 1.6);
+      lame(0.262, 0.355, 0.128, 0.142, 0.016, 'plate', 1.4);
+      for (const x of [0.17, 0.205, 0.24]) lame(x, x + 0.016, 0.158 + (x - 0.17) * 0.2, 0.16 + (x - 0.17) * 0.2, 0.008, 'accent', 0.85);
+      lame(0.338, 0.356, 0.158, 0.16, 0.006, 'accent', 1.4);
+    } else {
+      lame(0.15, 0.265, 0.118, 0.13, 0.016, 'plate', 1.45);
+      lame(0.25, 0.266, 0.144, 0.146, 0.006, 'accent', 1.45);
+    }
+  }
+
+  // Collar, higher at the nape than the trooper's throat guard, edged in brass.
+  const collar = (lo, hi, grow, thickness, patch) =>
+    addShell(sink, {
+      surface: (u, v, out) => {
+        const a = mix(-2.3, 2.3, u); // 0 is straight back
+        const k = mix(lo, hi, v);
+        const flare = 1 + 0.2 * k;
+        const height = mix(0.08, 0.165, Math.cos(a) * 0.5 + 0.5);
+        return out.set((0.17 * flare + grow) * Math.sin(a), 1.446 + height * k, 0.035 - (0.156 * flare + grow) * Math.cos(a));
+      },
+      center: (u, v, out) => out.set(0, 1.446, 0.035),
+      thickness,
+      nu: low ? 8 : 20,
+      nv: low ? 1 : 2,
+      bone: 'Chest',
+      patch,
+    });
+  collar(0, 1, 0, 0.014, 'plate');
+  collar(0.86, 1.02, 0.013, 0.005, 'accent');
+
+  // Breastplate with a brass keel and two service bars over the heart.
+  const breast = (u0, u1, v0, v1, lift, thickness, patch, nu, nv) =>
+    addShell(sink, {
+      surface: (u, v, out) => {
+        const x = mix(u0, u1, u);
+        const h = mix(v0, v1, v);
+        const f = 0.257 - 1.9 * x * x - 0.28 * Math.max(0, h - 1.32);
+        return out.set(x, h, f + lift);
+      },
+      center: (u, v, out) => out.set(0, mix(v0, v1, v), 0),
+      thickness,
+      nu,
+      nv,
+      bone: 'Chest',
+      patch,
+    });
+  breast(-0.128, 0.128, 1.17, 1.4, 0, 0.018, 'plate', low ? 4 : 10, low ? 2 : 5);
+  breast(-0.007, 0.007, 1.18, 1.39, 0.017, 0.007, 'accent', 1, low ? 2 : 5);
+  for (const h of [1.33, 1.352]) breast(0.045, 0.105, h, h + 0.012, 0.018, 0.005, 'accent', 3, 1);
+
+  // Helmet: a short peak over the visor like a service cap, and a tall fore and aft crest.
+  addShell(sink, {
+    surface: (u, v, out) => {
+      const a = mix(-0.92, 0.92, u); // 0 is straight ahead
+      const r = 0.14 + 0.062 * v * Math.cos(a * 1.55); // a crescent, so it never stands wider than the helmet
+      return out.set(r * 0.92 * Math.sin(a), 1.786 - 0.034 * v - 0.03 * (1 - Math.cos(a)), 0.043 + r * Math.cos(a));
+    },
+    center: (u, v, out) => out.set(0, 1.6, 0.043),
+    thickness: 0.01,
+    nu: low ? 6 : 16,
+    nv: low ? 1 : 3,
+    bone: 'Head',
+  });
+  const crest = (half, lift, thickness, from, to, patch) =>
+    addShell(sink, {
+      surface: (u, v, out) => {
+        const a = mix(from, to, v);
+        const rise = lift * Math.sin(Math.min(1, v * 1.35) * Math.PI * 0.5);
+        return out.set(mix(-half, half, u), 1.7 + (0.134 + rise) * Math.cos(a), 0.043 + (0.143 + rise) * Math.sin(a));
+      },
+      center: (u, v, out) => out.set(0, 1.7, 0.043),
+      thickness,
+      nu: 2,
+      nv: low ? 6 : 14,
+      bone: 'Head',
+      patch,
+    });
+  crest(0.03, 0.012, 0.022, 0.7, -1.6, 'plate');
+  crest(0.012, 0.03, 0.03, 0.6, -1.75, 'accent');
+
+  // Cape: off both shoulders to the calf, with folds that open towards the hem.
+  const cape = (v0, v1, grow, thickness, patch, nv) =>
+    addShell(sink, {
+      surface: (u, v, out) => {
+        const k = mix(v0, v1, v);
+        const s = mix(-1, 1, u);
+        const a = s * 1.32;
+        const fold = 0.02 * k * Math.sin(s * 13);
+        const rx = mix(0.215, 0.37, k ** 0.8) + fold + grow;
+        const rf = mix(0.178, 0.35, k) + fold + grow;
+        return out.set(rx * Math.sin(a), mix(1.475, 0.36, k) + 0.03 * k * Math.abs(s), 0.03 - rf * Math.cos(a));
+      },
+      center: (u, v, out) => out.set(0, mix(1.475, 0.36, mix(v0, v1, v)), 0.03),
+      thickness,
+      nu: low ? 10 : 34,
+      nv,
+      bone: 'Chest',
+      hang: HANG,
+      patch,
+    });
+  cape(0, 1, 0, 0.01, 'cloth', low ? 4 : 10);
+  cape(0.955, 0.985, 0.01, 0.004, 'accent', 1);
+
+  // Coat skirts at the hips, open at the front.
+  for (const side of [1, -1]) {
+    addShell(sink, {
+      surface: (u, v, out) => {
+        const a = mix(1.15, 2.45, u); // 0 is straight back, PI is straight ahead
+        const r = mix(0.185, 0.275, v);
+        return out.set(side * (r + 0.02) * Math.sin(a), mix(1.02, 0.56, v), 0.03 - r * Math.cos(a));
+      },
+      center: (u, v, out) => out.set(0, mix(1.02, 0.56, v), 0.03),
+      thickness: 0.01,
+      nu: low ? 4 : 9,
+      nv: low ? 2 : 5,
+      bone: 'Body',
+      patch: 'cloth',
+    });
+  }
+  return sink;
+}
+
 /** The trooper geometry with the plates appended. `scale` is the asset's bind-unit to metre factor. */
-export function buildHeavyGeometry(base, bones, scale, low = false) {
-  const sink = buildPlates(low);
+export const buildHeavyGeometry = (base, bones, scale, low = false) => appendPlates(base, bones, scale, buildPlates(low), 'heavy');
+/** The trooper geometry in Garrick's command dress. */
+export const buildOfficerGeometry = (base, bones, scale, low = false) => appendPlates(base, bones, scale, buildOfficerDress(low), 'officer');
+
+function appendPlates(base, bones, scale, sink, suffix) {
   const boneIndex = new Map(bones.map((b, i) => [b.name, i]));
   const oldCount = base.attributes.position.count;
   const added = sink.bone.length;
@@ -223,8 +378,11 @@ export function buildHeavyGeometry(base, bones, scale, low = false) {
     uv.setXY(n, sink.uv[i * 2], sink.uv[i * 2 + 1]);
     const joint = boneIndex.get(sink.bone[i]);
     if (joint === undefined) throw new Error(`armored trooper is missing bone ${sink.bone[i]}`);
-    skinIndex.setXYZW(n, joint, 0, 0, 0);
-    skinWeight.setXYZW(n, 1, 0, 0, 0);
+    const [hangBone, w] = sink.hang[i] ?? [null, 0];
+    const second = hangBone ? boneIndex.get(hangBone) : 0;
+    if (second === undefined) throw new Error(`armored trooper is missing bone ${hangBone}`);
+    skinIndex.setXYZW(n, joint, second, 0, 0);
+    skinWeight.setXYZW(n, 1 - w, w, 0, 0);
   }
   const oldIndex = base.index.count;
   const total = oldIndex + sink.idx.length;
@@ -235,6 +393,6 @@ export function buildHeavyGeometry(base, bones, scale, low = false) {
   geometry.setIndex(new THREE.BufferAttribute(index, 1));
   geometry.addGroup(0, total, 0);
   geometry.boundingSphere = base.boundingSphere?.clone() ?? null;
-  geometry.name = `${base.name}-heavy`;
+  geometry.name = `${base.name}-${suffix}`;
   return geometry;
 }

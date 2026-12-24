@@ -1,6 +1,7 @@
-// Cutscene verification: intro / spotted / outro, letterbox, HUD and viewmodel hiding, skip (keys + touch),
+// Cutscene verification: level 1's intro / spotted / outro and the endings of levels 2 and 3, letterbox, HUD and viewmodel hiding, skip (keys + touch),
 // handoff to gameplay, play once per run, no new shader programs, no console errors.
 // Requires `npm run build` first (serves dist with vite preview, like the other verify scripts).
+// STORYBOARD_DIR=<dir> also saves one frame every 1.2 s of the two later endings there.
 
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
@@ -293,6 +294,200 @@ async function touchRun(browser, baseUrl, size) {
   await ctx.close();
 }
 
+const ENDINGS = [
+  { jump: 'l2-outro', scene: 'l2_outro', mission: 'scrubber', title: /SCRUBBER/, primary: /The Spine/, next: 'spine', speakers: ['ASF CMDR VOSS', 'CONTROL', 'DR SATO'], shot: ['cine-l2-outro.png', 3.05] },
+  { jump: 'l3-outro', scene: 'l3_outro', mission: 'spine', title: /SPINE/, primary: /Replay/, next: 'spine', speakers: ['ASF CMDR VOSS', 'ASF COL GARRICK', 'CPL OKAFOR', 'CONTROL'], shot: ['cine-l3-garrick.png', 9.9] },
+];
+
+/** What the player has in front of them: scene, bars, HUD, viewmodel, end card. */
+const stage = (p) =>
+  p.evaluate(() => {
+    const card = document.getElementById('end-card');
+    const c = window.__sh.cinematics.getState();
+    const m = window.__sh.mission;
+    return {
+      current: c.current,
+      elapsed: c.elapsed,
+      bars: c.letterbox,
+      cine: getComputedStyle(document.getElementById('cine')).visibility,
+      viewmodel: c.viewmodelVisible,
+      hudHidden: window.__sh.hud.hudHidden,
+      hudClass: document.getElementById('hud').classList.contains('hud-cinematic'),
+      card: Boolean(card?.classList.contains('show')),
+      cardTitle: card?.querySelector('.ec-title')?.textContent ?? '',
+      primary: card?.querySelector('.ec-primary')?.textContent ?? '',
+      mission: m.id,
+      step: m.state.stepId,
+      era: window.__sh.timeline,
+      touchUI: window.__sh.input.touchUIVisible,
+    };
+  });
+const restored = (s) => s.current === null && s.cine === 'hidden' && s.viewmodel === true && !s.hudHidden && !s.hudClass && s.era === 1;
+
+async function startEnding(page, e) {
+  const r = await page.evaluate((id) => window.__sh.jump(id), e.jump);
+  return r.ok;
+}
+
+/** Levels 2 and 3 on desktop: natural end, end card and its first button, then every way to skip. */
+async function endingsRun(browser, baseUrl) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  track(page, 'endings');
+  await page.goto(`${baseUrl}?test=1&mission=scrubber&cutscenes=1`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await ready(page);
+  await frames(page, 3);
+  const programsStart = await page.evaluate(() => window.__sh.programCount);
+  const board = process.env.STORYBOARD_DIR;
+  if (board) mkdirSync(board, { recursive: true });
+
+  for (const e of ENDINGS) {
+    // Natural end, stepped with the loop held so every shot is drawn.
+    await page.evaluate(() => window.__sh.setPaused(true));
+    check(await startEnding(page, e), `${e.scene}: reaching the lift starts the scene`, '');
+    const s0 = await stage(page);
+    check(s0.current === e.scene && s0.bars.visible && s0.bars.barHeight > 0, `${e.scene}: letterbox bars`, JSON.stringify(s0.bars));
+    check(s0.hudHidden && s0.hudClass && s0.viewmodel === false && !s0.card, `${e.scene}: HUD and viewmodel hidden, no end card yet`, '');
+    const { duration } = await cine(page);
+    const speakers = new Set();
+    const eras = new Set();
+    let early = false;
+    let shot = false;
+    let nextFrame = 0.6;
+    for (let t = 0.15; t < duration - 0.1; t += 0.15) {
+      await page.evaluate((d) => window.__sh.cinematics.advance(d, { renderNow: true }), Math.max(0.01, t - (await cine(page)).elapsed));
+      const c = await cine(page);
+      if (c.subtitle) speakers.add(c.subtitle.speaker);
+      const now = await stage(page);
+      eras.add(now.era);
+      early ||= now.card || now.current !== e.scene;
+      if (!shot && c.elapsed >= e.shot[1]) {
+        shot = true;
+        await page.waitForTimeout(700); // titles and subtitles fade in on wall clock
+        await page.screenshot({ path: path.join(SHOTS_DIR, e.shot[0]) });
+      }
+      if (board && c.elapsed >= nextFrame) {
+        nextFrame += 1.2;
+        await page.waitForTimeout(350);
+        await page.screenshot({ path: path.join(board, `${e.scene}-${c.elapsed.toFixed(1).padStart(4, '0')}.png`) });
+      }
+    }
+    check(!early, `${e.scene}: runs its full ${duration} s before the end card`, '');
+    check(e.speakers.every((n) => speakers.has(n)), `${e.scene}: subtitles name every speaker`, [...speakers].join(', '));
+    if (e.scene === 'l2_outro') check(eras.has(0) && eras.has(1), 'l2_outro: the cuff flashes 2411 and comes back', [...eras].join(','));
+    await advance(page, 1.2);
+    await page.waitForTimeout(900); // bars fade out, and the card's input lockout
+    const end = await stage(page);
+    check(restored(end), `${e.scene}: natural end restores HUD, viewmodel and era`, JSON.stringify(end));
+    check(end.card && e.title.test(end.cardTitle) && e.primary.test(end.primary), `${e.scene}: natural end hands over to the end card`, `${end.cardTitle} / ${end.primary}`);
+    await page.click('#end-card .ec-primary');
+    await page.evaluate(() => window.__sh.setPaused(false));
+    await frames(page, 4);
+    const next = await stage(page);
+    check(!next.card && next.mission === e.next && next.step === 'relay_rise' && next.current === null && !next.hudHidden, `${e.scene}: "${end.primary}" starts the next run`, `${next.mission}:${next.step}`);
+    const p0 = await page.evaluate(() => window.__sh.player);
+    await page.keyboard.down('KeyW');
+    await frames(page, 10);
+    await page.keyboard.up('KeyW');
+    const p1 = await page.evaluate(() => window.__sh.player);
+    check(Math.hypot(p1.x - p0.x, p1.z - p0.z) > 0.1, `${e.scene}: controls are back after the end card`, `moved ${Math.hypot(p1.x - p0.x, p1.z - p0.z).toFixed(2)}`);
+  }
+  const programsEnd = await page.evaluate(() => window.__sh.programCount);
+  check(programsEnd === programsStart, 'no new shader programs during the level 2 and 3 endings', `${programsStart}->${programsEnd}`);
+
+  // Every way out. A held skip button must not press the end card's first button as well.
+  const pad = (n, on) =>
+    page.evaluate(([n, on]) => {
+      window.__pad ??= { index: 0, id: 'pad', connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
+      navigator.getGamepads = () => [window.__pad];
+      window.__pad.buttons[n] = { pressed: on, value: on ? 1 : 0 };
+    }, [n, on]);
+  for (const e of ENDINGS) {
+    for (const way of ['Enter', 'Escape', 'Space', 'click', 'pad A']) {
+      await pad(0, false);
+      await startEnding(page, e);
+      await advance(page, e.scene === 'l2_outro' ? 7.2 : 6.8); // in the 2411 flash, and in the dark before Garrick
+      await frames(page, 2);
+      const before = await cine(page);
+      if (way === 'pad A') await pad(0, true);
+      else if (way === 'click') await page.click('#cine-skip');
+      else await page.keyboard.press(way);
+      await page.waitForFunction(() => window.__sh.cinematics.current === null, null, { timeout: 30000 }).catch(() => {});
+      await advance(page, 1);
+      await page.waitForTimeout(900);
+      await frames(page, 2);
+      const s = await stage(page);
+      check(before.current === e.scene && restored(s) && s.card && s.mission === e.mission, `${e.scene}: ${way} skips to the end card`, JSON.stringify({ from: before.elapsed, cur: s.current, card: s.card, era: s.era, mission: s.mission }));
+      await pad(0, false);
+    }
+    // A restart in the middle drops the scene and never shows its card.
+    await startEnding(page, e);
+    await advance(page, 7.2);
+    await page.evaluate((id) => window.__sh.jump(id), e.mission);
+    await advance(page, 4);
+    const s = await stage(page);
+    check(restored(s) && !s.card, `${e.scene}: restarting mid scene drops it cleanly`, JSON.stringify({ cur: s.current, card: s.card, step: s.step, era: s.era }));
+  }
+  await ctx.close();
+}
+
+/** Levels 2 and 3 on a phone: every subtitle against the SKIP button and the bars, then a tap on SKIP. */
+async function endingsTouchRun(browser, baseUrl, size) {
+  const ctx = await browser.newContext({ viewport: size, deviceScaleFactor: 1, hasTouch: true, isMobile: true, userAgent: MOBILE_UA });
+  const page = await ctx.newPage();
+  const tag = `touch ${size.width}x${size.height}`;
+  track(page, `endings ${tag}`);
+  await page.goto(`${baseUrl}?cutscenes=1`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await ready(page);
+  await page.tap('#play-overlay'); await page.waitForTimeout(300); await page.tap('#play-overlay'); // two-step title
+  await waitCurrent(page, 'intro');
+  for (const e of ENDINGS) {
+    check(await startEnding(page, e), `${tag}: ${e.scene} starts`, '');
+    await page.evaluate(() => window.__sh.setPaused(true));
+    const { duration } = await cine(page);
+    const seen = new Set();
+    const bad = [];
+    for (let t = 0.6; t < duration - 0.3; t += 0.6) {
+      await advance(page, Math.max(0.01, t - (await cine(page)).elapsed));
+      const r = await page.evaluate(() => {
+        const rect = (el) => { const b = el.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, r: b.right, b: b.bottom }; };
+        const sub = document.getElementById('cine-sub');
+        return { vw: innerWidth, vh: innerHeight, skip: rect(document.getElementById('cine-skip')), sub: rect(sub), font: parseFloat(getComputedStyle(sub).fontSize), bar: document.querySelector('.cine-top').offsetHeight, touchUI: window.__sh.input.touchUIVisible, state: window.__sh.cinematics.state };
+      });
+      const text = r.state.subtitle?.text;
+      if (e.scene === 'l3_outro' && size.width === 844 && r.state.elapsed >= 20.3 && !seen.has('shot')) {
+        seen.add('shot');
+        await page.waitForTimeout(700);
+        await page.screenshot({ path: path.join(SHOTS_DIR, 'cine-l3-outro-touch.png') });
+      }
+      if (!text || seen.has(text)) continue;
+      seen.add(text);
+      const { skip, sub } = r;
+      const clear = skip.r < sub.x || skip.x > sub.r || skip.b < sub.y || skip.y > sub.b;
+      const skipOk = skip.w >= 44 && skip.h >= 44 && skip.x >= 0 && skip.y >= 0 && skip.r <= r.vw && skip.b <= r.vh;
+      const subOk = r.font >= 14 && sub.x >= 0 && sub.r <= r.vw && sub.b <= r.vh - r.bar;
+      if (!clear || !skipOk || !subOk || r.touchUI || !r.state.letterbox.visible) bad.push({ text, skip, sub, font: r.font, bar: r.bar, touchUI: r.touchUI });
+    }
+    seen.delete('shot');
+    check(bad.length === 0 && seen.size >= 5, `${tag}: ${e.scene} subtitles readable, clear of a >= 44px SKIP, touch controls hidden`, bad.length ? JSON.stringify(bad) : `${seen.size} lines`);
+
+    await page.evaluate(() => window.__sh.setPaused(false));
+    await startEnding(page, e);
+    await advance(page, 2);
+    await page.tap('#cine-skip');
+    await page.waitForFunction(() => window.__sh.cinematics.current === null, null, { timeout: 30000 }).catch(() => {});
+    await page.waitForTimeout(1500);
+    const s = await stage(page);
+    check(s.current === null && s.card && s.cine === 'hidden' && !s.hudClass && e.primary.test(s.primary), `${tag}: tapping SKIP in ${e.scene} shows the end card`, JSON.stringify(s));
+    await page.tap('#end-card .ec-primary');
+    await page.waitForFunction(() => !document.getElementById('end-card').classList.contains('show'), null, { timeout: 30000 }).catch(() => {});
+    await frames(page, 4);
+    const n = await stage(page);
+    check(n.mission === e.next && n.step === 'relay_rise' && n.touchUI === true && !n.hudHidden && !n.card, `${tag}: "${s.primary}" goes on with HUD and touch controls`, JSON.stringify({ mission: n.mission, step: n.step, ui: n.touchUI }));
+  }
+  await ctx.close();
+}
+
 async function main() {
   const port = await getFreePort();
   const preview = startPreviewServer(port);
@@ -304,6 +499,9 @@ async function main() {
     await desktopRun(browser, baseUrl);
     await touchRun(browser, baseUrl, { width: 844, height: 390 });
     await touchRun(browser, baseUrl, { width: 667, height: 375 });
+    await endingsRun(browser, baseUrl);
+    await endingsTouchRun(browser, baseUrl, { width: 844, height: 390 });
+    await endingsTouchRun(browser, baseUrl, { width: 667, height: 375 });
   } catch (error) {
     failures.push(`script error: ${error.stack || error.message}`);
   } finally {

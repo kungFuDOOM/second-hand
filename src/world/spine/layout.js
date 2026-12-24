@@ -35,6 +35,8 @@ export const SLUICE = room(54.6, 66, 9, DECK_Y, 20);
 export const SPILLWAY = room(66.6, 106, 16, DECK_Y, 28);
 export const CROWN = room(106.6, 130, 13, CROWN_Y, 32);
 export const LIFT = room(130.6, 135.6, 2.4, CROWN_Y, CROWN_Y + 3.6);
+/** The crown lift's well, a staging set for the ending cutscene (cinematics/liftShaft.js), clear of the level. */
+export const CROWN_SHAFT = Object.freeze({ x: X(176), y: 0 });
 export const BASIN = Object.freeze({ minX: X(76), maxX: X(94), halfZ: 9 });
 
 // ---------------------------------------------------------------------------------------------
