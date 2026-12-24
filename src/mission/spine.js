@@ -129,6 +129,7 @@ export function createSpineMission({
   getTimeline,
   getCollision,
   onComplete = null,
+  cutscenes = null,
 }) {
   // Registered once, dormant until the mission runs, so nothing is built or compiled mid level.
   for (const id of ALL_GROUPS) enemies?.spawnGroup(id, ENEMY_SPECS[id], { active: false });
@@ -145,6 +146,7 @@ export function createSpineMission({
   let endFade = 0;
   let ending = false;
   let endShown = false;
+  let outroPlaying = false; // the ending cutscene has the level's set pieces
   let reinforced = false; // the second spillway wave is out
   let ambushSprung = false;
   let releaseAge = -1; // seconds since the release, -1 before
@@ -594,16 +596,68 @@ export function createSpineMission({
     if (tl !== 1 || player.pos.x < t.minX || Math.abs(player.pos.z) > t.halfZ || player.pos.y < CROWN_Y - 0.5) return;
     ending = true;
     setUsePrompt('', false);
-    slamDoor('lift', false, { volume: 0.8, shake: 0.35 });
+    if (!playOutro()) slamDoor('lift', false, { volume: 0.8, shake: 0.35 });
     syncHudObjective();
+  }
+
+  /** The crown lift extraction. False when cutscenes are off: the door then just shuts and the level fades out. */
+  function playOutro() {
+    if (!cutscenes?.canPlay('l3_outro')) return false;
+    lines = [];
+    lighting?.setBlastLight?.(null, 0);
+    outroPlaying = true; // before play(), which already runs the scene's first cues
+    if (!cutscenes.play('l3_outro', { onEnd: endOutro, onEvent: onOutroEvent })) outroPlaying = false;
+    return outroPlaying;
+  }
+
+  function onOutroEvent(id) {
+    if (id === 'lift_hold') level.setDoorOpen('lift', true, { immediate: true });
+    else if (id === 'storm') level.setPurge(1);
+    else if (id === 'lift_slam') level.setDoorOpen('lift', false);
+    else if (id === 'lift_drop') level.liftShaft?.launch({ from: 35, to: 2, dur: 2.5 });
+    else if (id === 'lift_under') level.liftShaft?.launch({ from: 34, to: 4, dur: 2.7 });
   }
 
   function updateEnding(dt) {
     if (endShown) return;
     endFade = Math.min(1, endFade + dt / END_FADE_SECONDS);
-    if (endFade < 1) return;
+    if (endFade >= 1) showEnd();
+  }
+
+  function showEnd() {
     endShown = true;
     onComplete?.({ ...runStats, seconds: Math.round(runStats.seconds) });
+  }
+
+  /** Puts back everything the ending cutscene borrowed: the era, the lift well and the door. */
+  function clearOutroStaging() {
+    if (!outroPlaying) return;
+    outroPlaying = false;
+    if (timelineNow() !== 1) applyTimeline(1, { renderNow: false });
+    level.liftShaft?.stop();
+    audio?.setMusicState?.('off', { fade: 1.5 }); // the end card is quiet
+    level.setDoorOpen('lift', false, { immediate: true });
+    level.setPurge(RELEASE_IDLE);
+  }
+
+  /** The scene ended or was skipped: stay black and go straight to the end card. */
+  function endOutro() {
+    clearOutroStaging();
+    if (!active || !ending || endShown) return;
+    endFade = 1;
+    showEnd();
+  }
+
+  /** A load, a restart or leaving the level: the scene goes without its ending. */
+  function dropOutro() {
+    if (!outroPlaying) return;
+    cutscenes?.cancel();
+    clearOutroStaging();
+  }
+
+  /** Called every frame a cutscene holds the world still: the car keeps moving in its well. */
+  function tickCinematic(dt) {
+    if (active && outroPlaying && dt > 0) level.liftShaft?.update(dt);
   }
 
   function tick(dt, cmd = null) {
@@ -725,6 +779,8 @@ export function createSpineMission({
 
   // --- Lifecycle -------------------------------------------------------------------------------------------------
   function start({ fresh = false, useSavedCheckpoint = true, renderNow = false } = {}) {
+    dropOutro();
+    if (fresh) cutscenes?.reset();
     active = true;
     clock = 0;
     wakeFade = 0;
@@ -743,6 +799,7 @@ export function createSpineMission({
   }
 
   function stop({ restoreSandbox = true } = {}) {
+    dropOutro();
     active = false;
     lines = [];
     wakeFade = 0;
@@ -774,6 +831,7 @@ export function createSpineMission({
   function skipTo(target, { renderNow = true } = {}) {
     const idx = resolveStep(target);
     if (idx < 0) return { ok: false, reason: `Unknown mission step: ${target}`, state: getState() };
+    dropOutro();
     active = true;
     enemies?.deactivateGroup('merrow');
     player.refillArmor();
@@ -898,6 +956,7 @@ export function createSpineMission({
     resetSection: handleRespawn,
     handleRespawn,
     tick,
+    tickCinematic,
     dispose() {
       for (const off of unsubs) off?.();
     },

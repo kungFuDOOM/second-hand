@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { SOLDIER_LOOK_PROFILES, HEAVY_LOOK_PROFILE } from './armoredSoldier.js';
-import { buildHeavyGeometry } from './heavyArmor.js';
+import { SOLDIER_LOOK_PROFILES, HEAVY_LOOK_PROFILE, CHARACTER_LOOK_PROFILES } from './armoredSoldier.js';
+import { buildHeavyGeometry, buildOfficerGeometry } from './heavyArmor.js';
 import { SURFACE_VERTEX_PARS, SURFACE_VERTEX, SURFACE_FRAGMENT_PARS, surfaceFragment } from './soldierSurface.js';
 
 /**
@@ -31,6 +31,8 @@ export const SOLDIER_VARIANTS = Object.freeze(['asf', 'voss', 'watch', 'salvage'
 
 /** Tier set key of the armored trooper: ASF geometry with extra plates, its own look, shared textures. */
 export const HEAVY_KEY = 'asf_heavy';
+/** Named characters built from the trooper at load (no file of their own). */
+export const CHARACTER_VARIANTS = Object.freeze(Object.keys(CHARACTER_LOOK_PROFILES));
 
 const variantPath = (variant, tier) => `assets/models/soldier_${variant}${tier === 'Low' ? '_low' : ''}.glb`;
 const CLIP_PREFIX = 'CharacterArmature|';
@@ -319,11 +321,17 @@ async function loadTier(loader, reference, boundingSphere, restScale, tier) {
   );
   const set = Object.fromEntries(entries);
   const base = set.asf;
-  const material = [base.material].flat()[0].clone(); // shares the trooper's textures
-  material.name = `enemy-${HEAVY_KEY}-${tier.toLowerCase()}`;
-  applyLook(material, HEAVY_LOOK_PROFILE, tier === 'Low', restScale);
-  const geometry = buildHeavyGeometry(base.geometry, reference.skeleton.bones, restScale, tier === 'Low');
-  set[HEAVY_KEY] = { geometry, material, triangles: geometry.index.count / 3 };
+  const low = tier === 'Low';
+  const derive = (key, look, geometry) => {
+    const material = [base.material].flat()[0].clone(); // shares the trooper's textures
+    material.name = `enemy-${key}-${tier.toLowerCase()}`;
+    applyLook(material, look, low, restScale);
+    set[key] = { geometry, material, triangles: geometry.index.count / 3 };
+  };
+  const { bones } = reference.skeleton;
+  derive(HEAVY_KEY, HEAVY_LOOK_PROFILE, buildHeavyGeometry(base.geometry, bones, restScale, low));
+  derive('garrick', CHARACTER_LOOK_PROFILES.garrick, buildOfficerGeometry(base.geometry, bones, restScale, low));
+  derive('okafor', CHARACTER_LOOK_PROFILES.okafor, base.geometry);
   return set;
 }
 

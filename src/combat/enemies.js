@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinnedHierarchy } from 'three/addons/utils/SkeletonUtils.js';
 import { clamp, damp, lerp } from '../core/math.js';
 import { ENEMY_FIRE_TUNING, enemyHitChance } from './enemyAccuracy.js';
-import { findSoldierMesh, SOLDIER_VARIANTS, HEAVY_KEY, addCharacterFill } from './soldierModel.js';
+import { findSoldierMesh, CHARACTER_VARIANTS, SOLDIER_VARIANTS, HEAVY_KEY, addCharacterFill } from './soldierModel.js';
 import { getSharedContactShadow } from './armoredSoldier.js';
 import { createSoldierRigPose } from './soldierRigPose.js';
 import { FALLS, createWeaponRest, toppleModel, weaponDropWeight } from './soldierFall.js';
@@ -76,8 +76,10 @@ const HIT_VOLUMES = Object.freeze({
 
 // Look variants: one mesh and material each (soldierModel.js); anything else is salvage crew.
 // Holt (stasis pod, cutscenes only) has his own mesh: undersuit, bare head and hands, no weapon.
-const factionKey = (variant) =>
-  variant === 'asf' || variant === 'voss' || variant === 'watch' || variant === 'holt' ? variant : 'salvage';
+// Garrick and Okafor (cutscenes only) are the trooper's mesh in their own paint and dress.
+const LOOK_KEYS = new Set([...SOLDIER_VARIANTS, ...CHARACTER_VARIANTS]);
+const factionKey = (variant) => (LOOK_KEYS.has(variant) ? variant : 'salvage');
+const ACTOR_SCALE = Object.freeze({ garrick: 1.05 }); // he stands over his own men
 
 // Animation clip timing.
 const ANIM_FADE = 0.2;
@@ -684,7 +686,7 @@ export function createEnemies({
   // programs, geometry and textures) and one with the death-fade material (transparent program).
   const warmupSoldiers = [];
   if (soldierAsset) {
-    const opaque = SOLDIER_VARIANTS.map((v) => cloneSoldierRig(`enemy-warmup-${v}`, v).model);
+    const opaque = [...SOLDIER_VARIANTS, ...CHARACTER_VARIANTS].map((v) => cloneSoldierRig(`enemy-warmup-${v}`, v).model);
     opaque.push(cloneSoldierRig('enemy-warmup-armored', 'asf', true).model);
     const faded = cloneSoldierRig('enemy-fade-warmup', 'asf');
     faded.model.name = 'enemy-soldier-fade-warmup';
@@ -2952,6 +2954,7 @@ export function createEnemies({
         if (key === variant) return;
         variant = key;
         rig.setVariant(key);
+        holder.scale.setScalar(ACTOR_SCALE[key] ?? 1);
       },
       setPose(x, y, z, yawRad) {
         holder.position.set(x, y, z);
