@@ -63,6 +63,19 @@ class HalfResGTAOPass extends GTAOPass {
     const halfH = Math.max(1, Math.floor(height * 0.5));
     super.setSize(halfW, halfH);
   }
+
+  /**
+   * The normal pre-pass draws everything as a solid surface. Glows are light, not surfaces: sprites and
+   * anything marked userData.skipAO stay out, or they leave a dark occluded square around themselves.
+   */
+  _overrideVisibility() {
+    super._overrideVisibility();
+    const cache = this._visibilityCache;
+    this.scene.traverseVisible((object) => {
+      if (object.isSprite || object.userData.skipAO) cache.push(object);
+    });
+    for (const object of cache) object.visible = false;
+  }
 }
 
 /**

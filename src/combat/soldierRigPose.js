@@ -231,6 +231,7 @@ export function createSoldierRigPose(model, rig, foregripAnchor = null) {
         applyWorldAxisRotation(bones.body, _worldUp, d.torsoYaw * 0.45, record);
       }
       if (bones.torso) {
+        applyWorldAxisRotation(bones.torso, _worldUp, motion.counterYaw || 0, record);
         applyWorldAxisRotation(bones.torso, _worldRight, d.torsoPitch * 0.28, record);
         applyWorldAxisRotation(bones.torso, _worldFwd, d.torsoRoll * 0.28, record);
         applyWorldAxisRotation(bones.torso, _worldUp, d.torsoYaw * 0.35, record);
@@ -274,9 +275,11 @@ export function createSoldierRigPose(model, rig, foregripAnchor = null) {
     const totalPitch = motion.leanPitch + motion.flinchPitch - motion.shotKick * 0.12 - motion.aimPitch * 0.65;
     const totalRoll = motion.leanRoll + peekLeanRad + motion.flinchRoll;
 
+    // Bracing to fire folds the waist forward and lifts the chest back, so the weapon stays level.
+    const brace = motion.brace || 0;
     if (bones.abdomen) {
       applyWorldAxisRotation(bones.abdomen, _worldUp, totalYaw * 0.24, record);
-      applyWorldAxisRotation(bones.abdomen, _worldRight, totalPitch * 0.22, record);
+      applyWorldAxisRotation(bones.abdomen, _worldRight, totalPitch * 0.22 + brace * 0.2, record);
       applyWorldAxisRotation(bones.abdomen, _worldFwd, totalRoll * 0.4, record);
     }
     if (bones.torso) {
@@ -286,13 +289,13 @@ export function createSoldierRigPose(model, rig, foregripAnchor = null) {
     }
     if (bones.chest) {
       applyWorldAxisRotation(bones.chest, _worldUp, totalYaw * 0.42, record);
-      applyWorldAxisRotation(bones.chest, _worldRight, totalPitch * 0.44, record);
+      applyWorldAxisRotation(bones.chest, _worldRight, totalPitch * 0.44 - brace * 0.19, record);
       applyWorldAxisRotation(bones.chest, _worldFwd, totalRoll * 0.22, record);
     }
 
     // 3. Head lead tracking + directional hit head-snap (counter-rolls slightly on peek so eyes stay level)
     const headPitch = -motion.aimPitch * 0.35 - motion.headSnap * 0.48;
-    const headRoll = -peekLeanRad * 0.45 + motion.headSnap * (motion.flinchRoll >= 0 ? 0.26 : -0.26);
+    const headRoll = -peekLeanRad * 0.45 + motion.headSnap * (motion.flinchRoll >= 0 ? 0.26 : -0.26) - brace * 0.16; // cheek to the stock
     if (bones.neck) {
       applyWorldAxisRotation(bones.neck, _worldUp, motion.headYawOffset * 0.45, record);
       applyWorldAxisRotation(bones.neck, _worldRight, headPitch * 0.4, record);
