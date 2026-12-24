@@ -48,7 +48,7 @@ async function waitForHttp(url, timeoutMs = 20000) {
 
 function startPreviewServer(port) {
   const viteBin = path.join(REPO_ROOT, 'node_modules', '.bin', 'vite');
-  const child = spawn(viteBin, ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
+  const child = spawn(viteBin, ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort', '--bypass-lock'], {
     cwd: REPO_ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -210,21 +210,21 @@ async function desktopRun(browser, baseUrl) {
   await advance(page, 4.0);
   const send1 = await page.evaluate(() => ({ c: window.__sh.cinematics.state, phase: window.__sh.mission.state.chargePhase, banner: window.__sh.hud.bannerVisible }));
   check(send1.c.current === 'sendoff' && send1.phase === 'detonated' && send1.banner === false, 'the charge goes up on the cutter under the sendoff', JSON.stringify({ c: send1.c.current, phase: send1.phase }));
-  await advance(page, 8.0);
+  await advance(page, 9.5); // 13.5 s in: past the end of the 12.7 s sendoff, just into the outro
   const out0 = await page.evaluate(() => ({ c: window.__sh.cinematics.state, step: window.__sh.mission.state.stepId, door: window.__sh.mission.state.crewDoorOpen, z: window.__sh.player.z }));
   check(out0.c.current === 'outro' && out0.step === 'crew_door' && out0.door === true && out0.z > -6, 'outro follows the sendoff at the open crew door', JSON.stringify({ c: out0.c.current, step: out0.step, z: out0.z }));
   await advance(page, 4.5);
   const out1 = await page.evaluate(() => ({ c: window.__sh.cinematics.state, banner: window.__sh.hud.bannerVisible }));
   check(out1.banner === false, 'banner held back during the outro', String(out1.banner));
   await page.screenshot({ path: path.join(SHOTS_DIR, 'cine-outro.png') });
-  await advance(page, 11.8);
+  await advance(page, 17.5); // over 22 s in: past the end of the 21.5 s outro
   const out2 = await page.evaluate(() => ({ c: window.__sh.cinematics.state, banner: window.__sh.hud.bannerVisible, title: window.__sh.hud.bannerTitle }));
   check(out2.c.current === null && out2.banner === true && /SECTION 4/.test(out2.title), 'banner shows after the outro', `${out2.title}`);
 
   // 5. Once per run, durations, reset.
   const list = await page.evaluate(() => window.__sh.cinematics.list());
   const dur = Object.fromEntries(list.map((x) => [x.id, x.duration]));
-  check(dur.intro >= 45 && dur.intro <= 50 && dur.spotted >= 7 && dur.spotted <= 8.5 && dur.outro >= 14 && dur.outro <= 18 && dur.sendoff >= 10 && dur.sendoff <= 14, 'durations in range', JSON.stringify(dur));
+  check(dur.intro >= 45 && dur.intro <= 50 && dur.spotted >= 7 && dur.spotted <= 8.5 && dur.outro >= 19.5 && dur.outro <= 23.5 && dur.sendoff >= 10 && dur.sendoff <= 14, 'durations in range', JSON.stringify(dur));
   const again = await page.evaluate(() => window.__sh.cinematics.play('outro'));
   check(again === false, 'scene does not replay in the same run', String(again));
   const forced = await page.evaluate(() => { window.__sh.cinematics.reset(); return window.__sh.cinematics.play('outro'); });

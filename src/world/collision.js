@@ -147,6 +147,7 @@ export class CollisionWorld {
       maxY: Math.max(minY, maxY),
       maxZ: Math.max(minZ, maxZ),
       tag: meta.tag ?? 'solid',
+      seeThrough: Boolean(meta.seeThrough), // railings: stop a body, not a bullet or a sight line
       mesh: meta.mesh ?? null,
       userData: meta.userData ?? null,
     };
@@ -594,6 +595,7 @@ export class CollisionWorld {
 
     for (let i = 0; i < this.boxes.length; i++) {
       const box = this.boxes[i];
+      if (box.seeThrough) continue;
 
       let tMin = 0;
       let tMax = closestT;

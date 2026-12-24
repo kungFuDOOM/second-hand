@@ -9,7 +9,7 @@ import { chromium } from 'playwright-core';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = '/workspace/second-hand-shots';
 const PORT = 4391;
-const server = spawn(path.join(ROOT, 'node_modules', '.bin', 'vite'), ['preview', '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'], { cwd: ROOT, stdio: 'ignore' });
+const server = spawn(path.join(ROOT, 'node_modules', '.bin', 'vite'), ['preview', '--host', '127.0.0.1', '--port', String(PORT), '--strictPort', '--bypass-lock'], { cwd: ROOT, stdio: 'ignore' });
 const url = `http://127.0.0.1:${PORT}/second-hand/`;
 for (let i = 0; i < 100; i++) {
   if (await fetch(url).then((r) => r.ok, () => false)) break;

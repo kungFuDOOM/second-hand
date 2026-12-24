@@ -13,6 +13,7 @@ const VERT = /* glsl */ `
   varying vec2 vUv;
   varying float vAge;
   varying float vSeed;
+  varying float vGround;
   void main() {
     vUv = uv;
     vSeed = aSeed.w;
@@ -32,7 +33,12 @@ const VERT = /* glsl */ `
     float cs = cos(spin), sn = sin(spin);
     vec2 local = mat2(cs, sn, -sn, cs) * (position.xy * w * vec2(1.0, mix(1.52, 1.05, uSmoke)));
     mv.xy += local;
+    // Corner height over the wreck's ground: the cards melt into the street instead of being cut by it.
+    vGround = (dot(viewMatrix[1].xyz, mv.xyz) + cameraPosition.y - aEmitter.y) / (0.3 * s);
     gl_Position = projectionMatrix * mv;
+    // Depth is taken a little nearer than the card stands, so a wall behind it does not slice it off in a line.
+    vec4 near = projectionMatrix * vec4(mv.xy, min(mv.z + 0.5 * w, -0.12), 1.0);
+    gl_Position.z = near.z / near.w * gl_Position.w;
   }
 `;
 
@@ -42,6 +48,7 @@ const FRAG = /* glsl */ `
   varying vec2 vUv;
   varying float vAge;
   varying float vSeed;
+  varying float vGround;
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float vnoise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
@@ -53,6 +60,7 @@ const FRAG = /* glsl */ `
   }
   void main() {
     vec2 q = vUv * 2.0 - 1.0;
+    float ground = smoothstep(0.0, 1.0, vGround);
     float n = fbm3(vUv * mix(vec2(3.4, 2.6), vec2(3.0, 3.0), uSmoke) + vec2(vSeed * 19.0, -uTime * mix(2.9, 0.38, uSmoke)));
     if (uSmoke > 0.5) {
       float a = smoothstep(1.0, 0.14, length(q) + (n - 0.52) * 1.15);
@@ -61,7 +69,7 @@ const FRAG = /* glsl */ `
       vec3 soot = mix(vec3(0.042, 0.036, 0.036), vec3(0.028, 0.032, 0.040), vAge) * (0.68 + n * 0.68);
       vec3 rim = vec3(0.036, 0.046, 0.058) * smoothstep(0.25, 0.92, vUv.y) * n;
       vec3 fireBounce = vec3(0.55, 0.16, 0.03) * underLit * (0.65 + n * 0.55);
-      gl_FragColor = vec4(soot + rim + fireBounce, a);
+      gl_FragColor = vec4(soot + rim + fireBounce, a * ground);
     } else {
       // Taper and lick flame tongues upward.
       q.x += (n - 0.5) * 0.82 * vUv.y;
@@ -72,7 +80,7 @@ const FRAG = /* glsl */ `
       float heat = clamp(shape * 1.55 + (n - 0.46) * 1.05 - vAge * 0.72, 0.0, 1.0);
       vec3 c = mix(vec3(1.15, 0.08, 0.01), vec3(2.8, 0.62, 0.04), smoothstep(0.08, 0.48, heat));
       c = mix(c, vec3(4.5, 2.55, 0.82), smoothstep(0.54, 0.96, heat));
-      gl_FragColor = vec4(c, a * 0.84);
+      gl_FragColor = vec4(c, a * 0.84 * ground);
     }
   }
 `;

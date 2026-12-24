@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isScrubberX, scrubberZoneFor } from '../world/scrubber/layout.js';
 import { harbourZoneFor } from '../world/sealing/harbourWorks.js';
 import { PLAYER_TUNING } from '../player/player.js';
 
@@ -33,6 +34,9 @@ export function createDebugHook({
   getFx,
   getMission = null,
   getCinematics = null,
+  getMissionId = null,
+  onLoadMission = null,
+  onJump = null,
   simulate,
   onTeleport = null,
   onFire,
@@ -213,7 +217,17 @@ export function createDebugHook({
       return hud ? hud.getState() : null;
     },
 
+    /**
+     * Mission loader: jump('sendoff' | 'outro' | 'l1-end' | 'scrubber' | 'scrubber:core_fight' | 'sealing:charge').
+     * mission.load(id, { fresh }) swaps missions the way the title and the end card do.
+     */
+    jump: (target) => (onJump ? onJump(target) : { ok: false, reason: 'Jump unavailable' }),
+
     mission: {
+      get id() {
+        return getMissionId ? getMissionId() : null;
+      },
+      load: (id, options = {}) => (onLoadMission ? onLoadMission(id, options) : null),
       get state() {
         const m = getMission ? getMission() : null;
         return m ? m.getState() : null;
@@ -411,6 +425,9 @@ export function createDebugHook({
       return active;
     },
 
+    /** Compiled shader programs (type and cache key), to find one the boot warmup missed. */
+    getPrograms: () => (renderer.info.programs ?? []).map((p) => ({ type: p.type, name: p.name, key: p.cacheKey })),
+
     getProfile() {
       const measures =
         typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function'
@@ -460,7 +477,9 @@ export function createDebugHook({
       const lightRig = getLighting ? getLighting() : null;
       if (lightRig?.setZone) {
         const zone =
-          player.pos.x < -65.4
+          isScrubberX(player.pos.x)
+            ? scrubberZoneFor(player.pos.x)
+            : player.pos.x < -65.4
             ? 'pod-bay'
             : player.pos.x < -19.5
               ? 'ration-corridor'
@@ -712,5 +731,6 @@ export function createDebugHook({
   };
 
   window.__sh = api;
+  window.__debug = api;
   return api;
 }

@@ -1,5 +1,6 @@
 import { clamp } from '../core/math.js';
 import { createMusicMixer } from './music.js';
+import { createStings } from './stings.js';
 
 // Equal-power 25 ms crossfade curve points (cos/sin at 0, 1/4, 1/2, 3/4, 1).
 const XFADE_SECONDS = 0.025;
@@ -17,6 +18,7 @@ const HEADSHOT_GAIN = 2.0;
 const HEADSHOT_DUCK = 0.79; // about -2 dB on the gun for 80 ms so the confirm reads
 const GUN_CRACK_LEVEL = 1.8; // crack sets the shot peak; higher values pushed peaks past -3 dBFS
 const WORLD_SFX_GAIN = 0.36; // world SFX routed through worldBus (enemy shots, impacts, hurt)
+const STING_GAIN = 0.62; // set piece samples are mastered hot; this leaves voice lines on top
 const AMBIENCE_BUS_GAIN = 0.55; // quiet designed loops (already mastered around -25 dB RMS)
 const THEN_BED_GAIN = 0.32; // amb-then trimmed so its peaks sit well under gunshots
 const AMBIENCE_HIGHPASS_HZ = 140; // no rumble or drone in the ambience
@@ -154,6 +156,13 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let masterGain = null;
   let muted = false;
   const mixer = createMusicMixer({ assetUrl, settings });
+  // Long set piece samples (cutter blast, temporal breach, bulkhead slam, turbine purge).
+  const stings = createStings({
+    assetUrl,
+    getGraph: () => ({ ctx, bus: stingBus }),
+    createPanner: createPositionalPanner,
+    duckForShot,
+  });
   const ambienceLevel = () => AMBIENCE_BUS_GAIN * (settings?.state?.ambienceVolume ?? 1);
   const unsubscribeAmbience = settings?.onChange?.((_state, key) => {
     if (key === 'ambienceVolume' && ctx) ambienceBus.gain.setTargetAtTime(ambienceLevel(), ctx.currentTime, 0.02);
@@ -162,6 +171,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let limiter = null;
   let shiftBus = null;
   let sfxBus = null;
+  let stingBus = null;
   let gunBus = null; // player gunfire, so the headshot confirm can duck it
   let worldBus = null;
   let worldLowpass = null;
@@ -446,6 +456,9 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     sfxBus = ctx.createGain();
     sfxBus.gain.value = SFX_GAIN;
     sfxBus.connect(masterGain);
+    stingBus = ctx.createGain();
+    stingBus.gain.value = STING_GAIN;
+    stingBus.connect(masterGain);
     gunBus = ctx.createGain();
     gunBus.connect(sfxBus);
 
@@ -1835,6 +1848,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   }
 
   function dispose() {
+    stings.dispose();
     document.removeEventListener('visibilitychange', onVisibility);
     document.removeEventListener('freeze', leave);
     window.removeEventListener('pagehide', leave);
@@ -1927,6 +1941,13 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     playDoorWarning,
     playExplosion,
     playChargeBeep,
+    /** Set piece samples by id: cutterBlast, temporalBreach, bulkheadSlam, scrubberPurge. */
+    playSting: (id, options) => unlock() && stings.play(id, options),
+    preloadStings: (ids) => {
+      initGraph();
+      return stings.preload(ids);
+    },
+    stopStings: stings.stopAll,
     playPlayerHurt,
     playReloadBeat,
     stopReloadFoley,
@@ -1940,8 +1961,11 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     preloadVoices: mixer.preloadVoices,
     preloadScore: mixer.preloadScore,
     setSceneClock: mixer.setSceneClock,
-    setCutscenePaused: mixer.setCutscenePaused,
-    getDebug: mixer.getDebug,
+    setCutscenePaused(paused) {
+      mixer.setCutscenePaused(paused);
+      stings.setPaused(paused);
+    },
+    getDebug: () => ({ ...mixer.getDebug(), stings: stings.getState() }),
     dispose,
   };
 }

@@ -387,6 +387,7 @@ function createTimelineFxBank(layer, shared) {
     pos: new THREE.Vector3(),
     vel: new THREE.Vector3(),
     size: 0.03,
+    floorY: 0.025,
   }));
 
   const impactFlashes = Array.from({ length: IMPACT_FLASH_POOL_SIZE }, () => ({
@@ -607,6 +608,8 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
         .multiplyScalar(speed);
       slot.vel.y += 0.9 + Math.random() * 1.6;
       slot.size = 0.72 + Math.random() * 0.72;
+      // Bounce on the deck, or on whatever lies below it when the hit is down a pit or a basin.
+      slot.floorY = point.y > -0.05 ? 0.025 : normal.y > 0.7 ? point.y + 0.01 : -Infinity;
     }
     bank.sparkMesh.visible = true;
     bank.sparksDirty = true;
@@ -720,6 +723,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     hitNormal = null,
     didHit = false,
     isTarget = false,
+    decal = true, // false on things that move, a hole would stay behind in the air
     timeline = 0,
   }) {
     const tl = timeline === 1 || timeline === 'NOW' ? 1 : 0;
@@ -753,7 +757,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
         spawnImpactFlash(bank, hitPoint, hitNormal, 0.30);
         spawnSparks(bank, hitPoint, hitNormal, 6, 0.9);
         spawnDust(bank, hitPoint, hitNormal, 3);
-        spawnDecal(bank, hitPoint, hitNormal);
+        if (decal) spawnDecal(bank, hitPoint, hitNormal);
       }
     }
   }
@@ -767,6 +771,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     hitPoint,
     hitNormal = null,
     didHit = false,
+    decal = true,
     timeline = 0,
   }) {
     const tl = timeline === 1 || timeline === 'NOW' ? 1 : 0;
@@ -779,8 +784,16 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
       spawnImpactFlash(bank, hitPoint, hitNormal, 0.26);
       spawnSparks(bank, hitPoint, hitNormal, 5, 0.85);
       spawnDust(bank, hitPoint, hitNormal, 2);
-      spawnDecal(bank, hitPoint, hitNormal);
+      if (decal) spawnDecal(bank, hitPoint, hitNormal);
     }
+  }
+
+  /** Loose burst of sparks with a flash at its root: cutscene impacts, muzzle pops, broken wiring. */
+  function spawnBurst({ point, normal, count = 8, scale = 1, dust = 0, timeline = 0 }) {
+    const bank = banks[timeline === 1 || timeline === 'NOW' ? 1 : 0];
+    spawnImpactFlash(bank, point, normal, 0.32 * scale);
+    if (count > 0) spawnSparks(bank, point, normal, count, scale);
+    if (dust > 0) spawnDust(bank, point, normal, dust);
   }
 
   function updateBank(bank, dt) {
@@ -844,8 +857,8 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
       sp.pos.addScaledVector(sp.vel, dt);
 
       // Street-level spark bounce so embers skitter naturally across cobbles and asphalt.
-      if (sp.pos.y < 0.025 && sp.vel.y < 0) {
-        sp.pos.y = 0.025;
+      if (sp.pos.y < sp.floorY && sp.vel.y < 0) {
+        sp.pos.y = sp.floorY;
         sp.vel.y = -sp.vel.y * 0.42;
         sp.vel.x *= 0.72;
         sp.vel.z *= 0.72;
@@ -1016,23 +1029,29 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
         bank.decalMesh.instanceMatrix.needsUpdate = true;
       }
     } else {
-      muzzleTimer = 0;
-      muzzleSprite.visible = false;
-      muzzleMat.opacity = 0;
-      lighting?.setMuzzleFlashLight?.(null, 0);
-      for (const bank of banks) {
-        clearInstancedMesh(bank.tracerMesh);
-        clearInstancedMesh(bank.sparkMesh);
-        clearInstancedMesh(bank.impactFlashMesh);
-        clearInstancedMesh(bank.dustMesh);
-        clearInstancedMesh(bank.decalMesh);
-        bank.tracerMesh.visible = false;
-        bank.sparkMesh.visible = false;
-        bank.impactFlashMesh.visible = false;
-        bank.dustMesh.visible = false;
-        bank.activeDecals = 0;
-        bank.decalCursor = 0;
-      }
+      clear();
+    }
+  }
+
+  /** Drops every tracer, spark, puff and bullet hole: another level, or a run starting over. */
+  function clear() {
+    muzzleTimer = 0;
+    muzzleSprite.visible = false;
+    muzzleMat.opacity = 0;
+    lighting?.setMuzzleFlashLight?.(null, 0);
+    for (const bank of banks) {
+      for (const pool of [bank.tracers, bank.sparks, bank.impactFlashes, bank.dust]) for (const slot of pool) slot.active = false;
+      clearInstancedMesh(bank.tracerMesh);
+      clearInstancedMesh(bank.sparkMesh);
+      clearInstancedMesh(bank.impactFlashMesh);
+      clearInstancedMesh(bank.dustMesh);
+      clearInstancedMesh(bank.decalMesh);
+      bank.tracerMesh.visible = false;
+      bank.sparkMesh.visible = false;
+      bank.impactFlashMesh.visible = false;
+      bank.dustMesh.visible = false;
+      bank.activeDecals = 0;
+      bank.decalCursor = 0;
     }
   }
 
@@ -1073,7 +1092,9 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     muzzleSprite,
     spawnShot,
     spawnEnemyShot,
+    spawnBurst,
     tick,
+    clear,
     setWarmupVisible,
     getState,
     dispose,

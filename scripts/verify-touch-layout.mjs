@@ -49,7 +49,7 @@ function startPreviewServer(port) {
   const viteBin = path.join(REPO_ROOT, 'node_modules', '.bin', 'vite');
   const child = spawn(
     viteBin,
-    ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
+    ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort', '--bypass-lock'],
     {
       cwd: REPO_ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -215,10 +215,20 @@ async function main() {
       await waitReady(page);
       // The raid must hold still behind the title overlay and start once the player taps in.
       const behindTitle = await page.evaluate(() => window.__sh.mission.state);
+      const tag = `${size.width}x${size.height}`;
+      // Two step title: the first tap only turns the sound on, the second one plays.
+      await page.tap('#play-overlay');
+      await waitFrames(page, 3);
+      const afterSound = await page.evaluate(() => ({ mission: window.__sh.mission.state, playing: window.__sh.getState().playing, cta: document.getElementById('play-cta').textContent }));
+      assertCheck(
+        failures,
+        !afterSound.playing && afterSound.cta === 'PLAY' && afterSound.mission.stepId === 'wake' && afterSound.mission.openSeconds === 0,
+        `${tag} first tap turns the sound on without starting`,
+        `playing=${afterSound.playing} cta="${afterSound.cta}" ${afterSound.mission.stepId} ${afterSound.mission.openSeconds}`
+      );
       await page.tap('#play-overlay');
       await waitFrames(page, 6);
       const started = await page.evaluate(() => ({ mission: window.__sh.mission.state, hint: window.__sh.hud.hint }));
-      const tag = `${size.width}x${size.height}`;
       assertCheck(
         failures,
         behindTitle.stepId === 'wake' && behindTitle.openSeconds === 0 && started.mission.openSeconds > 0,

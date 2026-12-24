@@ -686,6 +686,7 @@ export function createWeapon({
       hitNormal,
       didHit: Boolean(chosenHit),
       isTarget: hitCategory === 'target' || hitCategory === 'enemy',
+      decal: worldHit?.box?.tag !== 'door',
       timeline,
     });
 

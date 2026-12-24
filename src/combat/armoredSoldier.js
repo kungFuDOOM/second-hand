@@ -13,7 +13,8 @@ import * as THREE from 'three';
 
 export const SOLDIER_LOOK_PROFILES = Object.freeze({
   asf: Object.freeze({
-    emissiveIntensity: 2.4,
+    surface: Object.freeze({ wear: 1.0, dirt: 0.42, armored: 0, bands: 1, dirtColor: [0.085, 0.078, 0.068], plateTint: [0.95, 1.0, 1.06], accent: [0.62, 0.3, 0.03], optic: [0.05, 0.24, 0.42] }),
+    emissiveIntensity: 2.6,
     envMapIntensityHigh: 1.25,
     envMapIntensityLow: 1.05,
     normalScaleHigh: 1.32,
@@ -25,6 +26,7 @@ export const SOLDIER_LOOK_PROFILES = Object.freeze({
     rimStrengthLow: 0.27,
   }),
   salvage: Object.freeze({
+    surface: Object.freeze({ wear: 1.0, dirt: 0.55, armored: 0, bands: 0, dirtColor: [0.11, 0.08, 0.05], plateTint: [1.05, 1.0, 0.92], accent: [0.5, 0.2, 0.05], optic: [0.2, 0.085, 0.015] }),
     emissiveIntensity: 2.25,
     envMapIntensityHigh: 1.18,
     envMapIntensityLow: 1.02,
@@ -37,6 +39,7 @@ export const SOLDIER_LOOK_PROFILES = Object.freeze({
     rimStrengthLow: 0.26,
   }),
   watch: Object.freeze({
+    surface: Object.freeze({ wear: 0.85, dirt: 0.36, armored: 0, bands: 0, dirtColor: [0.09, 0.08, 0.062], plateTint: [1.08, 1.05, 0.98], accent: [0.5, 0.36, 0.12], optic: [0.04, 0.13, 0.13] }),
     emissiveIntensity: 2.1,
     envMapIntensityHigh: 1.21,
     envMapIntensityLow: 1.03,
@@ -49,6 +52,7 @@ export const SOLDIER_LOOK_PROFILES = Object.freeze({
     rimStrengthLow: 0.25,
   }),
   voss: Object.freeze({
+    surface: Object.freeze({ wear: 0.3, dirt: 0.12, armored: 0, bands: 0, dirtColor: [0.06, 0.055, 0.05], plateTint: [1.0, 1.0, 1.0], accent: [0.3, 0.02, 0.03], optic: [0.22, 0.012, 0.018] }),
     emissiveIntensity: 1.55,
     envMapIntensityHigh: 1.19,
     envMapIntensityLow: 1.0,
@@ -61,6 +65,7 @@ export const SOLDIER_LOOK_PROFILES = Object.freeze({
     rimStrengthLow: 0.22,
   }),
   holt: Object.freeze({
+    surface: Object.freeze({ wear: 0.0, dirt: 0.0, armored: 0, bands: 0, dirtColor: [0.06, 0.055, 0.05], plateTint: [1.0, 1.0, 1.0], accent: [0.2, 0.2, 0.2], optic: [0, 0, 0] }),
     emissiveIntensity: 1.45,
     envMapIntensityHigh: 1.38,
     envMapIntensityLow: 1.2,
@@ -71,6 +76,24 @@ export const SOLDIER_LOOK_PROFILES = Object.freeze({
     rimColorBottom: [0.34, 0.28, 0.22],
     rimStrengthHigh: 0.28,
     rimStrengthLow: 0.21,
+  }),
+});
+
+/** Armored troopers (spec.armored): the ASF look in charcoal, with amber markings and an amber visor. */
+export const HEAVY_LOOK_PROFILE = Object.freeze({
+  ...SOLDIER_LOOK_PROFILES.asf,
+  emissiveTint: [2.2, 0.42, 0.04], // turns the pale blue emission map amber
+  rimColorTop: [0.74, 0.5, 0.26],
+  rimStrengthHigh: 0.4,
+  rimStrengthLow: 0.3,
+  envMapIntensityHigh: 1.4,
+  envMapIntensityLow: 1.2,
+  surface: Object.freeze({
+    ...SOLDIER_LOOK_PROFILES.asf.surface,
+    armored: 1,
+    bands: 0,
+    plateTint: [0.62, 0.59, 0.57],
+    optic: [1.1, 0.3, 0.02],
   }),
 });
 

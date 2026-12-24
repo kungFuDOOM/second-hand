@@ -49,7 +49,7 @@ function startPreviewServer(port) {
   const viteBin = path.join(REPO_ROOT, 'node_modules', '.bin', 'vite');
   const child = spawn(
     viteBin,
-    ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
+    ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort', '--bypass-lock'],
     {
       cwd: REPO_ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -191,7 +191,7 @@ async function runDesktopCheck(browser, baseUrl, errors, failures) {
     );
     assertCheck(
       failures,
-      desktopInfo.overlayVisible && desktopInfo.cta === 'CLICK TO PLAY',
+      desktopInfo.overlayVisible && desktopInfo.cta === 'CLICK FOR SOUND',
       'desktop play overlay',
       `visible=${desktopInfo.overlayVisible}, cta="${desktopInfo.cta}"`
     );
@@ -200,6 +200,22 @@ async function runDesktopCheck(browser, baseUrl, errors, failures) {
       desktopInfo.status.toLowerCase().includes('pointer lock'),
       'desktop pointer lock status',
       `got "${desktopInfo.status}"`
+    );
+
+    // Two step title: the first click only turns the sound on and offers PLAY.
+    await page.mouse.click(640, 660);
+    await waitFrames(page, 2);
+    const afterSound = await page.evaluate(() => ({
+      overlayVisible: !document.getElementById('play-overlay').classList.contains('hidden'),
+      cta: document.getElementById('play-cta')?.textContent?.trim() || '',
+      status: document.getElementById('play-status')?.textContent?.trim() || '',
+      playing: window.__sh.getState().playing,
+    }));
+    assertCheck(
+      failures,
+      afterSound.overlayVisible && !afterSound.playing && afterSound.cta === 'PLAY' && afterSound.status.toLowerCase().includes('pointer lock'),
+      'desktop first click turns the sound on, then offers PLAY',
+      JSON.stringify(afterSound)
     );
 
     // Verify desktop test-mode keyboard shift still behaves identically.
@@ -327,8 +343,8 @@ async function runMobileCheck(browser, baseUrl, errors, failures) {
     );
     assertCheck(
       failures,
-      preTap.overlayVisible && preTap.cta === 'TAP TO PLAY',
-      'mobile TAP TO PLAY overlay',
+      preTap.overlayVisible && preTap.cta === 'TAP FOR SOUND',
+      'mobile TAP FOR SOUND overlay',
       `visible=${preTap.overlayVisible}, cta="${preTap.cta}"`
     );
     assertCheck(
@@ -344,7 +360,25 @@ async function runMobileCheck(browser, baseUrl, errors, failures) {
       `got ${preTap.input.touchUIVisible}`
     );
 
-    // Tap play overlay.
+    // First tap: sound only. The overlay stays up and offers PLAY.
+    await page.tap('#play-overlay');
+    await waitFrames(page, 2);
+    const afterSound = await page.evaluate(() => ({
+      overlayVisible: !document.getElementById('play-overlay').classList.contains('hidden'),
+      cta: document.getElementById('play-cta')?.textContent?.trim() || '',
+      overlayText: document.getElementById('play-overlay').innerText,
+      playing: window.__sh.getState().playing,
+      touchUIVisible: window.__sh.input.touchUIVisible,
+    }));
+    assertCheck(
+      failures,
+      afterSound.overlayVisible && !afterSound.playing && afterSound.cta === 'PLAY' && afterSound.touchUIVisible === false &&
+        !afterSound.overlayText.toLowerCase().includes('pointer lock'),
+      'mobile first tap turns the sound on, then offers PLAY',
+      JSON.stringify(afterSound)
+    );
+
+    // Second tap: play.
     await page.tap('#play-overlay');
     const framesBefore = await page.evaluate(() => window.__sh.getState().telemetry.frameCount);
     const framesAfter = await waitFrames(page, 4);

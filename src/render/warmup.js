@@ -23,6 +23,52 @@ function compileInstancedNormalPass({ renderer, scene, camera, post }) {
   renderer.setRenderTarget(target);
 }
 
+// Never disposed: disposing it would release the programs it holds for the shadow pass.
+const shadowWarmMaterial = new THREE.MeshDepthMaterial();
+const SHADOW_SIDE = { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide };
+
+/**
+ * three.js draws most shadow casters with one shared depth material, and only picks its program again when
+ * the caster kind changes (plain, skinned, instanced), not when the map does. So which variants get compiled
+ * depends on draw order: an untextured door right after a soldier needs one the warm frames may never hit.
+ * Compile one per distinct kind of caster in the scene, hidden levels included.
+ */
+function compileShadowCasters({ renderer, scene, camera }) {
+  let shadowTarget = null;
+  const casters = new Map();
+  scene.traverse((o) => {
+    if (o.isDirectionalLight && o.castShadow) shadowTarget ??= o.shadow.map;
+    if (!o.isMesh || !o.castShadow || o.customDepthMaterial) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      const key = [
+        o.isSkinnedMesh, o.isInstancedMesh, Boolean(o.instanceColor), Boolean(o.geometry.attributes.normal),
+        m.map?.channel, m.alphaMap?.channel, m.alphaTest > 0, m.shadowSide ?? SHADOW_SIDE[m.side],
+      ].join();
+      if (!casters.has(key)) casters.set(key, [o, m]);
+    }
+  });
+  if (!shadowTarget) return;
+  const target = renderer.getRenderTarget();
+  const { fog } = scene;
+  renderer.setRenderTarget(shadowTarget);
+  scene.fog = null; // the shadow pass draws without a scene, so its programs have no fog
+  for (const [object, material] of casters.values()) {
+    shadowWarmMaterial.map = material.map ?? null;
+    shadowWarmMaterial.alphaMap = material.alphaMap ?? null;
+    shadowWarmMaterial.alphaTest = material.alphaTest;
+    shadowWarmMaterial.side = material.shadowSide ?? SHADOW_SIDE[material.side];
+    const proxy = object.clone(false);
+    proxy.material = shadowWarmMaterial;
+    proxy.visible = true;
+    renderer.compile(proxy, camera, scene);
+    if (proxy.isInstancedMesh) proxy.dispose();
+  }
+  shadowWarmMaterial.map = null;
+  shadowWarmMaterial.alphaMap = null;
+  scene.fog = fog;
+  renderer.setRenderTarget(target);
+}
+
 /**
  * Pre-compiles shaders for both the world scene (across all timeline layers)
  * and the viewmodel scene, then renders two warm frames through the full
@@ -87,6 +133,7 @@ export async function warmupRenderer({
     }
     post.render(1 / 60);
   }
+  compileShadowCasters({ renderer, scene, camera }); // after a frame, so the shadow map exists
   const warmMs = performance.now() - warmStartMs;
 
   // Restore original active timeline, lighting, and transient mesh visibility.

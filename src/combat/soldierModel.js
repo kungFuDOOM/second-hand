@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { SOLDIER_LOOK_PROFILES } from './armoredSoldier.js';
+import { SOLDIER_LOOK_PROFILES, HEAVY_LOOK_PROFILE } from './armoredSoldier.js';
+import { buildHeavyGeometry } from './heavyArmor.js';
+import { SURFACE_VERTEX_PARS, SURFACE_VERTEX, SURFACE_FRAGMENT_PARS, surfaceFragment } from './soldierSurface.js';
 
 /**
  * Enemy soldier model loader.
@@ -26,6 +28,9 @@ import { SOLDIER_LOOK_PROFILES } from './armoredSoldier.js';
 
 export const SOLDIER_MODEL_PATH = 'assets/models/enemy_soldier.glb';
 export const SOLDIER_VARIANTS = Object.freeze(['asf', 'voss', 'watch', 'salvage', 'holt']);
+
+/** Tier set key of the armored trooper: ASF geometry with extra plates, its own look, shared textures. */
+export const HEAVY_KEY = 'asf_heavy';
 
 const variantPath = (variant, tier) => `assets/models/soldier_${variant}${tier === 'Low' ? '_low' : ''}.glb`;
 const CLIP_PREFIX = 'CharacterArmature|';
@@ -154,7 +159,7 @@ const FILL_DIR = 'normalize(vec3(-0.3, 0.42, 0.86))';
  * Fresnel tactical rim lighting on both High and Low tiers so armored silhouettes stay crisp
  * against dark NOW corridors and bright THEN streets.
  */
-export function addCharacterFill(material, low, lookProfile = null) {
+export function addCharacterFill(material, low, lookProfile = null, restScale = 1) {
   const image = material.map?.image;
   const hasHead = { value: image && image.width > image.height * 1.5 ? 1 : 0 };
   const rimTop = lookProfile?.rimColorTop || [0.32, 0.52, 0.68];
@@ -165,13 +170,27 @@ export function addCharacterFill(material, low, lookProfile = null) {
   const rimTopUniform = { value: new THREE.Vector3(rimTop[0], rimTop[1], rimTop[2]) };
   const rimBottomUniform = { value: new THREE.Vector3(rimBottom[0], rimBottom[1], rimBottom[2]) };
   const rimStrengthUniform = { value: rimStrength };
+  const look = lookProfile?.surface ?? SOLDIER_LOOK_PROFILES.asf.surface;
+  const vec = (rgb) => ({ value: new THREE.Vector3(...rgb) });
+  const surfaceUniforms = {
+    shRestScale: { value: restScale },
+    shWear: { value: new THREE.Vector4(look.wear, look.dirt, look.armored, look.bands) },
+    shDirt: vec(look.dirtColor),
+    shPlateTint: vec(look.plateTint),
+    shAccent: vec(look.accent),
+    shOptic: vec(look.optic),
+  };
 
-  material.customProgramCacheKey = () => `sh-soldier-fill-v3-${low ? 'low' : 'high'}`;
+  material.customProgramCacheKey = () => `sh-soldier-fill-v4-${low ? 'low' : 'high'}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.shHasHead = hasHead;
     shader.uniforms.shRimTop = rimTopUniform;
     shader.uniforms.shRimBottom = rimBottomUniform;
     shader.uniforms.shRimStrength = rimStrengthUniform;
+    Object.assign(shader.uniforms, surfaceUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>${SURFACE_VERTEX_PARS}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>${SURFACE_VERTEX}`);
     let fragment = shader.fragmentShader
       .replace(
         '#include <common>',
@@ -179,8 +198,9 @@ export function addCharacterFill(material, low, lookProfile = null) {
 uniform float shHasHead;
 uniform vec3 shRimTop;
 uniform vec3 shRimBottom;
-uniform float shRimStrength;`
+uniform float shRimStrength;${SURFACE_FRAGMENT_PARS}`
       )
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${surfaceFragment(low)}`)
       // The bake darkens eye sockets twice (albedo and occlusion map); give most of the second back.
       .replace(
         '#include <aomap_fragment>',
@@ -250,7 +270,21 @@ function makeCornea(material) {
   };
 }
 
-async function loadTier(loader, template, reference, boundingSphere, tier) {
+/** Material settings of one look at one tier. Every look of a tier compiles to the same program. */
+function applyLook(skin, look, isLow, restScale) {
+  if (skin.emissiveMap) {
+    skin.emissiveIntensity = look.emissiveIntensity;
+    if (look.emissiveTint) skin.emissive.setRGB(...look.emissiveTint);
+  }
+  skin.envMapIntensity = isLow ? look.envMapIntensityLow : look.envMapIntensityHigh;
+  if (skin.normalMap) {
+    const ns = isLow ? look.normalScaleLow : look.normalScaleHigh;
+    skin.normalScale.set(ns, ns);
+  }
+  addCharacterFill(skin, isLow, look, restScale);
+}
+
+async function loadTier(loader, reference, boundingSphere, restScale, tier) {
   const entries = await Promise.all(
     SOLDIER_VARIANTS.map(async (variant) => {
       const gltf = await loader.loadAsync(assetUrl(variantPath(variant, tier)));
@@ -275,23 +309,22 @@ async function loadTier(loader, template, reference, boundingSphere, tier) {
       if (skin.normalMap) skin.normalMap.anisotropy = aniso;
       if (skin.roughnessMap) skin.roughnessMap.anisotropy = aniso;
       if (skin.metalnessMap) skin.metalnessMap.anisotropy = aniso;
-      if (skin.emissiveMap) {
-        skin.emissiveMap.anisotropy = aniso;
-        skin.emissiveIntensity = look.emissiveIntensity;
-      }
-      skin.envMapIntensity = isLow ? look.envMapIntensityLow : look.envMapIntensityHigh;
+      if (skin.emissiveMap) skin.emissiveMap.anisotropy = aniso;
       skin.roughness = Math.min(1, skin.roughness * look.roughnessScale);
-      if (skin.normalMap) {
-        const ns = isLow ? look.normalScaleLow : look.normalScaleHigh;
-        skin.normalScale.set(ns, ns);
-      }
-      addCharacterFill(skin, isLow, look);
+      applyLook(skin, look, isLow, restScale);
       if (film) makeCornea(film);
       const material = film ? [skin, film] : skin;
       return [variant, { geometry, material, triangles: geometry.index.count / 3 }];
     })
   );
-  return Object.fromEntries(entries);
+  const set = Object.fromEntries(entries);
+  const base = set.asf;
+  const material = [base.material].flat()[0].clone(); // shares the trooper's textures
+  material.name = `enemy-${HEAVY_KEY}-${tier.toLowerCase()}`;
+  applyLook(material, HEAVY_LOOK_PROFILE, tier === 'Low', restScale);
+  const geometry = buildHeavyGeometry(base.geometry, reference.skeleton.bones, restScale, tier === 'Low');
+  set[HEAVY_KEY] = { geometry, material, triangles: geometry.index.count / 3 };
+  return set;
 }
 
 /**
@@ -383,6 +416,7 @@ export function buildSoldierAsset(gltf, { height = 1.8 } = {}) {
     scale,
     rig: {
       legLength, // template space is metres
+      restScale: mesh.matrixWorld.getMaxScaleOnAxis(), // bind units to metres
       bodyDropPerMetre,
     },
   };
@@ -404,7 +438,7 @@ export async function loadSoldierModel({ height = 1.8, quality = 'High' } = {}) 
       const key = tier === 'Low' ? 'Low' : 'High';
       let job = pending.get(key);
       if (!job) {
-        job = loadTier(loader, asset.template, asset.mesh, asset.mesh.boundingSphere, key).then((set) => {
+        job = loadTier(loader, asset.mesh, asset.mesh.boundingSphere, asset.rig.restScale, key).then((set) => {
           asset.tiers[key] = set;
           return set;
         });

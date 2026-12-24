@@ -13,7 +13,7 @@ const errors = [];
 const freePort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 async function serve() {
   const port = await freePort();
-  const child = spawn(path.join(ROOT, 'node_modules/.bin/vite'), ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: ROOT, stdio: 'ignore' });
+  const child = spawn(path.join(ROOT, 'node_modules/.bin/vite'), ['preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort', '--bypass-lock'], { cwd: ROOT, stdio: 'ignore' });
   for (let i = 0; i < 100; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 200)); }
   return { child, url: `http://127.0.0.1:${port}/` };
 }
@@ -69,7 +69,13 @@ try {
     track(page, 'touch');
     await page.goto(`${url}?nocutscenes=1`, { waitUntil: 'domcontentloaded' });
     await ready(page); await frames(page, 2);
+    // Two step title: the first tap turns the sound on, the second one plays.
+    const playing = () => page.evaluate(() => window.__sh.getState().playing);
+    await page.tap('#play-overlay'); await frames(page, 3);
+    const afterSound = await playing();
     await page.tap('#play-overlay'); await frames(page, 5);
+    const afterPlay = await playing();
+    check(!afterSound && afterPlay, 'touch title: sound, then play', `playing ${afterSound} -> ${afterPlay}`);
     await page.evaluate(() => window.__sh.teleport(-14, 0, 0.8, -Math.PI / 2, 0));
     await frames(page, 20);
     const box = await page.evaluate(() => { const r = document.querySelector('.touch-btn-jump').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });

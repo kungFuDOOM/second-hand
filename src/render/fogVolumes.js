@@ -126,10 +126,17 @@ export function createFogVolumes({
   const gtao = post.passes.gtaoPass;
   const pass = new ShaderPass(FogShader);
   post.composer.insertPass(pass, post.composer.passes.indexOf(gtao) + 1);
-  volumes.slice(0, MAX_VOLUMES).forEach((v, i) => {
-    pass.uniforms.uSphere.value[i].set(v.x, v.y, v.z, v.r);
-    pass.uniforms.uTint.value[i].set(v.color[0], v.color[1], v.color[2], v.strength);
-  });
+  let active = volumes;
+  /** Swaps the glow pools (each level has its own). Unused slots get radius 0, which the shader skips. */
+  function setVolumes(next) {
+    active = next ?? volumes;
+    for (let i = 0; i < MAX_VOLUMES; i++) {
+      const v = active[i];
+      pass.uniforms.uSphere.value[i].set(v?.x ?? 0, v?.y ?? 0, v?.z ?? 0, v?.r ?? 0);
+      pass.uniforms.uTint.value[i].set(v?.color[0] ?? 0, v?.color[1] ?? 0, v?.color[2] ?? 0, v?.strength ?? 0);
+    }
+  }
+  setVolumes(volumes);
 
   // GTAO redraws the scene with an override material: hide custom-vertex FX & detail meshes,
   // and optionally swap solid high-poly dressing chunks to LOD1 during the half-res prepass.
@@ -145,6 +152,7 @@ export function createFogVolumes({
 
   return {
     pass,
+    setVolumes,
     tick(dt, { timeline, flash, enabled }) {
       pass.enabled = enabled && gtao.enabled && Boolean(gtao.depthTexture);
       const u = pass.uniforms;
@@ -162,8 +170,8 @@ export function createFogVolumes({
       u.uHorizonTint.value.setRGB(now ? 0.052 : 0.46, now ? 0.098 : 0.66, now ? 0.17 : 0.94);
       u.uSunDir.value.set(now ? -0.487 : -0.589, now ? 0.6 : 0.5, now ? -0.284 : -0.405).normalize();
       u.uSunTint.value.setRGB(now ? 0.022 : 0.2, now ? 0.045 : 0.13, now ? 0.08 : 0.06);
-      for (let i = 0; i < volumes.length && i < MAX_VOLUMES; i++) {
-        u.uTint.value[i].w = now ? volumes[i].strength : 0;
+      for (let i = 0; i < active.length && i < MAX_VOLUMES; i++) {
+        u.uTint.value[i].w = now ? active[i].strength : 0;
       }
     },
   };

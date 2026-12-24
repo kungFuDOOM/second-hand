@@ -183,6 +183,53 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
       Object.freeze({ position: [110.8, 3.6, -3.2], color: '#ff8c2c', intensity: 30.0, distance: 12, decay: 2, flicker: 0.03 }),
     ]),
   }),
+  // Level 2, THE SCRUBBER HALLS (world/scrubber): sodium beacons over black water, and a cold key
+  // through the roof seams (the 2650 roofs cast nothing) so drums, rails and blades throw real shadows.
+  'scrubber-intake': Object.freeze({
+    keyIntensity: 0.62,
+    hemiIntensity: 0.33,
+    envIntensity: 0.5,
+    fogColor: '#141a1e',
+    fogDensity: 0.02,
+    shadowTarget: Object.freeze([415, 0, 0]),
+    shadowBounds: Object.freeze([-17, 17, 13, -13]),
+    points: Object.freeze([
+      Object.freeze({ position: [404.5, 5.4, 0], color: '#ff8a30', intensity: 95.0, distance: 24, decay: 2, flicker: 0.05 }),
+      Object.freeze({ position: [415, 6.4, 0], color: '#6ad0ff', intensity: 70.0, distance: 24, decay: 2, flicker: 0.016 }),
+      Object.freeze({ position: [426, 5.0, -6.0], color: '#ff7a1c', intensity: 85.0, distance: 22, decay: 2, flicker: 0.06 }),
+      Object.freeze({ position: [426.4, 4.4, 6.4], color: '#ff8a30', intensity: 62.0, distance: 18, decay: 2, flicker: 0.04 }),
+    ]),
+  }),
+  'scrubber-gallery': Object.freeze({
+    keyIntensity: 0.6,
+    hemiIntensity: 0.32,
+    envIntensity: 0.46,
+    fogColor: '#10181d',
+    fogDensity: 0.022,
+    shadowTarget: Object.freeze([448, 0, 0]),
+    shadowBounds: Object.freeze([-20, 20, 11, -11]),
+    points: Object.freeze([
+      Object.freeze({ position: [434.2, 5.2, -3.0], color: '#ff8a30', intensity: 80.0, distance: 20, decay: 2, flicker: 0.05 }),
+      Object.freeze({ position: [447, -2.6, 0], color: '#2fb8b0', intensity: 70.0, distance: 22, decay: 2, flicker: 0.03 }),
+      Object.freeze({ position: [460.4, 5.4, -3.6], color: '#ff7a1c', intensity: 90.0, distance: 22, decay: 2, flicker: 0.06 }),
+      Object.freeze({ position: [464.6, 3.6, 3.0], color: '#6ad0ff', intensity: 44.0, distance: 16, decay: 2, flicker: 0.016 }),
+    ]),
+  }),
+  'scrubber-core': Object.freeze({
+    keyIntensity: 0.62,
+    hemiIntensity: 0.33,
+    envIntensity: 0.5,
+    fogColor: '#15191b',
+    fogDensity: 0.016,
+    shadowTarget: Object.freeze([486, 0, 0]),
+    shadowBounds: Object.freeze([-20, 20, 20, -20]),
+    points: Object.freeze([
+      Object.freeze({ position: [475.0, 7.6, -6.0], color: '#ff8a30', intensity: 150.0, distance: 32, decay: 2, flicker: 0.05 }),
+      Object.freeze({ position: [486, -3.2, 0], color: '#ff6a18', intensity: 100.0, distance: 26, decay: 2, flicker: 0.08 }),
+      Object.freeze({ position: [497.4, 8.4, 0.0], color: '#ff7a1c', intensity: 95.0, distance: 30, decay: 2, flicker: 0.05 }),
+      Object.freeze({ position: [486, 9.6, 9.0], color: '#6ad0ff', intensity: 85.0, distance: 32, decay: 2, flicker: 0.016 }),
+    ]),
+  }),
 });
 
 const THEN_ARCADE_POINTS = Object.freeze([
@@ -247,6 +294,52 @@ const THEN_ZONE_OVERRIDES = Object.freeze({
       Object.freeze({ position: [104.0, 5.6, -12.0], color: '#ffba48', intensity: 12.0, distance: 10, decay: 2 }),
       Object.freeze({ position: [105.6, 12.2, -13.0], color: '#ffc259', intensity: 9.0, distance: 9, decay: 2 }),
       Object.freeze({ position: [98.0, 3.0, -8.0], color: '#ffce6e', intensity: 6.0, distance: 12, decay: 2 }),
+    ]),
+  }),
+  // Level 2 in 2411: glass roofs, so the sun does the work and the lamps only warm the shade.
+  'scrubber-intake': Object.freeze({
+    keyIntensity: 2.3,
+    hemiIntensity: 0.6,
+    envIntensity: 0.62,
+    fogColor: '#b8d0da',
+    fogDensity: 0.005,
+    shadowTarget: Object.freeze([415, 0, 0]),
+    shadowBounds: Object.freeze([-18, 18, 15, -15]),
+    points: Object.freeze([
+      Object.freeze({ position: [404, 4.2, -6.0], color: '#ffd9a0', intensity: 14.0, distance: 14, decay: 2 }),
+      Object.freeze({ position: [404, 4.2, 6.0], color: '#ffd9a0', intensity: 14.0, distance: 14, decay: 2 }),
+      Object.freeze({ position: [426, 4.2, 0.0], color: '#ffd9a0', intensity: 16.0, distance: 15, decay: 2 }),
+      Object.freeze({ position: [415, 3.4, 0.0], color: '#ffe2b4', intensity: 9.0, distance: 13, decay: 2 }),
+    ]),
+  }),
+  'scrubber-gallery': Object.freeze({
+    keyIntensity: 2.3,
+    hemiIntensity: 0.58,
+    envIntensity: 0.6,
+    fogColor: '#b9d2c8',
+    fogDensity: 0.005,
+    shadowTarget: Object.freeze([448, 0, 0]),
+    shadowBounds: Object.freeze([-21, 21, 13, -13]),
+    points: Object.freeze([
+      Object.freeze({ position: [434, 3.6, 0.0], color: '#ffd9a0', intensity: 10.0, distance: 12, decay: 2 }),
+      Object.freeze({ position: [447, -0.6, 0], color: '#8cf0d8', intensity: 7.0, distance: 16, decay: 2 }),
+      Object.freeze({ position: [460, 3.6, -5.0], color: '#ffd9a0', intensity: 14.0, distance: 13, decay: 2 }),
+      Object.freeze({ position: [464, 3.6, 3.0], color: '#ffe2b4', intensity: 10.0, distance: 12, decay: 2 }),
+    ]),
+  }),
+  'scrubber-core': Object.freeze({
+    keyIntensity: 2.3,
+    hemiIntensity: 0.6,
+    envIntensity: 0.62,
+    fogColor: '#dfe4d2',
+    fogDensity: 0.005,
+    shadowTarget: Object.freeze([486, 0, 0]),
+    shadowBounds: Object.freeze([-21, 21, 21, -21]),
+    points: Object.freeze([
+      Object.freeze({ position: [486, -2.6, 0], color: '#ffb648', intensity: 170.0, distance: 24, decay: 2 }),
+      Object.freeze({ position: [474, 4.4, -8.0], color: '#ffd9a0', intensity: 18.0, distance: 16, decay: 2 }),
+      Object.freeze({ position: [498, 2.6, 0.0], color: '#ffd9a0', intensity: 18.0, distance: 16, decay: 2 }),
+      Object.freeze({ position: [486, 3.2, 14.0], color: '#ffe2b4', intensity: 12.0, distance: 14, decay: 2 }),
     ]),
   }),
 });
@@ -745,13 +838,13 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   }
 
   /** Borrows a pooled light for an explosion flash: hot orange, fading with `strength` (0 hands it back). */
-  function setBlastLight(worldPos, strength = 0) {
+  function setBlastLight(worldPos, strength = 0, color = '#ff9a4a') {
     const dst = pointLights[BLAST_POOL_INDEX];
     if (!dst) return;
     if (strength > 0.01 && worldPos) {
       blastLightActive = true;
       dst.position.set(worldPos.x, worldPos.y, worldPos.z);
-      dst.color.set('#ff9a4a');
+      dst.color.set(color);
       dst.intensity = 140.0 * strength;
       dst.distance = 46.0;
       dst.decay = 1.6;

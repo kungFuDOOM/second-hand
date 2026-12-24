@@ -73,6 +73,14 @@ export function createMusicDirector({ audio, player, getEnemies, getTimeline, ge
       if (inLevel && !rimStarted && step >= LEVEL_MUSIC_FROM_STEP && !levelDone) {
         if (step >= ARCADE_STEP || calm === 0) rimStarted = true;
       }
+      // A mission can call its own music (level 2): 'off', 'climax', or 'auto' by nearby fighting.
+      if (inLevel && mission.music) {
+        rimStarted = false;
+        if (mission.music === 'off') audio.setMusicState('off', { fade: 1.5 });
+        else if (mission.music === 'climax') audio.setMusicState('rimClimax');
+        else audio.setMusicState(calm < COMBAT_HOLD_SECONDS ? 'rimFight' : 'rimQuiet');
+        return;
+      }
       if (inLevel && !rimStarted) {
         // Before the level music, gameplay stays without music (level 1 music starts at the
         // 2nd area's first gunfight). The menu track plays on the title and pause overlay.

@@ -10,6 +10,8 @@ export const TIME_TUNING = Object.freeze({
   hitstopFrames: 3, // ~50 ms freeze at 60 fps
   slowMinScale: 0.35, // 0.35x world time slow immediately after hitstop
   slowDurationSeconds: 0.3, // ramps 0.35 -> 1.0 over 0.3 s (total ~0.35 s < 0.4 s)
+  impactScale: 0.08, // world speed during a kill hit stop
+  impactMaxSeconds: 0.09, // kills in quick succession never add up to more than this
 });
 
 /**
@@ -21,6 +23,15 @@ export function createTimeController() {
   let scale = 1.0;
   let hitstopFramesLeft = 0;
   let slowElapsed = 0;
+  let impactLeft = 0; // seconds of kill hit stop still to run
+
+  /**
+   * Kill hit stop: the world (never the player, the audio pitch or the shift envelope) all but holds for a
+   * few hundredths of a second. It creeps instead of stopping, so nothing that waits on a frame is lost.
+   */
+  function hitStop(seconds) {
+    if (seconds > 0) impactLeft = Math.min(TIME_TUNING.impactMaxSeconds, Math.max(impactLeft, seconds));
+  }
 
   function triggerShiftSurge() {
     phase = 'hitstop';
@@ -35,6 +46,7 @@ export function createTimeController() {
    * guaranteeing all 3 hitstop frames run with `worldDt === 0`.
    */
   function advance(realDt) {
+    if (impactLeft > 0 && realDt > 0) impactLeft = Math.max(0, impactLeft - realDt);
     if (phase === 'hitstop') {
       hitstopFramesLeft -= 1;
       if (hitstopFramesLeft <= 0) {
@@ -72,6 +84,7 @@ export function createTimeController() {
     hitstopFramesLeft = 0;
     slowElapsed = 0;
     scale = 1.0;
+    impactLeft = 0;
   }
 
   function getState() {
@@ -80,6 +93,7 @@ export function createTimeController() {
       phase,
       hitstopFramesLeft,
       slowElapsed: Number(slowElapsed.toFixed(4)),
+      impactLeft: Number(impactLeft.toFixed(4)),
     };
   }
 
@@ -98,9 +112,10 @@ export function createTimeController() {
       return phase === 'slow';
     },
     scaleDt(realDt) {
-      return realDt * scale;
+      return realDt * scale * (impactLeft > 0 ? TIME_TUNING.impactScale : 1);
     },
     triggerShiftSurge,
+    hitStop,
     advance,
     reset,
     getState,

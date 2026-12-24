@@ -240,6 +240,7 @@ export function buildStackFinale({ createBatcher, materials, collisionNow, paren
   const chargePos = new THREE.Vector3();
   let cutterAge = -1; // seconds since the cutter blew, -1 before
   let cutterGone = false;
+  let wreckAge = -1; // the outro's burning wreck, held half under
   let lampClock = 0;
 
   function placeChargeCollider() {
@@ -256,7 +257,7 @@ export function buildStackFinale({ createBatcher, materials, collisionNow, paren
   function syncPieces() {
     plugGroup.visible = !breached;
     afterGroup.visible = breached;
-    cutterGroup.visible = breached && !cutterGone;
+    cutterGroup.visible = breached && (!cutterGone || wreckAge >= 0);
     debrisGroup.visible = breached;
     chargeGroup.visible = chargeShown && chargePhase !== 'detonated' && chargePhase !== 'spent';
     if (breached && plugCollider) {
@@ -279,6 +280,7 @@ export function buildStackFinale({ createBatcher, materials, collisionNow, paren
   function resetCutter() {
     cutterAge = -1;
     cutterGone = false;
+    wreckAge = -1;
     cutterRoot.position.copy(cutterPivot);
     cutterRoot.rotation.set(0, 0, 0);
     cutterFire.update(-1);
@@ -329,6 +331,19 @@ export function buildStackFinale({ createBatcher, materials, collisionNow, paren
     cutterGone = true;
     cutterFire.update(-1);
     placeChargeCollider();
+    syncPieces();
+  }
+
+  /** The outro's last look out of the breach: the cutter still afloat enough to burn. */
+  function setWreck(shown) {
+    wreckAge = shown ? 8 : -1;
+    if (shown) {
+      cutterRoot.position.set(cutterPivot.x, cutterPivot.y - 1.6, cutterPivot.z);
+      cutterRoot.rotation.set(0.05, 0, -0.16);
+      cutterFire.update(wreckAge);
+    } else {
+      cutterFire.update(-1);
+    }
     syncPieces();
   }
 
@@ -424,7 +439,10 @@ export function buildStackFinale({ createBatcher, materials, collisionNow, paren
     } else if (chargePhase === 'detonated') {
       phaseAge += dt;
     }
-    if (cutterAge >= 0 && !cutterGone) {
+    if (wreckAge >= 0) {
+      wreckAge += dt;
+      cutterFire.update(wreckAge);
+    } else if (cutterAge >= 0 && !cutterGone) {
       cutterAge += dt;
       cutterFire.update(cutterAge);
       // Settles by the stern, rolls away from the stack and goes under.
@@ -495,6 +513,7 @@ export function buildStackFinale({ createBatcher, materials, collisionNow, paren
     get pushing() {
       return pushing;
     },
+    setWreck,
     get cutterAge() {
       return cutterAge;
     },

@@ -57,10 +57,13 @@ function place(f, x, z, yaw, ground) {
 
 /**
  * Advances the gait. Input: root x, y, z, facing yaw, ground velocity vx, vz, crouch 0..1.
+ * `groundAt(x, z)`, when given, is the floor height under a foot (steps and kerbs); else it is y.
  * Planted feet never move in world space; swing feet arc to the predicted landing spot.
  */
-export function stepGait(g, dt, { x, y = 0, z, yaw, vx, vz, crouch = 0 }) {
+export function stepGait(g, dt, { x, y = 0, z, yaw, vx, vz, crouch = 0, groundAt = null }) {
   const speed = Math.hypot(vx, vz);
+  const floor = (fx, fz) => (groundAt ? groundAt(fx, fz) : y);
+  const settle = 1 - Math.exp(-20 * dt);
   g.speed = speed;
   g.run = clamp01((speed - 1.9) / 1.6);
   const moving = speed > 0.25;
@@ -79,7 +82,7 @@ export function stepGait(g, dt, { x, y = 0, z, yaw, vx, vz, crouch = 0 }) {
     g.ready = true;
     for (const f of g.feet) {
       home(_home, f.side, x, z, yaw, crouch);
-      place(f, _home.x, _home.z, yaw, y);
+      place(f, _home.x, _home.z, yaw, floor(_home.x, _home.z));
     }
   }
 
@@ -110,13 +113,13 @@ export function stepGait(g, dt, { x, y = 0, z, yaw, vx, vz, crouch = 0 }) {
         f.z = lerp(f.fromZ, _home.z, k);
         f.yaw = f.fromYaw + wrap(legYaw - f.fromYaw) * k;
         f.lift = Math.sin(Math.PI * k) * lerp(0.11, 0.3, g.run);
-        f.ground = y;
+        f.ground += (floor(f.x, f.z) - f.ground) * settle;
       } else if (!f.planted) {
-        place(f, f.x, f.z, f.yaw, y);
+        place(f, f.x, f.z, f.yaw, floor(f.x, f.z));
       }
       home(_home, f.side, x, z, legYaw, crouch);
       if (f.planted && Math.hypot(f.x - _home.x, f.z - _home.z) > MAX_STRAY) {
-        place(f, _home.x, _home.z, legYaw, y);
+        place(f, _home.x, _home.z, legYaw, floor(_home.x, _home.z));
       }
     } else {
       // Standing: step one foot at a time to settle, turn in place or take up a crouch.
@@ -139,12 +142,83 @@ export function stepGait(g, dt, { x, y = 0, z, yaw, vx, vz, crouch = 0 }) {
         f.z = lerp(f.fromZ, _home.z, k);
         f.yaw = f.fromYaw + wrap(yaw - f.fromYaw) * k;
         f.lift = Math.sin(Math.PI * k) * 0.09;
-        f.ground = y;
-        if (f.stepT >= 1) place(f, _home.x, _home.z, yaw, y);
+        f.ground += (floor(f.x, f.z) - f.ground) * settle;
+        if (f.stepT >= 1) place(f, _home.x, _home.z, yaw, floor(_home.x, _home.z));
       }
     }
   }
   return g;
+}
+
+/** Starts the gait from feet that are already on the ground, so taking over from a clip moves nothing. */
+export function seedGait(g, feet) {
+  for (let i = 0; i < 2; i++) place(g.feet[i], feet[i].x, feet[i].z, feet[i].yaw, feet[i].ground);
+  g.ready = true;
+  g.hipYaw = 0;
+  g.moving = false;
+  return g;
+}
+
+// A clip foot counts as standing while its ankle is this close to its flat-footed height.
+const CONTACT_DOWN = 0.05;
+const CONTACT_UP = 0.075;
+const LOCK_STRAY = 0.3; // metres the clip may drift from a locked foot before it is let go
+const LOCK_TURN = 1.3; // radians, same for its heading: a full hip turn into a strafe pivots on the boot
+const RELOCK = 0.06; // a foot let go early steps to within this of the clip before it stands again
+
+/**
+ * Foot locks for clip-driven strides. Playback speed alone cannot stop skating: the authored stance
+ * foot speeds up and slows down through each step, and starts, stops, turns and crossfades never match.
+ * While a clip foot is on the ground it is pinned in world space; when it lifts, the correction fades.
+ */
+export function createFootLock() {
+  const foot = () => ({ x: 0, z: 0, yaw: 0, ground: 0, on: false, ax: 0, az: 0, ayaw: 0, ox: 0, oz: 0, oyaw: 0, lift: 0 });
+  return { ready: false, feet: [foot(), foot()] };
+}
+
+/**
+ * Advances one foot. (x, z, yaw) is where the clip puts it, `height` how far the ankle is above flat.
+ * Afterwards f.x, f.z and f.yaw are where to draw it.
+ */
+export function stepFootLock(f, dt, { x, z, yaw, height }) {
+  if (f.on) {
+    const stray = Math.hypot(f.ax - x, f.az - z);
+    if (height > CONTACT_UP || stray > LOCK_STRAY || Math.abs(wrap(f.ayaw - yaw)) > LOCK_TURN) f.on = false;
+  } else if (height < CONTACT_DOWN && Math.hypot(f.ox, f.oz) < RELOCK) {
+    f.on = true;
+    f.ax = x + f.ox;
+    f.az = z + f.oz;
+    f.ayaw = yaw + f.oyaw;
+  }
+  if (f.on) {
+    f.ox = f.ax - x;
+    f.oz = f.az - z;
+    f.oyaw = wrap(f.ayaw - yaw);
+  } else {
+    const keep = Math.exp(-dt / 0.07);
+    f.ox *= keep;
+    f.oz *= keep;
+    f.oyaw *= keep;
+  }
+  // Catching up while the clip has the foot down is drawn as a short step, not a slide.
+  f.lift = f.on ? 0 : Math.min(0.08, Math.hypot(f.ox, f.oz) * 0.7) * (1 - clamp01(height / 0.12));
+  f.x = x + f.ox;
+  f.z = z + f.oz;
+  f.yaw = yaw + f.oyaw;
+  return f;
+}
+
+/** Pins a lock to where a foot already stands. (x, z, yaw) is the clip's own placement. */
+function holdFootLock(f, x, z, yaw, at) {
+  f.on = true;
+  f.ax = f.x = at.x;
+  f.az = f.z = at.z;
+  f.ayaw = f.yaw = at.yaw;
+  f.ox = at.x - x;
+  f.oz = at.z - z;
+  f.oyaw = wrap(at.yaw - yaw);
+  f.lift = 0;
+  f.ground = at.ground;
 }
 
 const _qWorld = new THREE.Quaternion();
@@ -163,6 +237,8 @@ const _w = new THREE.Vector3();
 const _target = new THREE.Vector3();
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
+const _modelSide = new THREE.Vector3();
+const _qBoot = new THREE.Quaternion();
 
 function rotateWorld(bone, qR) {
   bone.getWorldQuaternion(_qWorld);
@@ -209,6 +285,10 @@ export function createLegRig(model, sample) {
     offset: new THREE.Vector3(), // foot bone relative to the ankle, model space
     quat: new THREE.Quaternion(), // foot bone orientation, model space
     ankleY: 0.1,
+    clipTarget: new THREE.Vector3(),
+    clipSide: new THREE.Vector3(),
+    clipOffset: new THREE.Vector3(),
+    clipQuat: new THREE.Quaternion(),
   }));
   if (!body || legs.some((l) => !l.thigh || !l.shin || !l.end || !l.foot)) return null;
 
@@ -240,60 +320,130 @@ export function createLegRig(model, sample) {
     applied = false;
   }
 
+  const lock = createFootLock();
+  let pelvisFloor = 0; // pelvis drop that lets the lower foot reach its step
+  const _clipStep = { x: 0, z: 0, yaw: 0, height: 0 };
+
   /**
    * @param {number} drop pelvis drop in metres
    * @param {number} shiftX sideways pelvis shift, world X
    * @param {number} shiftZ sideways pelvis shift, world Z
-   * @param {number} weight 0 keeps the clip pose, 1 the solved pose
+   * @param {number} weight 0 keeps the clip's stride (with its feet locked), 1 the procedural stance
+   * @param {number} step seconds since the last call
+   * @param {number} rootY height the model is drawn at
+   * @param {Function} groundAt floor height under a point, or null for level ground at rootY
    */
-  function apply(gait, yaw, drop, shiftX, shiftZ, weight = 1) {
+  function apply(gait, drop, shiftX, shiftZ, weight = 1, step = 0, rootY = 0, groundAt = null) {
+    const w = weight < 0 ? 0 : weight > 1 ? 1 : weight;
     for (const s of saved) {
       s.p.copy(s.bone.position);
       s.q.copy(s.bone.quaternion);
     }
     applied = true;
     model.updateMatrixWorld(true);
+    model.getWorldQuaternion(_qModel);
+    _modelSide.set(1, 0, 0).applyQuaternion(_qModel);
+    const modelYaw = Math.atan2(-_modelSide.z, _modelSide.x);
 
+    // 1. Where the clip puts each leg, with its foot pinned while it stands.
+    let lowest = 0;
+    let give = 0;
+    for (let i = 0; i < 2; i++) {
+      const leg = legs[i];
+      const f = lock.feet[i];
+      leg.thigh.getWorldPosition(_hip);
+      leg.shin.getWorldPosition(_knee);
+      leg.end.getWorldPosition(_ankle);
+      leg.clipSide.crossVectors(_u.subVectors(_knee, _hip).normalize(), _w.subVectors(_ankle, _knee).normalize());
+      // Knee axis as the clip bends it (sideways runs swing the whole leg round); straight legs have none.
+      if (leg.clipSide.lengthSq() > 0.004) leg.clipSide.normalize();
+      else leg.clipSide.copy(_modelSide);
+      const reach = _hip.distanceTo(_knee) + _knee.distanceTo(_ankle) - 0.003;
+      leg.foot.getWorldPosition(leg.clipOffset).sub(_ankle);
+      leg.foot.getWorldQuaternion(leg.clipQuat);
+      // The boot is what must not slide, so the lock follows the boot; the ankle keeps its offset to it.
+      const bootX = _ankle.x + leg.clipOffset.x;
+      const bootZ = _ankle.z + leg.clipOffset.z;
+      const height = _ankle.y - rootY - leg.ankleY;
+      if (!lock.ready) {
+        f.ground = groundAt ? groundAt(bootX, bootZ) : rootY;
+        f.ox = f.oz = f.oyaw = f.lift = 0;
+        f.on = false;
+      }
+      if (w > 0.98) {
+        holdFootLock(f, bootX, bootZ, modelYaw, gait.feet[i]);
+      } else {
+        const was = f.on;
+        _clipStep.x = bootX;
+        _clipStep.z = bootZ;
+        _clipStep.yaw = modelYaw;
+        _clipStep.height = height;
+        stepFootLock(f, step, _clipStep);
+        if (!(was && f.on)) {
+          const g = groundAt ? groundAt(f.x, f.z) : rootY;
+          f.ground += (g - f.ground) * (1 - Math.exp(-22 * step));
+        }
+      }
+      leg.clipOffset.applyAxisAngle(_up, f.oyaw);
+      leg.clipTarget.set(f.x - leg.clipOffset.x, f.ground + leg.ankleY + height + f.lift, f.z - leg.clipOffset.z);
+      if (f.on) {
+        // A pinned foot can be further off than the clip's straight leg: give at the hips, not the boot.
+        const flat = Math.hypot(leg.clipTarget.x - _hip.x, leg.clipTarget.z - _hip.z);
+        const span = Math.sqrt(Math.max(0, reach * reach - flat * flat));
+        give = Math.max(give, Math.min(0.09, _hip.y + pelvisFloor - leg.clipTarget.y - span));
+      }
+      lowest = Math.min(lowest, lerp(f.ground, gait.feet[i].ground, w) - rootY);
+    }
+    lock.ready = true;
+    pelvisFloor += (lowest - pelvisFloor) * (1 - Math.exp(-14 * step));
+
+    // 2. Pelvis.
     body.getWorldPosition(_v);
-    _v.x += shiftX;
-    _v.z += shiftZ;
-    _v.y -= drop;
+    _v.x += shiftX * w;
+    _v.z += shiftZ * w;
+    _v.y += pelvisFloor - Math.max(drop * w, give);
     body.position.copy(body.parent.worldToLocal(_v));
     body.updateMatrixWorld(true);
-    if (Math.abs(gait.hipYaw) > 1e-3) rotateWorld(body, _qR.setFromAxisAngle(_up, gait.hipYaw));
+    if (Math.abs(gait.hipYaw * w) > 1e-3) rotateWorld(body, _qR.setFromAxisAngle(_up, gait.hipYaw * w));
 
-    model.getWorldQuaternion(_qModel);
+    // 3. Legs and boots.
     for (let i = 0; i < 2; i++) {
       const leg = legs[i];
       const f = gait.feet[i];
-      const turn = wrap(f.yaw - yaw);
       _side.set(1, 0, 0).applyAxisAngle(_up, f.yaw);
-      _target.set(f.x, f.ground + leg.ankleY + f.lift, f.z);
+      _target.set(f.x, f.ground + leg.ankleY + f.lift, f.z).lerp(leg.clipTarget, 1 - w);
+      // Boot: flat when planted, toe down as it swings.
+      _qR.setFromAxisAngle(_side, f.lift * 2.2);
+      _qYaw.setFromAxisAngle(_up, wrap(f.yaw - modelYaw));
+      _fwd.copy(leg.offset).applyQuaternion(_qModel).applyQuaternion(_qYaw);
+      _qBoot.copy(_qR).multiply(_qYaw).multiply(_qModel).multiply(leg.quat);
+      _qYaw.setFromAxisAngle(_up, lock.feet[i].oyaw);
+      _fwd.lerp(leg.clipOffset, 1 - w);
+      _qBoot.slerp(_qR.copy(_qYaw).multiply(leg.clipQuat), 1 - w);
+      _side.lerp(leg.clipSide.applyQuaternion(_qYaw), 1 - w).normalize();
       solveLeg(leg, _target, _side);
 
-      // Boot: flat when planted, toe down as it swings.
       leg.end.getWorldPosition(_ankle);
-      _qYaw.setFromAxisAngle(_up, turn);
-      _fwd.copy(leg.offset).applyQuaternion(_qModel).applyQuaternion(_qYaw).add(_ankle);
-      leg.foot.position.copy(leg.foot.parent.worldToLocal(_fwd));
-      _qR.setFromAxisAngle(_side, f.lift * 2.2);
-      _qWorld.copy(_qR).multiply(_qYaw).multiply(_qModel).multiply(leg.quat);
+      leg.foot.position.copy(leg.foot.parent.worldToLocal(_fwd.add(_ankle)));
       leg.foot.parent.getWorldQuaternion(_qYaw);
-      leg.foot.quaternion.copy(_qYaw.invert().multiply(_qWorld));
+      leg.foot.quaternion.copy(_qYaw.invert().multiply(_qBoot));
       leg.foot.updateMatrixWorld(true);
-    }
-    if (weight < 0.999) {
-      const w = weight < 0 ? 0 : weight;
-      for (const s of saved) {
-        _v.copy(s.p).lerp(s.bone.position, w);
-        s.bone.position.copy(_v);
-        _qR.copy(s.q).slerp(s.bone.quaternion, w);
-        s.bone.quaternion.copy(_qR);
-      }
     }
   }
 
-  return { apply, undo };
+  /** Hands the feet as they were last drawn to the procedural stance. False when nothing was drawn yet. */
+  function seed(gait) {
+    if (!lock.ready) return false;
+    seedGait(gait, lock.feet);
+    return true;
+  }
+
+  function reset() {
+    lock.ready = false;
+    pelvisFloor = 0;
+  }
+
+  return { apply, undo, seed, reset, lock };
 }
 
 // Slow sideways and backward moves walk instead of playing a slowed run: the hips turn toward the

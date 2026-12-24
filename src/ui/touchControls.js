@@ -9,7 +9,7 @@ const AMMO_INSPECT_MOVE_TOLERANCE_PX = 20;
 const SPRINT_ON_THRESHOLD = 0.93;
 const SPRINT_OFF_THRESHOLD = 0.78;
 
-const HOLD_ACTIONS = ['fire', 'shift', 'jump', 'reload', 'weaponNext', 'pause'];
+const HOLD_ACTIONS = ['fire', 'shift', 'jump', 'reload', 'weaponNext', 'pause', 'use'];
 const TOGGLE_ACTIONS = ['ads', 'crouch'];
 // Tap buttons that act on release and never reach the input command (music on/off).
 const TAP_ACTIONS = ['mute'];
@@ -42,6 +42,7 @@ const BUTTON_SPECS = [
   { action: 'crouch', label: 'CROUCH', className: 'touch-btn touch-btn-crouch', icon: ICONS.crouch, ariaLabel: 'Crouch' },
   { action: 'reload', label: 'RLD', className: 'touch-btn touch-btn-reload', icon: ICONS.reload, ariaLabel: 'Reload' },
   { action: 'weaponNext', label: 'SWAP', className: 'touch-btn touch-btn-swap', icon: ICONS.swap, ariaLabel: 'Swap weapon' },
+  { action: 'use', label: 'USE', className: 'touch-btn touch-btn-use', ariaLabel: 'Use' },
   { action: 'mute', label: '\u266a', className: 'touch-btn touch-btn-small touch-btn-mute', ariaLabel: 'Music on or off' },
   { action: 'pause', label: 'II', className: 'touch-btn touch-btn-small touch-btn-pause', ariaLabel: 'Pause' },
 ];
@@ -479,6 +480,9 @@ export function createTouchControls({
     },
 
     setVisible,
+    setUseAvailable(available) {
+      for (const el of buttonEls.use || []) el.classList.toggle('available', Boolean(available));
+    },
     clear,
     handlePointerDown,
     handlePointerMove,

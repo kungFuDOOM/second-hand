@@ -454,6 +454,7 @@ export async function createLevelDressing({
 
   let low = false;
   let visible = true;
+  let away = false; // another level is loaded: no block, no storm, only its own fog
   let sealedWest = false;
   let sealedPodRoom = false;
   let probesCaptured = false;
@@ -522,7 +523,7 @@ export async function createLevelDressing({
     storm.setLow(low);
     applyVisibilityAndLod();
     // If booted on Low and switched to High later, lazily capture reflection probes on demand.
-    if (booted && !low && !probesCaptured && root.parent) {
+    if (booted && !low && !probesCaptured && !away && root.parent) {
       captureReflectionsInternal();
     }
   }
@@ -548,12 +549,12 @@ export async function createLevelDressing({
     tick(dt, { timeline }) {
       // Intro cutscene sets live far outside the block: no storm or fog there.
       if (dt > 0) dressingTime.value += dt;
-      const inLevel = Math.abs(camera.position.z) < 28;
+      const inLevel = !away && Math.abs(camera.position.z) < 28;
       const now = timeline === 1 && inLevel;
       if (visible && inLevel) {
         applyVisibilityAndLod();
       }
-      if (!sealedWest) {
+      if (!sealedWest && !away) {
         fire.tick(dt);
       }
       const indoors = sealedWest || camera.position.x < -20.0;
@@ -574,13 +575,20 @@ export async function createLevelDressing({
       fog.tick(dt, {
         timeline,
         flash: outdoorFlash,
-        enabled: visible && inLevel && !low && !sealedPodRoom,
+        enabled: !low && (away || (visible && inLevel && !sealedPodRoom)),
       });
+    },
+    /** Hides the block while another level is played; the height fog stays on with that level's volumes. */
+    setAway(volumes = null) {
+      away = Boolean(volumes);
+      root.visible = visible && !away;
+      fog.setVolumes(volumes);
+      if (!away) setQuality(settings.quality); // probes held back while away
     },
     /** Verification hooks: baseline comparison, collider audit, triangle counts. */
     setVisible(value) {
       visible = Boolean(value);
-      root.visible = visible;
+      root.visible = visible && !away;
     },
     strike: () => storm.strike(),
     report: () => ({
