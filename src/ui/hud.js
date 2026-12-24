@@ -867,6 +867,17 @@ export function createHud({
     elBanner.classList.add('show');
   }
 
+  /** Takes the banner down early. `immediate` skips the fade, for a screen that is about to cover the HUD. */
+  function clearBanner({ immediate = false } = {}) {
+    bannerTimer = 0;
+    if (immediate) elBanner.style.transition = 'none';
+    elBanner.classList.remove('show');
+    if (immediate) {
+      void elBanner.offsetWidth; // apply the hidden state before the fade comes back
+      elBanner.style.transition = '';
+    }
+  }
+
   /** One control prompt under the crosshair; stays for `seconds` (Infinity allowed) or until clearHint. */
   function hint(text, seconds = HINT_SECONDS) {
     const clean = typeof text === 'string' ? text.trim() : '';
@@ -1700,8 +1711,7 @@ export function createHud({
 
   function reset() {
     clearTransientFeedback();
-    bannerTimer = 0;
-    elBanner.classList.remove('show');
+    clearBanner();
     elRadio.innerHTML = '';
     clearHint();
     killsCount = 0;
@@ -1814,6 +1824,7 @@ export function createHud({
     setWaypoint,
     setProgress,
     banner,
+    clearBanner,
     radio,
     hint,
     clearHint,

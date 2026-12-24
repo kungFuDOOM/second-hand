@@ -392,6 +392,7 @@ function showEndCard(stats) {
     if (input.pointerLocked) input.exitLock();
     playOverlay.classList.add('hidden');
   }
+  hud?.clearBanner({ immediate: true }); // the card is see-through while it fades in
   endCard.show(stats, END_CARDS[missionPick.loaded] ?? END_CARDS.sealing);
   events.emit('missionComplete', stats);
   hud?.sync();

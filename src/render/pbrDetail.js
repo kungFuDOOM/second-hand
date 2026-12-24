@@ -363,11 +363,11 @@ export function enhanceWorldPbr(
 
 /**
  * Enhances instanced foliage cards with gentle GPU vertex wind sway,
- * upper-canopy sunlit warmth, and backlit leaf subsurface translucency.
+ * upper-canopy sunlit warmth, backlit leaf subsurface translucency, and a sheen that never whites out.
  */
 export function enhanceFoliageMaterial(material, { timeUniform, sunDir }) {
   const sunNorm = sunDir.clone().normalize();
-  material.customProgramCacheKey = () => 'sh-foliage-wind-sss';
+  material.customProgramCacheKey = () => 'sh-foliage-wind-sss-v2';
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uShTime = timeUniform;
     shader.uniforms.uShSunDir = { value: sunNorm };
@@ -413,6 +413,11 @@ export function enhanceFoliageMaterial(material, { timeUniform, sunDir }) {
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
+        // The cards' normals lean up and out, so many point away from the eye. There Fresnel turns the leaf
+        // into a mirror of the sky and washes it white: keep the sheen for leaves that face the camera.
+        float shLeafFacing = smoothstep(0.05, 0.6, dot(normal, normalize(vViewPosition)));
+        reflectedLight.indirectSpecular *= 0.45 * shLeafFacing;
+        reflectedLight.directSpecular *= 0.6 * shLeafFacing;
         vec3 shViewToWorld = normalize(cameraPosition - vShLeafWorldPos);
         float shBacklit = pow(clamp(dot(shViewToWorld, -uShSunDir), 0.0, 1.0), 3.0);
         float shCrownLift = smoothstep(2.2, 6.2, vShLeafWorldPos.y);

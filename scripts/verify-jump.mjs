@@ -69,7 +69,13 @@ try {
     track(page, 'touch');
     await page.goto(`${url}?nocutscenes=1`, { waitUntil: 'domcontentloaded' });
     await ready(page); await frames(page, 2);
+    // Two step title: the first tap turns the sound on, the second one plays.
+    const playing = () => page.evaluate(() => window.__sh.getState().playing);
+    await page.tap('#play-overlay'); await frames(page, 3);
+    const afterSound = await playing();
     await page.tap('#play-overlay'); await frames(page, 5);
+    const afterPlay = await playing();
+    check(!afterSound && afterPlay, 'touch title: sound, then play', `playing ${afterSound} -> ${afterPlay}`);
     await page.evaluate(() => window.__sh.teleport(-14, 0, 0.8, -Math.PI / 2, 0));
     await frames(page, 20);
     const box = await page.evaluate(() => { const r = document.querySelector('.touch-btn-jump').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });

@@ -12,6 +12,7 @@ import { createFireSystem } from '../../fx/fireSmoke.js';
 import { createLightShafts, createMotes } from './ambience.js';
 import { createScrubberMaterials } from './materials.js';
 import { createWear } from './wear.js';
+import { createDrumPanels } from './drumPanels.js';
 import {
   AIRLOCK, ARMOR, BASIN_Y, CACHES, CONSOLE, CORE, COVER_POINTS, DOORS, DOOR_H, DOOR_HALF, DRUMS, DRUM_RADIUS,
   FOG_VOLUMES, GALLERY, INTAKE, ORIGIN_X, RING_Y, SPAWNS, VALVE,
@@ -121,6 +122,7 @@ export function buildScrubberLevel({ scene, kit, quality = 'High' }) {
     }
   }
 
+  let drumPanels = null;
   const signs = [];
   function sign(layer, lines, w, x, y, z, rotY, style = {}) {
     const tex = signTexture(lines, style);
@@ -303,6 +305,7 @@ export function buildScrubberLevel({ scene, kit, quality = 'High' }) {
     inlay(bx(8), 0.78, bx(30), 0.9);
 
     // Scrubber drums, floor to roof.
+    const hatches = [];
     for (const [dx, dz] of DRUMS) {
       const h = INTAKE.height;
       cyl(N, 'rust', dx, h / 2 - 0.8, dz, DRUM_RADIUS, DRUM_RADIUS, h + 1.6, 24, { boxUvScale: 0.3 });
@@ -312,15 +315,17 @@ export function buildScrubberLevel({ scene, kit, quality = 'High' }) {
         cyl(T, 'brass', dx, y, dz, DRUM_RADIUS + 0.06, DRUM_RADIUS + 0.06, 0.12, 28, NO_SHADOW);
       }
       cyl(T, 'tealTile', dx, 2.1, dz, DRUM_RADIUS + 0.03, DRUM_RADIUS + 0.03, 1.3, 28, NO_SHADOW);
-      // Sight glass: sodium red heat in 2650, gold and running in 2411.
+      // Burner hatch with hot louvres in 2650 (drumPanels.js); a gold sight glass, still running, in 2411.
       const face = dz < 0 ? 1 : -1;
       vis(N, 'darkSteel', dx - 0.42, 1.2, dz + face * (DRUM_RADIUS - 0.1), dx + 0.42, 2.9, dz + face * (DRUM_RADIUS + 0.1), NO_SHADOW);
-      vis(N, 'emberGlow', dx - 0.26, 1.4, dz + face * (DRUM_RADIUS + 0.1) - 0.02, dx + 0.26, 2.0, dz + face * (DRUM_RADIUS + 0.1) + 0.02, GHOST);
+      hatches.push({ x: dx, y: 1.7, z: dz + face * (DRUM_RADIUS + 0.08), face });
       vis(T, 'goldGlow', dx - 0.18, 1.4, dz + face * (DRUM_RADIUS + 0.04) - 0.03, dx + 0.18, 2.8, dz + face * (DRUM_RADIUS + 0.04) + 0.03, GHOST);
       for (const layer of BOTH) col(layer, dx - 1.62, -1.7, dz - 1.62, dx + 1.62, h, dz + 1.62, `drum-${dx}-${dz}-${layer}`, 'wall');
       pipeZ(N, 'rust', Math.min(dz, face * -Z), Math.max(dz, face * -Z), dx, 6.6, 0.34);
       pipeZ(T, 'brushedSteel', Math.min(dz, face * -Z), Math.max(dz, face * -Z), dx, 6.6, 0.26);
     }
+    drumPanels = createDrumPanels(hatches, N, seededRandom(4104));
+    root.add(drumPanels.mesh);
 
     // Cover.
     barrier(bx(6.0), -4.6, bx(6.7), -2.6, 'i-cov-1');
@@ -1030,6 +1035,7 @@ export function buildScrubberLevel({ scene, kit, quality = 'High' }) {
     valveWheel.rotation.x = valveTurn;
     palette.own.alarmGlow.emissiveIntensity = purge > 0.05 ? 0.4 + 5 * purge * (0.5 + 0.5 * Math.sin(t * 7.5)) : 0.25;
     palette.own.emberGlow.emissiveIntensity = 0.6 + 0.09 * Math.sin(t * 3.1) + purge * 0.9;
+    drumPanels.material.emissiveIntensity = 1.1 + 0.16 * Math.sin(t * 3.1);
     vents.update(t);
     purgeSteam.update(t);
     purgeSteam.setStrength(purge * 1.25);
@@ -1111,6 +1117,7 @@ export function buildScrubberLevel({ scene, kit, quality = 'High' }) {
       }
       plantMesh.dispose();
       wear.dispose();
+      drumPanels.dispose();
       for (const s of [vents, purgeSteam, purgeEmbers]) s.dispose();
       palette.dispose();
     },

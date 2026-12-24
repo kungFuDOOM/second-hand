@@ -886,6 +886,7 @@ export function createSealingMission({
         audio?.playDoorWarning?.({ x: h.x, y: 1.3, z: h.z });
         hud?.setObjective?.('', { visible: false });
         hud?.setWaypoint?.(NaN, NaN);
+        hud?.clearBanner?.(); // SECTION 4 COMPLETE goes with the fade, before the end card
       }
       return;
     }
