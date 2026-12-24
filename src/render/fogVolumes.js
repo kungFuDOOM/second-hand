@@ -26,6 +26,7 @@ const FogShader = {
     uFlash: { value: 0 },
     uSunDir: { value: new THREE.Vector3(0, 1, 0) },
     uSunTint: { value: new THREE.Color() },
+    uFloorY: { value: 0 }, // height the ground mist lies on
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: /* glsl */ `
@@ -33,7 +34,7 @@ const FogShader = {
     uniform sampler2D tDepth;
     uniform mat4 uProjInv;
     uniform mat4 uViewInv;
-    uniform float uTime, uDensity, uFlash;
+    uniform float uTime, uDensity, uFlash, uFloorY;
     uniform vec3 uColor;
     uniform vec3 uHorizonTint;
     uniform vec3 uSunDir;
@@ -67,13 +68,13 @@ const FogShader = {
       const float K_LOW = 1.05;
       float kyLow = K_LOW * rd.y;
       float intLow = abs(kyLow) < 1e-3 ? len : (1.0 - exp(-kyLow * len)) / kyLow;
-      float odLow = uDensity * 1.15 * exp(-K_LOW * max(ro.y, 0.0)) * intLow;
+      float odLow = uDensity * 1.15 * exp(-K_LOW * max(ro.y - uFloorY, 0.0)) * intLow;
 
       // Layer 2: Higher mid-air industrial smog/haze bank (y = 2..8 m) catching cold lid light.
       const float K_MID = 0.24;
       float kyMid = K_MID * rd.y;
       float intMid = abs(kyMid) < 1e-3 ? len : (1.0 - exp(-kyMid * len)) / kyMid;
-      float odMid = uDensity * 0.42 * exp(-K_MID * max(ro.y - 1.5, 0.0)) * intMid;
+      float odMid = uDensity * 0.42 * exp(-K_MID * max(ro.y - uFloorY - 1.5, 0.0)) * intMid;
 
       // 3-octave animated wind drift so ground mist and smog billow organically.
       vec3 mid = ro + rd * (len * 0.52);
@@ -87,7 +88,7 @@ const FogShader = {
       float maxCap = uDensity > 0.03 ? 0.4 : 0.2;
       float f = min(groundFog * 0.82 + midFog * 0.48, maxCap);
 
-      float heightBlend = smoothstep(0.2, 6.8, world.y);
+      float heightBlend = smoothstep(0.2, 6.8, world.y - uFloorY);
       vec3 fogRgb = mix(uColor, uHorizonTint, heightBlend) * (1.0 + uFlash * 1.15);
       vec3 col = mix(base.rgb, fogRgb, f);
 
@@ -153,6 +154,9 @@ export function createFogVolumes({
   return {
     pass,
     setVolumes,
+    setFloor(y) {
+      pass.uniforms.uFloorY.value = y;
+    },
     tick(dt, { timeline, flash, enabled }) {
       pass.enabled = enabled && gtao.enabled && Boolean(gtao.depthTexture);
       const u = pass.uniforms;

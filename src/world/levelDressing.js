@@ -583,8 +583,11 @@ export async function createLevelDressing({
       away = Boolean(volumes);
       root.visible = visible && !away;
       fog.setVolumes(volumes);
+      fog.setFloor(0);
       if (!away) setQuality(settings.quality); // probes held back while away
     },
+    /** Lifts the ground mist to the walking level of a map that climbs. */
+    setMistFloor: (y) => fog.setFloor(y),
     /** Verification hooks: baseline comparison, collider audit, triangle counts. */
     setVisible(value) {
       visible = Boolean(value);

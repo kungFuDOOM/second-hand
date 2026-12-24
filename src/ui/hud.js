@@ -847,6 +847,13 @@ export function createHud({
     waypoint = Number.isFinite(x) && Number.isFinite(z) ? { x, z, timeline } : null;
   }
 
+  let thenDate = null; // a mission can be set on another day of 2411
+  const timelineSub = (tl) => (tl === 0 && thenDate) || TIMELINE_COPY[tl].sub;
+  function setThenDate(text = null) {
+    thenDate = text;
+    elTimelineSub.textContent = timelineSub(getTimeline() === 1 ? 1 : 0);
+  }
+
   function setProgress(value, label = null) {
     if (value === null || value === undefined || !Number.isFinite(value)) {
       progressValue = null;
@@ -1312,7 +1319,7 @@ export function createHud({
       const copy = TIMELINE_COPY[tl];
       const isNow = tl === 1;
       elTimelineTag.textContent = copy.tag;
-      elTimelineSub.textContent = copy.sub;
+      elTimelineSub.textContent = timelineSub(tl);
       elShift.dataset.timeline = copy.tag;
       elShift.classList.toggle('is-now', isNow);
       elShift.classList.toggle('is-then', !isNow);
@@ -1755,7 +1762,7 @@ export function createHud({
       hudHidden: cinematic,
       timeline: tl,
       timelineLabel: TIMELINE_COPY[tl].tag,
-      timelineSub: TIMELINE_COPY[tl].sub,
+      timelineSub: timelineSub(tl),
       health: Number((player ? player.health : 100).toFixed(2)),
       armor: Number((player ? player.armor : 0).toFixed(2)),
       ammo: lastAmmoMag,
@@ -1823,6 +1830,7 @@ export function createHud({
     setObjective,
     setWaypoint,
     setProgress,
+    setThenDate,
     banner,
     clearBanner,
     radio,

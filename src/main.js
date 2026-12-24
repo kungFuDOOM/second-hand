@@ -19,6 +19,8 @@ import { createLevelDressing } from './world/levelDressing.js';
 import { createSealingMission } from './mission/sealing.js';
 import { createScrubberMission, SCRUBBER_VOICE_IDS } from './mission/scrubberHalls.js';
 import { buildScrubberLevel } from './world/scrubber/scrubberLevel.js';
+import { createSpineMission, SPINE_VOICE_IDS } from './mission/spine.js';
+import { buildSpineLevel } from './world/spine/spineLevel.js';
 import { S4_SPAWNS, S4_TRIGGERS } from './world/sealing/harbourWorks.js';
 import { createEndCard } from './ui/endCard.js';
 import { createShiftSystem } from './world/shift.js';
@@ -53,7 +55,7 @@ const isTestMode = params.get('test') === '1';
 const isProfileMode = params.get('profile') === '1';
 const isFpsMode = params.get('fps') === '1';
 const missionParam = params.get('mission');
-const MISSION_IDS = ['sealing', 'scrubber'];
+const MISSION_IDS = ['sealing', 'scrubber', 'spine'];
 const MISSION_STORAGE_KEY = 'sh-mission'; // last mission played, so a reload comes back to it
 const isSandboxMode = params.get('sandbox') === '1';
 // Cutscenes: off in ?test=1 sandbox runs unless ?cutscenes=1, and off everywhere with ?nocutscenes=1.
@@ -122,8 +124,8 @@ const vmCamera = new THREE.PerspectiveCamera(
 );
 
 // Runtime world references populated during async boot().
-let level = null; // the world being played: levels.sealing (Merrow) or levels.scrubber
-const levels = { sealing: null, scrubber: null };
+let level = null; // the world being played: levels.sealing (Merrow), levels.scrubber or levels.spine
+const levels = { sealing: null, scrubber: null, spine: null };
 let dressing = null;
 let lighting = null;
 let atmosphere = null;
@@ -135,7 +137,7 @@ let fx = null;
 let hud = null;
 let fpsOverlay = null;
 let mission = null; // the active one of `missions`
-const missions = { sealing: null, scrubber: null };
+const missions = { sealing: null, scrubber: null, spine: null };
 let sceneFx = null;
 let cine = null;
 let activeCollision = null;
@@ -295,22 +297,23 @@ function commitMissionPick() {
   missionPick.inRun = true;
 }
 
-/** Makes a level the world: what is drawn, collided with, lit and fogged. The other one stays loaded but hidden. */
+/** Makes a level the world: what is drawn, collided with, lit and fogged. The others stay loaded but hidden. */
 function enterLevel(id) {
   const next = levels[id];
   if (!next || level === next) return;
-  const isScrubber = id === 'scrubber';
+  const inMerrow = id === 'sealing';
   level = next;
-  levels.sealing.root.visible = !isScrubber;
-  levels.scrubber.setVisible(isScrubber);
-  dressing?.setAway(isScrubber ? levels.scrubber.fogVolumes : null);
-  if (atmosphere) atmosphere.group.visible = !isScrubber;
+  levels.sealing.root.visible = inMerrow;
+  levels.scrubber.setVisible(id === 'scrubber');
+  levels.spine.setVisible(id === 'spine');
+  dressing?.setAway(inMerrow ? null : next.fogVolumes);
+  if (atmosphere) atmosphere.group.visible = inMerrow;
   activeCollision = appState.timeline === 0 ? level.collision.then : level.collision.now;
   lighting?.invalidateShadows?.();
 }
 
 /**
- * Loads a mission in place (both levels are built and warmed at boot, so there is no loading screen).
+ * Loads a mission in place (every level is built and warmed at boot, so there is no loading screen).
  * `fresh` ignores and clears the saved checkpoint.
  */
 function startMission(id, { fresh = false, useSavedCheckpoint = true, renderNow = false } = {}) {
@@ -336,11 +339,18 @@ function startMission(id, { fresh = false, useSavedCheckpoint = true, renderNow 
   } catch {
     // Storage can be blocked; a reload then starts at mission 1.
   }
-  audio.preloadVoices?.(id === 'scrubber' ? SCRUBBER_VOICE_IDS : [...sceneVoiceIds(CUTSCENES.sendoff), ...sceneVoiceIds(CUTSCENES.outro)]);
+  hud?.setThenDate(id === 'spine' ? '1 OCT 2411' : null);
+  audio.preloadVoices?.(MISSION_VOICES[id]);
   const state = mission.start({ fresh, useSavedCheckpoint, renderNow });
   hud?.sync();
   return state;
 }
+
+const MISSION_VOICES = {
+  sealing: [...sceneVoiceIds(CUTSCENES.sendoff), ...sceneVoiceIds(CUTSCENES.outro)],
+  scrubber: SCRUBBER_VOICE_IDS,
+  spine: SPINE_VOICE_IDS,
+};
 
 const END_CARDS = {
   sealing: {
@@ -357,8 +367,19 @@ const END_CARDS = {
   scrubber: {
     kicker: 'Merrow Arc / Mission 2',
     title: 'THE SCRUBBER HALLS',
-    nextTitle: 'TO BE CONTINUED',
+    nextTitle: 'NEXT SHIFT',
     nextText: 'The relay is running. Wren is taking you up to the Spine.',
+    actions: [
+      { id: 'next', label: 'Next shift: The Spine' },
+      { id: 'replay', label: 'Replay' },
+      { id: 'select', label: 'Mission select' },
+    ],
+  },
+  spine: {
+    kicker: 'Merrow Arc / Mission 3',
+    title: 'THE SPINE',
+    nextTitle: 'TO BE CONTINUED',
+    nextText: 'The crown lift is moving. Voss is one floor behind.',
     actions: [
       { id: 'replay', label: 'Replay' },
       { id: 'select', label: 'Mission select' },
@@ -366,17 +387,20 @@ const END_CARDS = {
   },
 };
 
+/** The mission after the loaded one, back round to the first after the last. */
+const nextMission = () => MISSION_IDS[(MISSION_IDS.indexOf(missionPick.loaded) + 1) % MISSION_IDS.length];
+
 function onEndCardAction(action) {
   audio.unlock();
   if (action === 'select') {
     endCard.hide();
     missionPick.inRun = false;
-    selectMission(missionPick.loaded === 'sealing' ? 'scrubber' : 'sealing');
+    selectMission(nextMission());
     if (!appState.testMode) playOverlay.classList.remove('hidden');
     hud?.sync();
     return;
   }
-  startMission(action === 'next' ? 'scrubber' : missionPick.loaded, { fresh: true });
+  startMission(action === 'next' ? nextMission() : missionPick.loaded, { fresh: true });
   if (!appState.testMode) resumePlay(input.activeDevice);
 }
 
@@ -626,6 +650,7 @@ settings.onChange((state, changedKey) => {
     atmosphere?.setQuality?.(state.quality);
     levels.sealing?.setQuality?.(state.quality);
     levels.scrubber?.setQuality(state.quality);
+    levels.spine?.setQuality(state.quality);
     levels.sealing?.extensions?.['sealing-pod']?.setQuality(state.quality);
     enemies?.setQuality?.(state.quality);
     viewmodel?.setQuality(state.quality);
@@ -954,9 +979,20 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60, options = {}) {
   };
 }
 
+let mistFloor = 0;
+let mistX = 0;
 function syncSealedView() {
-  if (level === levels.scrubber) {
-    // Merrow and its culling zones are switched off as a whole; only soldier detail follows the camera.
+  if (level !== levels.sealing) {
+    // Merrow and its culling zones are switched off as a whole; soldier detail follows the camera.
+    level?.updateView?.(camera.position);
+    if (level?.mistFloorFor) {
+      // Eased, so the mist rises with Holt; a jump of more than a flight (a teleport) goes straight there.
+      const floor = level.mistFloorFor(camera.position.x);
+      const rise = floor - mistFloor;
+      mistFloor = Math.abs(rise) < 0.02 || Math.abs(camera.position.x - mistX) > 4 ? floor : mistFloor + rise * 0.04;
+      mistX = camera.position.x;
+      dressing?.setMistFloor(mistFloor);
+    }
     enemies?.updateViewLod?.(camera.position, false, false);
     pickups?.setSealedView?.(false);
     targets?.setVisible(false);
@@ -1100,6 +1136,7 @@ createDebugHook({
     atmosphere?.setQuality?.(tier);
     levels.sealing?.setQuality?.(tier);
     levels.scrubber?.setQuality(tier);
+    levels.spine?.setQuality(tier);
     levels.sealing?.extensions?.['sealing-pod']?.setQuality(tier);
     enemies?.setQuality?.(tier);
     viewmodel?.setQuality(tier);
@@ -1168,7 +1205,7 @@ function touchedInside(button) {
 
 // Mission choice on the title and pause overlay. Mouse: click a mission to choose it, click it again (or
 // anywhere else) to play. Touch: tapping a mission only ever chooses it; PLAY or anywhere else plays.
-// Keys: arrows, or 1 and 2, then Enter. Pad: d-pad, then any button.
+// Keys: arrows, or 1 to 3, then Enter. Pad: d-pad, then any button.
 function stepMission(delta, { focus = false } = {}) {
   const i = Math.max(0, Math.min(MISSION_IDS.length - 1, MISSION_IDS.indexOf(missionPick.selected) + delta));
   selectMission(MISSION_IDS[i]);
@@ -1209,8 +1246,8 @@ window.addEventListener('keydown', (event) => {
   if (MISSION_KEYS[event.code]) {
     event.preventDefault();
     stepMission(MISSION_KEYS[event.code], { focus: true });
-  } else if (event.code === 'Digit1' || event.code === 'Digit2') {
-    stepMission(event.code === 'Digit1' ? -1 : 1, { focus: true });
+  } else if (MISSION_IDS[Number(event.code.replace('Digit', '')) - 1]) {
+    stepMission(Number(event.code.replace('Digit', '')) - 1 - MISSION_IDS.indexOf(missionPick.selected), { focus: true });
   } else if ((event.code === 'Enter' || event.code === 'NumpadEnter') && document.activeElement === document.body && !event.repeat) {
     // Nothing focused yet: Enter plays, as it does on the overlay itself.
     event.preventDefault();
@@ -1221,7 +1258,7 @@ window.addEventListener('keydown', (event) => {
 
 /**
  * Debug jump (window.__sh.jump, scripts): 'sendoff', 'outro' and 'l1-end' run level 1's ending through the
- * real mission flow, 'scrubber' or 'scrubber:<step>' loads level 2, 'sealing:<step>' level 1.
+ * real mission flow, 'scrubber' or 'scrubber:<step>' loads level 2, 'spine:<step>' level 3, 'sealing:<step>' level 1.
  */
 function jumpTo(target) {
   const [id, stepId] = String(target).split(':');
@@ -1292,25 +1329,33 @@ function getBootMission() {
   return 'sealing';
 }
 
-/** Draws level 2 once per era behind the loading card, so switching to it uploads and compiles nothing. */
-function warmScrubberLevel() {
+/**
+ * Draws levels 2 and 3 once per era behind the loading card, so switching to them uploads and compiles
+ * nothing. Each zone has its own shadow frustum, and which casters fall in it decides the depth programs.
+ */
+const WARM_VIEWS = {
+  scrubber: [[1, 'scrubber-core'], [0, 'scrubber-core'], [0, 'scrubber-gallery']],
+  spine: ['spine-atrium', 'spine-shaft', 'spine-spillway', 'spine-crown'].flatMap((zone) => [[1, zone], [0, zone]]),
+};
+function warmLaterLevels() {
   const era = appState.timeline;
   const zone = lighting.zone;
-  const { x, y, z } = levels.scrubber.spawn;
-  enterLevel('scrubber');
-  levels.scrubber.setWarmupVisible(true);
-  camera.position.set(x, y + 1.6, z);
-  camera.rotation.set(0, -Math.PI / 2, 0);
-  camera.updateMatrixWorld(true);
-  // Each zone has its own shadow frustum: the 2411 gallery casts leaf shadows the core does not.
-  for (const [t, shadowZone] of [[1, 'scrubber-core'], [0, 'scrubber-core'], [0, 'scrubber-gallery']]) {
-    lighting.setZone(shadowZone);
-    applyTimelineSwap(t);
-    post.setTimeline(t);
-    lighting.invalidateShadows();
-    post.render(1 / 60);
+  for (const [id, views] of Object.entries(WARM_VIEWS)) {
+    const { x, y, z } = levels[id].spawn;
+    enterLevel(id);
+    levels[id].setWarmupVisible(true);
+    camera.position.set(x, y + 1.6, z);
+    camera.rotation.set(0, -Math.PI / 2, 0);
+    camera.updateMatrixWorld(true);
+    for (const [t, shadowZone] of views) {
+      lighting.setZone(shadowZone);
+      applyTimelineSwap(t);
+      post.setTimeline(t);
+      lighting.invalidateShadows();
+      post.render(1 / 60);
+    }
+    levels[id].setWarmupVisible(false);
   }
-  levels.scrubber.setWarmupVisible(false);
   enterLevel('sealing');
   lighting.setZone(zone);
   applyTimeline(era);
@@ -1350,8 +1395,9 @@ async function boot() {
   level = loadedLevel;
   levels.sealing = loadedLevel;
   viewmodel = loadedViewmodel;
-  // Level 2 borrows level 1's textures, materials and batcher; it stays hidden until it is played.
+  // Levels 2 and 3 borrow level 1's textures, materials and batcher; they stay hidden until played.
   levels.scrubber = buildScrubberLevel({ scene, kit: loadedLevel, quality: settings.quality });
+  levels.spine = buildSpineLevel({ scene, kit: loadedLevel, quality: settings.quality });
   activeCollision = level.collision.then;
 
   // Blender prop dressing, storm, fire, fog and reflections (before warmup so shaders compile once).
@@ -1366,12 +1412,13 @@ async function boot() {
     onBeforeDepthExtra: () => {
       enemies?.setDepthProxy?.(true);
       level?.extensions?.['sealing-pod']?.setDepthProxy?.(true);
-      if (level === levels.scrubber) level.setDepthProxy(true);
+      if (level !== levels.sealing) level.setDepthProxy(true);
     },
     onAfterDepthExtra: () => {
       enemies?.setDepthProxy?.(false);
       level?.extensions?.['sealing-pod']?.setDepthProxy?.(false);
       levels.scrubber?.setDepthProxy(false);
+      levels.spine?.setDepthProxy(false);
     },
   });
 
@@ -1451,6 +1498,7 @@ async function boot() {
   };
   missions.sealing = createSealingMission({ ...missionDeps, cutscenes: cine, level: levels.sealing });
   missions.scrubber = createScrubberMission({ ...missionDeps, level: levels.scrubber });
+  missions.spine = createSpineMission({ ...missionDeps, level: levels.spine });
   mission = missions.sealing;
 
   player.teleport(
@@ -1525,7 +1573,7 @@ async function boot() {
     warmFrames: 2,
   });
 
-  warmScrubberLevel();
+  warmLaterLevels();
 
   // Clear warmup AO history before the first live frame.
   post.resetTemporalHistory();
