@@ -1,7 +1,12 @@
+import { readdirSync } from 'node:fs';
 import { defineConfig } from 'vite';
+
+// The voice lines that have been recorded. A line that has not shows as text, without a failed request.
+const voiceFiles = readdirSync(new URL('./public/assets/audio/voice', import.meta.url));
 
 export default defineConfig({
   base: '/second-hand/',
+  define: { __VOICE_FILES__: JSON.stringify(voiceFiles) },
   build: {
     target: 'es2022',
     sourcemap: false,

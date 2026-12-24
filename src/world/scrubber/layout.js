@@ -222,4 +222,4 @@ export function scrubberZoneFor(x) {
   return 'scrubber-core';
 }
 
-export const isScrubberX = (x) => x > ORIGIN_X - 40;
+export const isScrubberX = (x) => x > ORIGIN_X - 40 && x < ORIGIN_X + 200;

@@ -65,6 +65,10 @@ function ramp(param, to, now, seconds) {
   }
 }
 
+/** Lines in the script without a recording yet: their radio text shows, nothing is fetched. */
+const VOICE_FILES = typeof __VOICE_FILES__ === 'undefined' ? null : new Set(__VOICE_FILES__);
+const hasVoice = (id) => !VOICE_FILES || VOICE_FILES.has(`${id}.mp3`);
+
 export function createMusicMixer({ assetUrl, settings = null }) {
   let ctx = null;
   let musicBus = null;
@@ -440,6 +444,7 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     const waited = !running();
     requested.add(id);
     lastVoiceId = id;
+    if (!hasVoice(id)) return Promise.resolve(false);
     return load(voiceUrl(id)).then((buffer) => {
       if (buffer) loaded.add(id);
       if (!buffer || disposed || epoch !== voiceEpoch) return false;
@@ -454,6 +459,7 @@ export function createMusicMixer({ assetUrl, settings = null }) {
 
   function preloadVoices(ids) {
     for (const id of ids) {
+      if (!hasVoice(id)) continue;
       load(voiceUrl(id)).then((buffer) => buffer && loaded.add(id));
     }
   }

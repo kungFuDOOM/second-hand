@@ -26,7 +26,7 @@ const NO_SHADOW = { castShadow: false };
 const FLAT = { castShadow: false, receiveShadow: true };
 const GHOST = { castShadow: false, receiveShadow: false };
 
-function seededRandom(seed) {
+export function seededRandom(seed) {
   let s = seed >>> 0;
   return () => {
     s = (s * 1664525 + 1013904223) >>> 0;
@@ -34,7 +34,7 @@ function seededRandom(seed) {
   };
 }
 
-function signTexture(lines, { bg = '#1a2126', fg = '#f4b942', accent = null, serif = false, w = 1024, h = 320 } = {}) {
+export function signTexture(lines, { bg = '#1a2126', fg = '#f4b942', accent = null, serif = false, w = 1024, h = 320 } = {}) {
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;

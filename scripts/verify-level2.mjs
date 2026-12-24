@@ -210,7 +210,7 @@ async function playThrough(browser) {
   check(b4.climb.every((p) => p.short < 0.5) && Math.abs(b4.climb.at(-1).y - 4) < 0.1 && b4.shift, 'beat 4: the 2411 stair and ring lead to the valve', b4.climb);
   check(/Press E/.test(b4.prompt) && b4.step === 'breach' && b4.purge > 0.8 && b4.said.includes('l2_wren_purge'), 'beat 4: the valve purges the core', { prompt: b4.prompt, purge: b4.purge });
   check(b4.out && b4.squad === 4 && b4.open && b4.cleared === 'relay_airlock' && b4.said.includes('l2_wren_clear'), 'beat 4: the airlock opens on the breach squad', { squad: b4.squad, step: b4.cleared });
-  check(b4.ending && b4.shown && b4.title === 'THE SCRUBBER HALLS' && b4.buttons.length === 2 && b4.cp === null, 'beat 4: the airlock ends the level on its own card', { down: b4.down, buttons: b4.buttons, stats: b4.stats });
+  check(b4.ending && b4.shown && b4.title === 'THE SCRUBBER HALLS' && b4.buttons.length === 3 && /The Spine/.test(b4.buttons[0]) && b4.cp === null, 'beat 4: the airlock ends the level on its own card', { down: b4.down, buttons: b4.buttons, stats: b4.stats });
 
   check((await page.evaluate(() => window.__sh.programCount)) === programs, 'level 2 compiles no new shader programs');
   await close();
