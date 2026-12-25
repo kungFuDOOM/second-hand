@@ -233,6 +233,8 @@ function createBulletHoleTexture() {
  * Builds a crossed two-quad tapered ribbon geometry along Z [-0.5 .. +0.5]
  * so bullet tracers read cleanly from every viewing angle with a hot leading tip.
  */
+const RAIL_LINE_SECONDS = 0.13;
+
 function createCrossedTracerGeometry() {
   const halfW = 0.028;
   const halfL = 0.5;
@@ -574,6 +576,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     slot.end.copy(end);
     slot.length = Math.max(0.25, start.distanceTo(end));
     slot.duration = clamp(slot.length / 260, 0.042, 0.088);
+    slot.solid = false;
     bank.tracerMesh.visible = true;
     bank.tracersDirty = true;
   }
@@ -725,6 +728,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     isTarget = false,
     decal = true, // false on things that move, a hole would stay behind in the air
     timeline = 0,
+    weapon = 'smg',
   }) {
     const tl = timeline === 1 || timeline === 'NOW' ? 1 : 0;
     const bank = banks[tl];
@@ -733,7 +737,8 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     // 1. Viewmodel muzzle flash sprite + borrowed pooled world point light + rising barrel smoke wisp.
     muzzleTimer = MUZZLE_FLASH_DURATION;
     muzzleSprite.visible = true;
-    const flashScale = 20 + Math.random() * 9;
+    const isRail = weapon === 'rail';
+    const flashScale = (20 + Math.random() * 9) * (isRail ? 1.55 : 1);
     muzzleSprite.scale.set(flashScale, flashScale, 1);
     muzzleMat.rotation = Math.random() * Math.PI * 2;
     muzzleMat.opacity = 1.0;
@@ -745,12 +750,26 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     // 2. Pooled tapered HDR tracer bolt from barrel tip to impact/far point.
     if (hitPoint) {
       spawnTracer(bank, muzzlePos, hitPoint);
+      if (isRail) {
+        // A rail leaves one solid line down its whole path, and it hangs for a moment.
+        const line = bank.tracers[(bank.tracerCursor + TRACER_POOL_SIZE - 1) % TRACER_POOL_SIZE];
+        line.duration = RAIL_LINE_SECONDS;
+        line.solid = true;
+        spawnTracer(bank, muzzlePos, hitPoint);
+      }
     }
 
     // 3. Impact flash, bouncing ember sparks, billowing dust, and bounded world bullet hole decals.
     if (didHit && hitPoint && hitNormal) {
       impactsSpawned += 1;
-      if (isTarget) {
+      if (isRail) {
+        spawnImpactFlash(bank, hitPoint, hitNormal, 0.72);
+        spawnSparks(bank, hitPoint, hitNormal, 16, 1.7);
+        if (!isTarget) {
+          spawnDust(bank, hitPoint, hitNormal, 4);
+          if (decal) spawnDecal(bank, hitPoint, hitNormal);
+        }
+      } else if (isTarget) {
         spawnImpactFlash(bank, hitPoint, hitNormal, 0.44);
         spawnSparks(bank, hitPoint, hitNormal, 12, 1.3);
       } else {
@@ -813,6 +832,14 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
 
       anyTracerActive = true;
       const p = clamp(tr.age / tr.duration, 0, 1);
+      if (tr.solid) {
+        const thick = 1.5 * (1 - p) * (1 - p);
+        _dir.subVectors(tr.end, tr.start).normalize();
+        _mat.compose(_pos.copy(tr.start).lerp(tr.end, 0.5), _quat.setFromUnitVectors(_zAxis, _dir), _scale.set(thick, thick, tr.length));
+        bank.tracerMesh.setMatrixAt(i, _mat);
+        bank.tracersDirty = true;
+        continue;
+      }
       const streakLen = Math.min(tr.length * 0.44, 3.6);
       const headDist = Math.min(tr.length, tr.length * p + streakLen * 0.5);
       const tailDist = Math.max(0, headDist - streakLen);

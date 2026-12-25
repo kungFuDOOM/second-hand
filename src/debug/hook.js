@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { isScrubberX, scrubberZoneFor } from '../world/scrubber/layout.js';
 import { isSpineX, spineZoneFor } from '../world/spine/layout.js';
+import { isOldHarbourX, oldHarbourZoneFor } from '../world/harbour/layout.js';
 import { harbourZoneFor } from '../world/sealing/harbourWorks.js';
 import { PLAYER_TUNING } from '../player/player.js';
 
@@ -219,7 +220,7 @@ export function createDebugHook({
     },
 
     /**
-     * Mission loader: jump('sendoff' | 'outro' | 'l1-end' | 'scrubber' | 'scrubber:core_fight' | 'spine:shaft_climb').
+     * Mission loader: jump('sendoff' | 'outro' | 'l1-end' | 'scrubber' | 'scrubber:core_fight' | 'spine:shaft_climb' | 'harbour:sluice_gate').
      * mission.load(id, { fresh }) swaps missions the way the title and the end card do.
      */
     jump: (target) => (onJump ? onJump(target) : { ok: false, reason: 'Jump unavailable' }),
@@ -478,7 +479,9 @@ export function createDebugHook({
       const lightRig = getLighting ? getLighting() : null;
       if (lightRig?.setZone) {
         const zone =
-          isSpineX(player.pos.x)
+          isOldHarbourX(player.pos.x)
+            ? oldHarbourZoneFor(player.pos.x)
+            : isSpineX(player.pos.x)
             ? spineZoneFor(player.pos.x)
             : isScrubberX(player.pos.x)
             ? scrubberZoneFor(player.pos.x)

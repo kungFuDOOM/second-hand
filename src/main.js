@@ -21,6 +21,9 @@ import { createScrubberMission, SCRUBBER_VOICE_IDS } from './mission/scrubberHal
 import { buildScrubberLevel } from './world/scrubber/scrubberLevel.js';
 import { createSpineMission, SPINE_VOICE_IDS } from './mission/spine.js';
 import { buildSpineLevel } from './world/spine/spineLevel.js';
+import { createHarbourMission, HARBOUR_VOICE_IDS } from './mission/harbour.js';
+import { buildHarbourLevel } from './world/harbour/harbourLevel.js';
+import { HARBOUR_ZONES } from './world/harbour/layout.js';
 import { S4_SPAWNS, S4_TRIGGERS } from './world/sealing/harbourWorks.js';
 import { createEndCard } from './ui/endCard.js';
 import { createShiftSystem } from './world/shift.js';
@@ -55,7 +58,7 @@ const isTestMode = params.get('test') === '1';
 const isProfileMode = params.get('profile') === '1';
 const isFpsMode = params.get('fps') === '1';
 const missionParam = params.get('mission');
-const MISSION_IDS = ['sealing', 'scrubber', 'spine'];
+const MISSION_IDS = ['sealing', 'scrubber', 'spine', 'harbour'];
 const MISSION_STORAGE_KEY = 'sh-mission'; // last mission played, so a reload comes back to it
 const isSandboxMode = params.get('sandbox') === '1';
 // Cutscenes: off in ?test=1 sandbox runs unless ?cutscenes=1, and off everywhere with ?nocutscenes=1.
@@ -124,8 +127,8 @@ const vmCamera = new THREE.PerspectiveCamera(
 );
 
 // Runtime world references populated during async boot().
-let level = null; // the world being played: levels.sealing (Merrow), levels.scrubber or levels.spine
-const levels = { sealing: null, scrubber: null, spine: null };
+let level = null; // the world being played: levels.sealing (Merrow), levels.scrubber, levels.spine or levels.harbour
+const levels = { sealing: null, scrubber: null, spine: null, harbour: null };
 let dressing = null;
 let lighting = null;
 let atmosphere = null;
@@ -137,7 +140,7 @@ let fx = null;
 let hud = null;
 let fpsOverlay = null;
 let mission = null; // the active one of `missions`
-const missions = { sealing: null, scrubber: null, spine: null };
+const missions = { sealing: null, scrubber: null, spine: null, harbour: null };
 let sceneFx = null;
 let cine = null;
 let activeCollision = null;
@@ -306,6 +309,7 @@ function enterLevel(id) {
   levels.sealing.root.visible = inMerrow;
   levels.scrubber.setVisible(id === 'scrubber');
   levels.spine.setVisible(id === 'spine');
+  levels.harbour.setVisible(id === 'harbour');
   dressing?.setAway(inMerrow ? null : next.fogVolumes);
   if (atmosphere) atmosphere.group.visible = inMerrow;
   activeCollision = appState.timeline === 0 ? level.collision.then : level.collision.now;
@@ -339,17 +343,21 @@ function startMission(id, { fresh = false, useSavedCheckpoint = true, renderNow 
   } catch {
     // Storage can be blocked; a reload then starts at mission 1.
   }
-  hud?.setThenDate(id === 'spine' ? '1 OCT 2411' : null);
+  hud?.setThenDate(THEN_DATES[id] ?? null);
   audio.preloadVoices?.(MISSION_VOICES[id]);
   const state = mission.start({ fresh, useSavedCheckpoint, renderNow });
   hud?.sync();
   return state;
 }
 
+/** What the 2411 clock reads, where it is not the day of the Sealing. */
+const THEN_DATES = { spine: '1 OCT 2411', harbour: '19 OCT 2411' };
+
 const MISSION_VOICES = {
   sealing: [...sceneVoiceIds(CUTSCENES.sendoff), ...sceneVoiceIds(CUTSCENES.outro)],
   scrubber: SCRUBBER_VOICE_IDS,
   spine: SPINE_VOICE_IDS,
+  harbour: HARBOUR_VOICE_IDS,
 };
 
 const END_CARDS = {
@@ -378,8 +386,19 @@ const END_CARDS = {
   spine: {
     kicker: 'Merrow Arc / Mission 3',
     title: 'THE SPINE',
+    nextTitle: 'NEXT SHIFT',
+    nextText: 'The crown lift comes down on the sea wall. Voss is one floor behind.',
+    actions: [
+      { id: 'next', label: 'Next shift: Old Harbour' },
+      { id: 'replay', label: 'Replay' },
+      { id: 'select', label: 'Mission select' },
+    ],
+  },
+  harbour: {
+    kicker: 'Merrow Arc / Mission 4',
+    title: 'OLD HARBOUR',
     nextTitle: 'TO BE CONTINUED',
-    nextText: 'The crown lift is moving. Voss is one floor behind.',
+    nextText: 'The Harbour Bulkhead has shut behind Holt. Nobody has gone through it and come back to say what is there.',
     actions: [
       { id: 'replay', label: 'Replay' },
       { id: 'select', label: 'Mission select' },
@@ -506,6 +525,11 @@ events.on('playerDamaged', (ev) => {
 events.on('kill', (ev) => {
   time.hitStop(ev?.isHead ? FEEL.hitStop.headshot : FEEL.hitStop.kill);
   if (input.activeDevice === 'touch') input.vibrate(ev?.isHead ? [14, 24, 26] : 18);
+});
+
+// A rail slug that lands on a body checks the world for a frame, kill or not. A kill holds longer, above.
+events.on('railShot', (ev) => {
+  if (ev?.hit && !ev.killed) time.hitStop(FEEL.hitStop.rail);
 });
 
 // Build post-processing composer stack.
@@ -651,6 +675,7 @@ settings.onChange((state, changedKey) => {
     levels.sealing?.setQuality?.(state.quality);
     levels.scrubber?.setQuality(state.quality);
     levels.spine?.setQuality(state.quality);
+    levels.harbour?.setQuality(state.quality);
     levels.sealing?.extensions?.['sealing-pod']?.setQuality(state.quality);
     enemies?.setQuality?.(state.quality);
     viewmodel?.setQuality(state.quality);
@@ -910,10 +935,14 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60, options = {}) {
         if (raw.fire && raw.firePressed !== false) scratchCmd.firePressed = true;
         if (raw.weapon1 && raw.weapon1Pressed !== false) scratchCmd.weapon1Pressed = true;
         if (raw.weapon2 && raw.weapon2Pressed !== false) scratchCmd.weapon2Pressed = true;
+        if (raw.weapon3 && raw.weapon3Pressed !== false) scratchCmd.weapon3Pressed = true;
+        if (raw.weaponPrev && raw.weaponPrevPressed !== false) scratchCmd.weaponPrevPressed = true;
         if (raw.weaponNext && raw.weaponNextPressed !== false) scratchCmd.weaponNextPressed = true;
       } else {
         scratchCmd.weapon1Pressed = false;
         scratchCmd.weapon2Pressed = false;
+        scratchCmd.weapon3Pressed = false;
+        scratchCmd.weaponPrevPressed = false;
         scratchCmd.weaponNextPressed = false;
         scratchCmd.jumpPressed = false;
         scratchCmd.crouchPressed = false;
@@ -1137,6 +1166,7 @@ createDebugHook({
     levels.sealing?.setQuality?.(tier);
     levels.scrubber?.setQuality(tier);
     levels.spine?.setQuality(tier);
+    levels.harbour?.setQuality(tier);
     levels.sealing?.extensions?.['sealing-pod']?.setQuality(tier);
     enemies?.setQuality?.(tier);
     viewmodel?.setQuality(tier);
@@ -1258,7 +1288,7 @@ window.addEventListener('keydown', (event) => {
 
 /**
  * Debug jump (window.__sh.jump, scripts): 'sendoff', 'outro' and 'l1-end' run level 1's ending through the
- * real mission flow, 'scrubber' or 'scrubber:<step>' loads level 2, 'spine:<step>' level 3, 'sealing:<step>' level 1.
+ * real mission flow, 'scrubber' or 'scrubber:<step>' loads level 2, 'spine:<step>' level 3, 'harbour:<step>' level 4, 'sealing:<step>' level 1.
  */
 function jumpTo(target) {
   const [id, stepId] = String(target).split(':');
@@ -1330,12 +1360,13 @@ function getBootMission() {
 }
 
 /**
- * Draws levels 2 and 3 once per era behind the loading card, so switching to them uploads and compiles
+ * Draws levels 2 to 4 once per era behind the loading card, so switching to them uploads and compiles
  * nothing. Each zone has its own shadow frustum, and which casters fall in it decides the depth programs.
  */
 const WARM_VIEWS = {
   scrubber: [[1, 'scrubber-core'], [0, 'scrubber-core'], [0, 'scrubber-gallery']],
   spine: ['spine-atrium', 'spine-shaft', 'spine-spillway', 'spine-crown'].flatMap((zone) => [[1, zone], [0, zone]]),
+  harbour: HARBOUR_ZONES.flatMap((zone) => [[1, zone], [0, zone]]),
 };
 function warmLaterLevels() {
   const era = appState.timeline;
@@ -1395,9 +1426,10 @@ async function boot() {
   level = loadedLevel;
   levels.sealing = loadedLevel;
   viewmodel = loadedViewmodel;
-  // Levels 2 and 3 borrow level 1's textures, materials and batcher; they stay hidden until played.
+  // Levels 2 to 4 borrow level 1's textures, materials and batcher; they stay hidden until played.
   levels.scrubber = buildScrubberLevel({ scene, kit: loadedLevel, quality: settings.quality });
   levels.spine = buildSpineLevel({ scene, kit: loadedLevel, quality: settings.quality });
+  levels.harbour = buildHarbourLevel({ scene, kit: loadedLevel, quality: settings.quality, settings, audio, getTimeline: () => appState.timeline });
   activeCollision = level.collision.then;
 
   // Blender prop dressing, storm, fire, fog and reflections (before warmup so shaders compile once).
@@ -1419,6 +1451,7 @@ async function boot() {
       level?.extensions?.['sealing-pod']?.setDepthProxy?.(false);
       levels.scrubber?.setDepthProxy(false);
       levels.spine?.setDepthProxy(false);
+      levels.harbour?.setDepthProxy(false);
     },
   });
 
@@ -1499,6 +1532,7 @@ async function boot() {
   missions.sealing = createSealingMission({ ...missionDeps, cutscenes: cine, level: levels.sealing });
   missions.scrubber = createScrubberMission({ ...missionDeps, level: levels.scrubber });
   missions.spine = createSpineMission({ ...missionDeps, level: levels.spine });
+  missions.harbour = createHarbourMission({ ...missionDeps, level: levels.harbour });
   mission = missions.sealing;
 
   player.teleport(

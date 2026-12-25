@@ -292,6 +292,67 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
       Object.freeze({ position: [927.6, 22.6, 0.6], color: '#46e0d8', intensity: 70.0, distance: 18, decay: 2, flicker: 0.02 }),
     ]),
   }),
+  // Level 4, Old Harbour: open sky, so the storm key does the work and the lamps only mark the way.
+  'l4-quay': Object.freeze({
+    keyIntensity: 1.5,
+    hemiIntensity: 0.62,
+    envIntensity: 0.6,
+    fogColor: '#232d34',
+    fogDensity: 0.0125,
+    shadowTarget: Object.freeze([1218, 0, 0]),
+    shadowBounds: Object.freeze([-24, 24, 20, -20]),
+    points: Object.freeze([
+      Object.freeze({ position: [1206, 4.2, -8], color: '#ff9440', intensity: 80, distance: 20, decay: 2, flicker: 0.05 }),
+      Object.freeze({ position: [1233, 4.2, 6], color: '#ff9440', intensity: 80, distance: 20, decay: 2, flicker: 0.05 }),
+      Object.freeze({ position: [1222, 5.4, -11.8], color: '#8ad2ff', intensity: 90, distance: 24, decay: 2, flicker: 0.016 }),
+      Object.freeze({ position: [1216.5, 2.4, 3], color: '#5aa8c8', intensity: 40, distance: 16, decay: 2, flicker: 0.02 }),
+    ]),
+  }),
+  'l4-docks': Object.freeze({
+    keyIntensity: 1.5,
+    hemiIntensity: 0.62,
+    envIntensity: 0.6,
+    fogColor: '#232d34',
+    fogDensity: 0.0125,
+    shadowTarget: Object.freeze([1255, 0, 0]),
+    shadowBounds: Object.freeze([-24, 24, 20, -20]),
+    points: Object.freeze([
+      Object.freeze({ position: [1241, 4.2, -8], color: '#ff9440', intensity: 80, distance: 20, decay: 2, flicker: 0.05 }),
+      Object.freeze({ position: [1270, 4.2, 7], color: '#ff9440', intensity: 85, distance: 20, decay: 2, flicker: 0.05 }),
+      Object.freeze({ position: [1258, 8.6, 11], color: '#8ad2ff', intensity: 95, distance: 24, decay: 2, flicker: 0.016 }),
+      Object.freeze({ position: [1255, 2.4, -3], color: '#5aa8c8', intensity: 45, distance: 18, decay: 2, flicker: 0.02 }),
+    ]),
+  }),
+  'l4-lock': Object.freeze({
+    keyIntensity: 1.5,
+    hemiIntensity: 0.62,
+    envIntensity: 0.6,
+    fogColor: '#232d34',
+    fogDensity: 0.0125,
+    shadowTarget: Object.freeze([1287, 0, 0]),
+    shadowBounds: Object.freeze([-22, 22, 20, -20]),
+    points: Object.freeze([
+      Object.freeze({ position: [1279, 4.2, -8], color: '#ff9440', intensity: 80, distance: 20, decay: 2, flicker: 0.05 }),
+      Object.freeze({ position: [1296, 6.2, 12.6], color: '#ff9440', intensity: 75, distance: 18, decay: 2, flicker: 0.05 }),
+      Object.freeze({ position: [1292, 5.4, -11.8], color: '#8ad2ff', intensity: 90, distance: 24, decay: 2, flicker: 0.016 }),
+      Object.freeze({ position: [1287.5, 2.2, 0], color: '#5aa8c8', intensity: 40, distance: 16, decay: 2, flicker: 0.02 }),
+    ]),
+  }),
+  'l4-sluice': Object.freeze({
+    keyIntensity: 1.5,
+    hemiIntensity: 0.62,
+    envIntensity: 0.6,
+    fogColor: '#232d34',
+    fogDensity: 0.0125,
+    shadowTarget: Object.freeze([1317, 0, 0]),
+    shadowBounds: Object.freeze([-24, 24, 20, -20]),
+    points: Object.freeze([
+      Object.freeze({ position: [1303.4, 4.2, 10], color: '#ff9440', intensity: 80, distance: 20, decay: 2, flicker: 0.05 }),
+      Object.freeze({ position: [1329.6, 4.2, -6], color: '#ff9440', intensity: 80, distance: 20, decay: 2, flicker: 0.05 }),
+      Object.freeze({ position: [1316, 9.4, -11.4], color: '#8ad2ff', intensity: 120, distance: 28, decay: 2, flicker: 0.016 }),
+      Object.freeze({ position: [1324, -1.6, 0], color: '#46e0d8', intensity: 50, distance: 15, decay: 2, flicker: 0.02 }),
+    ]),
+  }),
 });
 
 const THEN_ARCADE_POINTS = Object.freeze([
@@ -463,6 +524,71 @@ const THEN_ZONE_OVERRIDES = Object.freeze({
       Object.freeze({ position: [920, 20.6, 0], color: '#ffe0b0', intensity: 10.0, distance: 12, decay: 2 }),
       Object.freeze({ position: [925, 22.0, -6], color: '#ffcf90', intensity: 12.0, distance: 14, decay: 2 }),
       Object.freeze({ position: [927, 21.6, 5], color: '#ffd29a', intensity: 12.0, distance: 14, decay: 2 }),
+    ]),
+  }),
+  // Level 4, Old Harbour in October: a lower, redder sun and less sky fill, so pale stone and leaves keep their colour.
+  'l4-quay': Object.freeze({
+    keyColor: '#ffd3a0',
+    keyIntensity: 2.45,
+    hemiIntensity: 0.56,
+    envIntensity: 0.56,
+    fogColor: '#c3cdcc',
+    fogDensity: 0.0042,
+    shadowTarget: Object.freeze([1218, 0, 0]),
+    shadowBounds: Object.freeze([-24, 24, 20, -20]),
+    points: Object.freeze([
+      Object.freeze({ position: [1205.6, 4.4, -19], color: '#ffc27a', intensity: 22, distance: 16, decay: 2 }),
+      Object.freeze({ position: [1217, 4.4, -19], color: '#ffc27a', intensity: 22, distance: 16, decay: 2 }),
+      Object.freeze({ position: [1228, 4.4, -19], color: '#ffc27a', intensity: 22, distance: 16, decay: 2 }),
+      Object.freeze({ position: [1231.4, 3.6, 10.4], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
+    ]),
+  }),
+  'l4-docks': Object.freeze({
+    keyColor: '#ffd3a0',
+    keyIntensity: 2.45,
+    hemiIntensity: 0.56,
+    envIntensity: 0.56,
+    fogColor: '#c3cdcc',
+    fogDensity: 0.0042,
+    shadowTarget: Object.freeze([1255, 0, 0]),
+    shadowBounds: Object.freeze([-24, 24, 20, -20]),
+    points: Object.freeze([
+      Object.freeze({ position: [1240, 3.6, -9], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
+      Object.freeze({ position: [1243.8, 3.6, 6.2], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
+      Object.freeze({ position: [1266.6, 3.6, -10], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
+      Object.freeze({ position: [1266.8, 3.6, 9.2], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
+    ]),
+  }),
+  'l4-lock': Object.freeze({
+    keyColor: '#ffd3a0',
+    keyIntensity: 2.45,
+    hemiIntensity: 0.56,
+    envIntensity: 0.56,
+    fogColor: '#c3cdcc',
+    fogDensity: 0.0042,
+    shadowTarget: Object.freeze([1287, 0, 0]),
+    shadowBounds: Object.freeze([-22, 22, 20, -20]),
+    points: Object.freeze([
+      Object.freeze({ position: [1279, 3.6, -8.2], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
+      Object.freeze({ position: [1279, 3.6, 8.4], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
+      Object.freeze({ position: [1290.4, 2.8, -11.6], color: '#ffc27a', intensity: 12, distance: 12, decay: 2 }),
+      Object.freeze({ position: [1295.6, 3.6, 9.8], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
+    ]),
+  }),
+  'l4-sluice': Object.freeze({
+    keyColor: '#ffd3a0',
+    keyIntensity: 2.45,
+    hemiIntensity: 0.56,
+    envIntensity: 0.56,
+    fogColor: '#c3cdcc',
+    fogDensity: 0.0042,
+    shadowTarget: Object.freeze([1317, 0, 0]),
+    shadowBounds: Object.freeze([-24, 24, 20, -20]),
+    points: Object.freeze([
+      Object.freeze({ position: [1304.8, 3.6, -9.2], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
+      Object.freeze({ position: [1304.8, 3.6, 9.4], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
+      Object.freeze({ position: [1316, -1.4, 0], color: '#ffdcae', intensity: 14, distance: 15, decay: 2 }),
+      Object.freeze({ position: [1329.5, -1.8, 0], color: '#ffc27a', intensity: 12, distance: 10, decay: 2 }),
     ]),
   }),
 });
@@ -917,6 +1043,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     const preset = TIMELINE_PRESETS[t];
     const override = t === 1 ? NOW_ZONE_OVERRIDES[currentZone] : THEN_ZONE_OVERRIDES[currentZone];
 
+    keyLight.color.set(override?.keyColor ?? preset.key.color);
     keyLight.intensity = override?.keyIntensity ?? preset.key.intensity;
     hemiLight.intensity = override?.hemiIntensity ?? preset.hemi.intensity;
     scene.environmentIntensity = override?.envIntensity ?? preset.envIntensity;

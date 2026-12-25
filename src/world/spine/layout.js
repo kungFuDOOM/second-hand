@@ -358,4 +358,4 @@ export function fallLimitFor(x) {
   return CROWN_Y - 3;
 }
 
-export const isSpineX = (x) => x > ORIGIN_X - 40;
+export const isSpineX = (x) => x > ORIGIN_X - 40 && x < ORIGIN_X + 200;
