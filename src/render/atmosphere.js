@@ -49,24 +49,27 @@ THREE.ShaderChunk.fog_fragment = /* glsl */ `
     float shDist = length(shRay);
     vec3 shDir = shRay / max(shDist, 1e-3);
     float shRun = max(shDist - 4.0, 0.0);
+    // Old Harbour (x > 1000) is open air: thinner, darker haze, so its lamps and shadows keep their contrast.
+    float shOpen = step(1000.0, cameraPosition.x);
     float shLow = exp(-0.55 * max(mix(cameraPosition.y, vFogWorld.y, 0.65), 0.0));
     if (fogColor.g < 0.2) {
       float shOut = smoothstep(-22.0, -17.0, vFogWorld.x);
-      float shOd = shRun * (0.0026 + 0.0085 * shLow) * (0.6 + 0.4 * shOut);
-      fogFactor = min(1.0 - (1.0 - fogFactor) * exp(-shOd), 0.46);
+      float shOd = shRun * (0.0026 + 0.0085 * shLow) * (0.6 + 0.4 * shOut) * mix(1.0, 0.45, shOpen);
+      fogFactor = min(1.0 - (1.0 - fogFactor) * exp(-shOd), mix(0.46, 0.4, shOpen));
       vec3 shCool = mix(vec3(0.022, 0.046, 0.082), vec3(0.052, 0.092, 0.160), smoothstep(1.0, 11.0, vFogWorld.y));
+      shCool = mix(shCool, shCool * vec3(0.34, 0.32, 0.3), shOpen);
       float shFire = max(
         max(1.0 - length(vFogWorld.xz - vec2(-14.5, 6.0)) / 15.0, 1.0 - length(vFogWorld.xz - vec2(15.6, 7.0)) / 14.0),
         max(1.0 - length(vFogWorld.xz - vec2(-17.0, -4.6)) / 11.0, 1.0 - length(vFogWorld.xz - vec2(-8.0, -1.2)) / 9.0)
       );
-      shFire = max(shFire, 0.0) * exp(-0.22 * max(vFogWorld.y, 0.0)) * shOut;
+      shFire = max(shFire, 0.0) * exp(-0.22 * max(vFogWorld.y, 0.0)) * shOut * (1.0 - shOpen);
       shHaze = max(fogColor, mix(shCool, vec3(0.30, 0.115, 0.032), min(shFire * 1.25, 1.0)));
     } else {
       // Golden in-scatter toward the sun (matches the THEN key direction), cool blue depth away from it.
-      float shSun = pow(max(dot(shDir, vec3(-0.589, 0.700, -0.405)) * 0.5 + 0.5, 0.0), 3.0);
-      float shOd = max(shDist - 7.0, 0.0) * (0.0022 + 0.0062 * shLow);
-      fogFactor = min(1.0 - (1.0 - fogFactor) * exp(-shOd), 0.62);
-      shHaze = mix(vec3(0.20, 0.42, 0.80), vec3(1.05, 0.70, 0.38), smoothstep(0.08, 0.62, shSun));
+      float shSun = pow(max(dot(shDir, mix(vec3(-0.589, 0.700, -0.405), vec3(-0.714, 0.500, -0.491), shOpen)) * 0.5 + 0.5, 0.0), 3.0);
+      float shOd = max(shDist - mix(7.0, 16.0, shOpen), 0.0) * (0.0022 + 0.0062 * shLow) * mix(1.0, 0.5, shOpen);
+      fogFactor = min(1.0 - (1.0 - fogFactor) * exp(-shOd), mix(0.62, 0.42, shOpen));
+      shHaze = mix(mix(vec3(0.20, 0.42, 0.80), vec3(0.24, 0.31, 0.44), shOpen), mix(vec3(1.05, 0.70, 0.38), vec3(0.98, 0.56, 0.25), shOpen), smoothstep(0.08, 0.62, shSun));
     }
   }
   gl_FragColor.rgb = mix( gl_FragColor.rgb, shHaze, fogFactor );

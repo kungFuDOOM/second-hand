@@ -201,7 +201,7 @@ const ZONES = {
   copingNorth: area(107, 131.4, -12.8, -7.8),
   copingEast: area(127, 131.4, -12.8, 12.8),
   copingSouth: area(107, 131.4, 7.8, 12.8),
-  dock: area(106.8, 125.4, -6.2, 3.6),
+  dock: area(106.8, 125.0, -6.2, 3.6),
   pump: area(107, 131.4, -17.8, -7.8),
   gate: area(94, 105.2, -11.4, 11.4),
 };
@@ -283,45 +283,45 @@ export const ENEMY_SPECS = Object.freeze({
 // ---------------------------------------------------------------------------------------------
 const cover = (id, timeline, x0, z0, x1, z1, kind, h = 1.15, y = 0) => Object.freeze({ id, timeline, ...area(x0, x1, z0, z1), y, h, kind });
 export const COVER = Object.freeze([
-  cover('q1', NOW, 10.4, -7.6, 11.1, -5.2, 'barrier'),
+  cover('q1', NOW, 10.4, -7.6, 11.1, -5.2, 'sandbags'),
   cover('q2', NOW, 10.4, 3.0, 11.1, 5.4, 'barrier'),
-  cover('q3', NOW, 21.4, -8.6, 22.1, -6.2, 'barrier'),
+  cover('q3', NOW, 21.4, -8.6, 22.1, -6.2, 'cast'),
   cover('q4', NOW, 21.6, 0.4, 22.3, 2.8, 'barrier'),
   cover('q5', NOW, 28.6, -5.2, 31.0, -3.8, 'crate', 1.25),
-  cover('q6', NOW, 28.4, 8.4, 29.1, 10.8, 'barrier'),
+  cover('q6', NOW, 28.4, 8.4, 29.1, 10.8, 'sandbags'),
   cover('q7', THEN, 6.0, -8.8, 7.6, -4.6, 'planter', 0.95),
   cover('q8', THEN, 6.0, 4.6, 7.6, 8.8, 'planter', 0.95),
   cover('q9', THEN, 15.6, -2.0, 17.2, 1.4, 'timber'),
   cover('q10', THEN, 18.0, 8.4, 19.6, 11.6, 'planter', 0.95),
   cover('q11', THEN, 30.4, 1.0, 31.4, 3.4, 'timber'),
   cover('d1', NOW, 42.4, -5.6, 43.1, -3.2, 'barrier'),
-  cover('d2', NOW, 42.4, 2.6, 43.1, 5.0, 'barrier'),
+  cover('d2', NOW, 42.4, 2.6, 43.1, 5.0, 'cast'),
   cover('d3', THEN, 41.4, -6.4, 43.4, -4.6, 'timber'),
   cover('d4', THEN, 40.4, 2.4, 42.0, 5.4, 'planter', 0.95),
-  cover('d5', NOW, 68.0, -6.8, 68.7, -4.4, 'barrier'),
+  cover('d5', NOW, 68.0, -6.8, 68.7, -4.4, 'winch'),
   cover('d6', NOW, 68.0, 3.0, 68.7, 5.4, 'barrier'),
   cover('d7', THEN, 67.8, -9.6, 69.4, -6.2, 'planter', 0.95),
   cover('d8', THEN, 67.6, 3.6, 68.8, 6.4, 'timber'),
-  cover('l1', NOW, 81.2, -4.0, 81.9, -1.6, 'barrier'),
-  cover('l2', NOW, 81.2, 2.2, 81.9, 4.6, 'barrier'),
+  cover('l1', NOW, 81.2, -4.0, 81.9, -1.6, 'cast'),
+  cover('l2', NOW, 81.2, 2.2, 81.9, 4.6, 'sandbags'),
   cover('l3', NOW, 86.4, -8.4, 87.1, -6.0, 'barrier'),
   cover('l4', NOW, 86.4, 6.2, 88.6, 7.6, 'crate', 1.25),
-  cover('l5', NOW, 92.0, -6.2, 92.7, -4.2, 'barrier'),
-  cover('l6', NOW, 92.2, 5.2, 92.9, 7.6, 'barrier'),
+  cover('l5', NOW, 92.0, -6.2, 92.7, -4.2, 'cast'),
+  cover('l6', NOW, 92.2, 5.2, 92.9, 7.6, 'winch'),
   cover('l7', NOW, 95.4, -1.2, 96.1, 1.2, 'barrier'),
   cover('l8', THEN, 80.0, -6.8, 81.6, -3.4, 'planter', 0.95),
   cover('l9', THEN, 80.0, 3.4, 81.6, 6.8, 'planter', 0.95),
   cover('l10', THEN, 86.4, -1.6, 88.2, 0.4, 'timber'),
   cover('l11', THEN, 90.0, 5.6, 91.4, 8.4, 'planter', 0.95),
   cover('l12', THEN, 93.0, -5.6, 94.4, -3.0, 'timber'),
-  cover('s1', NOW, 104.0, -6.4, 104.7, -4.0, 'barrier'),
-  cover('s2', NOW, 104.0, 1.0, 104.7, 3.4, 'barrier'),
+  cover('s1', NOW, 104.0, -6.4, 104.7, -4.0, 'cast'),
+  cover('s2', NOW, 104.0, 1.0, 104.7, 3.4, 'sandbags'),
   cover('s3', NOW, 111.4, -10.8, 112.1, -8.6, 'barrier'),
-  cover('s4', NOW, 111.4, 9.0, 112.1, 11.4, 'barrier'),
+  cover('s4', NOW, 111.4, 9.0, 112.1, 11.4, 'cast'),
   cover('s5', NOW, 119.4, 8.4, 121.6, 9.8, 'crate', 1.25),
-  cover('s6', NOW, 127.6, -1.4, 128.3, 1.0, 'barrier'),
+  cover('s6', NOW, 127.6, -1.4, 128.3, 1.0, 'sandbags'),
   cover('s7', NOW, 118.0, -4.4, 118.7, -2.0, 'barrier', 1.15, DOCK_Y),
-  cover('s8', NOW, 121.0, 0.6, 121.7, 3.0, 'barrier', 1.15, DOCK_Y),
+  cover('s8', NOW, 121.0, 0.6, 121.7, 3.0, 'winch', 1.15, DOCK_Y),
   cover('s9', THEN, 103.0, -8.4, 104.6, -5.2, 'planter', 0.95),
   cover('s10', THEN, 103.0, 5.2, 104.6, 8.4, 'planter', 0.95),
   cover('s11', THEN, 112.6, 9.4, 114.6, 11.0, 'timber'),
@@ -350,7 +350,10 @@ export const FOG_VOLUMES = Object.freeze([
 export const HARBOUR_ZONES = Object.freeze(['l4-quay', 'l4-docks', 'l4-lock', 'l4-sluice']);
 /** Which of the four built sections a world x is in, for culling. */
 export const sectionFor = (x) => (x < X(36.3) ? 0 : x < X(74.3) ? 1 : x < X(100.3) ? 2 : 3);
-export const oldHarbourZoneFor = (x) => HARBOUR_ZONES[sectionFor(x)];
+/** Below the coping in the drained dock the light is the pit's own. */
+const PIT_ZONE = 'l4-pit';
+export const HARBOUR_LIGHT_ZONES = Object.freeze([...HARBOUR_ZONES, PIT_ZONE]);
+export const oldHarbourZoneFor = (x, y = 0) => (y < -1.6 && x > DOCK.minX ? PIT_ZONE : HARBOUR_ZONES[sectionFor(x)]);
 /** The walking level the ground mist lies on. */
 export const mistFloorFor = () => 0;
 

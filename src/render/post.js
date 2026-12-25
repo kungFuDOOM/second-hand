@@ -26,6 +26,8 @@ const REDUCED_FLASH_CA_PEAK = 0.0024;
 const EXIT_CA_SNAP = 0.0042;
 const LOCKOUT_CA_SNAP = 0.0028;
 
+const AO_DEFAULT = Object.freeze({ radius: 0.62, scale: 1.08, blend: 0.78 });
+
 /**
  * Half-resolution GTAOPass wrapper so world ambient occlusion stays fast
  * while full-res color is preserved by the blend pass.
@@ -37,12 +39,12 @@ class HalfResGTAOPass extends GTAOPass {
     super(scene, camera, halfW, halfH);
 
     this.output = GTAOPass.OUTPUT.Default;
-    this.blendIntensity = 0.78;
+    this.blendIntensity = AO_DEFAULT.blend;
     this.updateGtaoMaterial({
-      radius: 0.62,
+      radius: AO_DEFAULT.radius,
       distanceExponent: 1.55,
       thickness: 1.35,
-      scale: 1.08,
+      scale: AO_DEFAULT.scale,
       samples: 14,
       distanceFallOff: 1.0,
       screenSpaceRadius: false,
@@ -139,6 +141,7 @@ const GradeShader = {
     uTickStepDecay: { value: 0.0 },
     uChromaticFringe: { value: BASE_CA },
     uVignette: { value: 0.10 },
+    uLook: { value: new THREE.Vector4(0, 0, 0, 0) }, // per level: contrast, split tone, vignette, gain
     uFlashScale: { value: 1.0 },
     uCaScale: { value: 1.0 },
     uLowHealth: { value: 0.0 },
@@ -171,6 +174,7 @@ const GradeShader = {
     uniform float uTickStepDecay;
     uniform float uChromaticFringe;
     uniform float uVignette;
+    uniform vec4 uLook;
     uniform float uFlashScale;
     uniform float uCaScale;
     uniform float uLowHealth;
@@ -259,6 +263,8 @@ const GradeShader = {
         color *= 1.0 + (ratio - 1.0) * 0.38;
       }
 
+      color *= 1.0 + uLook.w;
+
       // Split tone (luma-neutral): cool shadows against warm highlights.
       // THEN cobalt / Mediterranean gold, NOW petrol teal / sodium amber.
       float luma = dot(color, LUMA);
@@ -270,6 +276,7 @@ const GradeShader = {
       vec3 shadowTint = mix(vec3(0.88, 0.98, 1.17), vec3(0.80, 0.98, 1.20), isNow);
       vec3 hiTint = mix(vec3(1.13, 1.02, 0.84), vec3(1.17, 1.00, 0.80), isNow);
       vec3 split = mix(vec3(1.0), shadowTint, shadowMask) * mix(vec3(1.0), hiTint, hiMask);
+      split = mix(vec3(1.0), split, 1.0 + uLook.y);
       color *= split / mix(1.0, dot(split, LUMA), 0.85);
       // Warm/cold separation: push each pixel further toward the side it already leans to.
       float sep = warmth * mix(0.07, 0.11, isNow);
@@ -278,7 +285,7 @@ const GradeShader = {
       // Filmic S-curve in stops around mid-grey: deepens low-mids harder than it lifts highlights.
       // The boost fades out away from the pivot, so unlike a linear contrast it can never clip to zero.
       float lumaIn = max(dot(color, LUMA), 1e-5);
-      float contrastAmt = mix(mix(0.42, 0.62, isHigh), mix(0.46, 0.78, isHigh), isNow);
+      float contrastAmt = mix(mix(0.42, 0.62, isHigh), mix(0.46, 0.78, isHigh), isNow) + uLook.x;
       float stops = log2(lumaIn / 0.21);
       color *= exp2(stops * contrastAmt * mix(1.0, 0.55, step(0.0, stops)) * exp(-stops * stops * 0.08));
 
@@ -372,7 +379,7 @@ const GradeShader = {
       // Cinematic vignette.
       float baseVig = mix(0.06, uVignette, isHigh);
       float nowVigBoost = mix(0.06, 0.145, isHigh);
-      float activeVignette = mix(baseVig, baseVig + nowVigBoost, isNow);
+      float activeVignette = mix(baseVig, baseVig + nowVigBoost, isNow) + uLook.z;
       float vig = 1.0 - smoothstep(0.18, 0.76, distSq) * activeVignette;
       color *= vig;
 
@@ -583,6 +590,18 @@ export function createPostStack({
     bloomPass.strength = bloomBase + bloom * Math.max(0.25, scale);
   }
 
+  /**
+   * A level's own grade, bloom and ambient occlusion: { ao: { radius, scale, blend }, now, then }. Uniforms
+   * only, so nothing recompiles. Without one, or for what it leaves out, the defaults hold.
+   */
+  let look = null;
+  function setLook(next = null) {
+    look = next;
+    gtaoPass.blendIntensity = look?.ao?.blend ?? AO_DEFAULT.blend;
+    gtaoPass.updateGtaoMaterial({ radius: look?.ao?.radius ?? AO_DEFAULT.radius, scale: look?.ao?.scale ?? AO_DEFAULT.scale });
+    setTimeline(gradePass.uniforms.uTimeline.value);
+  }
+
   function setTimeline(timeline) {
     const t = timeline >= 0.5 ? 1.0 : 0.0;
     gradePass.uniforms.uTimeline.value = t;
@@ -600,6 +619,10 @@ export function createPostStack({
       bloomPass.radius = 0.5;
       bloomPass.threshold = 1.58;
     }
+    const own = t >= 0.5 ? look?.now : look?.then;
+    if (own?.bloom) bloomBase = own.bloom;
+    if (own?.bloomThreshold) bloomPass.threshold = own.bloomThreshold;
+    gradePass.uniforms.uLook.value.set(own?.contrast ?? 0, own?.split ?? 0, own?.vignette ?? 0, own?.gain ?? 0);
     bloomPass.strength = bloomBase;
   }
 
@@ -909,6 +932,7 @@ export function createPostStack({
     setLowHealth,
     setDeathFade,
     setScenePulse,
+    setLook,
     triggerShiftEffects,
     triggerExitCue,
     tickEffects,

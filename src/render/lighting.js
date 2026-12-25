@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { HARBOUR_NOW_LIGHTS, HARBOUR_THEN_LIGHTS, hazardPulse } from './harbourLights.js';
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
 const LAYER_THEN = 1;
@@ -292,67 +293,8 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
       Object.freeze({ position: [927.6, 22.6, 0.6], color: '#46e0d8', intensity: 70.0, distance: 18, decay: 2, flicker: 0.02 }),
     ]),
   }),
-  // Level 4, Old Harbour: open sky, so the storm key does the work and the lamps only mark the way.
-  'l4-quay': Object.freeze({
-    keyIntensity: 1.5,
-    hemiIntensity: 0.62,
-    envIntensity: 0.6,
-    fogColor: '#232d34',
-    fogDensity: 0.0125,
-    shadowTarget: Object.freeze([1218, 0, 0]),
-    shadowBounds: Object.freeze([-24, 24, 20, -20]),
-    points: Object.freeze([
-      Object.freeze({ position: [1206, 4.2, -8], color: '#ff9440', intensity: 80, distance: 20, decay: 2, flicker: 0.05 }),
-      Object.freeze({ position: [1233, 4.2, 6], color: '#ff9440', intensity: 80, distance: 20, decay: 2, flicker: 0.05 }),
-      Object.freeze({ position: [1222, 5.4, -11.8], color: '#8ad2ff', intensity: 90, distance: 24, decay: 2, flicker: 0.016 }),
-      Object.freeze({ position: [1216.5, 2.4, 3], color: '#5aa8c8', intensity: 40, distance: 16, decay: 2, flicker: 0.02 }),
-    ]),
-  }),
-  'l4-docks': Object.freeze({
-    keyIntensity: 1.5,
-    hemiIntensity: 0.62,
-    envIntensity: 0.6,
-    fogColor: '#232d34',
-    fogDensity: 0.0125,
-    shadowTarget: Object.freeze([1255, 0, 0]),
-    shadowBounds: Object.freeze([-24, 24, 20, -20]),
-    points: Object.freeze([
-      Object.freeze({ position: [1241, 4.2, -8], color: '#ff9440', intensity: 80, distance: 20, decay: 2, flicker: 0.05 }),
-      Object.freeze({ position: [1270, 4.2, 7], color: '#ff9440', intensity: 85, distance: 20, decay: 2, flicker: 0.05 }),
-      Object.freeze({ position: [1258, 8.6, 11], color: '#8ad2ff', intensity: 95, distance: 24, decay: 2, flicker: 0.016 }),
-      Object.freeze({ position: [1255, 2.4, -3], color: '#5aa8c8', intensity: 45, distance: 18, decay: 2, flicker: 0.02 }),
-    ]),
-  }),
-  'l4-lock': Object.freeze({
-    keyIntensity: 1.5,
-    hemiIntensity: 0.62,
-    envIntensity: 0.6,
-    fogColor: '#232d34',
-    fogDensity: 0.0125,
-    shadowTarget: Object.freeze([1287, 0, 0]),
-    shadowBounds: Object.freeze([-22, 22, 20, -20]),
-    points: Object.freeze([
-      Object.freeze({ position: [1279, 4.2, -8], color: '#ff9440', intensity: 80, distance: 20, decay: 2, flicker: 0.05 }),
-      Object.freeze({ position: [1296, 6.2, 12.6], color: '#ff9440', intensity: 75, distance: 18, decay: 2, flicker: 0.05 }),
-      Object.freeze({ position: [1292, 5.4, -11.8], color: '#8ad2ff', intensity: 90, distance: 24, decay: 2, flicker: 0.016 }),
-      Object.freeze({ position: [1287.5, 2.2, 0], color: '#5aa8c8', intensity: 40, distance: 16, decay: 2, flicker: 0.02 }),
-    ]),
-  }),
-  'l4-sluice': Object.freeze({
-    keyIntensity: 1.5,
-    hemiIntensity: 0.62,
-    envIntensity: 0.6,
-    fogColor: '#232d34',
-    fogDensity: 0.0125,
-    shadowTarget: Object.freeze([1317, 0, 0]),
-    shadowBounds: Object.freeze([-24, 24, 20, -20]),
-    points: Object.freeze([
-      Object.freeze({ position: [1303.4, 4.2, 10], color: '#ff9440', intensity: 80, distance: 20, decay: 2, flicker: 0.05 }),
-      Object.freeze({ position: [1329.6, 4.2, -6], color: '#ff9440', intensity: 80, distance: 20, decay: 2, flicker: 0.05 }),
-      Object.freeze({ position: [1316, 9.4, -11.4], color: '#8ad2ff', intensity: 120, distance: 28, decay: 2, flicker: 0.016 }),
-      Object.freeze({ position: [1324, -1.6, 0], color: '#46e0d8', intensity: 50, distance: 15, decay: 2, flicker: 0.02 }),
-    ]),
-  }),
+  // Level 4, Old Harbour.
+  ...HARBOUR_NOW_LIGHTS,
 });
 
 const THEN_ARCADE_POINTS = Object.freeze([
@@ -526,71 +468,8 @@ const THEN_ZONE_OVERRIDES = Object.freeze({
       Object.freeze({ position: [927, 21.6, 5], color: '#ffd29a', intensity: 12.0, distance: 14, decay: 2 }),
     ]),
   }),
-  // Level 4, Old Harbour in October: a lower, redder sun and less sky fill, so pale stone and leaves keep their colour.
-  'l4-quay': Object.freeze({
-    keyColor: '#ffd3a0',
-    keyIntensity: 2.45,
-    hemiIntensity: 0.56,
-    envIntensity: 0.56,
-    fogColor: '#c3cdcc',
-    fogDensity: 0.0042,
-    shadowTarget: Object.freeze([1218, 0, 0]),
-    shadowBounds: Object.freeze([-24, 24, 20, -20]),
-    points: Object.freeze([
-      Object.freeze({ position: [1205.6, 4.4, -19], color: '#ffc27a', intensity: 22, distance: 16, decay: 2 }),
-      Object.freeze({ position: [1217, 4.4, -19], color: '#ffc27a', intensity: 22, distance: 16, decay: 2 }),
-      Object.freeze({ position: [1228, 4.4, -19], color: '#ffc27a', intensity: 22, distance: 16, decay: 2 }),
-      Object.freeze({ position: [1231.4, 3.6, 10.4], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
-    ]),
-  }),
-  'l4-docks': Object.freeze({
-    keyColor: '#ffd3a0',
-    keyIntensity: 2.45,
-    hemiIntensity: 0.56,
-    envIntensity: 0.56,
-    fogColor: '#c3cdcc',
-    fogDensity: 0.0042,
-    shadowTarget: Object.freeze([1255, 0, 0]),
-    shadowBounds: Object.freeze([-24, 24, 20, -20]),
-    points: Object.freeze([
-      Object.freeze({ position: [1240, 3.6, -9], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
-      Object.freeze({ position: [1243.8, 3.6, 6.2], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
-      Object.freeze({ position: [1266.6, 3.6, -10], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
-      Object.freeze({ position: [1266.8, 3.6, 9.2], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
-    ]),
-  }),
-  'l4-lock': Object.freeze({
-    keyColor: '#ffd3a0',
-    keyIntensity: 2.45,
-    hemiIntensity: 0.56,
-    envIntensity: 0.56,
-    fogColor: '#c3cdcc',
-    fogDensity: 0.0042,
-    shadowTarget: Object.freeze([1287, 0, 0]),
-    shadowBounds: Object.freeze([-22, 22, 20, -20]),
-    points: Object.freeze([
-      Object.freeze({ position: [1279, 3.6, -8.2], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
-      Object.freeze({ position: [1279, 3.6, 8.4], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
-      Object.freeze({ position: [1290.4, 2.8, -11.6], color: '#ffc27a', intensity: 12, distance: 12, decay: 2 }),
-      Object.freeze({ position: [1295.6, 3.6, 9.8], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
-    ]),
-  }),
-  'l4-sluice': Object.freeze({
-    keyColor: '#ffd3a0',
-    keyIntensity: 2.45,
-    hemiIntensity: 0.56,
-    envIntensity: 0.56,
-    fogColor: '#c3cdcc',
-    fogDensity: 0.0042,
-    shadowTarget: Object.freeze([1317, 0, 0]),
-    shadowBounds: Object.freeze([-24, 24, 20, -20]),
-    points: Object.freeze([
-      Object.freeze({ position: [1304.8, 3.6, -9.2], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
-      Object.freeze({ position: [1304.8, 3.6, 9.4], color: '#ffc27a', intensity: 9, distance: 12, decay: 2 }),
-      Object.freeze({ position: [1316, -1.4, 0], color: '#ffdcae', intensity: 14, distance: 15, decay: 2 }),
-      Object.freeze({ position: [1329.5, -1.8, 0], color: '#ffc27a', intensity: 12, distance: 10, decay: 2 }),
-    ]),
-  }),
+  // Level 4, Old Harbour in October.
+  ...HARBOUR_THEN_LIGHTS,
 });
 
 /**
@@ -1008,9 +887,11 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     const target = override?.shadowTarget ?? preset.key.target;
     const bounds = override?.shadowBounds ?? preset.key.shadowBounds;
     // Keep directional light direction identical while snapping anchor to shadow texel grid.
-    const dx = preset.key.position[0] - preset.key.target[0];
-    const dy = preset.key.position[1] - preset.key.target[1];
-    const dz = preset.key.position[2] - preset.key.target[2];
+    const sun = override?.keyPosition; // an offset from the target, for a level with its own sun
+    const dx = sun ? sun[0] : preset.key.position[0] - preset.key.target[0];
+    const dy = sun ? sun[1] : preset.key.position[1] - preset.key.target[1];
+    const dz = sun ? sun[2] : preset.key.position[2] - preset.key.target[2];
+    if (currentTimeline === 0) skyDome.uniforms.uSunDir.value.set(dx, dy, dz).normalize();
     const texelX = (bounds[1] - bounds[0]) / Math.max(1, keyLight.shadow.mapSize.x);
     const texelZ = (bounds[2] - bounds[3]) / Math.max(1, keyLight.shadow.mapSize.y);
     const tx = Math.round(target[0] / texelX) * texelX;
@@ -1059,6 +940,65 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     }
   }
 
+  // Old Harbour is one open space, so its zones melt into each other: the lamps of the old zone go down,
+  // then the new ones come up, while key, fill and fog slide across. A jump (teleport, respawn) cuts.
+  const FADE_SECONDS = 0.55;
+  const fade = { left: 0, swapped: true, key: 0, hemi: 0, env: 0, fogDensity: 0, keyColor: new THREE.Color(), fogColor: new THREE.Color(), points: pointLights.map(() => 0) };
+  const _fadeColor = new THREE.Color();
+  const lastCam = new THREE.Vector3(Infinity, 0, 0);
+  let cutUntil = 0; // on flickerClock
+  const melts = (zone) => zone.startsWith('l4-');
+
+  function startFade() {
+    fade.left = FADE_SECONDS;
+    fade.swapped = false;
+    fade.key = keyLight.intensity;
+    fade.hemi = hemiLight.intensity;
+    fade.env = scene.environmentIntensity;
+    fade.fogDensity = fog.density;
+    fade.keyColor.copy(keyLight.color);
+    fade.fogColor.copy(fog.color);
+    pointLights.forEach((l, i) => (fade.points[i] = l.intensity));
+  }
+
+  function stepFade(dt) {
+    fade.left = Math.max(0, fade.left - dt);
+    const k = 1 - fade.left / FADE_SECONDS;
+    const preset = TIMELINE_PRESETS[currentTimeline];
+    const to = (currentTimeline === 1 ? NOW_ZONE_OVERRIDES : THEN_ZONE_OVERRIDES)[currentZone];
+    const mix = THREE.MathUtils.lerp;
+    keyLight.intensity = mix(fade.key, to?.keyIntensity ?? preset.key.intensity, k);
+    hemiLight.intensity = mix(fade.hemi, to?.hemiIntensity ?? preset.hemi.intensity, k);
+    scene.environmentIntensity = mix(fade.env, to?.envIntensity ?? preset.envIntensity, k);
+    fog.density = mix(fade.fogDensity, to?.fogDensity ?? preset.fogDensity, k);
+    keyLight.color.copy(fade.keyColor).lerp(_fadeColor.set(to?.keyColor ?? preset.key.color), k);
+    fog.color.copy(fade.fogColor).lerp(_fadeColor.set(to?.fogColor ?? preset.fogColor), k);
+    if (k >= 0.5 && !fade.swapped) {
+      fade.swapped = true;
+      for (let i = 0; i < pointLights.length; i++) if (!isBorrowed(i)) restorePointLightSlot(i);
+    }
+    const pts = getActivePoints();
+    for (let i = 0; i < pointLights.length; i++) {
+      if (isBorrowed(i)) continue;
+      pointLights[i].intensity = k < 0.5 ? fade.points[i] * (1 - 2 * k) : pts[i].intensity * liveScale(pts[i], i) * (2 * k - 1);
+    }
+  }
+
+  const isBorrowed = (i) => (i === MUZZLE_POOL_INDEX && muzzleLightActive) || (i === BLAST_POOL_INDEX && blastLightActive);
+
+  /** Ballast hum, LED shimmer or a beacon's sweep, as a factor on the preset's intensity. */
+  function liveScale(src, i) {
+    if (currentTimeline !== 1) return 1;
+    if (src.strobe) return settings.state?.reducedFlash ? 0.4 : 0.06 + 0.94 * hazardPulse(flickerClock);
+    const amp = src.flicker || 0;
+    if (!amp) return 1;
+    const wave =
+      Math.sin(flickerClock * (7.3 + i * 2.9) + i * 1.7) * 0.55 +
+      Math.sin(flickerClock * (23.7 + i * 5.1) + i * 3.1) * 0.30 +
+      Math.sin(flickerClock * (41.0 + i * 3.7)) * 0.15;
+    return 1.0 + wave * amp;
+  }
+
   function setZone(zoneName = 'merrow') {
     const nextZone =
       Object.prototype.hasOwnProperty.call(NOW_ZONE_OVERRIDES, zoneName) ||
@@ -1066,20 +1006,29 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
         ? zoneName
         : 'merrow';
     if (nextZone === currentZone) return currentZone;
+    const melt = melts(currentZone) && melts(nextZone) && flickerClock > cutUntil;
+    if (melt) startFade();
     currentZone = nextZone;
-    applyZoneLighting();
+    if (melt) {
+      const to = (currentTimeline === 1 ? NOW_ZONE_OVERRIDES : THEN_ZONE_OVERRIDES)[currentZone];
+      applyShadowFrustum(TIMELINE_PRESETS[currentTimeline], to);
+    } else {
+      fade.left = 0;
+      applyZoneLighting();
+    }
     return currentZone;
   }
 
-  function setMuzzleFlashLight(worldPos, strength = 0) {
+  /** `plasma`: the rail rifle's discharge, colder, harder and further reaching than burning powder. */
+  function setMuzzleFlashLight(worldPos, strength = 0, plasma = false) {
     const dst = pointLights[MUZZLE_POOL_INDEX];
     if (!dst) return;
     if (strength > 0.01 && worldPos) {
       muzzleLightActive = true;
       dst.position.set(worldPos.x, worldPos.y, worldPos.z);
-      dst.color.set('#ffd48e');
-      dst.intensity = 28.0 * strength;
-      dst.distance = 12.5;
+      dst.color.set(plasma ? '#6fd6ff' : '#ffd48e');
+      dst.intensity = (plasma ? 85.0 : 28.0) * strength;
+      dst.distance = plasma ? 20 : 12.5;
       dst.decay = 2;
     } else if (muzzleLightActive) {
       muzzleLightActive = false;
@@ -1122,6 +1071,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     // Swap the 4 pooled point lights in place (also cancels any transient muzzle flash borrow).
     muzzleLightActive = false;
     blastLightActive = false;
+    fade.left = 0;
     for (let i = 0; i < pointLights.length; i++) {
       restorePointLightSlot(i);
     }
@@ -1150,24 +1100,26 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
       skyDome.uniforms.uCloudOffset.value = (skyDome.uniforms.uCloudOffset.value + dt * 0.00075) % 1.0;
       flickerClock += dt;
 
-      // Subtle living sodium ballast hum & cold LED micro-shimmer in NOW (zero allocations).
-      if (currentTimeline === 1) {
+      if (fade.left > 0) stepFade(dt);
+      // Subtle living sodium ballast hum, cold LED micro-shimmer and hazard beacons in NOW (zero allocations).
+      else if (currentTimeline === 1) {
         const pts = getActivePoints(1);
         for (let i = 0; i < pointLights.length; i++) {
-          if (i === MUZZLE_POOL_INDEX && muzzleLightActive) continue;
           const src = pts[i];
-          const amp = src?.flicker || 0;
-          if (amp > 0) {
-            const wave =
-              Math.sin(flickerClock * (7.3 + i * 2.9) + i * 1.7) * 0.55 +
-              Math.sin(flickerClock * (23.7 + i * 5.1) + i * 3.1) * 0.30 +
-              Math.sin(flickerClock * (41.0 + i * 3.7)) * 0.15;
-            pointLights[i].intensity = src.intensity * (1.0 + wave * amp);
-          }
+          if (isBorrowed(i) || !(src?.flicker || src?.strobe)) continue;
+          pointLights[i].intensity = src.intensity * liveScale(src, i);
         }
       }
     }
     if (camera) {
+      if (lastCam.distanceToSquared(camera.position) > 9) {
+        cutUntil = flickerClock + 0.4;
+        if (fade.left > 0) {
+          fade.left = 0;
+          applyZoneLighting();
+        }
+      }
+      lastCam.copy(camera.position);
       skyDome.mesh.position.copy(camera.position);
     }
   }
@@ -1263,6 +1215,10 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     },
     get zone() {
       return currentZone;
+    },
+    /** Hazard beacon brightness 0..1 this frame, for the lamps that go with `strobe` lights. */
+    get hazard() {
+      return settings.state?.reducedFlash ? 0.4 : hazardPulse(flickerClock);
     },
     getLightPositions(timeline = currentTimeline) {
       const pts = getActivePoints(timeline);

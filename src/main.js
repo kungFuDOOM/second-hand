@@ -23,7 +23,7 @@ import { createSpineMission, SPINE_VOICE_IDS } from './mission/spine.js';
 import { buildSpineLevel } from './world/spine/spineLevel.js';
 import { createHarbourMission, HARBOUR_VOICE_IDS } from './mission/harbour.js';
 import { buildHarbourLevel } from './world/harbour/harbourLevel.js';
-import { HARBOUR_ZONES } from './world/harbour/layout.js';
+import { HARBOUR_LIGHT_ZONES } from './world/harbour/layout.js';
 import { S4_SPAWNS, S4_TRIGGERS } from './world/sealing/harbourWorks.js';
 import { createEndCard } from './ui/endCard.js';
 import { createShiftSystem } from './world/shift.js';
@@ -310,7 +310,8 @@ function enterLevel(id) {
   levels.scrubber.setVisible(id === 'scrubber');
   levels.spine.setVisible(id === 'spine');
   levels.harbour.setVisible(id === 'harbour');
-  dressing?.setAway(inMerrow ? null : next.fogVolumes);
+  dressing?.setAway(inMerrow ? null : next.fogVolumes, next.fogLook ?? null);
+  post.setLook(next.postLook ?? null);
   if (atmosphere) atmosphere.group.visible = inMerrow;
   activeCollision = appState.timeline === 0 ? level.collision.then : level.collision.now;
   lighting?.invalidateShadows?.();
@@ -1366,7 +1367,7 @@ function getBootMission() {
 const WARM_VIEWS = {
   scrubber: [[1, 'scrubber-core'], [0, 'scrubber-core'], [0, 'scrubber-gallery']],
   spine: ['spine-atrium', 'spine-shaft', 'spine-spillway', 'spine-crown'].flatMap((zone) => [[1, zone], [0, zone]]),
-  harbour: HARBOUR_ZONES.flatMap((zone) => [[1, zone], [0, zone]]),
+  harbour: HARBOUR_LIGHT_ZONES.flatMap((zone) => [[1, zone], [0, zone]]),
 };
 function warmLaterLevels() {
   const era = appState.timeline;
@@ -1429,7 +1430,7 @@ async function boot() {
   // Levels 2 to 4 borrow level 1's textures, materials and batcher; they stay hidden until played.
   levels.scrubber = buildScrubberLevel({ scene, kit: loadedLevel, quality: settings.quality });
   levels.spine = buildSpineLevel({ scene, kit: loadedLevel, quality: settings.quality });
-  levels.harbour = buildHarbourLevel({ scene, kit: loadedLevel, quality: settings.quality, settings, audio, getTimeline: () => appState.timeline });
+  levels.harbour = buildHarbourLevel({ scene, kit: loadedLevel, quality: settings.quality, settings, audio, getTimeline: () => appState.timeline, getHazard: () => lighting?.hazard ?? 0 });
   activeCollision = level.collision.then;
 
   // Blender prop dressing, storm, fire, fog and reflections (before warmup so shaders compile once).

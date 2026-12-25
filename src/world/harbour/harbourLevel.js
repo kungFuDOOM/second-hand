@@ -14,6 +14,9 @@ import { createLightShafts, createMotes } from '../scrubber/ambience.js';
 import { createWear } from '../scrubber/wear.js';
 import { seededRandom, signTexture } from '../scrubber/scrubberLevel.js';
 import { createWaterfalls } from '../spine/waterfall.js';
+import { HARBOUR_FOG_LOOK, HARBOUR_POST_LOOK, HARBOUR_SUN } from '../../render/harbourLights.js';
+import { createLightPools } from './glow.js';
+import { createIndustry } from './industry.js';
 import { createHarbourMaterials } from './materials.js';
 import { buildSkyline } from './skyline.js';
 import { createWater } from './water.js';
@@ -36,9 +39,9 @@ const GHOST = { castShadow: false, receiveShadow: false };
 const X = (x) => ORIGIN_X + x;
 const FERRY = { bg: '#17303c', fg: '#f4e8cc', accent: '#d9b56c', serif: true, glow: 0.14 };
 const STENCIL = { fg: '#ffb040', glow: 0.5 };
-/** Horizon colours: the sky, the water and the scene fog (render/lighting.js) all meet in these. */
-const HORIZON_NOW = '#232d34';
-const HORIZON_THEN = '#c3cdcc';
+/** Horizon colours: the sky, the water and the scene fog (render/harbourLights.js) all meet in these. */
+const HORIZON_NOW = '#18212a';
+const HORIZON_THEN = '#c9bda8';
 
 /** Sodium masts and cold floods in 2650, as [x, y, z, warm]. The pooled lights and the reflections sit on them. */
 const LAMPS_NOW = [
@@ -48,7 +51,7 @@ const LAMPS_NOW = [
   [103.4, 4.4, 10, 1], [129.6, 4.4, -6, 1], [116, 9.6, -12.4, 0],
 ];
 
-export function buildHarbourLevel({ scene, kit, quality = 'High', settings = null, audio = null, getTimeline = () => 1 }) {
+export function buildHarbourLevel({ scene, kit, quality = 'High', settings = null, audio = null, getTimeline = () => 1, getHazard = () => 0 }) {
   const root = new THREE.Group();
   root.name = 'level-harbour';
   const then = new CollisionWorld('harbour-then');
@@ -57,7 +60,7 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
   const layerOf = (timeline) => (timeline === 1 ? N : T);
   const time = { value: 0 };
   const flash = { value: 0 };
-  const palette = createHarbourMaterials(kit.materials, time);
+  const palette = createHarbourMaterials(kit.materials, time, { low: quality === 'Low' });
   const mats = { ...kit.materials, ...palette.own };
   const rand = seededRandom(24112650);
   const owned = []; // geometries, materials and textures to dispose
@@ -111,6 +114,9 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
       rot: [0, Math.atan2(-d[2], d[0]), Math.atan2(d[1], flat)], ...opts,
     });
   }
+
+  // 2650's ironwork. It draws into whichever section is being built, like everything above.
+  const industry = createIndustry({ N, X, vis, cyl, bar, pipeX, pipeZ, col, push: (...a) => batcher.push(...a), rand, HALF, WALL_H });
 
   /** Railing along X or Z with a collider a body cannot jump and a bullet ignores. */
   function rail(timeline, x0, z0, x1, z1, y, id) {
@@ -168,13 +174,19 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
     col(T, x - 0.55, 0, z - 0.55, x + 0.55, 0.8, z + 0.55, `tree-${x}-${z}`, 'cover');
   }
   const bollard = (layer, x, z) => {
-    cyl(layer, layer === T ? 'ironWork' : 'rust', X(x), 0.24, z, 0.16, 0.2, 0.48, 12);
-    cyl(layer, layer === T ? 'ironWork' : 'rust', X(x), 0.5, z, 0.24, 0.24, 0.12, 12, NO_SHADOW);
+    if (layer === N) {
+      industry.bollard(x, z);
+      return;
+    }
+    cyl(T, 'ironWork', X(x), 0.24, z, 0.16, 0.2, 0.48, 12);
+    cyl(T, 'ironWork', X(x), 0.5, z, 0.24, 0.24, 0.12, 12, NO_SHADOW);
   };
   /** 2650 lamp mast (or a flood on a bracket) at one of LAMPS_NOW. */
   function lampNow([lx, y, z, warm]) {
     section(sectionFor(X(lx)));
     const x = X(lx);
+    // The pooled lights already burn here when Holt is near: this is only what shows from the next section.
+    industry.pools.push({ at: [x, 0, warm ? z : z + (z > 0 ? -4 : 4)], n: [0, 1, 0], r: warm ? 4.6 : 5.4, color: warm ? '#ff9a45' : '#8ccdf4', gain: warm ? 1.3 : 0.9 });
     if (warm) {
       const foot = z > 13 ? GALLERY_Y : 0;
       cyl(N, 'pipeDark', x + 0.5, (y + foot) / 2 + 0.2, z, 0.06, 0.09, y - foot + 0.4, 9);
@@ -321,15 +333,8 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
     const layer = layerOf(c.timeline);
     const { minX: x0, maxX: x1, minZ: z0, maxZ: z1, y, h } = c;
     col(layer, x0, y, z0, x1, y + h + (c.kind === 'planter' ? 0.1 : 0), z1, `cov-${c.id}`, 'cover', { drained: layer === N && y < -1 });
-    if (c.kind === 'barrier') {
-      vis(N, 'nowConcrete', x0, y, z0, x1, y + h - 0.1, z1, { bevel: 0.05, boxUvScale: 0.4 });
-      vis(N, 'pipeDark', x0 - 0.04, y + h - 0.12, z0 - 0.04, x1 + 0.04, y + h, z1 + 0.04, NO_SHADOW);
-      vis(N, 'safetyYellow', x0 - 0.015, y + 0.12, z0 + 0.1, x1 + 0.015, y + 0.32, z1 - 0.1, NO_SHADOW);
-    } else if (c.kind === 'crate') {
-      // A shipping case with corner castings and lashing bars.
-      vis(N, 'pipePaint', x0 + 0.03, y + 0.08, z0 + 0.03, x1 - 0.03, y + h, z1 - 0.03, { bevel: 0.03, boxUvScale: 0.4 });
-      for (const x of [x0 + 0.09, x1 - 0.09]) for (const z of [z0 + 0.09, z1 - 0.09]) vis(N, 'pipeDark', x - 0.09, y, z - 0.09, x + 0.09, y + h + 0.02, z + 0.09, NO_SHADOW);
-      for (let x = x0 + 0.4; x < x1 - 0.3; x += 0.34) vis(N, 'pipeDark', x - 0.03, y + 0.14, z0, x + 0.03, y + h - 0.08, z1, NO_SHADOW);
+    if (layer === N) {
+      industry.cover(c);
     } else if (c.kind === 'planter') {
       vis(T, 'sandstone', x0, y, z0, x1, y + h - 0.14, z1, { bevel: 0.04, boxUvScale: 0.5 });
       vis(T, 'craneGreen', x0 - 0.03, y + h - 0.18, z0 - 0.03, x1 + 0.03, y + h - 0.08, z1 + 0.03, NO_SHADOW);
@@ -374,7 +379,7 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
     vis(T, 'paleStone', x0 - 0.12, GATE_H, -HALF, x1 + 0.12, GATE_H + 0.2, HALF);
     vis(N, 'pipeDark', x0 - 0.1, WALL_H, -HALF, x1 + 0.1, WALL_H + 0.16, HALF);
     pipeZ(N, 'pipePaint', -HALF, HALF, x0 - 0.3, 5.7, 0.2);
-    pipeZ(N, 'rust', -HALF, HALF, x0 - 0.22, 5.2, 0.1, NO_SHADOW);
+    industry.blastGate(x, DOOR_HALF, DOOR_H);
     for (const z of [-11, -7.6, -4.2, 4.2, 7.6, 11]) {
       vis(N, 'nowConcreteDark', x0 - 0.34, 0, z - 0.34, x0, WALL_H - 0.8, z + 0.34, { boxUvScale: 0.3 });
       vis(T, 'paleStone', x0 - 0.12, 0, z - 0.3, x1 + 0.12, GATE_H - 0.1, z + 0.3, { boxUvScale: 0.5 });
@@ -391,6 +396,7 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
   }
   /** North side: the 2650 sea wall, and in 2411 whatever stands on the quay there. */
   function northWall(x0, x1, id, hole = null) {
+    industry.seaWall(x0, x1, (x) => hole && X(x) > hole.u0 - 1.8 && X(x) < hole.u1 + 1.8);
     around(X(x0), X(x1), -7, WALL_H, hole, (a, b, c, d, k) => solid(N, 'nowConcrete', a, c, -HALF - 0.8, b, d, -HALF, `${id}-n${k}`, 'wall', { boxUvScale: 0.22 }));
     col(N, X(x0), WALL_H, -HALF - 0.8, X(x1), 12, -HALF, `${id}-air`, 'bound', { seeThrough: true });
     col(T, X(x0), -7, -HALF - 0.8, X(x1), 10, -HALF, `${id}-t`);
@@ -404,7 +410,7 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
     const runs = hole ? [[X(x0), hole.u0 - 0.6], [hole.u1 + 0.6, X(x1)]] : [[X(x0), X(x1)]];
     for (const [a, b] of runs) {
       pipeX(N, 'pipePaint', a, b, 4.9, -HALF + 0.42, 0.24);
-      pipeX(N, 'rust', a, b, 5.5, -HALF + 0.32, 0.1, NO_SHADOW);
+      pipeX(N, 'rust', a, b, 5.5, -HALF + 0.24, 0.1, NO_SHADOW);
       for (let x = a + 1.2; x < b; x += 3.6) cyl(N, 'pipeDark', x, 4.9, -HALF + 0.42, 0.31, 0.31, 0.12, 14, { rot: [0, 0, Math.PI / 2], ...NO_SHADOW });
       // Waterlines the sea has left on the wall.
       for (const [y, h] of [[0.9, 0.12], [1.5, 0.05]]) vis(N, 'algae', a, y - h, -HALF, b, y, -HALF + 0.012, FLAT);
@@ -467,6 +473,8 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
       cyl(T, 'treeBark', X(x), -1.4, z, 0.2, 0.24, 4.6, 10);
       cyl(T, 'hullWhite', X(x), 0.95, z, 0.23, 0.23, 0.14, 10, NO_SHADOW);
     }
+    for (const [a, b] of [[0.8, 13.5], [19.4, 35.6]]) industry.trench(X(a), X(b), -2.6, 0);
+    for (const [x, z] of [[8, 6.4], [27, 1.6], [32.6, -8.4]]) industry.drain(X(x), z, 0);
     // Recovery's landing: a floodlit pallet drop next to the case, scorch where the crate came down.
     for (const [x, z, w, h] of [[10.2, -11.2, 1.5, 1.3], [8.4, -12.0, 1.3, 0.9], [4.0, 11.6, 1.7, 1.2]]) solid(N, 'pipePaint', X(x) - w / 2, 0, z - 0.6, X(x) + w / 2, h, z + 0.6, `drop-${x}`, 'cover', { bevel: 0.04, boxUvScale: 0.4 });
     for (const [x, z, h] of [[25.0, -11.6, 1.2], [26.6, -12.0, 0.8]]) solid(N, 'rust', X(x) - 0.6, 0, z - 0.6, X(x) + 0.6, h, z + 0.6, `scrap-${x}`, 'cover', { bevel: 0.04 });
@@ -478,8 +486,8 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
     bench(20.8, 12.2);
     // Paving: granite setts in bands with brass date marks.
     for (const z of [-3.6, 3.6]) for (const [a, b] of [[0.2, 23.6], [29.4, 35.8]]) vis(T, 'harbourCobbles', X(a), -0.02, z - 0.3, X(b), 0.008, z + 0.3, { ...FLAT, boxUvScale: 0.5 });
-    sign(N, ['OLD HARBOUR', 'QUAY 1  SEA WALL CLOSED 2471'], 3.4, X(35.92), 4.46, 0, WEST, { fg: '#7fd8ff', glow: 0.5 });
-    sign(N, ['DRY DOCKS'], 2.4, X(35.92), 4.1 + 0.05, -4.6, WEST, STENCIL);
+    sign(N, ['OLD HARBOUR', 'QUAY 1  SEA WALL CLOSED 2471'], 2.8, X(35.92), 4.29, 0, WEST, { fg: '#7fd8ff', glow: 0.5 });
+    sign(N, ['DRY DOCKS'], 1.9, X(35.64), 4.3, -4.2, WEST, STENCIL);
     sign(T, ['DRY DOCKS AND LOCK', 'HARBOUR STAFF ONLY'], 3.0, X(35.92), 4.15, 0, WEST, FERRY);
   }
   function bench(x, z) {
@@ -585,8 +593,13 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
     }
     solid(N, 'rust', X(38.4), 0, -12.2, X(41.2), 1.3, -10.8, 'docks-scrap', 'cover', { bevel: 0.04 });
     portalCrane();
-    sign(N, ['DOCK 2  DROWNED', 'USE GANTRY'], 3.2, X(54), 3.0, -HALF + 0.75, 0, STENCIL);
-    sign(N, ['LOCK GATE', 'RECOVERY CONTROL POINT'], 3.4, X(73.92), 4.46, 0, WEST, { fg: '#ff8a4c', glow: 0.5 });
+    for (const [a, b] of [[37, 44.6], [65.4, 73.6]]) industry.trench(X(a), X(b), -2.6, 0);
+    for (const [x, z] of [[40, 7.0], [70, 0.6]]) industry.drain(X(x), z, 0);
+    // Work light slung under the gantry, and the crane's tackle still over the wreck.
+    industry.flood(X(53), 3.08, 9.3, [-0.3, -0.95], { floorY: SEA_Y, throwBy: 2.2, r: 3, stem: 0.42 });
+    industry.chain(X(53.7), 11.6, 5.0, 0);
+    sign(N, ['DOCK 2  DROWNED', 'USE GANTRY'], 2.6, X(45.9), 2.7, -HALF + 0.17, 0, STENCIL);
+    sign(N, ['LOCK GATE', 'RECOVERY CONTROL POINT'], 2.8, X(73.92), 4.29, 0, WEST, { fg: '#ff8a4c', glow: 0.5 });
     sign(T, ['HARBOUR LOCK', 'PEDESTRIANS USE THE DECK'], 3.0, X(73.92), 4.15, 0, WEST, FERRY);
   }
   function skiff(x, z, yaw, mat) {
@@ -637,7 +650,7 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
       for (let z = -10; z < 10; z += 4) bar(N, 'rust', [cx, 9.6, z < 0 ? -10.9 : 11.9], [cx, 12.2, z < 0 ? -7.4 : 8.4], 0.24, {});
       bar(N, 'rust', [cx, 5.6, -11], [cx, 5.6, 12], 0.2);
     }
-    for (const z of [-3.2, 3.2]) vis(N, 'craneRust', X(44), 13.3, z - 0.34, X(66.6), 14.2, z + 0.34);
+    for (const z of [-3.2, 3.2]) industry.beamX('craneRust', X(44), X(66.6), 13.75, z, 0.68, 0.9);
     for (let x = 45; x < 66; x += 2.2) vis(N, 'rust', X(x) - 0.08, 13.5, -3.2, X(x) + 0.08, 13.7, 3.2, NO_SHADOW);
     vis(N, 'pipePaint', X(52.4), 11.6, -1.9, X(55), 13.4, 1.9, { bevel: 0.05 });
     vis(N, 'rubber', X(55), 12.0, -1.6, X(55.03), 13.0, 1.6, GHOST);
@@ -743,11 +756,16 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
     vis(N, 'pipeDark', x - 1.0, y + 0.9, z + 1.22, x + 1.0, y + 2.5, z + 1.36);
     sign(N, ['LOCK CONTROL', 'SLUICE GATE INTERLOCK'], 1.8, x, y + 2.1, z + 1.2, Math.PI, { fg: '#ffb040', glow: 0.7 });
     // The interlock lamps over the sluice gate follow the desk.
-    vis(N, 'lockLamp', X(99.86), 4.9, -1.2, X(99.94), 5.1, 1.2, GHOST);
-    sign(N, ['MAIN SLUICE', 'INTERLOCK AT SOUTH GANTRY'], 2.9, X(99.92), 4.38, 0, WEST, STENCIL);
+    vis(N, 'lockLamp', X(99.62), 5.16, -1.2, X(99.74), 5.36, 1.2, GHOST);
+    sign(N, ['MAIN SLUICE', 'INTERLOCK AT SOUTH GANTRY'], 2.8, X(99.92), 4.29, 0, WEST, STENCIL);
     sign(T, ['THE GRAVING DOCK', 'MAIN SLUICE'], 3.0, X(99.92), 4.15, 0, WEST, FERRY);
     solid(N, 'pipePaint', X(77.0), 0, 8.4, X(79.6), 1.3, 9.6, 'lock-tank', 'cover', { bevel: 0.05, boxUvScale: 0.4 });
     pipeX(N, 'pipeDark', X(74.8), X(84), 0.25, 13.2, 0.22);
+    for (const [a, b] of [[74.9, 83.6], [91.4, 99.7]]) industry.trench(X(a), X(b), 1.7, 0);
+    for (const [x, z] of [[79, -2.4], [95, -8]]) industry.drain(X(x), z, 0);
+    // Floods under the control gantry.
+    industry.flood(X(89), 2.6, 11.4, [-0.2, -0.98], { throwBy: 1.8, r: 3.2, stem: 0.4 });
+    industry.flood(X(96), 2.6, 11.4, [0.1, -0.99], { cold: true, throwBy: 1.8, r: 3.2, stem: 0.4 });
   }
 
   // =================================================================================================
@@ -761,6 +779,20 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
     // East end. 2650: the head of the Harbour Bulkhead. 2411: a parapet, and the sea.
     solid(N, 'nowConcrete', LEVEL_END, -7, -HALF - 0.8, LEVEL_END + 1.4, WALL_H + 3, HALF, 'east-n', 'wall', { boxUvScale: 0.22 });
     for (const z of [-11, -6.6, 6.6, 11]) vis(N, 'nowConcreteDark', LEVEL_END - 0.5, 0, z - 0.5, LEVEL_END, WALL_H + 2.4, z + 0.5, { boxUvScale: 0.3 });
+    industry.beamZ('frameSteel', -HALF, HALF, LEVEL_END - 0.18, 4.2, 0.3, 0.3);
+    for (const z of [-4.4, 4.4]) {
+      industry.beamY('craneRust', LEVEL_END - 0.16, z, 0, WALL_H + 2.4, 0.36, 0.3, true);
+      industry.wallLamp(LEVEL_END - 0.35, 3.3, z, [-1, 0], { tired: z < 0 });
+    }
+    industry.trench(X(100.9), X(105.6), -2.6, 0);
+    industry.dockRoof(DOCK);
+    industry.dockWalls(DOCK, DOCK_Y);
+    industry.bulkhead(DOCK.maxX, DOCK_Y, DOOR_HALF);
+    // The jambs stand further off the wall than a shoulder: solid, like the ram housings next to them.
+    for (const s of [-1, 1]) {
+      const [a, b] = s > 0 ? [DOOR_HALF + 0.02, DOOR_HALF + 0.62] : [-DOOR_HALF - 0.62, -DOOR_HALF - 0.02];
+      col(N, DOCK.maxX - 0.45, DOCK_Y, a, DOCK.maxX, -0.5, b, `bulkhead-jamb-${s}`, 'wall', { drained: true });
+    }
     solid(T, 'sandstone', LEVEL_END, -7, -HALF, LEVEL_END + 0.7, 1.05, HALF, 'east-t', 'wall', { boxUvScale: 0.5 });
     vis(T, 'paleStone', LEVEL_END - 0.08, 1.05, -HALF, LEVEL_END + 0.78, 1.2, HALF);
     col(T, LEVEL_END, 1.05, -HALF, LEVEL_END + 0.7, 9, HALF, 'east-air', 'bound', { seeThrough: true });
@@ -793,34 +825,32 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
       const hole = { u0: -DOOR_HALF, u1: DOOR_HALF, y0: DOCK_Y, y1: DOCK_Y + DOOR_H };
       around(DOCK.minZ, DOCK.maxZ, DOCK_Y - 0.5, -0.4, hole, (a, b, c, d, k) => solid(layer, wall, DOCK.maxX, c, a, DOCK.maxX + 0.6, d, b, `dock-end-${t}-${k}`, 'wall', { ...FLAT, boxUvScale: 0.3 }));
       for (const s of [-1, 1]) {
-        for (let k = 0; k < 3; k++) {
+        // 2650's ribs, walers and pipes hang where the upper altars were: only the plinth is left.
+        for (let k = 0; k < (layer === N ? 1 : 3); k++) {
           const d = 0.3 - k * 0.09;
           vis(layer, layer === N ? 'nowConcrete' : 'paleStone', DOCK.minX, DOCK_Y + k * 1.2, s > 0 ? 7 - d : -7, DOCK.maxX, DOCK_Y + 0.9 + k * 1.2, s > 0 ? 7 : -7 + d, { ...FLAT, boxUvScale: 0.4 });
         }
-        if (layer === N) vis(N, 'algae', DOCK.minX, DOCK_Y, s > 0 ? 6.68 : -7, DOCK.maxX, -1.3, s > 0 ? 7 : -6.68, { ...FLAT });
+        // Slime to the old waterline, thick on the plinth and thin above it.
+        if (layer === N) for (const [d, top] of [[0.315, DOCK_Y + 0.62], [0.02, -2.5]]) vis(N, 'algae', DOCK.minX, DOCK_Y, s > 0 ? 7 - d : -7, DOCK.maxX, top, s > 0 ? 7 : -7 + d, FLAT);
         solid(layer, wall, TUNNEL.minX + 0.6, DOCK_Y - 0.4, s > 0 ? TUNNEL.maxZ - 0.02 : TUNNEL.minZ - 0.2, TUNNEL.maxX, -0.4, s > 0 ? TUNNEL.maxZ + 0.2 : TUNNEL.minZ + 0.02, `tunnel-${s}-${t}`, 'wall', { ...FLAT, boxUvScale: 0.3 });
       }
       vis(layer, layer === N ? 'algae' : 'sandstone', DOCK.minX, DOCK_Y, -7, DOCK.minX + 0.03, layer === N ? -1.3 : -0.5, 4.4, FLAT);
-      for (let x = 109; x < 125; x += 1.9) vis(layer, layer === N ? 'algae' : 'treeBark', X(x) - 0.3, DOCK_Y - 0.02, -1.1, X(x) + 0.3, DOCK_Y + 0.06, 1.1, FLAT);
-      for (const z of [-3.4, 3.4]) vis(layer, layer === N ? 'rubber' : 'ironWork', DOCK.minX + 0.4, DOCK_Y - 0.02, z - 0.16, DOCK.maxX - 0.2, DOCK_Y + 0.012, z + 0.16, FLAT);
+      if (layer === T) for (let x = 109; x < 125; x += 1.9) vis(T, 'treeBark', X(x) - 0.3, DOCK_Y - 0.02, -1.1, X(x) + 0.3, DOCK_Y + 0.06, 1.1, FLAT);
+      if (layer === T) for (const z of [-3.4, 3.4]) vis(T, 'ironWork', DOCK.minX + 0.4, DOCK_Y - 0.02, z - 0.16, DOCK.maxX - 0.2, DOCK_Y + 0.012, z + 0.16, FLAT);
       solid(layer, wall, TUNNEL.maxX - 0.3, DOCK_Y, TUNNEL.minZ, TUNNEL.maxX, -0.4, TUNNEL.maxZ, `tunnel-end-${t}`, 'wall', FLAT);
     }
-    // The Harbour Bulkhead: a ring frame round the door, clamps, lamps and Wren's marker beyond it.
+    // Beyond the Harbour Bulkhead (industry.js has its frame): lamps, and Wren's marker at the end.
     const bx = DOCK.maxX;
     for (const s of [-1, 1]) {
-      vis(N, 'craneRust', bx - 0.3, DOCK_Y, s * 2.0 - 0.38, bx + 0.02, -0.36, s * 2.0 + 0.38);
-      for (const y of [-3.5, -2.5, -1.5]) vis(N, 'safetyYellow', bx - 0.42, y, s * 2.0 - 0.46, bx - 0.26, y + 0.34, s * 2.0 + 0.46, NO_SHADOW);
-      vis(N, 'tealStatus', bx - 0.34, DOCK_Y + 0.5, s * 1.66 - 0.03, bx - 0.29, -1.0, s * 1.66 + 0.03, GHOST);
       vis(N, 'tealStatus', TUNNEL.minX + 1, -1.4, s * 2.34 - 0.03, TUNNEL.maxX - 0.5, -1.32, s * 2.34 + 0.03, GHOST);
       vis(T, 'craneGreen', bx - 0.14, DOCK_Y, s * 1.76 - 0.16, bx + 0.02, -0.6, s * 1.76 + 0.16);
     }
-    vis(N, 'craneRust', bx - 0.34, -0.82, -2.4, bx + 0.02, -0.3, 2.4);
     vis(N, 'lidPanelLit', TUNNEL.minX + 1.4, -0.48, -0.5, TUNNEL.maxX - 1.4, -0.42, 0.5, GHOST);
     vis(T, 'craneGreen', bx - 0.14, -0.78, -1.9, bx + 0.02, -0.55, 1.9);
     cyl(N, 'tealStatus', TUNNEL.maxX - 0.36, DOCK_Y + 1.6, 0, 1.2, 1.2, 0.05, 26, { rot: [0, 0, Math.PI / 2], ...GHOST });
     cyl(N, 'authoritySteel', TUNNEL.maxX - 0.4, DOCK_Y + 1.6, 0, 1.06, 1.06, 0.1, 26, { rot: [0, 0, Math.PI / 2], ...NO_SHADOW });
     sign(N, ['HARBOUR BULKHEAD', 'NO EXIT SEAWARD'], 5.4, LEVEL_END - 0.04, 5.4, 0, WEST, { fg: '#6ae8e0', glow: 0.6 });
-    sign(N, ['BULKHEAD 09'], 1.9, bx - 0.36, -0.56 + 0.02, 0, WEST, { fg: '#6ae8e0', glow: 0.8 });
+    sign(N, ['BULKHEAD 09'], 1.9, bx - 0.53, -0.5, 0, WEST, { fg: '#6ae8e0', glow: 0.8 });
     // Travelling crane astride the dock. Legs stand against the wall and the rail, out of the way.
     for (const lx of [110.4, 123.4]) {
       for (const s of [-1, 1]) {
@@ -831,7 +861,7 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
       if (lx === 123.4) bar(N, 'craneRust', [X(lx + 4), WALL_H, -13.6], [X(lx), 10.6, -12.6], 0.5, {});
       vis(N, 'craneRust', X(lx) - 0.34, 10.3, -13.7, X(lx) + 0.34, 11.2, 13.7);
     }
-    for (const z of [-2.4, 2.4]) vis(N, 'craneRust', X(108.6), 11.2, z - 0.28, X(125.2), 11.9, z + 0.28);
+    for (const z of [-2.4, 2.4]) industry.beamX('craneRust', X(108.6), X(125.2), 11.55, z, 0.56, 0.7);
     vis(N, 'pipePaint', X(118.4), 11.4, -1.6, X(120.6), 12.9, 1.6, { bevel: 0.05 });
     bar(N, 'pipeDark', [X(116), 11.3, -11.6], [X(116), 9.9, -12.4], 0.1);
     bar(N, 'pipeDark', [X(110.4), 10.6, -11.8], [X(123.4), 10.6, -11.8], 0.16);
@@ -912,8 +942,10 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
   const doors = {};
   for (const def of Object.values(DOORS)) {
     const groups = BOTH.map((layer) => {
-      const g = movable(sections[sectionFor(def.x)].group, layer, (p) => {
-        if (layer === N) {
+      const g = movable(sections[sectionFor(def.x)].group, layer, (p, b) => {
+        if (layer === N && def.id === 'bulkhead') {
+          industry.bulkheadLeaf(p, b, DOOR_H, DOOR_HALF);
+        } else if (layer === N) {
           p('authoritySteel', -0.16, 0, -DOOR_HALF, 0.16, DOOR_H, DOOR_HALF, { bevel: 0.03 });
           for (const y of [0.5, 1.5, 2.5]) p('pipeDark', -0.23, y, -DOOR_HALF + 0.1, 0.23, y + 0.22, DOOR_HALF - 0.1);
           p('safetyYellow', -0.19, 0.02, -DOOR_HALF + 0.05, 0.19, 0.3, DOOR_HALF - 0.05, NO_SHADOW);
@@ -980,6 +1012,15 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
     g.position.set(SLUICE_X, DOCK_Y, -6.56);
     return g;
   });
+  // The gear trains either side of Bulkhead 09. They run when the leaf does.
+  const GEARS = [[20, 0.6, 3.25, -2.1], [12, 0.36, 4.08, -1.62]]; // teeth, radius, z, y: one tooth size, so they mesh
+  const gears = [-1, 1].flatMap((s) =>
+    GEARS.map(([teeth, radius, z, y], i) => {
+      const g = movable(sections[3].group, N, (_, b) => industry.gear(b, radius, teeth, i ? 'craneRust' : 'gunSteel'));
+      g.position.set(DOCK.maxX - 0.26, y, s * z);
+      return { g, ratio: s * (i ? -GEARS[0][0] / teeth : 1) };
+    })
+  );
   // The wheel on the catwalk.
   const wheels = BOTH.map((layer) => {
     const { x, z } = SLUICE_WHEEL;
@@ -1014,7 +1055,7 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
 
   // Recovery's weapons case, with the rifle in it until Holt takes it.
   const crate = new THREE.Group();
-  const rifle = createRailRifleProp({ steel: mats.gunSteel, paint: mats.railPaint, rail: mats.railCopper, grip: mats.rubber, coil: mats.coilGlow });
+  const rifle = createRailRifleProp({ steel: mats.gunSteel, carbon: mats.pipeDark, titan: mats.railTitan, rail: mats.railTitan, grip: mats.rubber, coil: mats.coilGlow });
   {
     const { x, z } = RAIL_CRATE;
     section(0);
@@ -1114,6 +1155,7 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
     for (const [x0, x1, n] of [[1, 23, 9], [29.6, 35.4, 3], [37, 44.6, 4], [65.4, 73.6, 4], [75, 99, 9], [101, 105.6, 3], [127, 132, 3]]) scatter(wearThen, x0, -9, x1, 9, 0, n, ['scuff', 'scuff', 'oil'], [0.9, 1.8]);
     scatter(wearThen, 107, -6, 125.6, 3.8, DOCK_Y, 9, ['oil', 'scuff'], [1.0, 2.4]);
   }
+  wearNow.push(...industry.marks);
   const wear = createWear([[T, wearThen], [N, wearNow]], wearRand);
   root.add(...wear.meshes);
 
@@ -1121,18 +1163,21 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
   const EAST_WEST = [1, 1, 1, 0]; // walls on the west, east and north; the south side is open sea
   const patch = (a, foam = EAST_WEST) => ({ minX: a.minX, maxX: a.maxX, minZ: a.minZ, maxZ: a.maxZ, foam });
   const sea = { minX: X(-150), maxX: X(290), minZ: HALF, maxZ: 190, foam: [0, 0, 1, 0] };
-  const fogNow = { fogColor: HORIZON_NOW, fogDensity: 0.0125 };
+  const fogNow = { fogColor: HORIZON_NOW, fogDensity: 0.0095 };
   const seaNow = createWater({
     layer: N, look: 'now', y: SEA_Y, timeUniform: time, flashUniform: flash, ...fogNow,
     patches: [sea, patch(BREACH), patch(BASIN), patch(CHANNEL, [1, 1, 1, 1])],
   });
   // Behind the 2411 parapet the harbour is open to the east as well.
   const seaThen = createWater({
-    layer: T, look: 'then', y: SEA_Y, timeUniform: time, flashUniform: { value: 0 }, fogColor: HORIZON_THEN, fogDensity: 0.0042,
+    layer: T, look: 'then', y: SEA_Y, timeUniform: time, flashUniform: { value: 0 }, fogColor: HORIZON_THEN, fogDensity: 0.0032,
     patches: [sea, patch(SLIP), patch(BASIN), { minX: LEVEL_END + 0.7, maxX: X(290), minZ: -190, maxZ: HALF, foam: [1, 0, 0, 0] }, { minX: X(119), maxX: LEVEL_END + 0.7, minZ: -190, maxZ: -HALF - 0.8, foam: [0, 0, 0, 1] }],
   });
   const dockWater = createWater({ layer: N, look: 'now', y: DOCK_FULL_Y, timeUniform: time, flashUniform: flash, ...fogNow, patches: [patch(DOCK, [1, 1, 1, 1])] });
   dockWater.uniforms.uChop.value = 0.34; // sheltered
+  // One sun in 2411 for sky, shadows and glitter; a darker deck for the 2650 water to mirror.
+  seaThen.uniforms.uSunDir.value.set(...HARBOUR_SUN).normalize();
+  for (const w of [seaNow, dockWater]) for (const u of ['uSkyLow', 'uSkyHigh']) w.uniforms[u].value.multiplyScalar(0.7);
   const waters = [seaNow, seaThen, dockWater];
   root.add(...waters.map((w) => w.mesh));
   /** The six lamps nearest the camera are the ones the water mirrors. */
@@ -1156,7 +1201,7 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
   // --- Light through things ------------------------------------------------------------------------------
   // Sun through the 2411 concourse glass and past the crane, along the key light: +X and +Z, down.
   const sunShafts = [];
-  const SUN = [17, -19, 11];
+  const SUN = HARBOUR_SUN.map((v) => -v);
   function sunShaft(x, z, top, floor, width, gain = 0.05) {
     const k = (top - floor - 0.05) / -SUN[1];
     sunShafts.push({ top: [X(x), top, z], bottom: [X(x) + SUN[0] * k, floor + 0.05, z + SUN[2] * k], width, color: '#ffdc9e', gain, across: [0.55, -0.85] });
@@ -1171,10 +1216,14 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
     for (const across of [[1, 0], [0, 1], [0.7, 0.7]]) cones.push({ top: [X(x) - 0.1, y, z], bottom: [X(x) - 0.1, 0.1, z + lean], width: 0.6, spread: warm ? 4.4 : 6, color: warm ? '#ff9440' : '#8cc8ec', gain: warm ? 0.075 : 0.045, across });
   }
   const shaftsThen = createLightShafts(sunShafts, T);
-  const shaftsNow = createLightShafts(cones, N);
+  const shaftsNow = createLightShafts([...cones, ...industry.shafts], N);
+  // Lamplight on floors and walls, 2650 only. A pool on the ground is cut to the floors it lies on, so none
+  // hangs in the air over a breach.
+  const floorsNow = FLOORS.filter((f) => f.timeline === 1);
+  const pools = createLightPools(industry.pools.map((p) => (p.n[1] ? { ...p, clip: floorsNow.filter((f) => Math.abs(f.y - p.at[1]) < 0.05) } : p)), N);
   const box = (x0, x1, y0, y1, count, color, gain, size) => ({ min: [X(x0), y0, -12], max: [X(x1), y1, 12], count, color, gain, size });
   const motesThen = createMotes([box(0, 36, 0.4, 5, 170, '#ffe6b0', 0.75, 0.026), box(36, 74, -1, 6, 170, '#ffe6b0', 0.75, 0.026), box(74, 100, 0.4, 5, 130, '#ffe6b0', 0.75, 0.026), box(100, 133, -4, 5, 170, '#ffe6b0', 0.75, 0.026)], T, rand);
-  root.add(shaftsThen, shaftsNow, motesThen);
+  root.add(shaftsThen, shaftsNow, motesThen, pools.mesh);
 
   const falls = createWaterfalls([
     // Outfalls through the sea wall, and the lock gates leaking at every seam.
@@ -1229,6 +1278,7 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
   let wheelTurn = 0;
   let wheelTarget = 0;
   let low = false;
+  let gearTurn = 0;
   let shown = false;
   let bedClock = 0;
   const cam = new THREE.Vector3().copy(SPAWNS.lift);
@@ -1255,6 +1305,15 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
     wheels[1].rotation.y = 0.4 + Math.min(wheelTurn, Math.PI * 3) * 0.29;
   }
 
+  function poseGears() {
+    for (const { g, ratio } of gears) g.rotation.x = gearTurn * ratio;
+  }
+  /** Beacon lamps and their red pools, on the clock the pooled hazard lights use (render/lighting.js). */
+  function poseHazard(hazard) {
+    palette.own.beaconRed.emissiveIntensity = 0.25 + 7 * hazard;
+    pools.update(time.value, hazard);
+  }
+
   function setQuality(tier) {
     low = tier === 'Low';
     for (const o of [shaftsThen, shaftsNow]) o.visible = !low;
@@ -1266,6 +1325,8 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
   setQuality(quality);
   poseDrain();
   poseSluice();
+  poseGears();
+  poseHazard(getHazard());
 
   function tick(dt) {
     if (dt <= 0) return;
@@ -1289,6 +1350,12 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
     poseSluice();
     palette.own.alarmGlow.emissiveIntensity = 0.3 + (doors.pump.open || (drainTarget > 0 && drain < 1) ? 4 * (0.5 + 0.5 * Math.sin(t * 7.5)) : 0);
     mats.coilGlow.emissiveIntensity = 1.1 + 0.5 * Math.sin(t * 2.4);
+    poseHazard(getHazard());
+    const geared = doors.bulkhead.open ? Math.PI * 2.4 : 0;
+    if (Math.abs(geared - gearTurn) > 1e-3) {
+      gearTurn += (geared - gearTurn) * Math.min(1, dt * 1.6);
+      poseGears();
+    }
     const under = cam.y < -0.6 && cam.x > TUNNEL.minX;
     const wind = weather.update(dt, cam, { storm, sheltered: under });
     mist.update(t);
@@ -1318,7 +1385,7 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
   }
 
   // Soft effects and the sky must stay out of the ambient occlusion depth pass.
-  const softFx = [shaftsThen, shaftsNow, motesThen, mist.object, surge.object, falls.mesh, ...weather.meshes];
+  const softFx = [shaftsThen, shaftsNow, motesThen, pools.mesh, mist.object, surge.object, falls.mesh, ...weather.meshes];
   let softFxShown = null;
   function setDepthProxy(on) {
     if (on && !softFxShown) {
@@ -1347,6 +1414,8 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
     coverPoints: COVER_POINTS,
     armorSpecs: ARMOR,
     fogVolumes: FOG_VOLUMES,
+    fogLook: HARBOUR_FOG_LOOK,
+    postLook: HARBOUR_POST_LOOK,
     mistFloorFor,
     setDepthProxy,
     vantages: {},
@@ -1367,6 +1436,8 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
       warming = visible;
       if (visible) updateView(SPAWNS.lift);
       crate.visible = true;
+      pools.mesh.visible = true;
+      for (const o of [shaftsThen, shaftsNow]) o.visible = visible || !low; // a later change of quality compiles nothing
       surge.setStrength(visible ? 1 : 0);
     },
     setDoorOpen,
@@ -1416,6 +1487,7 @@ export function buildHarbourLevel({ scene, kit, quality = 'High', settings = nul
         m.material.dispose();
       }
       for (const m of plantMeshes) m.dispose();
+      pools.dispose();
       rifle.dispose();
       wear.dispose();
       falls.dispose();

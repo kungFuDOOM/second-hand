@@ -492,7 +492,7 @@ export function createHarbourMission({
   function placePlayer(sp) {
     player.teleport(sp.x, sp.y, sp.z, sp.yaw, sp.pitch, getCollision ? getCollision() : null);
     cameraRig?.snap(player);
-    lighting?.setZone(oldHarbourZoneFor(player.pos.x));
+    lighting?.setZone(oldHarbourZoneFor(player.pos.x, player.pos.y));
     lighting?.invalidateShadows?.();
   }
 
@@ -661,7 +661,7 @@ export function createHarbourMission({
 
   function tick(dt, cmd = null) {
     if (!active || !player) return;
-    lighting?.setZone(oldHarbourZoneFor(player.pos.x));
+    lighting?.setZone(oldHarbourZoneFor(player.pos.x, player.pos.y));
     if (player.dead) {
       setUsePrompt('', false);
       return;
