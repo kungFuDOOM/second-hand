@@ -725,22 +725,25 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     isTarget = false,
     decal = true, // false on things that move, a hole would stay behind in the air
     timeline = 0,
+    muzzle = true, // false for the second and later pellets of one shot
+    dense = false, // one of many pellets: smaller impacts, so a blast does not drain the pools
   }) {
     const tl = timeline === 1 || timeline === 'NOW' ? 1 : 0;
     const bank = banks[tl];
-    shotsSpawned += 1;
+    if (muzzle) shotsSpawned += 1;
 
     // 1. Viewmodel muzzle flash sprite + borrowed pooled world point light + rising barrel smoke wisp.
-    muzzleTimer = MUZZLE_FLASH_DURATION;
-    muzzleSprite.visible = true;
-    const flashScale = 20 + Math.random() * 9;
-    muzzleSprite.scale.set(flashScale, flashScale, 1);
-    muzzleMat.rotation = Math.random() * Math.PI * 2;
-    muzzleMat.opacity = 1.0;
-
     const muzzlePos = getWorldMuzzlePosition(_worldMuzzle);
-    lighting?.setMuzzleFlashLight?.(muzzlePos, 1.0);
-    spawnMuzzleSmoke(bank, muzzlePos);
+    if (muzzle) {
+      muzzleTimer = MUZZLE_FLASH_DURATION;
+      muzzleSprite.visible = true;
+      const flashScale = 20 + Math.random() * 9;
+      muzzleSprite.scale.set(flashScale, flashScale, 1);
+      muzzleMat.rotation = Math.random() * Math.PI * 2;
+      muzzleMat.opacity = 1.0;
+      lighting?.setMuzzleFlashLight?.(muzzlePos, 1.0);
+      spawnMuzzleSmoke(bank, muzzlePos);
+    }
 
     // 2. Pooled tapered HDR tracer bolt from barrel tip to impact/far point.
     if (hitPoint) {
@@ -751,12 +754,12 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     if (didHit && hitPoint && hitNormal) {
       impactsSpawned += 1;
       if (isTarget) {
-        spawnImpactFlash(bank, hitPoint, hitNormal, 0.44);
-        spawnSparks(bank, hitPoint, hitNormal, 12, 1.3);
+        spawnImpactFlash(bank, hitPoint, hitNormal, dense ? 0.26 : 0.44);
+        spawnSparks(bank, hitPoint, hitNormal, dense ? 3 : 12, 1.3);
       } else {
-        spawnImpactFlash(bank, hitPoint, hitNormal, 0.30);
-        spawnSparks(bank, hitPoint, hitNormal, 6, 0.9);
-        spawnDust(bank, hitPoint, hitNormal, 3);
+        spawnImpactFlash(bank, hitPoint, hitNormal, dense ? 0.2 : 0.3);
+        spawnSparks(bank, hitPoint, hitNormal, dense ? 2 : 6, 0.9);
+        spawnDust(bank, hitPoint, hitNormal, dense ? 1 : 3);
         if (decal) spawnDecal(bank, hitPoint, hitNormal);
       }
     }

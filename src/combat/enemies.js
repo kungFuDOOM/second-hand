@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinnedHierarchy } from 'three/addons/utils/SkeletonUtils.js';
 import { clamp, damp, lerp } from '../core/math.js';
-import { ENEMY_FIRE_TUNING, enemyHitChance } from './enemyAccuracy.js';
-import { findSoldierMesh, SOLDIER_VARIANTS, HEAVY_KEY, addCharacterFill } from './soldierModel.js';
+import { ENEMY_FIRE_TUNING, MARKSMAN_FIRE_TUNING, enemyHitChance, laserWidth } from './enemyAccuracy.js';
+import { findSoldierMesh, SOLDIER_VARIANTS, HEAVY_KEY, MARKSMAN_KEY, addCharacterFill } from './soldierModel.js';
+import { MARKSMAN_MUZZLE } from './marksmanKit.js';
 import { getSharedContactShadow } from './armoredSoldier.js';
 import { createSoldierRigPose } from './soldierRigPose.js';
 import { FALLS, createWeaponRest, toppleModel, weaponDropWeight } from './soldierFall.js';
@@ -43,6 +44,8 @@ export const ENEMY_TUNING = Object.freeze({
   coverSpeed: 4.35,
   preferredRangeMin: 9.0,
   preferredRangeMax: 16.0,
+  attackRange: 24.0, // opens fire from here on first sight
+  backpedalSpeed: 1.75, // when crowded
   turnRate: 9.0,
 
   // Reaction, telegraph, burst cadence, round damage and hit chance (see enemyAccuracy.js)
@@ -56,6 +59,7 @@ export const ENEMY_TUNING = Object.freeze({
   coverHealthThreshold: 50,
   coverHitBurstWindow: 1.0,
   coverHitBurstCount: 2,
+  coverEveryShots: 0, // also moves to cover after this many rounds (0: never)
   coverWaitMin: 1.5,
   coverWaitMax: 3.0,
   coverCooldown: 5.5,
@@ -63,6 +67,21 @@ export const ENEMY_TUNING = Object.freeze({
   // Death settle & fade
   corpseHoldDuration: 8.0,
   corpseFadeDuration: 1.5,
+});
+
+/** Recovery Marksman (spec.role 'marksman'): holds a long lane, backs off when rushed, moves after firing. */
+export const MARKSMAN_TUNING = Object.freeze({
+  ...ENEMY_TUNING,
+  ...MARKSMAN_FIRE_TUNING,
+  sightRange: 55.0,
+  preferredRangeMin: 18.0,
+  preferredRangeMax: 34.0,
+  attackRange: 48.0,
+  backpedalSpeed: 2.9,
+  coverHealthThreshold: 70,
+  coverHitBurstCount: 1,
+  coverEveryShots: 2,
+  coverCooldown: 4.0,
 });
 
 /**
@@ -78,6 +97,9 @@ const HIT_VOLUMES = Object.freeze({
 // Holt (stasis pod, cutscenes only) has his own mesh: undersuit, bare head and hands, no weapon.
 const factionKey = (variant) =>
   variant === 'asf' || variant === 'voss' || variant === 'watch' || variant === 'holt' ? variant : 'salvage';
+
+/** Add-on kit worn over the ASF look, if any. */
+const kitOf = (spec) => (spec.armored ? HEAVY_KEY : spec.role === 'marksman' ? MARKSMAN_KEY : null);
 
 // Animation clip timing.
 const ANIM_FADE = 0.2;
@@ -608,7 +630,7 @@ export function createEnemies({
    * live soldier.
    */
   const rigs = new Set();
-  function cloneSoldierRig(id, variant, armored = false) {
+  function cloneSoldierRig(id, variant, kit = null) {
     const model = cloneSkinnedHierarchy(soldierAsset.template);
     model.name = `${id}-soldier`;
     const mesh = findSoldierMesh(model);
@@ -622,12 +644,12 @@ export function createEnemies({
       mesh,
       mount: model.getObjectByName('enemy-weapon-mount'),
       variant: null,
-      lookKey: null, // tier set entry: the variant, or its armored version
+      lookKey: null, // tier set entry: the variant, or its kitted version
       material: null,
       distFar: false,
       setVariant(next) {
         rig.variant = factionKey(next);
-        rig.lookKey = armored && rig.variant === 'asf' ? HEAVY_KEY : rig.variant;
+        rig.lookKey = kit && rig.variant === 'asf' ? kit : rig.variant;
         const look = variantAsset(rig.lookKey);
         rig.material = look.material;
         mesh.geometry = look.geometry;
@@ -685,7 +707,8 @@ export function createEnemies({
   const warmupSoldiers = [];
   if (soldierAsset) {
     const opaque = SOLDIER_VARIANTS.map((v) => cloneSoldierRig(`enemy-warmup-${v}`, v).model);
-    opaque.push(cloneSoldierRig('enemy-warmup-armored', 'asf', true).model);
+    opaque.push(cloneSoldierRig('enemy-warmup-armored', 'asf', HEAVY_KEY).model);
+    opaque.push(cloneSoldierRig('enemy-warmup-marksman', 'asf', MARKSMAN_KEY).model);
     const faded = cloneSoldierRig('enemy-fade-warmup', 'asf');
     faded.model.name = 'enemy-soldier-fade-warmup';
     faded.mesh.material = fadePrototypeMat;
@@ -700,10 +723,10 @@ export function createEnemies({
   }
 
   function createSkinnedVisual(spec) {
-    const rig = cloneSoldierRig(spec.id, spec.variant, Boolean(spec.armored));
+    const rig = cloneSoldierRig(spec.id, spec.variant, kitOf(spec));
     rig.gameplay = true;
     const { model, mesh, mount } = rig;
-    const muzzle = MUZZLES[rig.variant];
+    const muzzle = rig.lookKey === MARKSMAN_KEY ? MARKSMAN_MUZZLE : MUZZLES[rig.variant];
 
     const muzzleAnchor = new THREE.Object3D();
     muzzleAnchor.position.set(muzzle.x, muzzle.y, muzzle.z);
@@ -712,6 +735,7 @@ export function createEnemies({
     const fadeMat = fadePrototypeMat.clone();
     fadeMat.map = [rig.material].flat()[0].map; // first: the textured surface
     if (rig.lookKey === HEAVY_KEY) fadeMat.color.setRGB(0.62, 0.59, 0.57); // the charcoal paint is not in the map
+    else if (rig.lookKey === MARKSMAN_KEY) fadeMat.color.setRGB(0.8, 1.0, 0.76);
     addCharacterFill(fadeMat, true); // faces must not drop to black as the body fades
     ownedMaterials.push(fadeMat);
 
@@ -1183,6 +1207,10 @@ export function createEnemies({
   }
 
   function buildEnemy(spec, options = {}) {
+    const marksman = spec.role === 'marksman';
+    const tune = marksman ? MARKSMAN_TUNING : ENEMY_TUNING;
+    const bandMid = (tune.preferredRangeMin + tune.preferredRangeMax) / 2;
+    const bandHalf = (tune.preferredRangeMax - tune.preferredRangeMin) / 2;
     const groupId = options.groupId ?? spec.groupId ?? 'merrow';
     let active = options.active !== undefined ? Boolean(options.active) : spec.active !== false;
     const layer = spec.timeline === 1 ? LAYER_NOW : LAYER_THEN;
@@ -1296,7 +1324,7 @@ export function createEnemies({
     let peekAmount = 0;
     let grounded = true;
     // Armored troopers carry more health (spec.health) and only duck for cover once it is really low.
-    const maxHealth = spec.health ?? ENEMY_TUNING.maxHealth;
+    const maxHealth = spec.health ?? tune.maxHealth;
     let health = maxHealth;
     let state = ENEMY_STATES.IDLE;
     let stateTime = 0;
@@ -1387,14 +1415,14 @@ export function createEnemies({
       stateTime = 0;
 
       if (nextState === ENEMY_STATES.ALERT) {
-        alertTimer = ENEMY_TUNING.alertReactionDelay;
+        alertTimer = tune.alertReactionDelay;
         attackPhase = 'idle';
         telegraphTimer = 0;
       } else if (nextState === ENEMY_STATES.ATTACK) {
         startTelegraph();
       } else if (nextState === ENEMY_STATES.COVER) {
         coverReached = false;
-        coverWaitTimer = lerp(ENEMY_TUNING.coverWaitMin, ENEMY_TUNING.coverWaitMax, Math.random());
+        coverWaitTimer = lerp(tune.coverWaitMin, tune.coverWaitMax, Math.random());
         attackPhase = 'idle';
         telegraphTimer = 0;
       } else if (nextState === ENEMY_STATES.IDLE || nextState === ENEMY_STATES.CHASE) {
@@ -1422,11 +1450,12 @@ export function createEnemies({
 
     function startTelegraph() {
       attackPhase = 'telegraph';
-      telegraphTimer = ENEMY_TUNING.telegraphDuration;
+      telegraphTimer = tune.telegraphDuration;
       telegraphsEmitted += 1;
 
       const muzzlePos = getMuzzleWorldPosition(_muzzleWorld);
-      audio?.playEnemyTelegraph?.(muzzlePos);
+      if (marksman) audio?.playMarksmanCharge?.(muzzlePos, tune.telegraphDuration);
+      else audio?.playEnemyTelegraph?.(muzzlePos);
       events?.emit('enemyTelegraph', {
         enemyId: spec.id,
         timeline: spec.timeline,
@@ -1435,7 +1464,7 @@ export function createEnemies({
           y: Number(pos.y.toFixed(3)),
           z: Number(pos.z.toFixed(3)),
         },
-        duration: ENEMY_TUNING.telegraphDuration,
+        duration: tune.telegraphDuration,
       });
     }
 
@@ -1451,7 +1480,7 @@ export function createEnemies({
       for (let i = 0; i < candidates.length; i++) {
         const cp = candidates[i];
         const distFromSelf = Math.hypot(cp.x - pos.x, cp.z - pos.z);
-        if (distFromSelf > 22) continue;
+        if (distFromSelf > 22 || Math.abs((cp.y ?? 0) - pos.y) > 1.5) continue; // not one on another floor
         // Walled-in groups opt out of cover on the far side of their walls, which they can never reach.
         if (
           spec.coverInBounds &&
@@ -1542,6 +1571,7 @@ export function createEnemies({
         sightSeconds: sightDuration,
         speedRatio: (player.horizSpeed || 0) / PLAYER_TUNING.sprintSpeed,
         sliding: player.sliding,
+        tuning: tune,
       });
 
       // Check world cover obstruction along the direct line to player first.
@@ -1550,8 +1580,8 @@ export function createEnemies({
         : null;
 
       // Shrink yaw/pitch error the longer the enemy keeps the player in sight.
-      const focusT = clamp(sightDuration / ENEMY_TUNING.aimFocusSeconds, 0, 1);
-      const spreadRad = lerp(ENEMY_TUNING.aimSpreadMaxRad, ENEMY_TUNING.aimSpreadMinRad, focusT);
+      const focusT = clamp(sightDuration / tune.aimFocusSeconds, 0, 1);
+      const spreadRad = lerp(tune.aimSpreadMaxRad, tune.aimSpreadMinRad, focusT);
 
       // Orthonormal basis for angular yaw/pitch perturbation.
       _rightVec.crossVectors(_rayDir, _worldUp);
@@ -1580,12 +1610,12 @@ export function createEnemies({
         // End tracer slightly ahead of camera so player sees the incoming bolt cleanly.
         hitPoint = _vecC.copy(muzzlePos).addScaledVector(_vecB, Math.max(0.4, distToPlayer - 0.35));
 
-        player.applyDamage(ENEMY_TUNING.shotDamage, {
+        player.applyDamage(tune.shotDamage, {
           sourcePos: pos,
           sourceId: spec.id,
           timeline: spec.timeline,
         });
-        audio?.playPlayerHurt?.(ENEMY_TUNING.shotDamage);
+        audio?.playPlayerHurt?.(tune.shotDamage);
       } else {
         // Miss or blocked by cover: apply yaw/pitch spread deliberately off-axis so tracer zips past.
         const missSide = Math.random() < 0.5 ? -1 : 1;
@@ -1621,7 +1651,7 @@ export function createEnemies({
         decal: !hitDoor,
         timeline: spec.timeline,
       });
-      audio?.playEnemyShot?.(muzzlePos, { timeline: spec.timeline });
+      audio?.playEnemyShot?.(muzzlePos, { timeline: spec.timeline, heavy: marksman });
     }
 
     /** Side with more room to slip past what is in the way: +1 or -1 for wall-tangent steering. */
@@ -1694,14 +1724,14 @@ export function createEnemies({
 
       let dy = 0;
       if (!grounded) {
-        dy = vel.y * dt - 0.5 * ENEMY_TUNING.gravity * dt * dt;
-        vel.y -= ENEMY_TUNING.gravity * dt;
+        dy = vel.y * dt - 0.5 * tune.gravity * dt * dt;
+        vel.y -= tune.gravity * dt;
       }
 
       if (collision) {
         const res = collision.moveCapsule(pos, vel, dt, {
-          radius: ENEMY_TUNING.radius,
-          height: ENEMY_TUNING.height,
+          radius: tune.radius,
+          height: tune.height,
           stepHeight: 0.35,
           groundSnap: 0.35,
           wasGrounded: grounded,
@@ -1755,7 +1785,7 @@ export function createEnemies({
       const horizDist = Math.hypot(dx, dz);
 
       let seesPlayer = false;
-      if (horizDist <= ENEMY_TUNING.sightRange) {
+      if (horizDist <= tune.sightRange) {
         if (horizDist < 2.2) {
           // Very close proximity peripheral awareness.
           seesPlayer = true;
@@ -1763,13 +1793,13 @@ export function createEnemies({
           const fwdX = Math.sin(yaw);
           const fwdZ = Math.cos(yaw);
           const dot = (fwdX * dx + fwdZ * dz) / horizDist;
-          if (dot >= ENEMY_TUNING.sightHalfConeCos) {
+          if (dot >= tune.sightHalfConeCos) {
             seesPlayer = true;
           }
         }
 
         if (seesPlayer) {
-          _vecA.set(pos.x, pos.y + ENEMY_TUNING.eyeHeight - crouchBlend * 0.34, pos.z);
+          _vecA.set(pos.x, pos.y + tune.eyeHeight - crouchBlend * 0.34, pos.z);
           _vecB.set(
             player.pos.x,
             player.pos.y + (player.targetEyeHeight || PLAYER_TUNING.standEyeHeight) * 0.85,
@@ -1782,8 +1812,8 @@ export function createEnemies({
       hasLineOfSight = seesPlayer;
       if (seesPlayer) {
         lastKnownPos.copy(player.pos);
-        memoryTimer = ENEMY_TUNING.memoryDuration;
-        sightDuration = Math.min(ENEMY_TUNING.aimFocusSeconds + 2.0, sightDuration + dt);
+        memoryTimer = tune.memoryDuration;
+        sightDuration = Math.min(tune.aimFocusSeconds + 2.0, sightDuration + dt);
       } else {
         sightDuration = Math.max(0, sightDuration - dt * 1.5);
         memoryTimer = Math.max(0, memoryTimer - dt);
@@ -1885,7 +1915,7 @@ export function createEnemies({
       // Aim pitch toward the player's chest.
       let wantPitch = 0;
       if (tracking) {
-        const eyeY = pos.y + ENEMY_TUNING.eyeHeight - crouchBlend * 0.34;
+        const eyeY = pos.y + tune.eyeHeight - crouchBlend * 0.34;
         const tgtY = lastKnownPos.y + (player.targetEyeHeight || PLAYER_TUNING.standEyeHeight) * 0.8;
         const horiz = Math.max(0.5, Math.hypot(lastKnownPos.x - pos.x, lastKnownPos.z - pos.z));
         wantPitch = clamp(Math.atan2(tgtY - eyeY, horiz), -0.45, 0.45);
@@ -1971,9 +2001,9 @@ export function createEnemies({
         visual.update(fillAnimContext(dt), animCtx);
         contactShadow.visible = deathAge < 0.7 && !usingFadeMat;
 
-        if (deathAge >= ENEMY_TUNING.corpseHoldDuration) {
+        if (deathAge >= tune.corpseHoldDuration) {
           const fadeT = clamp(
-            (deathAge - ENEMY_TUNING.corpseHoldDuration) / ENEMY_TUNING.corpseFadeDuration,
+            (deathAge - tune.corpseHoldDuration) / tune.corpseFadeDuration,
             0,
             1
           );
@@ -2000,14 +2030,14 @@ export function createEnemies({
       const lasing = state === ENEMY_STATES.ATTACK && attackPhase === 'telegraph' && player && lastActiveTimeline === spec.timeline;
       beam.visible = Boolean(lasing && group.visible && visual.root.visible);
       if (beam.visible) {
-        const t = clamp(1 - telegraphTimer / ENEMY_TUNING.telegraphDuration, 0, 1);
+        const t = clamp(1 - telegraphTimer / tune.telegraphDuration, 0, 1);
         getMuzzleWorldPosition(beam.position);
         _vecA.copy(lastKnownPos);
         _vecA.y += (player.targetEyeHeight || PLAYER_TUNING.standEyeHeight) * 0.78;
         beam.lookAt(_vecA);
-        // Swells through the wind-up and blinks just before the first round.
-        const width = lerp(0.004, 0.015, t * t) * (t > 0.78 && Math.floor(t * 50) % 2 ? 0.35 : 1);
-        beam.scale.set(width, width, Math.max(0.5, beam.position.distanceTo(_vecA) - 0.6));
+        const reach = beam.position.distanceTo(_vecA);
+        const width = laserWidth(t, reach, marksman);
+        beam.scale.set(width, width, Math.max(0.5, reach - 0.6));
       }
 
       // Warm muzzle glint sprite during telegraph windup or burst shot flash.
@@ -2019,7 +2049,7 @@ export function createEnemies({
         glintMat.opacity = 1.0;
         glintMat.rotation = Math.random() * Math.PI * 2;
       } else if (state === ENEMY_STATES.ATTACK && attackPhase === 'telegraph') {
-        const progress = clamp(1 - telegraphTimer / ENEMY_TUNING.telegraphDuration, 0, 1);
+        const progress = clamp(1 - telegraphTimer / tune.telegraphDuration, 0, 1);
         const pulse = 0.88 + 0.12 * Math.sin(progress * Math.PI * 6);
         const scale = lerp(0.14, 0.5, progress) * pulse;
         glintSprite.visible = true;
@@ -2056,7 +2086,7 @@ export function createEnemies({
       // Prune hit timestamps older than 1 s.
       while (
         recentHitTimes.length > 0 &&
-        elapsedTotal - recentHitTimes[0] > ENEMY_TUNING.coverHitBurstWindow
+        elapsedTotal - recentHitTimes[0] > tune.coverHitBurstWindow
       ) {
         recentHitTimes.shift();
       }
@@ -2078,9 +2108,9 @@ export function createEnemies({
           }
         }
         const next = retreatRoute[retreatIndex];
-        yaw = turnBody(Math.atan2(next.x - pos.x, next.z - pos.z), ENEMY_TUNING.turnRate, dt);
+        yaw = turnBody(Math.atan2(next.x - pos.x, next.z - pos.z), tune.turnRate, dt);
         enterState(ENEMY_STATES.CHASE);
-        moveTowards(next.x, next.z, ENEMY_TUNING.chaseSpeed * 1.15, dt, collision);
+        moveTowards(next.x, next.z, tune.chaseSpeed * 1.15, dt, collision);
         updateVisuals(dt);
         return;
       }
@@ -2093,12 +2123,12 @@ export function createEnemies({
           routeIndex = spec.route.length;
         } else {
           if (Math.hypot(wp.x - pos.x, wp.z - pos.z) < 0.7) routeIndex += 1;
-          yaw = turnBody(Math.atan2(wp.x - pos.x, wp.z - pos.z), ENEMY_TUNING.turnRate, dt);
+          yaw = turnBody(Math.atan2(wp.x - pos.x, wp.z - pos.z), tune.turnRate, dt);
           enterState(ENEMY_STATES.CHASE);
-          moveTowards(wp.x, wp.z, ENEMY_TUNING.chaseSpeed, dt, collision);
+          moveTowards(wp.x, wp.z, tune.chaseSpeed, dt, collision);
           if (routeIndex >= spec.route.length && player) {
             lastKnownPos.copy(player.pos);
-            memoryTimer = ENEMY_TUNING.memoryDuration;
+            memoryTimer = tune.memoryDuration;
           }
           updateVisuals(dt);
           return;
@@ -2125,17 +2155,17 @@ export function createEnemies({
           } else {
             const wpYaw = Math.atan2(wp.x - pos.x, wp.z - pos.z);
             yaw = turnBody(wpYaw, 4.5, dt);
-            moveTowards(wp.x, wp.z, ENEMY_TUNING.patrolSpeed, dt, collision);
+            moveTowards(wp.x, wp.z, tune.patrolSpeed, dt, collision);
           }
         } else {
           if (Math.hypot(vel.x, vel.z) > 0.02) moveTowards(pos.x, pos.z, 0, dt, collision);
         }
       } else if (state === ENEMY_STATES.ALERT) {
-        yaw = turnBody(yawToLastKnown, ENEMY_TUNING.turnRate * 1.35, dt);
+        yaw = turnBody(yawToLastKnown, tune.turnRate * 1.35, dt);
         moveTowards(pos.x, pos.z, 0, dt, collision);
         alertTimer -= dt;
         if (alertTimer <= 0) {
-          if (hasLineOfSight && distToLastKnown <= 24.0) {
+          if (hasLineOfSight && distToLastKnown <= tune.attackRange) {
             enterState(ENEMY_STATES.ATTACK);
           } else if (memoryTimer > 0) {
             enterState(ENEMY_STATES.CHASE);
@@ -2144,7 +2174,7 @@ export function createEnemies({
           }
         }
       } else if (state === ENEMY_STATES.CHASE) {
-        if (hasLineOfSight && distToLastKnown <= ENEMY_TUNING.preferredRangeMax) {
+        if (hasLineOfSight && distToLastKnown <= tune.preferredRangeMax) {
           enterState(ENEMY_STATES.ATTACK);
         } else if (memoryTimer <= 0) {
           enterState(ENEMY_STATES.IDLE);
@@ -2153,8 +2183,8 @@ export function createEnemies({
           moveTowards(pos.x, pos.z, 0, dt, collision);
           yaw = turnBody(yaw + Math.sin(stateTime * 2.5) * 0.6, 3.0, dt);
         } else {
-          yaw = turnBody(yawToLastKnown, ENEMY_TUNING.turnRate, dt);
-          moveTowards(lastKnownPos.x, lastKnownPos.z, ENEMY_TUNING.chaseSpeed, dt, collision);
+          yaw = turnBody(yawToLastKnown, tune.turnRate, dt);
+          moveTowards(lastKnownPos.x, lastKnownPos.z, tune.chaseSpeed, dt, collision);
         }
       } else if (state === ENEMY_STATES.ATTACK) {
         // Abort attack if player left our timeline, died, or broke LOS.
@@ -2167,9 +2197,9 @@ export function createEnemies({
             enterState(ENEMY_STATES.IDLE);
           }
         } else {
-          yaw = turnBody(yawToLastKnown, ENEMY_TUNING.turnRate * 1.3, dt);
+          yaw = turnBody(yawToLastKnown, tune.turnRate * 1.3, dt);
 
-          // Hold preferred engagement band (9..16 m) with subtle lateral combat movement.
+          // Hold the preferred engagement band with subtle lateral combat movement.
           strafeSwitchTimer -= dt;
           if (strafeSwitchTimer <= 0 || blockedTime > 0.12) {
             // Turn round at walls and zone edges; otherwise open out from the nearest squad mate.
@@ -2181,26 +2211,30 @@ export function createEnemies({
           let targetX = pos.x;
           let targetZ = pos.z;
           let moveSpd = 0;
-          if (distToLastKnown > ENEMY_TUNING.preferredRangeMax) {
+          // A marksman stands still to line up and fire, rifle at the shoulder.
+          const planted = marksman && attackPhase !== 'cooldown';
+          if (planted) {
+            moveSpd = 0;
+          } else if (distToLastKnown > tune.preferredRangeMax) {
             targetX = lastKnownPos.x;
             targetZ = lastKnownPos.z;
-            moveSpd = ENEMY_TUNING.chaseSpeed * 0.72;
-          } else if (distToLastKnown < ENEMY_TUNING.preferredRangeMin * 0.75) {
+            moveSpd = tune.chaseSpeed * 0.72;
+          } else if (distToLastKnown < tune.preferredRangeMin * 0.75) {
             const awayX = pos.x - lastKnownPos.x;
             const awayZ = pos.z - lastKnownPos.z;
             const len = Math.max(0.1, Math.hypot(awayX, awayZ));
             targetX = pos.x + (awayX / len) * 3.0;
             targetZ = pos.z + (awayZ / len) * 3.0;
-            moveSpd = ENEMY_TUNING.patrolSpeed;
+            moveSpd = tune.backpedalSpeed;
           } else if (attackPhase === 'cooldown') {
             // Light strafe between bursts while standing ground during telegraph/burst.
             const rightX = Math.cos(yaw);
             const rightZ = -Math.sin(yaw);
             // Drift back toward the middle of the band on the way, so squads do not bunch at its edges.
-            const inward = clamp((distToLastKnown - 12.5) / 3.5, -1, 1) * 0.9;
+            const inward = clamp((distToLastKnown - bandMid) / bandHalf, -1, 1) * 0.9;
             targetX = pos.x + rightX * strafeSign * 2.0 + Math.sin(yaw) * inward;
             targetZ = pos.z + rightZ * strafeSign * 2.0 + Math.cos(yaw) * inward;
-            moveSpd = ENEMY_TUNING.patrolSpeed * 0.85;
+            moveSpd = tune.patrolSpeed * 0.85;
           }
           moveTowards(targetX, targetZ, moveSpd, dt, collision);
 
@@ -2210,9 +2244,9 @@ export function createEnemies({
             if (telegraphTimer <= 0) {
               attackPhase = 'burst';
               burstShotsLeft =
-                ENEMY_TUNING.burstMinShots +
+                tune.burstMinShots +
                 Math.floor(
-                  Math.random() * (ENEMY_TUNING.burstMaxShots - ENEMY_TUNING.burstMinShots + 1)
+                  Math.random() * (tune.burstMaxShots - tune.burstMinShots + 1)
                 );
               burstShotTimer = 0;
             }
@@ -2224,18 +2258,19 @@ export function createEnemies({
               if (burstShotsLeft <= 0) {
                 attackPhase = 'cooldown';
                 burstCooldownTimer = lerp(
-                  ENEMY_TUNING.burstCooldownMin,
-                  ENEMY_TUNING.burstCooldownMax,
+                  tune.burstCooldownMin,
+                  tune.burstCooldownMax,
                   Math.random()
                 );
               } else {
-                burstShotTimer = ENEMY_TUNING.burstShotInterval;
+                burstShotTimer = tune.burstShotInterval;
               }
             }
           } else if (attackPhase === 'cooldown') {
             burstCooldownTimer -= dt;
             if (burstCooldownTimer <= 0) {
-              if (health < ENEMY_TUNING.coverHealthThreshold && coverCooldownTimer <= 0) {
+              const displace = tune.coverEveryShots > 0 && shotsFired % tune.coverEveryShots === 0;
+              if ((health < tune.coverHealthThreshold || displace) && coverCooldownTimer <= 0) {
                 if (trySeekCover(collision, lastKnownPos)) {
                   updateVisuals(dt);
                   return;
@@ -2254,21 +2289,21 @@ export function createEnemies({
           const covDist = Math.hypot(activeCoverPoint.x - pos.x, activeCoverPoint.z - pos.z);
           if (!coverReached && covDist > 0.65) {
             const covYaw = Math.atan2(activeCoverPoint.x - pos.x, activeCoverPoint.z - pos.z);
-            yaw = turnBody(covYaw, ENEMY_TUNING.turnRate, dt);
+            yaw = turnBody(covYaw, tune.turnRate, dt);
             moveTowards(
               activeCoverPoint.x,
               activeCoverPoint.z,
-              ENEMY_TUNING.coverSpeed,
+              tune.coverSpeed,
               dt,
               collision
             );
           } else {
             coverReached = true;
             moveTowards(pos.x, pos.z, 0, dt, collision);
-            yaw = turnBody(yawToLastKnown, ENEMY_TUNING.turnRate, dt);
+            yaw = turnBody(yawToLastKnown, tune.turnRate, dt);
             coverWaitTimer -= dt;
             if (coverWaitTimer <= 0) {
-              coverCooldownTimer = ENEMY_TUNING.coverCooldown;
+              coverCooldownTimer = tune.coverCooldown;
               activeCoverPoint = null;
               if (hasLineOfSight) {
                 enterState(ENEMY_STATES.ATTACK);
@@ -2441,7 +2476,7 @@ export function createEnemies({
         const stimulus = shotOrigin || (player ? player.pos : null);
         if (stimulus) {
           lastKnownPos.set(stimulus.x, stimulus.y ?? 0, stimulus.z);
-          memoryTimer = ENEMY_TUNING.memoryDuration;
+          memoryTimer = tune.memoryDuration;
         }
         if (state === ENEMY_STATES.IDLE) {
           enterState(ENEMY_STATES.ALERT);
@@ -2449,8 +2484,8 @@ export function createEnemies({
 
         // Seek cover when health drops below 50% or after taking 2 hits within 1 s.
         const collision = getCollisionForTimeline(spec.timeline);
-        const lowHpTrigger = health < ENEMY_TUNING.coverHealthThreshold;
-        const burstHitTrigger = recentHitTimes.length >= ENEMY_TUNING.coverHitBurstCount;
+        const lowHpTrigger = health < tune.coverHealthThreshold;
+        const burstHitTrigger = recentHitTimes.length >= tune.coverHitBurstCount;
         if ((lowHpTrigger || burstHitTrigger) && stimulus) {
           trySeekCover(collision, stimulus);
         }
@@ -2590,7 +2625,7 @@ export function createEnemies({
 
     function setActive(nextActive) {
       active = Boolean(nextActive);
-      group.visible = active && !(state === ENEMY_STATES.DEAD && deathAge >= ENEMY_TUNING.corpseHoldDuration + ENEMY_TUNING.corpseFadeDuration);
+      group.visible = active && !(state === ENEMY_STATES.DEAD && deathAge >= tune.corpseHoldDuration + tune.corpseFadeDuration);
       if (!active) {
         beam.visible = false;
         glintSprite.visible = false;
@@ -2610,7 +2645,7 @@ export function createEnemies({
     function alertToward(targetPos) {
       if (!active || state === ENEMY_STATES.DEAD || !targetPos) return;
       lastKnownPos.set(targetPos.x, targetPos.y ?? 0, targetPos.z);
-      memoryTimer = ENEMY_TUNING.memoryDuration * 1.5;
+      memoryTimer = tune.memoryDuration * 1.5;
       if (state === ENEMY_STATES.IDLE) {
         enterState(ENEMY_STATES.CHASE);
       }
@@ -2628,6 +2663,7 @@ export function createEnemies({
         health,
         maxHealth,
         armored: Boolean(spec.armored),
+        role: spec.role ?? null,
         position: {
           x: Number(pos.x.toFixed(3)),
           y: Number(pos.y.toFixed(3)),
@@ -2668,6 +2704,7 @@ export function createEnemies({
       id: spec.id,
       groupId,
       kind: 'enemy',
+      role: spec.role ?? null,
       timeline: spec.timeline,
       layer,
       group,

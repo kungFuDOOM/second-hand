@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { SOLDIER_LOOK_PROFILES, HEAVY_LOOK_PROFILE } from './armoredSoldier.js';
+import { SOLDIER_LOOK_PROFILES, HEAVY_LOOK_PROFILE, MARKSMAN_LOOK_PROFILE } from './armoredSoldier.js';
 import { buildHeavyGeometry } from './heavyArmor.js';
+import { buildMarksmanGeometry, gunToRest } from './marksmanKit.js';
 import { SURFACE_VERTEX_PARS, SURFACE_VERTEX, SURFACE_FRAGMENT_PARS, surfaceFragment } from './soldierSurface.js';
 
 /**
@@ -31,6 +32,8 @@ export const SOLDIER_VARIANTS = Object.freeze(['asf', 'voss', 'watch', 'salvage'
 
 /** Tier set key of the armored trooper: ASF geometry with extra plates, its own look, shared textures. */
 export const HEAVY_KEY = 'asf_heavy';
+/** Tier set key of the Recovery Marksman, made the same way (marksmanKit.js). */
+export const MARKSMAN_KEY = 'asf_marksman';
 
 const variantPath = (variant, tier) => `assets/models/soldier_${variant}${tier === 'Low' ? '_low' : ''}.glb`;
 const CLIP_PREFIX = 'CharacterArmature|';
@@ -276,6 +279,7 @@ function applyLook(skin, look, isLow, restScale) {
     skin.emissiveIntensity = look.emissiveIntensity;
     if (look.emissiveTint) skin.emissive.setRGB(...look.emissiveTint);
   }
+  if (look.tint) skin.color.setRGB(...look.tint);
   skin.envMapIntensity = isLow ? look.envMapIntensityLow : look.envMapIntensityHigh;
   if (skin.normalMap) {
     const ns = isLow ? look.normalScaleLow : look.normalScaleHigh;
@@ -284,7 +288,7 @@ function applyLook(skin, look, isLow, restScale) {
   addCharacterFill(skin, isLow, look, restScale);
 }
 
-async function loadTier(loader, reference, boundingSphere, restScale, tier) {
+async function loadTier(loader, reference, boundingSphere, restScale, mount, tier) {
   const entries = await Promise.all(
     SOLDIER_VARIANTS.map(async (variant) => {
       const gltf = await loader.loadAsync(assetUrl(variantPath(variant, tier)));
@@ -324,6 +328,13 @@ async function loadTier(loader, reference, boundingSphere, restScale, tier) {
   applyLook(material, HEAVY_LOOK_PROFILE, tier === 'Low', restScale);
   const geometry = buildHeavyGeometry(base.geometry, reference.skeleton.bones, restScale, tier === 'Low');
   set[HEAVY_KEY] = { geometry, material, triangles: geometry.index.count / 3 };
+
+  const scout = material.clone(); // same textures and program, its own uniforms
+  scout.name = `enemy-${MARKSMAN_KEY}-${tier.toLowerCase()}`;
+  applyLook(scout, MARKSMAN_LOOK_PROFILE, tier === 'Low', restScale);
+  const place = gunToRest(reference.skeleton, reference.bindMatrix, mount, restScale);
+  const kit = buildMarksmanGeometry(base.geometry, reference.skeleton, restScale, place, tier === 'Low');
+  set[MARKSMAN_KEY] = { geometry: kit, material: scout, triangles: kit.index.count / 3 };
   return set;
 }
 
@@ -416,6 +427,7 @@ export function buildSoldierAsset(gltf, { height = 1.8 } = {}) {
     scale,
     rig: {
       legLength, // template space is metres
+      mount,
       restScale: mesh.matrixWorld.getMaxScaleOnAxis(), // bind units to metres
       bodyDropPerMetre,
     },
@@ -438,7 +450,7 @@ export async function loadSoldierModel({ height = 1.8, quality = 'High' } = {}) 
       const key = tier === 'Low' ? 'Low' : 'High';
       let job = pending.get(key);
       if (!job) {
-        job = loadTier(loader, asset.mesh, asset.mesh.boundingSphere, asset.rig.restScale, key).then((set) => {
+        job = loadTier(loader, asset.mesh, asset.mesh.boundingSphere, asset.rig.restScale, asset.rig.mount, key).then((set) => {
           asset.tiers[key] = set;
           return set;
         });

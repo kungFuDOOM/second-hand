@@ -217,7 +217,7 @@ async function main() {
       const behindTitle = await page.evaluate(() => window.__sh.mission.state);
       const tag = `${size.width}x${size.height}`;
       // Two step title: the first tap only turns the sound on, the second one plays.
-      await page.tap('#play-overlay');
+      await page.tap('#play-cta'); // the middle of the overlay is a mission card
       await waitFrames(page, 3);
       const afterSound = await page.evaluate(() => ({ mission: window.__sh.mission.state, playing: window.__sh.getState().playing, cta: document.getElementById('play-cta').textContent }));
       assertCheck(
@@ -226,7 +226,7 @@ async function main() {
         `${tag} first tap turns the sound on without starting`,
         `playing=${afterSound.playing} cta="${afterSound.cta}" ${afterSound.mission.stepId} ${afterSound.mission.openSeconds}`
       );
-      await page.tap('#play-overlay');
+      await page.tap('#play-cta'); // the middle of the overlay is a mission card
       await waitFrames(page, 6);
       const started = await page.evaluate(() => ({ mission: window.__sh.mission.state, hint: window.__sh.hud.hint }));
       assertCheck(

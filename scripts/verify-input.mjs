@@ -361,7 +361,7 @@ async function runMobileCheck(browser, baseUrl, errors, failures) {
     );
 
     // First tap: sound only. The overlay stays up and offers PLAY.
-    await page.tap('#play-overlay');
+    await page.tap('#play-cta'); // the middle of the overlay is a mission card
     await waitFrames(page, 2);
     const afterSound = await page.evaluate(() => ({
       overlayVisible: !document.getElementById('play-overlay').classList.contains('hidden'),
@@ -379,7 +379,7 @@ async function runMobileCheck(browser, baseUrl, errors, failures) {
     );
 
     // Second tap: play.
-    await page.tap('#play-overlay');
+    await page.tap('#play-cta'); // the middle of the overlay is a mission card
     const framesBefore = await page.evaluate(() => window.__sh.getState().telemetry.frameCount);
     const framesAfter = await waitFrames(page, 4);
 
