@@ -34,7 +34,9 @@ export const ACTIONS = Object.freeze([
   'pause',
   'weapon1',
   'weapon2',
+  'weapon3',
   'weaponNext',
+  'weaponPrev',
   'use',
 ]);
 
@@ -52,6 +54,7 @@ const KEY_TO_ACTION = {
   KeyE: 'use',
   Digit1: 'weapon1',
   Digit2: 'weapon2',
+  Digit3: 'weapon3',
   Escape: 'pause',
 };
 
@@ -83,6 +86,7 @@ const PAD_BUTTON_TO_ACTION = {
   11: 'melee',   // R3
   12: 'use',     // D-pad Up
   13: 'inspect', // D-pad Down
+  14: 'weaponPrev', // D-pad Left
   15: 'weaponNext', // D-pad Right
 };
 
@@ -112,7 +116,7 @@ const DEVICE_PROMPTS = Object.freeze({
     cta: 'CLICK TO PLAY',
     status: 'Pointer lock required for first-person look',
     controls:
-      'WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | 1/2 or Wheel Swap Gun | F Inspect | Space Jump | Shift Sprint | C Crouch | V Melee | E Use | Esc Pause',
+      'WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | 1/2/3 or Wheel Swap Gun | F Inspect | Space Jump | Shift Sprint | C Crouch | V Melee | E Use | Esc Pause',
     shiftPrompt: 'SHIFT: Q',
     hints: Object.freeze({
       move: 'WASD to move, mouse to look',
@@ -127,7 +131,7 @@ const DEVICE_PROMPTS = Object.freeze({
     cta: 'PRESS ANY BUTTON TO PLAY',
     status: 'Controller active',
     controls:
-      'L-Stick Move | R-Stick Look | RT Fire | LT Aim | Y / LB Shift | X Reload | D-Pad Right Swap Gun | D-Pad Down / Hold Y Inspect | D-Pad Up Use | A Jump | L3 Sprint | R3 / B Melee | Start Pause',
+      'L-Stick Move | R-Stick Look | RT Fire | LT Aim | Y / LB Shift | X Reload | D-Pad Left / Right Swap Gun | D-Pad Down / Hold Y Inspect | D-Pad Up Use | A Jump | L3 Sprint | R3 / B Melee | Start Pause',
     shiftPrompt: 'SHIFT: Y',
     hints: Object.freeze({
       move: 'Left stick to move, right stick to look',
@@ -561,7 +565,7 @@ export function createInput({
     const now = performance.now();
     if (now - lastWheelTime < WHEEL_COOLDOWN_MS) return;
     lastWheelTime = now;
-    latchedPress.weaponNext = true;
+    latchedPress[event.deltaY < 0 ? 'weaponPrev' : 'weaponNext'] = true;
   }
 
   function onWindowBlur() {

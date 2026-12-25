@@ -116,6 +116,13 @@ const FogShader = {
   `,
 };
 
+/** Mist per era. A level can bring its own (`setLook`); what it leaves out stays as it is here. */
+const DEFAULT_LOOK = Object.freeze({
+  // NOW ground mist is warm-leaning and the upper bank cold; both stay above the scene's shadow level.
+  now: Object.freeze({ density: 0.055, color: [0.048, 0.052, 0.074], horizon: [0.052, 0.098, 0.17], sunTint: [0.022, 0.045, 0.08], sunDir: [-0.487, 0.6, -0.284] }),
+  then: Object.freeze({ density: 0.014, color: [0.66, 0.64, 0.66], horizon: [0.46, 0.66, 0.94], sunTint: [0.2, 0.13, 0.06], sunDir: [-0.589, 0.5, -0.405] }),
+});
+
 export function createFogVolumes({
   post,
   camera,
@@ -128,6 +135,7 @@ export function createFogVolumes({
   const pass = new ShaderPass(FogShader);
   post.composer.insertPass(pass, post.composer.passes.indexOf(gtao) + 1);
   let active = volumes;
+  let look = DEFAULT_LOOK;
   /** Swaps the glow pools (each level has its own). Unused slots get radius 0, which the shader skips. */
   function setVolumes(next) {
     active = next ?? volumes;
@@ -154,6 +162,9 @@ export function createFogVolumes({
   return {
     pass,
     setVolumes,
+    setLook(next = null) {
+      look = { now: { ...DEFAULT_LOOK.now, ...next?.now }, then: { ...DEFAULT_LOOK.then, ...next?.then } };
+    },
     setFloor(y) {
       pass.uniforms.uFloorY.value = y;
     },
@@ -168,12 +179,12 @@ export function createFogVolumes({
       u.uFlash.value = flash;
       stormFlash.value = flash;
       const now = timeline === 1;
-      u.uDensity.value = now ? 0.055 : 0.014;
-      // NOW ground mist is warm-leaning and the upper bank cold; both stay above the scene's shadow level.
-      u.uColor.value.setRGB(now ? 0.048 : 0.66, now ? 0.052 : 0.64, now ? 0.074 : 0.66);
-      u.uHorizonTint.value.setRGB(now ? 0.052 : 0.46, now ? 0.098 : 0.66, now ? 0.17 : 0.94);
-      u.uSunDir.value.set(now ? -0.487 : -0.589, now ? 0.6 : 0.5, now ? -0.284 : -0.405).normalize();
-      u.uSunTint.value.setRGB(now ? 0.022 : 0.2, now ? 0.045 : 0.13, now ? 0.08 : 0.06);
+      const l = now ? look.now : look.then;
+      u.uDensity.value = l.density;
+      u.uColor.value.setRGB(...l.color);
+      u.uHorizonTint.value.setRGB(...l.horizon);
+      u.uSunDir.value.set(...l.sunDir).normalize();
+      u.uSunTint.value.setRGB(...l.sunTint);
       for (let i = 0; i < active.length && i < MAX_VOLUMES; i++) {
         u.uTint.value[i].w = now ? active[i].strength : 0;
       }

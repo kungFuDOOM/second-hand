@@ -353,6 +353,7 @@ export function createPickups({ scene, player, weapon = null, audio = null, even
         kind: 'ammo',
         smg: res.smgAdded,
         pistol: res.pistolAdded,
+        rail: res.railAdded ?? 0,
         amount: res.total,
         timeline: drop.timeline,
       });

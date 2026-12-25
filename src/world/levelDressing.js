@@ -579,10 +579,11 @@ export async function createLevelDressing({
       });
     },
     /** Hides the block while another level is played; the height fog stays on with that level's volumes. */
-    setAway(volumes = null) {
+    setAway(volumes = null, look = null) {
       away = Boolean(volumes);
       root.visible = visible && !away;
       fog.setVolumes(volumes);
+      fog.setLook(look);
       fog.setFloor(0);
       if (!away) setQuality(settings.quality); // probes held back while away
     },
