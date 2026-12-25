@@ -343,7 +343,7 @@ function copyRigPose(out, from) {
  * Two-bone arm solver in the space of the upper arm's parent. The idle pose supplies bone twist and
  * which way the elbow points; half of the wrist's twist is handed to the forearm.
  */
-function createArm(upper, lower, wrist) {
+export function createArm(upper, lower, wrist) {
   const shoulder = upper.position.clone();
   const refA = upper.quaternion.clone();
   const refE = refA.clone().multiply(lower.quaternion);
@@ -753,5 +753,20 @@ export async function createPistol({ parent, bones, bindPose, loader, renderer, 
     slide: round(rig.slide),
   });
 
-  return { getState, group, muzzleAnchor, ejectAnchor, captureIdle, apply, beginBlend, endInspect, advance, clearBlend, restoreArms };
+  return {
+    id: 'pistol',
+    clipLength: (name) => PISTOL_CLIPS[name],
+    clipBeats: (name) => PISTOL_RELOAD_BEATS[name] ?? null,
+    getState,
+    group,
+    muzzleAnchor,
+    ejectAnchor,
+    captureIdle,
+    apply,
+    beginBlend,
+    endInspect,
+    advance,
+    clearBlend,
+    restoreArms,
+  };
 }

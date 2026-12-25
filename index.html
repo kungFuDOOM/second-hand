@@ -516,6 +516,101 @@
         text-transform: uppercase;
       }
 
+      /* A found weapon: slot, name and use, between the banner and the crosshair */
+      .hud-unlock {
+        position: fixed;
+        top: 33%;
+        left: 50%;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 9px 22px 10px 12px;
+        transform: translateX(-50%);
+        background: linear-gradient(90deg, rgba(12, 14, 18, 0.92), rgba(28, 22, 12, 0.86));
+        border: 1px solid rgba(255, 196, 84, 0.55);
+        border-left: 4px solid #ffc454;
+        box-shadow: 0 0 34px rgba(255, 176, 60, 0.32);
+        white-space: nowrap;
+        pointer-events: none;
+        animation: hud-unlock-in 420ms cubic-bezier(0.2, 1.2, 0.3, 1);
+      }
+
+      .hud-unlock[hidden] {
+        display: none;
+      }
+
+      @keyframes hud-unlock-in {
+        from {
+          opacity: 0;
+          transform: translateX(-50%) scale(1.18);
+        }
+      }
+
+      .hud-unlock-slot {
+        display: grid;
+        place-items: center;
+        width: 44px;
+        height: 44px;
+        background: #ffc454;
+        color: #14100a;
+        text-shadow: none;
+        font-size: 28px;
+        font-weight: 900;
+      }
+
+      .hud-unlock-copy {
+        display: flex;
+        flex-direction: column;
+        line-height: 1.12;
+      }
+
+      .hud-unlock-kicker {
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.3em;
+        color: #ffc454;
+      }
+
+      .hud-unlock-name {
+        font-size: 27px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #fff;
+      }
+
+      .hud-unlock-note {
+        font-size: 14px;
+        color: #c7cfd6;
+      }
+
+      /* Carried weapons by key, with the one in hand lit */
+      .hud-slots {
+        display: flex;
+        justify-content: flex-end;
+        gap: 4px;
+        margin-top: 3px;
+      }
+
+      .hud-slots i {
+        min-width: 17px;
+        padding: 0 4px;
+        border-bottom: 2px solid rgba(255, 255, 255, 0.22);
+        font-size: 12px;
+        font-style: normal;
+        font-weight: 700;
+        text-align: center;
+        color: rgba(255, 255, 255, 0.5);
+      }
+
+      .hud-slots i[hidden] {
+        display: none;
+      }
+
+      .hud-slots i.active {
+        border-color: var(--hud-orange);
+        color: #fff;
+      }
+
       /* Control prompt: one line centred under the crosshair */
       .hud-hint {
         position: fixed;
@@ -1313,6 +1408,39 @@
         top: 25%;
       }
 
+      #hud.device-touch.has-unlock .hud-banner {
+        top: 32%;
+      }
+
+      /* Between the compass and the crosshair, narrow enough to stay clear of the radar and the score */
+      #hud.device-touch .hud-unlock {
+        top: calc(62px + env(safe-area-inset-top, 0px));
+        gap: 8px;
+        max-width: 27vw;
+        padding: 4px 10px 4px 5px;
+      }
+
+      #hud.device-touch .hud-unlock-slot {
+        width: 28px;
+        height: 28px;
+        flex: 0 0 28px;
+        font-size: 18px;
+      }
+
+      #hud.device-touch .hud-unlock-kicker {
+        font-size: 9px;
+      }
+
+      #hud.device-touch .hud-unlock-name {
+        font-size: 14px;
+        letter-spacing: 0.02em;
+      }
+
+      #hud.device-touch .hud-unlock-note,
+      #hud.device-touch .hud-slots {
+        display: none;
+      }
+
       #hud.device-touch .hud-banner-title {
         font-size: 30px;
       }
@@ -1603,8 +1731,8 @@
       }
 
       .settings-card {
-        width: min(440px, 94vw);
-        max-height: 90vh;
+        width: min(760px, 94vw);
+        max-height: 100%;
         overflow-y: auto;
         background: rgba(10, 14, 20, 0.94);
         border: 1px solid rgba(218, 228, 238, 0.22);
@@ -1636,7 +1764,7 @@
       }
 
       .settings-close-btn {
-        min-height: 36px;
+        min-height: 44px;
         padding: 0 12px;
         border: 1px solid rgba(255, 255, 255, 0.24);
         background: rgba(255, 255, 255, 0.05);
@@ -1656,10 +1784,44 @@
       }
 
       .settings-body {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px 32px;
+        padding: 16px 22px 22px;
+      }
+
+      .settings-section {
         display: flex;
         flex-direction: column;
-        gap: 16px;
-        padding: 16px 18px 18px;
+        gap: 15px;
+      }
+
+      .settings-section-title {
+        margin: 0;
+        padding-bottom: 6px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.26em;
+        color: #46d8d2;
+      }
+
+      .settings-section-wide {
+        display: grid;
+        grid-column: 1 / -1;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 15px 32px;
+      }
+
+      .settings-section-wide .settings-section-title {
+        grid-column: 1 / -1;
+      }
+
+      @media (max-width: 620px) {
+        .settings-body,
+        .settings-section-wide {
+          grid-template-columns: minmax(0, 1fr);
+        }
       }
 
       .settings-group {
@@ -1696,6 +1858,10 @@
         display: grid;
         grid-template-columns: repeat(3, 1fr);
         gap: 6px;
+      }
+
+      .settings-segmented-4 {
+        grid-template-columns: repeat(4, 1fr);
       }
 
       .settings-segmented-2 {
@@ -1832,6 +1998,51 @@
         font-size: 15px;
         letter-spacing: 0.08em;
         text-transform: uppercase;
+      }
+
+      .mission-option small {
+        font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+        font-size: 10px;
+        color: #7d8893;
+      }
+
+      .mission-option.cleared small {
+        color: #d9b566;
+      }
+
+      .mission-option.cleared span::after {
+        content: ' \2713';
+        color: #f4b942;
+      }
+
+      .campaign-progress {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+        font-size: 10px;
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        color: #9ba5b0;
+      }
+
+      .campaign-progress b {
+        color: #f4b942;
+      }
+
+      .campaign-progress i {
+        width: 26px;
+        height: 3px;
+        background: rgba(199, 207, 214, 0.24);
+      }
+
+      .campaign-progress i.done {
+        background: #f4b942;
+      }
+
+      .campaign-pips {
+        display: flex;
+        gap: 4px;
       }
 
       .mission-option:hover {
@@ -2141,14 +2352,17 @@
       <div class="brand-title">SECOND HAND</div>
       <div id="mission-select" class="mission-select" role="radiogroup" aria-label="Mission">
         <button type="button" class="mission-option" role="radio" data-mission="sealing" aria-checked="true">
-          <span>Mission 1</span><b>The Sealing</b>
+          <span>Mission 1</span><b>The Sealing</b><small data-progress>Not cleared</small>
         </button>
         <button type="button" class="mission-option" role="radio" data-mission="scrubber" aria-checked="false">
-          <span>Mission 2</span><b>The Scrubber Halls</b>
+          <span>Mission 2</span><b>The Scrubber Halls</b><small data-progress>Not cleared</small>
         </button>
         <button type="button" class="mission-option" role="radio" data-mission="spine" aria-checked="false">
-          <span>Mission 3</span><b>The Spine</b>
+          <span>Mission 3</span><b>The Spine</b><small data-progress>Not cleared</small>
         </button>
+      </div>
+      <div id="campaign-progress" class="campaign-progress" aria-label="Campaign progress">
+        <span>Campaign</span><span class="campaign-pips"><i></i><i></i><i></i></span><b id="campaign-count">0 / 3</b>
       </div>
       <div id="play-cta" class="play-cta">CLICK TO PLAY</div>
       <div id="play-status" class="overlay-status">Pointer lock required for first-person look</div>

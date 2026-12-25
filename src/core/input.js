@@ -21,6 +21,9 @@ const PAD_BUTTON_THRESHOLD = 0.25;
 // Guard only against pathological OS/browser pointer-lock focus spikes (matches BVS 900).
 const MAX_RAW_MOUSE_DELTA = 900;
 
+/** What a touch drag is scaled by before the mouse sensitivity is applied, so only its own setting counts. */
+export const touchLookGain = ({ sensitivity = 1, touchSensitivity = 1 } = {}) => touchSensitivity / Math.max(0.01, sensitivity);
+
 export const ACTIONS = Object.freeze([
   'jump',
   'crouch',
@@ -34,7 +37,11 @@ export const ACTIONS = Object.freeze([
   'pause',
   'weapon1',
   'weapon2',
+  'weapon3',
+  'weapon4',
   'weaponNext',
+  'weaponPrev',
+  'weaponLast',
   'use',
 ]);
 
@@ -52,6 +59,9 @@ const KEY_TO_ACTION = {
   KeyE: 'use',
   Digit1: 'weapon1',
   Digit2: 'weapon2',
+  Digit3: 'weapon3',
+  Digit4: 'weapon4',
+  KeyX: 'weaponLast', // Q is SHIFT
   Escape: 'pause',
 };
 
@@ -74,7 +84,7 @@ const PAD_BUTTON_TO_ACTION = {
   1: 'melee',  // B / Circle
   2: 'reload', // X / Square
   3: 'shift',  // Y / Triangle
-  4: 'shift',  // LB / L1 (alternate shift)
+  4: 'weaponNext', // LB / L1
   5: 'crouch', // RB / R1
   6: 'ads',    // LT / L2 (aim)
   7: 'fire',   // RT / R2
@@ -83,6 +93,7 @@ const PAD_BUTTON_TO_ACTION = {
   11: 'melee',   // R3
   12: 'use',     // D-pad Up
   13: 'inspect', // D-pad Down
+  14: 'weaponPrev', // D-pad Left
   15: 'weaponNext', // D-pad Right
 };
 
@@ -112,7 +123,7 @@ const DEVICE_PROMPTS = Object.freeze({
     cta: 'CLICK TO PLAY',
     status: 'Pointer lock required for first-person look',
     controls:
-      'WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | 1/2 or Wheel Swap Gun | F Inspect | Space Jump | Shift Sprint | C Crouch | V Melee | E Use | Esc Pause',
+      'WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | 1-4 or Wheel Weapon | X Last Weapon | F Inspect | Space Jump | Shift Sprint | C Crouch | V Melee | E Use | Esc Pause',
     shiftPrompt: 'SHIFT: Q',
     hints: Object.freeze({
       move: 'WASD to move, mouse to look',
@@ -127,7 +138,7 @@ const DEVICE_PROMPTS = Object.freeze({
     cta: 'PRESS ANY BUTTON TO PLAY',
     status: 'Controller active',
     controls:
-      'L-Stick Move | R-Stick Look | RT Fire | LT Aim | Y / LB Shift | X Reload | D-Pad Right Swap Gun | D-Pad Down / Hold Y Inspect | D-Pad Up Use | A Jump | L3 Sprint | R3 / B Melee | Start Pause',
+      'L-Stick Move | R-Stick Look | RT Fire | LT Aim | Y Shift | X Reload | LB or D-Pad Left/Right Swap Gun | D-Pad Down / Hold Y Inspect | D-Pad Up Use | A Jump | L3 Sprint | R3 / B Melee | Start Pause',
     shiftPrompt: 'SHIFT: Y',
     hints: Object.freeze({
       move: 'Left stick to move, right stick to look',
@@ -561,7 +572,7 @@ export function createInput({
     const now = performance.now();
     if (now - lastWheelTime < WHEEL_COOLDOWN_MS) return;
     lastWheelTime = now;
-    latchedPress.weaponNext = true;
+    latchedPress[event.deltaY > 0 ? 'weaponNext' : 'weaponPrev'] = true;
   }
 
   function onWindowBlur() {
@@ -1023,8 +1034,10 @@ export function createInput({
       accumMouseX = 0;
       accumMouseY = 0;
 
-      cmd.lookX = cmd.mouseDx * MOUSE_RAD_PER_PX + touchLook.dx * TOUCH_RAD_PER_PX;
-      cmd.lookY = cmd.mouseDy * MOUSE_RAD_PER_PX + touchLook.dy * TOUCH_RAD_PER_PX;
+      // player.js scales the whole look by the mouse sensitivity, so touch swaps that for its own here.
+      const touchRad = TOUCH_RAD_PER_PX * touchLookGain(settings?.state);
+      cmd.lookX = cmd.mouseDx * MOUSE_RAD_PER_PX + touchLook.dx * touchRad;
+      cmd.lookY = cmd.mouseDy * MOUSE_RAD_PER_PX + touchLook.dy * touchRad;
       cmd.padX = pad.padLookX;
       cmd.padY = pad.padLookY;
 

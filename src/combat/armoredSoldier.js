@@ -97,6 +97,27 @@ export const HEAVY_LOOK_PROFILE = Object.freeze({
   }),
 });
 
+/** Recovery Marksman (spec.role 'marksman'): ash green cowl and plates, bone markings, crimson optics. */
+export const MARKSMAN_LOOK_PROFILE = Object.freeze({
+  ...SOLDIER_LOOK_PROFILES.asf,
+  emissiveTint: [5, 0.1, 0.05],
+  tint: [1.12, 1.4, 1.06], // over the whole map, so the cloth takes it too
+  rimColorTop: [0.72, 0.3, 0.26],
+  rimColorBottom: [0.3, 0.34, 0.3],
+  rimStrengthHigh: 0.4,
+  rimStrengthLow: 0.32,
+  surface: Object.freeze({
+    ...SOLDIER_LOOK_PROFILES.asf.surface,
+    wear: 0.7,
+    dirt: 0.5,
+    armored: 0.55,
+    bands: 0,
+    plateTint: [0.6, 0.72, 0.6],
+    accent: [0.4, 0.38, 0.3],
+    optic: [3.4, 0.1, 0.07],
+  }),
+});
+
 let sharedContactShadow = null;
 
 /**

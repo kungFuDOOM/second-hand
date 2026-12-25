@@ -91,6 +91,8 @@ export const ARMOR = Object.freeze([
   Object.freeze({ id: 'l2-armor-core', timeline: 0, x: X(86.0), y: 0, z: -15.6 }),
   Object.freeze({ id: 'l2-armor-ring', timeline: 0, x: X(86.0), y: RING_Y, z: -11.8 }),
 ]);
+/** The breaching shotgun, just inside the gallery door: the only way on, in the era Holt walks through it. */
+export const WEAPON_PICKUP = Object.freeze({ id: 'l2-shotgun', weapon: 'shotgun', timeline: 1, x: X(32.2), y: 0, z: 0 });
 
 // ---------------------------------------------------------------------------------------------
 // Enemies. Bounds keep every soldier on solid floor (they have no pathfinding).
@@ -135,6 +137,7 @@ const asf = (id, timeline, x, y, z, zone, extra = {}) =>
     ...(extra.route ? { route: extra.route.map(([rx, rz]) => Object.freeze({ x: X(rx), z: rz })) } : {}),
   });
 const armored = { health: 220, armored: true };
+const marksman = { role: 'marksman' };
 
 export const ENEMY_SPECS = Object.freeze({
   [GROUPS.intakeA]: Object.freeze([
@@ -151,7 +154,7 @@ export const ENEMY_SPECS = Object.freeze({
     asf('gt1', 0, 48.0, 0, 0.0, 'galleryThen', { patrol: [{ x: X(48), z: 0 }, { x: X(54), z: 0.4 }] }),
     asf('gt2', 0, 51.0, 0, -6.6, 'galleryThen', { patrol: [{ x: X(51), z: -6.6 }, { x: X(44), z: -6.6 }] }),
     asf('gt3', 0, 58.5, 0, 6.4, 'galleryThen', { patrol: [{ x: X(58.5), z: 6.4 }, { x: X(50), z: 6.6 }] }),
-    asf('gt4', 0, 62.0, 0, -3.0, 'galleryThen'),
+    asf('gt4', 0, 62.0, 0, -3.0, 'galleryThen', marksman),
   ]),
   [GROUPS.galleryNow]: Object.freeze([
     asf('gn1', 1, 59.0, 0, -4.4, 'galleryNow'),
@@ -165,10 +168,10 @@ export const ENEMY_SPECS = Object.freeze({
     asf('ca4', 0, 97.0, 0, -8.6, 'coreThen', { route: [[90.0, -11.4], [79.0, -11.4]] }),
     asf('ca5', 0, 97.0, 0, 8.6, 'coreThen', { route: [[90.0, 11.4], [79.0, 11.4]] }),
   ]),
-  // Second wave: armored troopers, one in each era, and a rifle on the north ring.
+  // Second wave: armored troopers, one in each era, and a marksman on the north ring.
   [GROUPS.coreB]: Object.freeze([
     asf('cb1', 1, 100.2, 0, 1.2, 'coreEast', armored),
-    asf('cb2', 1, 90.0, RING_Y, -11.8, 'ringNorth'),
+    asf('cb2', 1, 90.0, RING_Y, -11.8, 'ringNorth', marksman),
     asf('cb3', 0, 99.0, 0, 0.0, 'coreThen', armored),
     asf('cb4', 0, 97.0, 0, -7.0, 'coreThen', { route: [[88.0, -11.4], [77.0, -10.0]] }),
   ]),

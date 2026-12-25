@@ -164,8 +164,16 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     duckForShot,
   });
   const ambienceLevel = () => AMBIENCE_BUS_GAIN * (settings?.state?.ambienceVolume ?? 1);
-  const unsubscribeAmbience = settings?.onChange?.((_state, key) => {
-    if (key === 'ambienceVolume' && ctx) ambienceBus.gain.setTargetAtTime(ambienceLevel(), ctx.currentTime, 0.02);
+  const masterLevel = () => (muted ? 0 : MASTER_GAIN * (settings?.state?.masterVolume ?? 1));
+  /** Every sound effect bus with its mix level; the SFX setting scales them together. */
+  const sfxBuses = () => [[shiftBus, SHIFT_BUS_GAIN], [sfxBus, SFX_GAIN], [stingBus, STING_GAIN], [worldSfxBus, WORLD_SFX_GAIN]];
+  const sfxVolume = () => settings?.state?.sfxVolume ?? 1;
+  const unsubscribeVolumes = settings?.onChange?.((_state, key) => {
+    if (!ctx) return;
+    const ramp = (node, level) => node.gain.setTargetAtTime(level, ctx.currentTime, 0.02);
+    if (key === 'ambienceVolume') ramp(ambienceBus, ambienceLevel());
+    else if (key === 'masterVolume') ramp(masterGain, masterLevel());
+    else if (key === 'sfxVolume') for (const [bus, level] of sfxBuses()) ramp(bus, level * sfxVolume());
   });
   const silentLoop = createSilentLoop();
   let limiter = null;
@@ -250,6 +258,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let armorPickupSoundCount = 0;
   let ammoPickupSoundCount = 0;
   let doorWarningSoundCount = 0;
+  let weaponPickupSoundCount = 0;
+  let bleedSoundCount = 0;
   let explosionSoundCount = 0;
   let chargeBeepSoundCount = 0;
   let reloadBeatSoundCount = 0;
@@ -435,7 +445,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
     // Master bus -> gentle dynamics limiter -> destination so shift hits hard without clipping.
     masterGain = ctx.createGain();
-    masterGain.gain.value = muted ? 0 : MASTER_GAIN;
+    masterGain.gain.value = masterLevel();
 
     limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -6;
@@ -449,15 +459,12 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
     // Dedicated dry shift bus (~ -6 dB under full scale, unaffected by world slow-mo filter).
     shiftBus = ctx.createGain();
-    shiftBus.gain.value = SHIFT_BUS_GAIN;
     shiftBus.connect(masterGain);
 
     // Dry player SFX bus (player gunshots, reload foley, dry click, denial buzz).
     sfxBus = ctx.createGain();
-    sfxBus.gain.value = SFX_GAIN;
     sfxBus.connect(masterGain);
     stingBus = ctx.createGain();
-    stingBus.gain.value = STING_GAIN;
     stingBus.connect(masterGain);
     gunBus = ctx.createGain();
     gunBus.connect(sfxBus);
@@ -475,8 +482,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     worldLowpass.connect(masterGain);
 
     worldSfxBus = ctx.createGain();
-    worldSfxBus.gain.value = WORLD_SFX_GAIN;
     worldSfxBus.connect(worldBus);
+    for (const [bus, level] of sfxBuses()) bus.gain.value = level * sfxVolume();
 
     ambienceBus = ctx.createGain();
     ambienceBus.gain.value = ambienceLevel();
@@ -1063,6 +1070,35 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     });
   }
 
+  /**
+   * What the found guns add to a pistol or SMG sample: which bank, how far it is pitched down, and the
+   * noise layers that make it theirs. The shotgun is a wide low blast, the DMR a hard crack with a long tail.
+   */
+  const LONG_GUN_VOICES = {
+    shotgun: {
+      keys: PISTOL_SHOT_KEYS,
+      rate: 0.62,
+      gain: 1.25,
+      duck: 0.42,
+      layers: [
+        { type: 'lowpass', f0: 2600, f1: 140, q: 0.7, peak: 1.5, dur: 0.24 },
+        { type: 'lowpass', f0: 240, f1: 46, q: 0.9, peak: 1.7, dur: 0.3, attack: 0.003 },
+        { type: 'highpass', f0: 3200, q: 0.6, peak: 0.7, dur: 0.035 },
+      ],
+    },
+    carbine: {
+      keys: SMG_SHOT_KEYS,
+      rate: 0.78,
+      gain: 1.2,
+      duck: 0.48,
+      layers: [
+        { type: 'highpass', f0: 2600, q: 0.7, peak: 1.1, dur: 0.03, attack: 0.0006 },
+        { type: 'bandpass', f0: 900, f1: 240, q: 0.8, peak: 1.2, dur: 0.16 },
+        { type: 'bandpass', f0: 1900, f1: 520, q: 0.6, peak: 0.3, dur: 0.5, attack: 0.02 },
+      ],
+    },
+  };
+
   let shotRoundRobin = 0;
 
   /**
@@ -1090,14 +1126,16 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     if (!unlock() || !ctx) return;
 
     const now = ctx.currentTime;
-    const keys = weapon === 'pistol' ? PISTOL_SHOT_KEYS : SMG_SHOT_KEYS;
+    const long = LONG_GUN_VOICES[weapon] ?? null;
+    const keys = long?.keys ?? (weapon === 'pistol' ? PISTOL_SHOT_KEYS : SMG_SHOT_KEYS);
     shotRoundRobin += 1;
     const gunBuffer = sampleSpecs[keys[shotRoundRobin % keys.length]].buffer;
     // NOW (sealed concrete megastructure) rings longer than the open THEN streets.
     const indoor = timeline === 1;
 
     playGunTail(gunBus, now, indoor);
-    duckForShot(0.55, 0.6);
+    duckForShot(long?.duck ?? 0.55, 0.6);
+    if (long) for (const layer of long.layers) gunNoise(gunBus, now, layer);
 
     if (!gunBuffer) {
       // Sample still decoding: a short noise report so the shot is never silent.
@@ -1110,10 +1148,10 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
     const src = ctx.createBufferSource();
     src.buffer = gunBuffer;
-    src.playbackRate.setValueAtTime(0.98 + Math.random() * 0.04, now);
+    src.playbackRate.setValueAtTime((0.98 + Math.random() * 0.04) * (long?.rate ?? 1), now);
 
     const voiceGain = ctx.createGain();
-    voiceGain.gain.setValueAtTime(GUN_SAMPLE_GAIN, now);
+    voiceGain.gain.setValueAtTime(GUN_SAMPLE_GAIN * (long?.gain ?? 1), now);
     src.connect(voiceGain);
     voiceGain.connect(gunBus);
 
@@ -1297,6 +1335,54 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     synthTone(o, { type: 'triangle', f0: 990, f1: 1020, dur: 0.12, gain: 0.26, delay: 0.075 });
   }
 
+  /** A found weapon: the action racks home, then three rising chimes over the ammunition ones. */
+  function playWeaponPickup() {
+    weaponPickupSoundCount += 1;
+    if (!unlock() || !ctx) return;
+    const o = synthOut(1.1);
+    synthBurst(o, { type: 'bandpass', f0: 1500, f1: 520, dur: 0.07, gain: 0.95, q: 1.8 });
+    synthBurst(o, { type: 'bandpass', f0: 2400, f1: 900, dur: 0.06, gain: 0.9, q: 2, delay: 0.15 });
+    [[440, 0.24], [660, 0.34], [990, 0.44]].forEach(([f0, delay], i) =>
+      synthTone(o, { type: 'triangle', f0, f1: f0 * 1.01, dur: 0.18 + i * 0.09, gain: 0.32, delay }));
+  }
+
+  /**
+   * The other era ringing through: a struck glass partial and a softer octave, quiet, placed at the spot
+   * where the two eras differ. A threat over there rings lower with a dull knock under it. Never held.
+   */
+  function playBleed(worldPos, { threat = false, level = 1 } = {}) {
+    bleedSoundCount += 1;
+    if (!unlock() || !ctx) return;
+    const o = synthOut(0.34 * clamp(level, 0, 1), createPositionalPanner(worldPos));
+    const f = (threat ? 233 : 587) * (0.99 + Math.random() * 0.02);
+    synthTone(o, { type: 'sine', f0: f, dur: 0.85, gain: 0.5 });
+    synthTone(o, { type: 'sine', f0: f * 2.76, dur: 0.42, gain: 0.2 });
+    synthTone(o, { type: 'sine', f0: f * 1.007, dur: 0.7, gain: 0.34, delay: 0.09 });
+    if (threat) synthBurst(o, { type: 'lowpass', f0: 420, f1: 120, dur: 0.12, gain: 0.8 });
+  }
+
+  /** 2650 pushing back on hurried shifts: a few dry crackles, more of them the harder it pushes. */
+  function playPushback(level = 0.5) {
+    if (!unlock() || !ctx) return;
+    const o = synthOut(0.5 * clamp(level, 0, 1), null, shiftBus);
+    for (let i = 0; i < 2 + Math.round(level * 3); i++) {
+      synthBurst(o, { type: 'bandpass', f0: 1400 + Math.random() * 2200, f1: 700, dur: 0.025, gain: 0.8, q: 3, delay: i * (0.035 + Math.random() * 0.05) });
+    }
+    synthTone(o, { type: 'triangle', f0: 98, f1: 74, dur: 0.16, gain: 0.5 });
+  }
+
+  /** A marksman settling on Holt: clicks that close up over `duration`, so the shot can be timed by ear. */
+  function playMarksmanCharge(worldPos, duration = 1.2) {
+    telegraphSoundCount += 1;
+    if (!unlock() || !ctx) return;
+    const o = synthOut(1.1, createPositionalPanner(worldPos));
+    const ticks = 6;
+    for (let i = 0; i < ticks; i++) {
+      const delay = duration * (1 - (1 - i / ticks) ** 1.7) * 0.94;
+      synthBurst(o, { type: 'bandpass', f0: 2100 + i * 160, f1: 1700, dur: 0.018, gain: 0.45 + i * 0.09, q: 5, delay });
+    }
+  }
+
   /** Short bright ricochet sizzle for rounds that hit the world (BVS ricochet). */
   function playRicochet() {
     if (!unlock() || !ctx) return;
@@ -1308,7 +1394,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
    * Plays positional enemy fire (`public/assets/audio/enemy-shot.mp3`) through a
    * Web Audio PannerNode (HRTF on High, equalpower on Low) routed to `worldSfxBus`.
    */
-  function playEnemyShot(worldPos, { timeline = activeTimeline } = {}) {
+  function playEnemyShot(worldPos, { timeline = activeTimeline, heavy = false } = {}) {
     enemyShotSoundCount += 1;
     if (!unlock() || !ctx) return;
 
@@ -1316,14 +1402,20 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     const enemyBuffer = sampleSpecs.enemyShot.buffer;
     const panner = createPositionalPanner(worldPos);
     const outBus = worldSfxBus || sfxBus;
-    duckForShot(0.75, 0.8);
+    duckForShot(heavy ? 0.55 : 0.75, heavy ? 0.6 : 0.8);
+    if (heavy) {
+      // A marksman's round: the same rifle, slower and with a crack that carries.
+      const crack = synthOut(1.2, createPositionalPanner(worldPos));
+      gunNoise(crack, now, { type: 'highpass', f0: 2200, q: 0.7, peak: 1.0, dur: 0.045, attack: 0.0008 });
+      gunNoise(crack, now, { type: 'bandpass', f0: 800, f1: 180, q: 0.7, peak: 1.1, dur: 0.38 });
+    }
 
     if (enemyBuffer) {
       enforceVoiceCap(activeEnemyShotVoices, MAX_ENEMY_SHOT_VOICES, now);
 
       const src = ctx.createBufferSource();
       src.buffer = enemyBuffer;
-      const baseRate = 0.95 + Math.random() * 0.1;
+      const baseRate = (0.95 + Math.random() * 0.1) * (heavy ? 0.7 : 1);
       src.playbackRate.setValueAtTime(baseRate * worldPlaybackRate, now);
 
       const voiceGain = ctx.createGain();
@@ -1650,6 +1742,31 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     }
   }
 
+  // Shotgun foley, struck from noise: a shell sliding into the tube, and the pump going back and home.
+  const ACTION_BEATS = {
+    shell_in: [
+      { type: 'bandpass', f0: 1700, f1: 900, dur: 0.05, gain: 0.5, q: 1.6 },
+      { type: 'bandpass', f0: 3300, f1: 2400, dur: 0.02, gain: 0.6, q: 4, delay: 0.055 },
+      { type: 'lowpass', f0: 500, f1: 160, dur: 0.05, gain: 0.7, delay: 0.055 },
+    ],
+    pump_back: [
+      { type: 'bandpass', f0: 1100, f1: 1900, dur: 0.075, gain: 0.55, q: 1.2 },
+      { type: 'bandpass', f0: 2500, f1: 1300, dur: 0.035, gain: 0.9, q: 2.6, delay: 0.07 },
+      { type: 'lowpass', f0: 620, f1: 170, dur: 0.07, gain: 0.9, delay: 0.07 },
+    ],
+    pump_forward: [
+      { type: 'bandpass', f0: 1900, f1: 1200, dur: 0.06, gain: 0.5, q: 1.2 },
+      { type: 'bandpass', f0: 3000, f1: 1500, dur: 0.04, gain: 1.0, q: 2.6, delay: 0.055 },
+      { type: 'lowpass', f0: 760, f1: 190, dur: 0.08, gain: 1.0, delay: 0.055 },
+    ],
+  };
+  function playActionBeat(layers, rate) {
+    if (!unlock() || !ctx) return;
+    const o = synthOut(1.0, null, sfxBus);
+    const pitch = rate * (0.96 + nextFoleyRand() * 0.08);
+    for (const layer of layers) synthBurst(o, { ...layer, f0: layer.f0 * pitch, f1: layer.f1 * pitch });
+  }
+
   /**
    * Plays designed reload foley samples at offset 0 on their authored beats:
    * - `mag_out` -> `reload-mag-out.mp3` (release/pull beat, both tactical and empty reloads)
@@ -1659,6 +1776,10 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
    */
   function playReloadBeat(eventName, clipName = null, { rate = 1 } = {}) {
     reloadBeatSoundCount += 1;
+    if (ACTION_BEATS[eventName]) {
+      playActionBeat(ACTION_BEATS[eventName], rate);
+      return;
+    }
 
     let sampleKey = null;
     let voiceGainLevel = 0.58;
@@ -1827,6 +1948,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       armorPickupSoundCount,
       ammoPickupSoundCount,
       doorWarningSoundCount,
+      weaponPickupSoundCount,
+      bleedSoundCount,
       explosionSoundCount,
       chargeBeepSoundCount,
       reloadBeatSoundCount,
@@ -1855,7 +1978,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     for (const type of RETURN_EVENTS) window.removeEventListener(type, comeBack, true);
     silentLoop?.stop();
     mixer.dispose();
-    unsubscribeAmbience?.();
+    unsubscribeVolumes?.();
     disposed = true;
     while (activeShiftVoices.length > 0) {
       const voice = activeShiftVoices[0];
@@ -1908,7 +2031,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   function setMuted(next) {
     muted = Boolean(next);
     if (ctx && masterGain) {
-      masterGain.gain.setTargetAtTime(muted ? 0 : MASTER_GAIN, ctx.currentTime, 0.02);
+      masterGain.gain.setTargetAtTime(masterLevel(), ctx.currentTime, 0.02);
     }
     return muted;
   }
@@ -1936,6 +2059,10 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     playRicochet,
     playArmorPickup,
     playAmmoPickup,
+    playWeaponPickup,
+    playBleed,
+    playPushback,
+    playMarksmanCharge,
     playEnemyShot,
     playEnemyTelegraph,
     playDoorWarning,

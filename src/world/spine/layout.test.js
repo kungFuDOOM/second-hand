@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CollisionWorld } from '../collision.js';
 import {
-  ALL_GROUPS, ARMOR, BASIN, CACHES, COVER, DOORS, ENEMY_SPECS, FLOORS, FOG_VOLUMES, MANIFOLD, ORIGIN_X, OVERRIDE, SPAWNS, STAIRS,
+  ALL_GROUPS, ARMOR, BASIN, CACHES, COVER, DOORS, ENEMY_SPECS, FLOORS, FOG_VOLUMES, MANIFOLD, ORIGIN_X, OVERRIDE, SPAWNS, STAIRS, WEAPON_PICKUP,
   fallLimitFor, isSpineX, mistFloorFor, sectionFor, spineZoneFor, stairSteps,
 } from './layout.js';
 import { isScrubberX } from '../scrubber/layout.js';
@@ -43,7 +43,7 @@ test('soldiers, supplies and consoles stand on floor, and bounds and routes stay
       }
     }
   }
-  for (const c of [...CACHES, ...ARMOR]) assert.ok(Math.abs(floorUnder(c.timeline, c.x, c.y, c.z) - c.y) < 0.01, c.id);
+  for (const c of [...CACHES, ...ARMOR, WEAPON_PICKUP]) assert.ok(Math.abs(floorUnder(c.timeline, c.x, c.y, c.z) - c.y) < 0.01, c.id);
   for (const u of [OVERRIDE, MANIFOLD]) assert.ok(Math.abs(floorUnder(u.timeline, u.x, u.y, u.z) - u.y) < 0.01, u.id);
 });
 

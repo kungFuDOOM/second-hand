@@ -34,6 +34,13 @@ URL query flags for testing:
 
 Checks for Section 4: `node scripts/verify-harbour.mjs` (route, shift rules, doors, cache, stair, checkpoints, culling). `node scripts/measure-level.mjs` reports draw calls and triangles per viewpoint in both eras.
 
+## Weapons, the Marksman and Shift Bleed
+
+- Slots: 1 Verger-9 pistol, 2 Sexton-45 SMG, 3 Tollgate-12 shotgun (found in the Scrubber Halls), 4 Meridian DMR (found in the Spine). Keys 1 to 4, the mouse wheel, X for the last weapon (Q is the shift), LB or the D-pad on a gamepad, SWAP on touch. Finds are kept in localStorage; The Sealing always starts with the first two. Rules in `src/combat/arsenal.js`.
+- Recovery Marksman: `role: 'marksman'` on an enemy spec. One heavy round after a 1.25 s laser lock-on; break his line of sight or keep moving. Kit in `src/combat/marksmanKit.js`, numbers in `enemyAccuracy.js` and `enemies.js`.
+- Shift bleed: faint outlines and a low ring where the other era has a way through, cover or a soldier close by. Hurried shifts glitch the picture for a moment, most in 2650. Logic in `src/world/shiftBleed.js`.
+- `node scripts/verify-combat.mjs` checks all of this and the settings and campaign panels in the running game.
+
 ## Documentation
 
 - Technical and production plan: [PLAN.md](PLAN.md)

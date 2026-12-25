@@ -11,7 +11,7 @@
 import { getControlPrompts } from '../core/input.js';
 import {
   ALL_GROUPS, CACHES, CROWN_Y, DOORS, ENEMY_SPECS, GROUPS, MANIFOLD, MANIFOLD_CORE, MEZZ_Y, ORIGIN_X, OVERRIDE,
-  SPAWNS, TRIGGERS, fallLimitFor, spineZoneFor,
+  SPAWNS, TRIGGERS, WEAPON_PICKUP, fallLimitFor, spineZoneFor,
 } from '../world/spine/layout.js';
 
 export const SPINE_CHECKPOINT_KEY = 'sh-spine-checkpoint';
@@ -133,6 +133,7 @@ export function createSpineMission({
   // Registered once, dormant until the mission runs, so nothing is built or compiled mid level.
   for (const id of ALL_GROUPS) enemies?.spawnGroup(id, ENEMY_SPECS[id], { active: false });
   pickups?.addGroup(ARMOR_GROUP, level.armorSpecs, { active: false });
+  pickups?.addWeapon(ARMOR_GROUP, WEAPON_PICKUP, { active: false });
 
   let active = false;
   let stepIndex = 0;

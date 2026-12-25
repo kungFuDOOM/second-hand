@@ -145,6 +145,8 @@ const GradeShader = {
     uDeathFade: { value: 0.0 },
     uWash: { value: new THREE.Color(0, 0, 0) }, // cutscene flash, added over the whole frame
     uSceneVignette: { value: 0.0 },
+    uPushback: { value: 0.0 }, // glitch after hurried shifts, 0 to 1
+    uPushSeed: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -177,6 +179,8 @@ const GradeShader = {
     uniform float uDeathFade;
     uniform vec3 uWash;
     uniform float uSceneVignette;
+    uniform float uPushback;
+    uniform float uPushSeed;
 
     varying vec2 vUv;
 
@@ -206,32 +210,41 @@ const GradeShader = {
 
       // Chromatic aberration: small CA during shifts only (0 at rest).
       float ringCa = ringBand * 0.009 * uCaScale;
-      vec2 caOffset = centered * distSq * (uChromaticFringe * uCaScale) + radialUvDir * ringCa;
+      vec2 caOffset = centered * distSq * ((uChromaticFringe + uPushback * 0.022) * uCaScale) + radialUvDir * ringCa;
       float caMag = abs(caOffset.x) + abs(caOffset.y);
+
+      // Pushback: a few thin slices of the picture slip sideways, mostly toward the edges.
+      vec2 gUv = vUv;
+      if (uPushback > 0.001) {
+        float slice = floor(vUv.y * 54.0 + uPushSeed * 11.0);
+        float h = fract(sin(slice * 12.9898 + uPushSeed * 78.233) * 43758.5453);
+        float slip = (fract(h * 91.7) - 0.5) * step(0.8, h);
+        gUv.x = clamp(vUv.x + slip * uPushback * 0.03 * smoothstep(0.0, 0.3, abs(centered.x)), 0.001, 0.999);
+      }
 
       vec3 color;
       float alpha;
 
       if (uLowQuality > 0.5) {
         // Low tier: no refraction, fewer texture taps (1 tap at rest, 2 taps during CA spike).
-        vec4 centerSample = texture2D(tDiffuse, vUv);
+        vec4 centerSample = texture2D(tDiffuse, gUv);
         alpha = centerSample.a;
         if (caMag > 0.0005) {
-          float rShift = texture2D(tDiffuse, clamp(vUv + caOffset, 0.001, 0.999)).r;
+          float rShift = texture2D(tDiffuse, clamp(gUv + caOffset, 0.001, 0.999)).r;
           color = vec3(rShift, centerSample.g, centerSample.b);
         } else {
           color = centerSample.rgb;
         }
       } else if (caMag <= 0.00015 && ringBand <= 0.001) {
         // High tier at rest: crisp single tap with zero CA blur.
-        vec4 centerSample = texture2D(tDiffuse, vUv);
+        vec4 centerSample = texture2D(tDiffuse, gUv);
         color = centerSample.rgb;
         alpha = centerSample.a;
       } else {
         // High tier during shift: subtle radial refraction inside the shockwave ring + 3-tap CA.
         float refractGain = max(uFlashScale, 0.25);
         vec2 refractOffset = radialUvDir * (ringBand * 0.020 * refractGain);
-        vec2 sampleUv = clamp(vUv - refractOffset, 0.001, 0.999);
+        vec2 sampleUv = clamp(gUv - refractOffset, 0.001, 0.999);
         float r = texture2D(tDiffuse, clamp(sampleUv + caOffset, 0.001, 0.999)).r;
         vec4 centerSample = texture2D(tDiffuse, sampleUv);
         float b = texture2D(tDiffuse, clamp(sampleUv - caOffset, 0.001, 0.999)).b;
@@ -247,10 +260,10 @@ const GradeShader = {
       if (isHigh > 0.5) {
         vec2 px = 1.6 / vec2(textureSize(tDiffuse, 0));
         float around = 0.25 * (
-          dot(texture2D(tDiffuse, vUv + px).rgb, LUMA) +
-          dot(texture2D(tDiffuse, vUv - px).rgb, LUMA) +
-          dot(texture2D(tDiffuse, vUv + vec2(px.x, -px.y)).rgb, LUMA) +
-          dot(texture2D(tDiffuse, vUv + vec2(-px.x, px.y)).rgb, LUMA));
+          dot(texture2D(tDiffuse, gUv + px).rgb, LUMA) +
+          dot(texture2D(tDiffuse, gUv - px).rgb, LUMA) +
+          dot(texture2D(tDiffuse, gUv + vec2(px.x, -px.y)).rgb, LUMA) +
+          dot(texture2D(tDiffuse, gUv + vec2(-px.x, px.y)).rgb, LUMA));
         // Fireflies: a lone pixel far above all four neighbours is a sub-pixel glint on a coat seam or a wet
         // edge, not a light. Cap it before it is sharpened and bloomed into a sparkle.
         float glint = dot(color, LUMA);
@@ -377,7 +390,7 @@ const GradeShader = {
       color *= vig;
 
       // Cutscene pulse: a coloured flash that lifts the frame, and a vignette that closes in behind it.
-      color *= 1.0 - smoothstep(0.05, 0.5, distSq) * uSceneVignette;
+      color *= 1.0 - smoothstep(0.05, 0.5, distSq) * min(0.9, uSceneVignette + uPushback * 0.45);
       color += uWash * (0.35 + 0.65 * (1.0 - smoothstep(0.0, 0.5, distSq)));
 
       // Shadow floor (both tiers, after the vignette so corners keep detail): gain deep shadows to
@@ -583,6 +596,14 @@ export function createPostStack({
     bloomPass.strength = bloomBase + bloom * Math.max(0.25, scale);
   }
 
+  /** 2650 pushing back on hurried shifts (world/shiftBleed.js). Follows the flash setting. */
+  let pushTick = 0;
+  function setPushback(level) {
+    const next = Math.min(1, level) * Math.min(1, gradePass.uniforms.uFlashScale.value);
+    gradePass.uniforms.uPushback.value = next;
+    if (next > 0 && pushTick++ % 3 === 0) gradePass.uniforms.uPushSeed.value = Math.random(); // slices hold for 3 frames
+  }
+
   function setTimeline(timeline) {
     const t = timeline >= 0.5 ? 1.0 : 0.0;
     gradePass.uniforms.uTimeline.value = t;
@@ -776,6 +797,7 @@ export function createPostStack({
       chromaticFringe: Number(gradePass.uniforms.uChromaticFringe.value.toFixed(5)),
       baseChromaticFringe: BASE_CA,
       exitCaSnapActive: exitCaSnapFrames > 0,
+      pushback: Number(gradePass.uniforms.uPushback.value.toFixed(4)),
       lowQuality: gradePass.uniforms.uLowQuality.value > 0.5,
     };
   }
@@ -840,6 +862,7 @@ export function createPostStack({
       gradePass.uniforms.uDeathFade.value > 0.005 ||
       gradePass.uniforms.uFlash.value > 0.005 ||
       gradePass.uniforms.uSceneVignette.value > 0.005 ||
+      gradePass.uniforms.uPushback.value > 0.005 ||
       gradePass.uniforms.uWash.value.r + gradePass.uniforms.uWash.value.g + gradePass.uniforms.uWash.value.b > 0.005 ||
       gradePass.uniforms.uSurgeIntensity.value > 0.005
     );
@@ -908,6 +931,7 @@ export function createPostStack({
     setTimeline,
     setLowHealth,
     setDeathFade,
+    setPushback,
     setScenePulse,
     triggerShiftEffects,
     triggerExitCue,

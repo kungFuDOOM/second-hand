@@ -106,7 +106,8 @@ export function buildPerformanceLadder({ devicePixelRatio = 1, isMobile = false 
     });
 
     const forcedLow = ladder[Math.min(2, ladder.length - 1)];
-    return { auto: ladder, high: [forcedHigh], low: [forcedLow] };
+    const forcedMedium = Object.freeze({ ...forcedHigh, label: 'mobile-forced-medium', ratio: Math.min(dpr, 1.4), shadowSize: 1024 });
+    return { auto: ladder, high: [forcedHigh], medium: [forcedMedium], low: [forcedLow] };
   }
 
   // Desktop ladder: High preserves full look; Auto steps down least-visible costs first.
@@ -141,6 +142,16 @@ export function buildPerformanceLadder({ devicePixelRatio = 1, isMobile = false 
     lowAssets: true,
   });
 
+  // Medium keeps bloom, edge smoothing and the full grade; it gives up ambient occlusion, pixels and shadow detail.
+  const medium = Object.freeze({
+    ...high,
+    label: 'desktop-medium',
+    ratio: Math.min(dpr, 1.25),
+    gtao: false,
+    shadowSize: 1024,
+    shadowEvery: 0,
+  });
+
   const auto = [high];
   const step = (label, patch) => {
     const prev = auto[auto.length - 1];
@@ -163,7 +174,7 @@ export function buildPerformanceLadder({ devicePixelRatio = 1, isMobile = false 
     step('desktop-floor', { ratio: floorRatio });
   }
 
-  return { auto, high: [high], low: [low] };
+  return { auto, high: [high], medium: [medium], low: [low] };
 }
 
 export class DynamicResolutionGovernor {
@@ -179,7 +190,7 @@ export class DynamicResolutionGovernor {
     this.isSoftwareRenderer = Boolean(isSoftwareRenderer);
     this.onChange = typeof onChange === 'function' ? onChange : () => {};
     this.tiers = buildPerformanceLadder({ devicePixelRatio, isMobile: this.isMobile });
-    this.mode = 'auto'; // 'auto' | 'high' | 'low'
+    this.mode = 'auto'; // 'auto' | 'high' | 'medium' | 'low'
     this.startLevel = this._computeStartLevel();
     this.level = this.startLevel;
 
@@ -243,7 +254,7 @@ export class DynamicResolutionGovernor {
   }
 
   setMode(mode) {
-    const normalized = mode === 'high' || mode === 'low' ? mode : 'auto';
+    const normalized = ['high', 'medium', 'low'].includes(mode) ? mode : 'auto';
     this.mode = normalized;
     this.level = normalized === 'auto' ? this.startLevel : 0;
     this.forced = false;

@@ -3,6 +3,8 @@ import { clamp, damp, lerp } from '../core/math.js';
 import { PLAYER_HEALTH_TUNING } from '../player/player.js';
 import { QUALITY_MODES } from '../core/settings.js';
 import { WEAPON_STATES, WEAPON_TUNING } from '../combat/weapon.js';
+import { WEAPON_LABELS, WEAPON_ORDER, slotOf } from '../combat/arsenal.js';
+import { SHELL_RELOAD } from '../viewmodel/longGun.js';
 
 const HITMARKER_DURATION = 0.17;
 const KILL_HITMARKER_DURATION = 0.28;
@@ -27,8 +29,20 @@ const POPUP_LIFE_MS = 1300;
 const RELOAD_SECONDS = Object.freeze({
   smg: { tac: 1.6, empty: 2.4 },
   pistol: { tac: 1.2, empty: 1.6 },
+  carbine: { tac: 1.85, empty: 2.35 },
 });
-const ENEMY_NAMES = Object.freeze({ asf: 'ASF TROOPER', salvage: 'SALVAGE CREW' });
+/** How long the reload in progress takes. The shotgun's depends on how many shells go in. */
+function reloadSeconds(id, wasEmpty, shells) {
+  if (id === 'shotgun') return SHELL_RELOAD.intro + shells * SHELL_RELOAD.shell + (wasEmpty ? SHELL_RELOAD.rack : 0);
+  const times = RELOAD_SECONDS[id] || RELOAD_SECONDS.smg;
+  return wasEmpty ? times.empty : times.tac;
+}
+const ENEMY_NAMES = Object.freeze({ asf: 'ASF TROOPER', salvage: 'SALVAGE CREW', marksman: 'RECOVERY MARKSMAN' });
+const UNLOCK_SECONDS = 5;
+const UNLOCK_NOTES = Object.freeze({
+  shotgun: 'Breaching shotgun. Nine pellets, best inside 6 m.',
+  carbine: 'Marksman carbine. One round to the head drops a trooper.',
+});
 const RIFLE_ICON =
   '<svg class="feed-gun" viewBox="0 0 40 14" aria-hidden="true"><path d="M0 5h9l2-2h8V1h5v2h7v2h9v2h-9v1h-6l1 5h-4l-2-5h-3l-2 4h-4l1-4H9L2 11H0z"/></svg>';
 const HEAD_ICON =
@@ -82,7 +96,7 @@ const RELOAD_PROMPTS = Object.freeze({
 
 const SHIFT_HINTS = Object.freeze({
   kbm: 'Q',
-  gamepad: 'Y / LB',
+  gamepad: 'Y',
   touch: '',
 });
 
@@ -196,6 +210,15 @@ export function createHud({
       <p id="hud-banner-sub" class="hud-banner-sub"></p>
     </div>
 
+    <div id="hud-unlock" class="hud-unlock" role="status" aria-live="polite" hidden>
+      <span id="hud-unlock-slot" class="hud-unlock-slot">3</span>
+      <div class="hud-unlock-copy">
+        <span class="hud-unlock-kicker">NEW WEAPON</span>
+        <b id="hud-unlock-name" class="hud-unlock-name"></b>
+        <span id="hud-unlock-note" class="hud-unlock-note"></span>
+      </div>
+    </div>
+
     <div id="hud-area-clear" class="hud-area-clear" hidden>
       <div class="hud-area-clear-title">AREA CLEAR</div>
       <div class="hud-area-clear-sub">ALL HOSTILES NEUTRALIZED</div>
@@ -280,6 +303,7 @@ export function createHud({
         <span id="hud-weapon-name" class="hud-label">SEXTON-45</span>
         <span id="hud-weapon-state" class="hud-weapon-state" hidden>RELOADING</span>
       </div>
+      <div id="hud-slots" class="hud-slots" aria-hidden="true">${WEAPON_ORDER.map((id) => `<i data-weapon="${id}">${slotOf(id)}</i>`).join('')}</div>
       <div id="hud-reload-bar" class="hud-reload-bar" hidden><i id="hud-reload-bar-fill"></i></div>
       <div class="hud-ammo-counts">
         <span id="hud-ammo-mag" class="hud-ammo-mag">30</span>
@@ -340,6 +364,11 @@ export function createHud({
   const elBannerTitle = root.querySelector('#hud-banner-title');
   const elBannerSub = root.querySelector('#hud-banner-sub');
   const elHint = root.querySelector('#hud-hint');
+  const elUnlock = root.querySelector('#hud-unlock');
+  const elUnlockSlot = root.querySelector('#hud-unlock-slot');
+  const elUnlockName = root.querySelector('#hud-unlock-name');
+  const elUnlockNote = root.querySelector('#hud-unlock-note');
+  const elSlots = [...root.querySelectorAll('#hud-slots [data-weapon]')];
   const elHealth = root.querySelector('#hud-health');
   const elHealthValue = root.querySelector('#hud-health-value');
   const elHealthRegenTag = root.querySelector('#hud-health-regen-tag');
@@ -396,9 +425,20 @@ export function createHud({
   let shakeValueEl = null;
   let hapticsButtons = [];
   let hapticsValueEl = null;
-  let sensSliderEl = null;
-  let sensValueEl = null;
+  let sensControls = [];
   let volumeControls = [];
+
+  const PERCENT_RANGE = 'min="0" max="100" step="5" value="100"';
+  const SENS_RANGE = 'min="0.2" max="3.0" step="0.05" value="1.0"';
+  /** One labelled slider row; its ids are settings-<id>-slider and settings-<id>-value. */
+  const slider = (id, label, range = PERCENT_RANGE) => `
+            <div class="settings-group">
+              <div class="settings-row">
+                <label for="settings-${id}-slider" class="settings-label">${label}</label>
+                <span id="settings-${id}-value" class="settings-value"></span>
+              </div>
+              <input id="settings-${id}-slider" class="settings-slider" type="range" ${range} />
+            </div>`;
 
   function buildSettingsUi() {
     if (playOverlay) {
@@ -477,84 +517,46 @@ export function createHud({
         </div>
 
         <div class="settings-body">
-          <div class="settings-group">
-            <div class="settings-row">
-              <span class="settings-label">QUALITY</span>
-              <span id="settings-quality-hint" class="settings-value">AUTO (HIGH)</span>
+          <section class="settings-section" aria-label="Graphics">
+            <h3 class="settings-section-title">GRAPHICS</h3>
+            <div class="settings-group">
+              <div class="settings-row">
+                <span class="settings-label">QUALITY</span>
+                <span id="settings-quality-hint" class="settings-value">AUTO (HIGH)</span>
+              </div>
+              <div class="settings-segmented settings-segmented-4" role="radiogroup" aria-label="Graphics quality">
+                ${['Auto', 'Low', 'Medium', 'High'].map((m) => `<button type="button" class="settings-seg-btn" data-quality-mode="${m}">${m.toUpperCase()}</button>`).join('')}
+              </div>
             </div>
-            <div class="settings-segmented" role="radiogroup" aria-label="Graphics quality">
-              <button type="button" class="settings-seg-btn" data-quality-mode="Auto">AUTO</button>
-              <button type="button" class="settings-seg-btn" data-quality-mode="High">HIGH</button>
-              <button type="button" class="settings-seg-btn" data-quality-mode="Low">LOW</button>
-            </div>
-          </div>
+            ${slider('shake', 'SCREEN SHAKE')}
+            ${slider('flash', 'SHIFT FLASH')}
+            ${slider('ca', 'CHROMATIC FRINGE')}
+          </section>
 
-          <div class="settings-group">
-            <div class="settings-row">
-              <label for="settings-flash-slider" class="settings-label">SHIFT FLASH (PHOTOSENSITIVITY)</label>
-              <span id="settings-flash-value" class="settings-value">100%</span>
-            </div>
-            <input id="settings-flash-slider" class="settings-slider" type="range" min="0" max="100" step="5" value="100" />
-          </div>
+          <section class="settings-section" aria-label="Audio">
+            <h3 class="settings-section-title">AUDIO</h3>
+            ${slider('master', 'MASTER')}
+            ${slider('sfx', 'SFX')}
+            ${slider('voice', 'VOICE')}
+            ${slider('music', 'MUSIC')}
+            ${slider('ambience', 'AMBIENCE')}
+          </section>
 
-          <div class="settings-group">
-            <div class="settings-row">
-              <label for="settings-ca-slider" class="settings-label">CHROMATIC FRINGE (PHOTOSENSITIVITY)</label>
-              <span id="settings-ca-value" class="settings-value">100%</span>
+          <section class="settings-section settings-section-wide" aria-label="Controls">
+            <h3 class="settings-section-title">CONTROLS</h3>
+            ${slider('sens', 'MOUSE / STICK SENSITIVITY', SENS_RANGE)}
+            ${slider('touch-sens', 'TOUCH SENSITIVITY', SENS_RANGE)}
+            <div class="settings-group">
+              <div class="settings-row">
+                <span class="settings-label">HAPTICS</span>
+                <span id="settings-haptics-value" class="settings-value">ON</span>
+              </div>
+              <div class="settings-segmented settings-segmented-2" role="radiogroup" aria-label="Haptics">
+                <button type="button" class="settings-seg-btn" data-haptics="on">ON</button>
+                <button type="button" class="settings-seg-btn" data-haptics="off">OFF</button>
+              </div>
             </div>
-            <input id="settings-ca-slider" class="settings-slider" type="range" min="0" max="100" step="5" value="100" />
-          </div>
-
-          <div class="settings-group">
-            <div class="settings-row">
-              <label for="settings-shake-slider" class="settings-label">SCREEN SHAKE</label>
-              <span id="settings-shake-value" class="settings-value">100%</span>
-            </div>
-            <input id="settings-shake-slider" class="settings-slider" type="range" min="0" max="100" step="5" value="100" />
-          </div>
-
-          <div class="settings-group">
-            <div class="settings-row">
-              <span class="settings-label">HAPTICS</span>
-              <span id="settings-haptics-value" class="settings-value">ON</span>
-            </div>
-            <div class="settings-segmented settings-segmented-2" role="radiogroup" aria-label="Haptics">
-              <button type="button" class="settings-seg-btn" data-haptics="on">ON</button>
-              <button type="button" class="settings-seg-btn" data-haptics="off">OFF</button>
-            </div>
-          </div>
-
-          <div class="settings-group">
-            <div class="settings-row">
-              <label for="settings-sens-slider" class="settings-label">LOOK SENSITIVITY</label>
-              <span id="settings-sens-value" class="settings-value">1.00x</span>
-            </div>
-            <input id="settings-sens-slider" class="settings-slider" type="range" min="0.2" max="3.0" step="0.05" value="1.0" />
-          </div>
-
-          <div class="settings-group">
-            <div class="settings-row">
-              <label for="settings-music-slider" class="settings-label">MUSIC</label>
-              <span id="settings-music-value" class="settings-value">60%</span>
-            </div>
-            <input id="settings-music-slider" class="settings-slider" type="range" min="0" max="100" step="5" value="60" />
-          </div>
-
-          <div class="settings-group">
-            <div class="settings-row">
-              <label for="settings-voice-slider" class="settings-label">VOICE</label>
-              <span id="settings-voice-value" class="settings-value">100%</span>
-            </div>
-            <input id="settings-voice-slider" class="settings-slider" type="range" min="0" max="100" step="5" value="100" />
-          </div>
-
-          <div class="settings-group">
-            <div class="settings-row">
-              <label for="settings-ambience-slider" class="settings-label">AMBIENCE</label>
-              <span id="settings-ambience-value" class="settings-value">100%</span>
-            </div>
-            <input id="settings-ambience-slider" class="settings-slider" type="range" min="0" max="100" step="5" value="100" />
-          </div>
+          </section>
         </div>
       </div>
     `;
@@ -570,18 +572,23 @@ export function createHud({
     shakeValueEl = settingsPanel.querySelector('#settings-shake-value');
     hapticsButtons = Array.from(settingsPanel.querySelectorAll('[data-haptics]'));
     hapticsValueEl = settingsPanel.querySelector('#settings-haptics-value');
-    sensSliderEl = settingsPanel.querySelector('#settings-sens-slider');
-    sensValueEl = settingsPanel.querySelector('#settings-sens-value');
-    volumeControls = [
-      ['music', 'musicVolume', 'setMusicVolume'],
-      ['voice', 'voiceVolume', 'setVoiceVolume'],
-      ['ambience', 'ambienceVolume', 'setAmbienceVolume'],
-    ].map(([id, key, setter]) => ({
+    const bind = ([id, key, setter]) => ({
       key,
       setter,
       slider: settingsPanel.querySelector(`#settings-${id}-slider`),
       value: settingsPanel.querySelector(`#settings-${id}-value`),
-    }));
+    });
+    sensControls = [
+      ['sens', 'sensitivity', 'setSensitivity'],
+      ['touch-sens', 'touchSensitivity', 'setTouchSensitivity'],
+    ].map(bind);
+    volumeControls = [
+      ['master', 'masterVolume', 'setMasterVolume'],
+      ['sfx', 'sfxVolume', 'setSfxVolume'],
+      ['music', 'musicVolume', 'setMusicVolume'],
+      ['voice', 'voiceVolume', 'setVoiceVolume'],
+      ['ambience', 'ambienceVolume', 'setAmbienceVolume'],
+    ].map(bind);
     const closeBtn = settingsPanel.querySelector('#settings-close');
 
     settingsPanel.addEventListener('pointerdown', (ev) => {
@@ -635,11 +642,12 @@ export function createHud({
       });
     }
 
-    sensSliderEl.addEventListener('input', () => {
-      const val = clamp(Number(sensSliderEl.value) || 1.0, 0.2, 3.0);
-      settings?.setSensitivity?.(val);
-      syncSettingsControls();
-    });
+    for (const { setter, slider } of sensControls) {
+      slider.addEventListener('input', () => {
+        settings?.[setter]?.(clamp(Number(slider.value) || 1.0, 0.2, 3.0));
+        syncSettingsControls();
+      });
+    }
 
     for (const { setter, slider } of volumeControls) {
       slider.addEventListener('input', () => {
@@ -658,7 +666,7 @@ export function createHud({
     const tier = (snap.quality || 'High').toUpperCase();
 
     if (qualityHintEl) {
-      qualityHintEl.textContent = mode === QUALITY_MODES.AUTO ? `AUTO (${tier})` : tier;
+      qualityHintEl.textContent = mode === QUALITY_MODES.AUTO ? `AUTO (${tier})` : mode.toUpperCase();
     }
     for (const btn of qualityButtons) {
       const active = btn.dataset.qualityMode === mode;
@@ -686,9 +694,11 @@ export function createHud({
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
 
-    const sens = clamp(Number(snap.sensitivity) || 1.0, 0.2, 3.0);
-    if (sensSliderEl) sensSliderEl.value = sens.toFixed(2);
-    if (sensValueEl) sensValueEl.textContent = `${sens.toFixed(2)}x`;
+    for (const { key, slider, value } of sensControls) {
+      const sens = clamp(Number(snap[key]) || 1.0, 0.2, 3.0).toFixed(2);
+      slider.value = sens;
+      value.textContent = `${sens}x`;
+    }
 
     for (const { key, slider, value } of volumeControls) {
       const pct = Math.round(clamp(snap[key] ?? 1, 0, 1) * 100);
@@ -709,6 +719,7 @@ export function createHud({
     }
     if (settingsOpen) {
       syncSettingsControls();
+      settingsPanel?.querySelector('#settings-close')?.focus({ preventScroll: true });
     }
     if (onSettingsOpenChange) {
       onSettingsOpenChange(settingsOpen);
@@ -777,6 +788,8 @@ export function createHud({
   const damageNumbers = [];
   let reloadElapsed = 0;
   let reloadWasEmpty = false;
+  let reloadTotal = 1;
+  let lastSlots = '';
   let wasReloading = false;
   let lastAmmoReserve = -1;
   let lastReloadPromptText = '';
@@ -838,6 +851,7 @@ export function createHud({
   let compassEnemyCount = 0;
   let radarPickupCount = 0;
   let radarClock = 0;
+  let unlockTimer = 0;
 
   function escapeHtml(text) {
     return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -883,6 +897,25 @@ export function createHud({
       void elBanner.offsetWidth; // apply the hidden state before the fade comes back
       elBanner.style.transition = '';
     }
+  }
+
+  /** The toast for a found weapon: its slot, name and what it is good for. */
+  function showUnlock(id) {
+    elUnlockSlot.textContent = String(slotOf(id));
+    elUnlockName.textContent = WEAPON_LABELS[id] ?? id;
+    elUnlockNote.textContent = UNLOCK_NOTES[id] ?? '';
+    elUnlock.hidden = false;
+    elUnlock.style.animation = 'none';
+    void elUnlock.offsetWidth; // restart the entrance when two come close together
+    elUnlock.style.animation = '';
+    unlockTimer = UNLOCK_SECONDS;
+    root.classList.add('has-unlock');
+  }
+
+  function clearUnlock() {
+    unlockTimer = 0;
+    elUnlock.hidden = true;
+    root.classList.remove('has-unlock');
   }
 
   /** One control prompt under the crosshair; stays for `seconds` (Infinity allowed) or until clearHint. */
@@ -967,14 +1000,15 @@ export function createHud({
       g.arc(x, z, r, 0, Math.PI * 2);
       g.fill();
     };
-    // Armor pickups of the active timeline, as small blue dots under the hostiles.
+    // Pickups of the active timeline under the hostiles: armor as small blue dots, a found weapon in gold.
     radarPickupCount = 0;
     const pickupItems = getPickups?.()?.items || [];
     for (let i = 0; i < pickupItems.length; i++) {
       const p = pickupItems[i];
       if (!p.available || p.timeline !== tl || Math.hypot(p.x - px, p.z - pz) > reach) continue;
       radarPickupCount += 1;
-      dot(p.x, p.z, 1.9, '#5db4ff');
+      if (p.kind === 'weapon') dot(p.x, p.z, 3.6, 'rgba(255,196,84,.35)');
+      dot(p.x, p.z, p.kind === 'weapon' ? 2.4 : 1.9, p.kind === 'weapon' ? '#ffc454' : '#5db4ff');
     }
     // Hostiles of the active timeline, as red dots (attackers glow).
     radarEnemyCount = 0;
@@ -1400,6 +1434,14 @@ export function createHud({
     const weaponFsm = weapon ? weapon.state : WEAPON_STATES.IDLE;
     const weaponName = (weapon?.name ?? WEAPON_TUNING.name).toUpperCase();
     if (elWeaponName.textContent !== weaponName) elWeaponName.textContent = weaponName;
+    const slots = `${weapon?.active}:${weapon?.unlocked}`;
+    if (slots !== lastSlots) {
+      lastSlots = slots;
+      for (const el of elSlots) {
+        el.hidden = Boolean(weapon) && !weapon.unlocked.includes(el.dataset.weapon);
+        el.classList.toggle('active', el.dataset.weapon === weapon?.active);
+      }
+    }
     const isReloading = weaponFsm === WEAPON_STATES.RELOADING || Boolean(weapon?.reloading);
 
     if (mag !== lastAmmoMag) {
@@ -1417,13 +1459,14 @@ export function createHud({
     elAmmo.classList.toggle('is-reloading', isReloading);
     elAmmo.classList.toggle('is-pickup', ammoPickupTimer > 0);
 
-    if (isReloading && !wasReloading) reloadWasEmpty = mag === 0;
+    if (isReloading && !wasReloading) {
+      reloadWasEmpty = mag === 0;
+      reloadTotal = reloadSeconds(weapon?.active, reloadWasEmpty, Math.min(magSize - mag, reserve));
+    }
     wasReloading = isReloading;
     elReloadBar.hidden = !isReloading;
     if (isReloading) {
-      const times = RELOAD_SECONDS[weapon?.active] || RELOAD_SECONDS.smg;
-      const total = reloadWasEmpty ? times.empty : times.tac;
-      elReloadBarFill.style.transform = `scaleX(${clamp(reloadElapsed / total, 0, 1).toFixed(3)})`;
+      elReloadBarFill.style.transform = `scaleX(${clamp(reloadElapsed / reloadTotal, 0, 1).toFixed(3)})`;
     } else {
       reloadElapsed = 0;
     }
@@ -1523,7 +1566,7 @@ export function createHud({
     unsubs.push(
       events.on('kill', (ev) => {
         const points = SCORE_ENEMY_KILL + (ev?.isHead ? SCORE_HEADSHOT_BONUS : 0);
-        const faction = ev?.target?.getState?.().faction ?? (ev?.timeline === 1 ? 'salvage' : 'asf');
+        const faction = (ev?.target?.role === 'marksman' && 'marksman') || ev?.target?.getState?.().faction || (ev?.timeline === 1 ? 'salvage' : 'asf');
         const victim = ENEMY_NAMES[faction];
         pushTimed(
           elFeed,
@@ -1570,11 +1613,18 @@ export function createHud({
           syncDom();
           return;
         }
+        if (ev?.kind === 'weapon') {
+          showUnlock(ev.weapon);
+          syncDom();
+          return;
+        }
         if (ev?.kind === 'ammo') {
           ammoPickupTimer = AMMO_PICKUP_FLASH;
           const parts = [];
           if (ev.smg > 0) parts.push(`+${Math.round(ev.smg)} SMG`);
           if (ev.pistol > 0) parts.push(`+${Math.round(ev.pistol)} PISTOL`);
+          if (ev.shotgun > 0) parts.push(`+${ev.shotgun} SHELLS`);
+          if (ev.carbine > 0) parts.push(`+${ev.carbine} DMR`);
           const label = ev.restock
             ? 'AMMO RESTOCKED'
             : parts.length > 0
@@ -1646,6 +1696,10 @@ export function createHud({
       if (hintTimer > 0) {
         hintTimer = Math.max(0, hintTimer - dt);
         if (hintTimer <= 0) clearHint();
+      }
+      if (unlockTimer > 0) {
+        unlockTimer = Math.max(0, unlockTimer - dt);
+        if (unlockTimer <= 0) clearUnlock();
       }
       updateDamageNumbers(dt);
       if (hitmarkerTimer > 0) {
@@ -1721,6 +1775,7 @@ export function createHud({
     clearBanner();
     elRadio.innerHTML = '';
     clearHint();
+    clearUnlock();
     killsCount = 0;
     score = 0;
     areaClear = false;
@@ -1796,6 +1851,8 @@ export function createHud({
       bannerVisible: elBanner.classList.contains('show'),
       bannerTitle: elBannerTitle.textContent || '',
       radioLines: elRadio.children.length,
+      unlockVisible: !elUnlock.hidden,
+      unlockName: elUnlock.hidden ? '' : elUnlockName.textContent,
       hintVisible: !elHint.hidden,
       hint: elHint.textContent || '',
     };

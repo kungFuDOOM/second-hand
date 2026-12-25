@@ -14,6 +14,18 @@ export const ARMOR_PICKUP_TUNING = Object.freeze({
   spinRate: 0.9,
 });
 
+/** A found weapon on its stand: taken by walking over it, and kept from then on. */
+export const WEAPON_PICKUP_TUNING = Object.freeze({
+  radius: 1.5,
+  reachY: 1.2,
+  hoverY: 1.02,
+  bobHeight: 0.05,
+  bobRate: 1.8,
+  spinRate: 0.8,
+  scale: 1.25,
+  beamHeight: 3.0,
+});
+
 // Merrow sandbox: north side of the NOW jersey barrier in mid street.
 export const MERROW_ARMOR_SPECS = Object.freeze([
   Object.freeze({ id: 'merrow-armor-barrier', timeline: 1, x: 1.4, y: 0.0, z: -3.1 }),
@@ -118,12 +130,35 @@ function createAmmoBoxTexture() {
   return tex;
 }
 
+/** Column of light over a found weapon: brightest at the floor, with faint clock ticks climbing it. */
+function createBeamTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 128;
+  const g = canvas.getContext('2d');
+  const fade = g.createLinearGradient(0, 128, 0, 0);
+  fade.addColorStop(0, 'rgb(150,150,150)');
+  fade.addColorStop(0.25, 'rgb(62,62,62)');
+  fade.addColorStop(1, 'rgb(0,0,0)');
+  g.fillStyle = fade;
+  g.fillRect(0, 0, 64, 128);
+  g.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 6; i++) {
+    const v = Math.round(90 * (1 - i / 6));
+    g.fillStyle = `rgb(${v},${v},${v})`;
+    g.fillRect(0, 122 - i * 14, 64, 2);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /**
  * Walk-over armor pickups and pooled soldier ammo drops, each bound to one timeline layer.
  * Every armor plate shares one geometry/material, and every ammo drop box is pre-allocated at load
  * from a fixed pool so combat triggers zero allocations and zero shader compiles.
  */
-export function createPickups({ scene, player, weapon = null, audio = null, events = null } = {}) {
+export function createPickups({ scene, player, weapon = null, audio = null, events = null, createWeaponModel = null } = {}) {
   const root = new THREE.Group();
   root.name = 'pickups';
   scene.add(root);
@@ -151,6 +186,17 @@ export function createPickups({ scene, player, weapon = null, audio = null, even
     emissive: '#e69d24',
     emissiveIntensity: 0.85,
   });
+
+  // Found weapons share one column and one floor ring; both are light, so they stay out of the AO pass.
+  const beamGeometry = new THREE.CylinderGeometry(0.42, 0.42, WEAPON_PICKUP_TUNING.beamHeight, 20, 1, true);
+  beamGeometry.translate(0, WEAPON_PICKUP_TUNING.beamHeight / 2, 0);
+  const ringGeometry = new THREE.RingGeometry(0.52, 0.6, 40);
+  ringGeometry.rotateX(-Math.PI / 2);
+  ringGeometry.translate(0, 0.03, 0);
+  const beamTexture = createBeamTexture();
+  const glow = { color: new THREE.Color(1.9, 1.05, 0.28), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false };
+  const beamMaterial = new THREE.MeshBasicMaterial({ ...glow, map: beamTexture, opacity: 0.8 });
+  const ringMaterial = new THREE.MeshBasicMaterial({ ...glow, opacity: 0.9 });
 
   const items = [];
   const ammoDrops = [];
@@ -192,7 +238,31 @@ export function createPickups({ scene, player, weapon = null, audio = null, even
     });
   }
 
+  /** The gun turning over a lit ring, in a column of light. */
+  function createWeaponStand(weaponId, layer) {
+    const stand = new THREE.Group();
+    const gun = createWeaponModel?.(weaponId) ?? new THREE.Mesh(ammoGeometry, ammoMaterial);
+    gun.scale.setScalar(WEAPON_PICKUP_TUNING.scale);
+    const beam = new THREE.Mesh(beamGeometry, beamMaterial);
+    const ring = new THREE.Mesh(ringGeometry, ringMaterial);
+    stand.add(gun, beam, ring);
+    for (const o of [beam, ring]) o.userData.skipAO = true;
+    stand.traverse((o) => o.layers.set(layer));
+    stand.visible = false;
+    root.add(stand);
+    return { stand, gun, ring };
+  }
+
   function syncMesh(item, i) {
+    if (item.kind === 'weapon') {
+      const w = WEAPON_PICKUP_TUNING;
+      item.mesh.visible = item.available;
+      item.mesh.position.set(item.x, item.y, item.z);
+      item.gun.position.y = w.hoverY + Math.sin(clock * w.bobRate) * w.bobHeight;
+      item.gun.rotation.set(0.16, clock * w.spinRate, 0);
+      item.ring.scale.setScalar(1 + 0.12 * Math.sin(clock * 3.1));
+      return;
+    }
     const t = ARMOR_PICKUP_TUNING;
     item.mesh.visible = item.available;
     item.mesh.position.set(item.x, item.y + t.hoverY + Math.sin(clock * t.bobRate + i) * t.bobHeight, item.z);
@@ -267,6 +337,50 @@ export function createPickups({ scene, player, weapon = null, audio = null, even
     }
   }
 
+  /**
+   * A found weapon, in `groupId` like the armor of its level. It is on show only while the player does not
+   * carry that weapon yet, so a replay or a respawn never hands it out twice.
+   */
+  function addWeapon(groupId, spec, { active = true } = {}) {
+    const timeline = spec.timeline === 1 ? 1 : 0;
+    const { stand, gun, ring } = createWeaponStand(spec.weapon, timeline === 1 ? LAYER_NOW : LAYER_THEN);
+    const item = {
+      id: spec.id,
+      groupId,
+      kind: 'weapon',
+      weapon: spec.weapon,
+      timeline,
+      x: spec.x,
+      y: spec.y ?? 0,
+      z: spec.z,
+      active: Boolean(active),
+      taken: false,
+      get available() {
+        return this.active && !this.taken && !weapon?.unlocked?.includes(this.weapon);
+      },
+      mesh: stand,
+      gun,
+      ring,
+    };
+    items.push(item);
+    syncMesh(item, items.length - 1);
+    return item;
+  }
+
+  const within = (item, { radius, reachY }) =>
+    Boolean(player) &&
+    !player.dead &&
+    Math.hypot(player.pos.x - item.x, player.pos.z - item.z) <= radius &&
+    Math.abs(player.pos.y - item.y) <= reachY;
+
+  function takeWeapon(item, i) {
+    if (!weapon?.unlock?.(item.weapon)) return;
+    item.taken = true;
+    syncMesh(item, i);
+    audio?.playWeaponPickup?.();
+    events?.emit('pickup', { id: item.id, kind: 'weapon', weapon: item.weapon, amount: 1, timeline: item.timeline });
+  }
+
   function forGroup(groupId, fn) {
     for (let i = 0; i < items.length; i++) {
       if (groupId !== null && items[i].groupId !== groupId) continue;
@@ -300,16 +414,14 @@ export function createPickups({ scene, player, weapon = null, audio = null, even
     const tl = activeTimeline === 1 || activeTimeline === 'NOW' ? 1 : 0;
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
+      if (item.kind === 'weapon' && item.mesh.visible !== item.available) syncMesh(item, i);
       if (!item.available || item.timeline !== tl) continue;
       syncMesh(item, i);
-      if (
-        !player ||
-        player.dead ||
-        Math.hypot(player.pos.x - item.x, player.pos.z - item.z) > ARMOR_PICKUP_TUNING.radius ||
-        Math.abs(player.pos.y - item.y) > ARMOR_PICKUP_TUNING.reachY
-      ) {
+      if (item.kind === 'weapon') {
+        if (within(item, WEAPON_PICKUP_TUNING)) takeWeapon(item, i);
         continue;
       }
+      if (!within(item, ARMOR_PICKUP_TUNING)) continue;
       // At full armor the plate stays where it is, for later.
       const gained = player.addArmor(ARMOR_PICKUP_TUNING.amount);
       if (gained <= 0) continue;
@@ -353,14 +465,32 @@ export function createPickups({ scene, player, weapon = null, audio = null, even
         kind: 'ammo',
         smg: res.smgAdded,
         pistol: res.pistolAdded,
+        shotgun: res.shotgunAdded ?? 0,
+        carbine: res.carbineAdded ?? 0,
         amount: res.total,
         timeline: drop.timeline,
       });
     }
   }
 
+  let weaponWarmup = null;
   function setWarmupVisible(visible, camera = null) {
     warming = Boolean(visible);
+    // One of each found gun on the shared layer: their materials are lit differently here than in the hands.
+    if (warming && camera && !weaponWarmup) {
+      weaponWarmup = ['shotgun', 'carbine'].map((id) => createWeaponStand(id, 0).stand);
+    }
+    weaponWarmup?.forEach((stand, i) => {
+      stand.visible = warming;
+      if (!warming || !camera) return;
+      camera.getWorldDirection(stand.position).multiplyScalar(3).add(camera.position);
+      stand.position.y -= 1;
+      stand.position.x += i * 0.4;
+    });
+    if (!warming && weaponWarmup) {
+      for (const stand of weaponWarmup) root.remove(stand);
+      weaponWarmup = null;
+    }
     warmupMesh.visible = warming;
     ammoWarmupMesh.visible = warming;
     if (warming && camera) {
@@ -422,6 +552,11 @@ export function createPickups({ scene, player, weapon = null, audio = null, even
     ammoGeometry.dispose();
     ammoMaterial.dispose();
     ammoTexture.dispose();
+    beamGeometry.dispose();
+    ringGeometry.dispose();
+    beamMaterial.dispose();
+    ringMaterial.dispose();
+    beamTexture.dispose();
     items.length = 0;
     ammoDrops.length = 0;
   }
@@ -437,6 +572,7 @@ export function createPickups({ scene, player, weapon = null, audio = null, even
     items,
     ammoDrops,
     addGroup,
+    addWeapon,
     setGroupActive,
     resetGroup,
     resetAll,

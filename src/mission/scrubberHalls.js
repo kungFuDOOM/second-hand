@@ -11,7 +11,7 @@
  */
 import { getControlPrompts } from '../core/input.js';
 import {
-  ALL_GROUPS, CACHES, CONSOLE, CORE, DOORS, ENEMY_SPECS, GROUPS, ORIGIN_X, RING_Y, SPAWNS, TRIGGERS, VALVE, scrubberZoneFor,
+  ALL_GROUPS, CACHES, CONSOLE, CORE, DOORS, ENEMY_SPECS, GROUPS, ORIGIN_X, RING_Y, SPAWNS, TRIGGERS, VALVE, WEAPON_PICKUP, scrubberZoneFor,
 } from '../world/scrubber/layout.js';
 
 export const SCRUBBER_CHECKPOINT_KEY = 'sh-scrubber-checkpoint';
@@ -121,6 +121,7 @@ export function createScrubberMission({
   // Registered once, dormant until the mission runs, so nothing is built or compiled mid level.
   for (const id of ALL_GROUPS) enemies?.spawnGroup(id, ENEMY_SPECS[id], { active: false });
   pickups?.addGroup(ARMOR_GROUP, level.armorSpecs, { active: false });
+  pickups?.addWeapon(ARMOR_GROUP, WEAPON_PICKUP, { active: false });
 
   let active = false;
   let stepIndex = 0;
