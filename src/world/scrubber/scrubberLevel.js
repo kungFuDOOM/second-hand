@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { CollisionWorld } from '../collision.js';
 import { createFoliageClusterGeometry, LAYER_NOW, LAYER_THEN } from '../levelMerrow.js';
+import { buildLiftShaft } from '../../cinematics/liftShaft.js';
 import { createSteamSystem } from '../../fx/steam.js';
 import { createFireSystem } from '../../fx/fireSmoke.js';
 import { createLightShafts, createMotes } from './ambience.js';
@@ -15,7 +16,7 @@ import { createWear } from './wear.js';
 import { createDrumPanels } from './drumPanels.js';
 import {
   AIRLOCK, ARMOR, BASIN_Y, CACHES, CONSOLE, CORE, COVER_POINTS, DOORS, DOOR_H, DOOR_HALF, DRUMS, DRUM_RADIUS,
-  FOG_VOLUMES, GALLERY, INTAKE, ORIGIN_X, RING_Y, SPAWNS, VALVE,
+  FOG_VOLUMES, GALLERY, INTAKE, ORIGIN_X, RELAY_SHAFT, RING_Y, SPAWNS, VALVE,
 } from './layout.js';
 
 const N = LAYER_NOW;
@@ -851,6 +852,8 @@ export function buildScrubberLevel({ scene, kit, quality = 'High' }) {
   }
   for (const id of Object.keys(doors)) setDoorOpen(id, false, { immediate: true });
 
+  const liftShaft = buildLiftShaft({ newBatcher, root, owned, layer: N, ...RELAY_SHAFT, mats: { dark: 'bandSteel', glow: 'coldLedEmissive', thrust: 'emberGlow' } });
+
   // The 2411 rotor, turning under the glass.
   const rotor = new THREE.Group();
   {
@@ -1087,6 +1090,7 @@ export function buildScrubberLevel({ scene, kit, quality = 'High' }) {
     },
     /** Warmup: every hidden system on for one frame, so its programs compile behind the loading card. */
     setWarmupVisible(visible) {
+      liftShaft.setWarmupVisible(visible);
       purgeSteam.setStrength(visible ? 1 : 0);
       purgeEmbers.update(visible ? 0.2 : -1);
     },
@@ -1107,6 +1111,7 @@ export function buildScrubberLevel({ scene, kit, quality = 'High' }) {
       valveTarget = turned ? Math.PI * 3 : 0;
       if (immediate) valveTurn = valveTarget;
     },
+    liftShaft,
     tick,
     dispose() {
       scene.remove(root);

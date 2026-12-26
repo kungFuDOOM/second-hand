@@ -97,6 +97,45 @@ export const HEAVY_LOOK_PROFILE = Object.freeze({
   }),
 });
 
+/** Named characters in the trooper's armour: same mesh family, textures and shader program, own paint. */
+export const CHARACTER_LOOK_PROFILES = Object.freeze({
+  // Colonel Garrick: midnight blue plate kept clean, brass rank and trim, a white hot visor.
+  garrick: Object.freeze({
+    ...SOLDIER_LOOK_PROFILES.asf,
+    emissiveTint: [2.6, 2.1, 1.7],
+    rimColorTop: [0.86, 0.84, 0.78],
+    rimColorBottom: [0.4, 0.34, 0.24],
+    rimStrengthHigh: 0.5,
+    rimStrengthLow: 0.38,
+    envMapIntensityHigh: 1.5,
+    envMapIntensityLow: 1.25,
+    surface: Object.freeze({
+      ...SOLDIER_LOOK_PROFILES.asf.surface,
+      wear: 0.4,
+      dirt: 0.12,
+      armored: 2,
+      bands: 0,
+      plateTint: [0.42, 0.5, 0.68],
+      accent: [0.78, 0.5, 0.14],
+      optic: [1.15, 1.05, 0.9],
+    }),
+  }),
+  // Corporal Okafor: olive plate, his own orange on the shoulder, a green visor.
+  okafor: Object.freeze({
+    ...SOLDIER_LOOK_PROFILES.asf,
+    emissiveTint: [0.35, 1.7, 1.0],
+    rimColorTop: [0.56, 0.7, 0.42],
+    surface: Object.freeze({
+      ...SOLDIER_LOOK_PROFILES.asf.surface,
+      dirt: 0.5,
+      armored: 2,
+      plateTint: [0.74, 0.88, 0.5],
+      accent: [0.85, 0.3, 0.04],
+      optic: [0.03, 0.42, 0.24],
+    }),
+  }),
+});
+
 let sharedContactShadow = null;
 
 /**

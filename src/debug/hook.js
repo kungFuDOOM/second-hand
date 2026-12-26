@@ -219,7 +219,7 @@ export function createDebugHook({
     },
 
     /**
-     * Mission loader: jump('sendoff' | 'outro' | 'l1-end' | 'scrubber' | 'scrubber:core_fight' | 'spine:shaft_climb').
+     * Mission loader: jump('sendoff' | 'outro' | 'l1-end' | 'l2-outro' | 'l3-outro' | 'scrubber' | 'scrubber:core_fight' | 'spine:shaft_climb').
      * mission.load(id, { fresh }) swaps missions the way the title and the end card do.
      */
     jump: (target) => (onJump ? onJump(target) : { ok: false, reason: 'Jump unavailable' }),

@@ -348,8 +348,8 @@ function startMission(id, { fresh = false, useSavedCheckpoint = true, renderNow 
 
 const MISSION_VOICES = {
   sealing: [...sceneVoiceIds(CUTSCENES.sendoff), ...sceneVoiceIds(CUTSCENES.outro)],
-  scrubber: SCRUBBER_VOICE_IDS,
-  spine: SPINE_VOICE_IDS,
+  scrubber: [...SCRUBBER_VOICE_IDS, ...sceneVoiceIds(CUTSCENES.l2_outro)],
+  spine: [...SPINE_VOICE_IDS, ...sceneVoiceIds(CUTSCENES.l3_outro)],
 };
 
 const END_CARDS = {
@@ -379,7 +379,7 @@ const END_CARDS = {
     kicker: 'Merrow Arc / Mission 3',
     title: 'THE SPINE',
     nextTitle: 'TO BE CONTINUED',
-    nextText: 'The crown lift is moving. Voss is one floor behind.',
+    nextText: 'The crown lift is dropping to Old Harbour. Colonel Garrick has the hunt now.',
     actions: [
       { id: 'replay', label: 'Replay' },
       { id: 'select', label: 'Mission select' },
@@ -1256,15 +1256,30 @@ window.addEventListener('keydown', (event) => {
   }
 });
 
+const LATER_ENDINGS = {
+  'l2-outro': { mission: 'scrubber', step: 'relay_airlock', scene: 'l2_outro', at: [508, 0, 0] },
+  'l3-outro': { mission: 'spine', step: 'crown_lift', scene: 'l3_outro', at: [933, 18.4, 0] },
+};
+
 /**
  * Debug jump (window.__sh.jump, scripts): 'sendoff', 'outro' and 'l1-end' run level 1's ending through the
- * real mission flow, 'scrubber' or 'scrubber:<step>' loads level 2, 'spine:<step>' level 3, 'sealing:<step>' level 1.
+ * real mission flow, 'l2-outro' and 'l3-outro' the endings of levels 2 and 3, 'scrubber' or 'scrubber:<step>' loads level 2, 'spine:<step>' level 3, 'sealing:<step>' level 1.
  */
 function jumpTo(target) {
   const [id, stepId] = String(target).split(':');
   if (MISSION_IDS.includes(id)) {
     startMission(id, { fresh: true });
     return stepId ? mission.skipTo(stepId, { renderNow: false }) : { ok: true, state: mission.getState() };
+  }
+  const ending = LATER_ENDINGS[id];
+  if (ending) {
+    startMission(ending.mission, { fresh: true });
+    cine.setEnabled(true);
+    mission.skipTo(ending.step, { renderNow: false });
+    player.teleport(...ending.at, -Math.PI / 2, 0, activeCollision);
+    cameraRig.snap(player);
+    simulate({}, 1 / 60, 1 / 60, { renderNow: false }); // standing in the lift: the mission starts the scene
+    return { ok: cine.getState().current === ending.scene, state: mission.getState(), cinematics: cine.getState() };
   }
   if (!['sendoff', 'outro', 'l1-end'].includes(id)) return { ok: false, reason: `Unknown jump: ${target}` };
   startMission('sealing', { fresh: true });
@@ -1497,8 +1512,8 @@ async function boot() {
     onComplete: showEndCard,
   };
   missions.sealing = createSealingMission({ ...missionDeps, cutscenes: cine, level: levels.sealing });
-  missions.scrubber = createScrubberMission({ ...missionDeps, level: levels.scrubber });
-  missions.spine = createSpineMission({ ...missionDeps, level: levels.spine });
+  missions.scrubber = createScrubberMission({ ...missionDeps, cutscenes: cine, level: levels.scrubber });
+  missions.spine = createSpineMission({ ...missionDeps, cutscenes: cine, level: levels.spine });
   mission = missions.sealing;
 
   player.teleport(

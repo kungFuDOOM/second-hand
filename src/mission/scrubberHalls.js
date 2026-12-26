@@ -117,6 +117,7 @@ export function createScrubberMission({
   getTimeline,
   getCollision,
   onComplete = null,
+  cutscenes = null,
 }) {
   // Registered once, dormant until the mission runs, so nothing is built or compiled mid level.
   for (const id of ALL_GROUPS) enemies?.spawnGroup(id, ENEMY_SPECS[id], { active: false });
@@ -132,6 +133,7 @@ export function createScrubberMission({
   let endFade = 0;
   let ending = false;
   let endShown = false;
+  let outroPlaying = false; // the ending cutscene has the level's set pieces
   let reinforced = false; // the second group of the current fight is out
   let ambushSprung = false;
   let purgeAge = -1; // seconds since the valve turned, -1 before
@@ -509,16 +511,68 @@ export function createScrubberMission({
     const t = TRIGGERS.airlock;
     if (tl !== 1 || player.pos.x < t.minX || Math.abs(player.pos.z) > t.halfZ || player.pos.y > 1.5) return;
     ending = true;
-    slamDoor('airlock', false, { volume: 0.8, shake: 0.35 });
+    if (!playOutro()) slamDoor('airlock', false, { volume: 0.8, shake: 0.35 });
     syncHudObjective();
+  }
+
+  /** The relay airlock ascent. False when cutscenes are off: the door then just shuts and the level fades out. */
+  function playOutro() {
+    if (!cutscenes?.canPlay('l2_outro')) return false;
+    lines = [];
+    lighting?.setBlastLight?.(null, 0);
+    outroPlaying = true; // before play(), which already runs the scene's first cues
+    if (!cutscenes.play('l2_outro', { onEnd: endOutro, onEvent: onOutroEvent })) outroPlaying = false;
+    return outroPlaying;
+  }
+
+  function onOutroEvent(id) {
+    if (id === 'airlock_hold') level.setDoorOpen('airlock', true, { immediate: true });
+    else if (id === 'airlock_slam') level.setDoorOpen('airlock', false);
+    else if (id === 'flash_then') applyTimeline(0, { renderNow: false });
+    else if (id === 'flash_now') applyTimeline(1, { renderNow: false });
+    else if (id === 'lift_launch') level.liftShaft?.launch({ from: 1.4, to: 38, dur: 3.3 });
+    else if (id === 'lift_arrive') level.liftShaft?.launch({ from: 2, to: 36, dur: 3.6 });
   }
 
   function updateEnding(dt) {
     if (endShown) return;
     endFade = Math.min(1, endFade + dt / END_FADE_SECONDS);
-    if (endFade < 1) return;
+    if (endFade >= 1) showEnd();
+  }
+
+  function showEnd() {
     endShown = true;
     onComplete?.({ ...runStats, seconds: Math.round(runStats.seconds) });
+  }
+
+  /** Puts back everything the ending cutscene borrowed: the era, the lift well and the door. */
+  function clearOutroStaging() {
+    if (!outroPlaying) return;
+    outroPlaying = false;
+    if (timelineNow() !== 1) applyTimeline(1, { renderNow: false });
+    level.liftShaft?.stop();
+    audio?.setMusicState?.('off', { fade: 1.5 }); // the end card is quiet
+    level.setDoorOpen('airlock', false, { immediate: true });
+  }
+
+  /** The scene ended or was skipped: stay black and go straight to the end card. */
+  function endOutro() {
+    clearOutroStaging();
+    if (!active || !ending || endShown) return;
+    endFade = 1;
+    showEnd();
+  }
+
+  /** A load, a restart or leaving the level: the scene goes without its ending. */
+  function dropOutro() {
+    if (!outroPlaying) return;
+    cutscenes?.cancel();
+    clearOutroStaging();
+  }
+
+  /** Called every frame a cutscene holds the world still: the car keeps moving in its well. */
+  function tickCinematic(dt) {
+    if (active && outroPlaying && dt > 0) level.liftShaft?.update(dt);
   }
 
   function tick(dt, cmd = null) {
@@ -618,6 +672,8 @@ export function createScrubberMission({
 
   // --- Lifecycle -------------------------------------------------------------------------------------------------
   function start({ fresh = false, useSavedCheckpoint = true, renderNow = false } = {}) {
+    dropOutro();
+    if (fresh) cutscenes?.reset();
     active = true;
     clock = 0;
     wakeFade = 0;
@@ -635,6 +691,7 @@ export function createScrubberMission({
   }
 
   function stop({ restoreSandbox = true } = {}) {
+    dropOutro();
     active = false;
     lines = [];
     wakeFade = 0;
@@ -664,6 +721,7 @@ export function createScrubberMission({
   function skipTo(target, { renderNow = true } = {}) {
     const idx = resolveStep(target);
     if (idx < 0) return { ok: false, reason: `Unknown mission step: ${target}`, state: getState() };
+    dropOutro();
     active = true;
     enemies?.deactivateGroup('merrow');
     player.refillArmor();
@@ -787,6 +845,7 @@ export function createScrubberMission({
     resetSection: handleRespawn,
     handleRespawn,
     tick,
+    tickCinematic,
     dispose() {
       for (const off of unsubs) off?.();
     },

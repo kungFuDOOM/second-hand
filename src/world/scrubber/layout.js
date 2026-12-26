@@ -43,6 +43,9 @@ export const CORE = Object.freeze({
 });
 export const AIRLOCK = Object.freeze({ minX: X(105.2), maxX: X(112), halfZ: 2.4, height: 3.6 });
 
+/** The relay lift's well, a staging set for the ending cutscene (cinematics/liftShaft.js), clear of the level. */
+export const RELAY_SHAFT = Object.freeze({ x: X(140), y: 0 });
+
 /** Drums standing in the intake basins: [x, z]. */
 export const DRUMS = Object.freeze([[X(10.8), -4.5], [X(19.2), -4.5], [X(10.8), 4.5], [X(19.2), 4.5]]);
 export const DRUM_RADIUS = 1.9;

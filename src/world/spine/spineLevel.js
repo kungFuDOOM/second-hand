@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { CollisionWorld } from '../collision.js';
 import { createFoliageClusterGeometry, LAYER_NOW, LAYER_THEN } from '../levelMerrow.js';
+import { buildLiftShaft } from '../../cinematics/liftShaft.js';
 import { createSteamSystem } from '../../fx/steam.js';
 import { createLightShafts, createMotes } from '../scrubber/ambience.js';
 import { createWear } from '../scrubber/wear.js';
@@ -13,7 +14,7 @@ import { seededRandom, signTexture } from '../scrubber/scrubberLevel.js';
 import { createSpineMaterials } from './materials.js';
 import { createWaterfalls } from './waterfall.js';
 import {
-  ARMOR, ATRIUM, BASIN, BASIN_WATER_Y, CACHES, COVER, COVER_POINTS, CROWN, CROWN_GAP, CROWN_Y, DECK_Y, DOORS, DOOR_H,
+  ARMOR, ATRIUM, BASIN, BASIN_WATER_Y, CACHES, COVER, COVER_POINTS, CROWN, CROWN_GAP, CROWN_SHAFT, CROWN_Y, DECK_Y, DOORS, DOOR_H,
   DOOR_HALF, FLOORS, FOG_VOLUMES, LIFT, MANIFOLD, MANIFOLD_CORE, MEZZ_Y, ORIGIN_X, OVERRIDE, SHAFT, SLUICE, SLUICE_GAP,
   SPAWNS, SPILLWAY, STAIRS, SUMP_WATER_Y, mistFloorFor, sectionFor, stairSteps,
 } from './layout.js';
@@ -833,6 +834,8 @@ export function buildSpineLevel({ scene, kit, quality = 'High' }) {
   }
   for (const id of Object.keys(doors)) setDoorOpen(id, false, { immediate: true });
 
+  const liftShaft = buildLiftShaft({ newBatcher, root, owned, layer: N, ...CROWN_SHAFT, mats: { dark: 'pipeDark', glow: 'signalGlow', thrust: 'emberGlow' } });
+
   // The sluice gate lifts out of its frame once the override is thrown.
   const gate = movable(sections[1].group, N, (p) => {
     p('pipePaint', -0.14, 0, -2.3, 0.14, 3.4, 2.3, { boxUvScale: 0.3 });
@@ -1121,6 +1124,7 @@ export function buildSpineLevel({ scene, kit, quality = 'High' }) {
     setWarmupVisible(visible) {
       warming = visible;
       if (visible) updateView(SPAWNS.lift);
+      liftShaft.setWarmupVisible(visible);
       purgeSteam.setStrength(visible ? 1 : 0);
     },
     setDoorOpen,
@@ -1149,6 +1153,7 @@ export function buildSpineLevel({ scene, kit, quality = 'High' }) {
       valveTarget = turned ? Math.PI * 3 : 0;
       if (immediate) valveTurn = valveTarget;
     },
+    liftShaft,
     tick,
     dispose() {
       scene.remove(root);
