@@ -49,6 +49,8 @@ THREE.ShaderChunk.fog_fragment = /* glsl */ `
     float shDist = length(shRay);
     vec3 shDir = shRay / max(shDist, 1e-3);
     float shRun = max(shDist - 4.0, 0.0);
+    // RECOVERY (x > 1560) is indoors under a real roof: thin dark haze, so its shadows stay black.
+    float shIndoor = step(1560.0, cameraPosition.x);
     float shLow = exp(-0.55 * max(mix(cameraPosition.y, vFogWorld.y, 0.65), 0.0));
     if (fogColor.g < 0.2) {
       float shOut = smoothstep(-22.0, -17.0, vFogWorld.x);
@@ -61,12 +63,16 @@ THREE.ShaderChunk.fog_fragment = /* glsl */ `
       );
       shFire = max(shFire, 0.0) * exp(-0.22 * max(vFogWorld.y, 0.0)) * shOut;
       shHaze = max(fogColor, mix(shCool, vec3(0.30, 0.115, 0.032), min(shFire * 1.25, 1.0)));
+      fogFactor = mix(fogFactor, min(1.0 - exp(-shRun * 0.0052), 0.24), shIndoor);
+      shHaze = mix(shHaze, vec3(0.017, 0.021, 0.025), shIndoor);
     } else {
       // Golden in-scatter toward the sun (matches the THEN key direction), cool blue depth away from it.
       float shSun = pow(max(dot(shDir, vec3(-0.589, 0.700, -0.405)) * 0.5 + 0.5, 0.0), 3.0);
       float shOd = max(shDist - 7.0, 0.0) * (0.0022 + 0.0062 * shLow);
       fogFactor = min(1.0 - (1.0 - fogFactor) * exp(-shOd), 0.62);
       shHaze = mix(vec3(0.20, 0.42, 0.80), vec3(1.05, 0.70, 0.38), smoothstep(0.08, 0.62, shSun));
+      fogFactor = mix(fogFactor, min(1.0 - exp(-max(shDist - 6.0, 0.0) * 0.0056), 0.2), shIndoor);
+      shHaze = mix(shHaze, vec3(0.23, 0.145, 0.07), shIndoor);
     }
   }
   gl_FragColor.rgb = mix( gl_FragColor.rgb, shHaze, fogFactor );

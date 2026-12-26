@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RECOVERY_NOW_LIGHTS, RECOVERY_THEN_LIGHTS } from './recoveryLights.js';
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
 const LAYER_THEN = 1;
@@ -292,6 +293,8 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
       Object.freeze({ position: [927.6, 22.6, 0.6], color: '#46e0d8', intensity: 70.0, distance: 18, decay: 2, flicker: 0.02 }),
     ]),
   }),
+  // Level 5, RECOVERY.
+  ...RECOVERY_NOW_LIGHTS,
 });
 
 const THEN_ARCADE_POINTS = Object.freeze([
@@ -465,6 +468,8 @@ const THEN_ZONE_OVERRIDES = Object.freeze({
       Object.freeze({ position: [927, 21.6, 5], color: '#ffd29a', intensity: 12.0, distance: 14, decay: 2 }),
     ]),
   }),
+  // Level 5, RECOVERY.
+  ...RECOVERY_THEN_LIGHTS,
 });
 
 /**
@@ -882,9 +887,11 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     const target = override?.shadowTarget ?? preset.key.target;
     const bounds = override?.shadowBounds ?? preset.key.shadowBounds;
     // Keep directional light direction identical while snapping anchor to shadow texel grid.
-    const dx = preset.key.position[0] - preset.key.target[0];
-    const dy = preset.key.position[1] - preset.key.target[1];
-    const dz = preset.key.position[2] - preset.key.target[2];
+    const sun = override?.keyPosition; // an offset from the target, for a level with its own sun
+    const dx = sun ? sun[0] : preset.key.position[0] - preset.key.target[0];
+    const dy = sun ? sun[1] : preset.key.position[1] - preset.key.target[1];
+    const dz = sun ? sun[2] : preset.key.position[2] - preset.key.target[2];
+    if (currentTimeline === 0) skyDome.uniforms.uSunDir.value.set(dx, dy, dz).normalize();
     const texelX = (bounds[1] - bounds[0]) / Math.max(1, keyLight.shadow.mapSize.x);
     const texelZ = (bounds[2] - bounds[3]) / Math.max(1, keyLight.shadow.mapSize.y);
     const tx = Math.round(target[0] / texelX) * texelX;
@@ -917,6 +924,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     const preset = TIMELINE_PRESETS[t];
     const override = t === 1 ? NOW_ZONE_OVERRIDES[currentZone] : THEN_ZONE_OVERRIDES[currentZone];
 
+    keyLight.color.set(override?.keyColor ?? preset.key.color);
     keyLight.intensity = override?.keyIntensity ?? preset.key.intensity;
     hemiLight.intensity = override?.hemiIntensity ?? preset.hemi.intensity;
     scene.environmentIntensity = override?.envIntensity ?? preset.envIntensity;
@@ -944,15 +952,16 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     return currentZone;
   }
 
-  function setMuzzleFlashLight(worldPos, strength = 0) {
+  /** `look`: a weapon's own flash, { color, intensity, distance }, instead of burning powder. */
+  function setMuzzleFlashLight(worldPos, strength = 0, look = null) {
     const dst = pointLights[MUZZLE_POOL_INDEX];
     if (!dst) return;
     if (strength > 0.01 && worldPos) {
       muzzleLightActive = true;
       dst.position.set(worldPos.x, worldPos.y, worldPos.z);
-      dst.color.set('#ffd48e');
-      dst.intensity = 28.0 * strength;
-      dst.distance = 12.5;
+      dst.color.set(look?.color ?? '#ffd48e');
+      dst.intensity = (look?.intensity ?? 28.0) * strength;
+      dst.distance = look?.distance ?? 12.5;
       dst.decay = 2;
     } else if (muzzleLightActive) {
       muzzleLightActive = false;
@@ -1035,7 +1044,9 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
               Math.sin(flickerClock * (7.3 + i * 2.9) + i * 1.7) * 0.55 +
               Math.sin(flickerClock * (23.7 + i * 5.1) + i * 3.1) * 0.30 +
               Math.sin(flickerClock * (41.0 + i * 3.7)) * 0.15;
-            pointLights[i].intensity = src.intensity * (1.0 + wave * amp);
+            // A lockdown beacon sweeps past once a second or so; `beacon` is how far it dips in between.
+            const sweep = src.beacon ? 1 - src.beacon * (0.5 - 0.5 * Math.cos(flickerClock * 5.2 + i * 1.9)) : 1;
+            pointLights[i].intensity = src.intensity * (1.0 + wave * amp) * sweep;
           }
         }
       }

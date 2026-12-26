@@ -1088,6 +1088,10 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   function playGunshot({ timeline = activeTimeline, weapon = 'smg' } = {}) {
     shotSoundCount += 1;
     if (!unlock() || !ctx) return;
+    if (weapon === 'arc') {
+      playArcShot(timeline === 1);
+      return;
+    }
 
     const now = ctx.currentTime;
     const keys = weapon === 'pistol' ? PISTOL_SHOT_KEYS : SMG_SHOT_KEYS;
@@ -1194,6 +1198,65 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       panner?.disconnect();
     }, 1500);
     return out;
+  }
+
+  // The Kestrel-9 is all synthesized: a tearing crack, a slug of low end, and the arc sizzling after it.
+  function playArcShot(indoor) {
+    const now = ctx.currentTime;
+    const up = 0.96 + Math.random() * 0.08;
+    duckForShot(0.45, 0.5);
+    gunNoise(gunBus, now, { type: 'highpass', f0: 3100 * up, peak: 1.5, dur: 0.03, attack: 0.0005 });
+    gunNoise(gunBus, now, { type: 'lowpass', f0: 1900, f1: 80, peak: 1.9, dur: 0.17 });
+    synthTone(gunBus, { type: 'sine', f0: 172 * up, f1: 40, dur: 0.2, gain: 1.15 });
+    synthTone(gunBus, { type: 'sawtooth', f0: 1250 * up, f1: 118, dur: 0.1, gain: 0.3 });
+    // Sizzle: a few ragged crackles, each fainter.
+    for (let i = 0; i < 4; i++) {
+      const at = now + 0.03 + i * 0.026 + Math.random() * 0.012;
+      gunNoise(gunBus, at, { type: 'bandpass', f0: 5200 - i * 700, f1: 2400, q: 3.5, peak: 0.55 - i * 0.11, dur: 0.028, attack: 0.001 });
+    }
+    playGunTail(gunBus, now + 0.02, indoor);
+  }
+
+  /** What the carbine adds to the reload foley: the coils dying, the cell seating, the coils waking. */
+  function playArcReloadBeat(eventName) {
+    if (!unlock() || !ctx) return;
+    const o = synthOut(0.55, null, sfxBus);
+    if (eventName === 'mag_out') {
+      synthTone(o, { type: 'sawtooth', f0: 540, f1: 48, dur: 0.38, gain: 0.17 });
+      synthBurst(o, { type: 'highpass', f0: 5600, f1: 2000, dur: 0.5, gain: 0.3 });
+    } else if (eventName === 'mag_in') {
+      synthTone(o, { type: 'sine', f0: 118, f1: 46, dur: 0.18, gain: 0.9 });
+      synthBurst(o, { type: 'bandpass', f0: 1500, f1: 600, dur: 0.06, gain: 0.8, q: 2 });
+      synthTone(o, { type: 'sawtooth', f0: 90, f1: 760, dur: 0.46, gain: 0.09, delay: 0.08 });
+    } else if (eventName === 'bolt_release') {
+      synthBurst(o, { type: 'bandpass', f0: 2100, f1: 800, dur: 0.07, gain: 0.95, q: 2 });
+      for (let i = 0; i < 3; i++) synthBurst(o, { type: 'bandpass', f0: 5400, f1: 3000, dur: 0.03, gain: 0.5, q: 4, delay: 0.05 + i * 0.035 });
+    }
+  }
+
+  /** Taking the carbine off its rack: a clamp letting go, then the cell coming up to voltage. */
+  function playArcPickup() {
+    if (!unlock() || !ctx) return;
+    const o = synthOut(0.8, null, sfxBus);
+    synthBurst(o, { type: 'bandpass', f0: 1300, f1: 500, dur: 0.09, gain: 1.1, q: 2.5 });
+    synthTone(o, { type: 'sine', f0: 140, f1: 52, dur: 0.2, gain: 0.9 });
+    synthTone(o, { type: 'sawtooth', f0: 70, f1: 920, dur: 0.7, gain: 0.1, delay: 0.12 });
+    synthTone(o, { type: 'triangle', f0: 880, f1: 1320, dur: 0.3, gain: 0.16, delay: 0.78 });
+  }
+
+  /** A mains breaker or a steam valve going over: clunk, throw, and the plant behind it answering. */
+  function playInterlock(worldPos, { valve = false } = {}) {
+    if (!unlock() || !ctx) return;
+    const near = synthOut(1.1, createPositionalPanner(worldPos));
+    synthTone(near, { type: 'sine', f0: 160, f1: 55, dur: 0.22, gain: 1.0 });
+    synthBurst(near, { type: 'bandpass', f0: 950, f1: 380, dur: 0.1, gain: 1.1, q: 3 });
+    if (valve) {
+      for (const [delay, f0] of [[0.24, 540], [0.46, 480], [0.66, 590]]) synthBurst(near, { type: 'bandpass', f0, f1: f0 * 0.7, dur: 0.12, gain: 0.55, q: 7, delay });
+      synthBurst(near, { type: 'highpass', f0: 3600, f1: 900, dur: 0.9, gain: 0.2, delay: 0.5 });
+    } else {
+      synthTone(synthOut(0.7), { type: 'sawtooth', f0: 210, f1: 46, dur: 1.0, gain: 0.24, delay: 0.16 });
+      synthBurst(near, { type: 'bandpass', f0: 4800, f1: 2600, dur: 0.05, gain: 0.7, q: 4, delay: 0.1 });
+    }
   }
 
   /**
@@ -1950,6 +2013,9 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     stopStings: stings.stopAll,
     playPlayerHurt,
     playReloadBeat,
+    playArcReloadBeat,
+    playArcPickup,
+    playInterlock,
     stopReloadFoley,
     setTimelineImmediate,
     duck,

@@ -73,6 +73,19 @@ export const FEEL = Object.freeze({
       shakeRoll: 0.0045,
       shakePos: 0.004,
     },
+    // The Kestrel-9: a deep shove into the shoulder with a hard twist, every shot.
+    arc: {
+      back: 0.044,
+      pitch: 0.066,
+      lift: 0.005,
+      yaw: 0.017,
+      roll: 0.036,
+      adsScale: 0.5,
+      camPunch: 0.0042,
+      camRoll: 0.0036,
+      shakeRoll: 0.0068,
+      shakePos: 0.006,
+    },
   },
 
   // Reload contacts: gun jolt plus a camera dip (negative pitch = view drops).
@@ -111,10 +124,10 @@ export const FEEL = Object.freeze({
   inputBufferSeconds: 0.12,
 
   // World-only hit stop on a kill, in seconds (core/time.js). Aim, movement and sound run on.
-  hitStop: { kill: 0.035, headshot: 0.06 },
+  hitStop: { kill: 0.035, headshot: 0.06, arc: 0.022 },
 
   // Directional shove of the view, away from a blast or a hit (metres at full strength).
-  shove: { spring: { omega: 20, zeta: 0.6 }, maxPos: 0.05 },
+  shove: { spring: { omega: 20, zeta: 0.6 }, maxPos: 0.05, arc: 0.26 },
 
   // Rendered frames held on a headshot kill (0 = never stall rendering on kills).
   headshotHitStopFrames: 0,

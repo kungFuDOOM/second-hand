@@ -1,15 +1,22 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { LAYER_NOW, LAYER_THEN } from '../world/levelMerrow.js';
+import { createArcBolts } from './arcBolts.js';
 
 const TRACER_POOL_SIZE = 12;
-const SPARK_POOL_SIZE = 56;
+const SPARK_POOL_SIZE = 96;
 const DUST_POOL_SIZE = 36;
 const IMPACT_FLASH_POOL_SIZE = 12;
 const DECAL_POOL_SIZE = 44;
 
 const MUZZLE_FLASH_DURATION = 0.044;
 const GRAVITY = 14.5;
+
+// The Kestrel-9's discharge: hangs a little longer than burning powder, and lights the room.
+const ARC_FLASH_DURATION = 0.085;
+const ARC_FLASH_LIGHT = Object.freeze({ color: '#ffa060', intensity: 78, distance: 19 });
+const ARC_HOT = [2.9, 0.95, 0.2];
+const ARC_COLD = [0.75, 0.85, 2.6];
 
 // Scratch objects to avoid runtime allocations on fire frames.
 const _mat = new THREE.Matrix4();
@@ -533,7 +540,13 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     root.add(bank.decalMesh);
   }
 
+  const bolts = createArcBolts([LAYER_THEN, LAYER_NOW]);
+  root.add(...bolts.meshes);
+  const _fork = new THREE.Vector3();
+
   let muzzleTimer = 0;
+  let flashSeconds = MUZZLE_FLASH_DURATION;
+  let flashLight = null; // a weapon's own flash light, or null for burning powder
   let shotsSpawned = 0;
   let impactsSpawned = 0;
   let isWarmupActive = false;
@@ -578,7 +591,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     bank.tracersDirty = true;
   }
 
-  function spawnSparks(bank, point, normal, count, speedScale = 1.0) {
+  function spawnSparks(bank, point, normal, count, speedScale = 1.0, lifeScale = 1.0) {
     if (Math.abs(normal.y) < 0.92) {
       _tangent.crossVectors(_up, normal).normalize();
     } else {
@@ -597,7 +610,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
 
       slot.active = true;
       slot.age = 0;
-      slot.duration = 0.20 + Math.random() * 0.24;
+      slot.duration = (0.20 + Math.random() * 0.24) * lifeScale;
       slot.pos.copy(point).addScaledVector(normal, 0.02);
       slot.vel
         .set(0, 0, 0)
@@ -615,12 +628,12 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     bank.sparksDirty = true;
   }
 
-  function spawnImpactFlash(bank, point, normal, scale = 0.34) {
+  function spawnImpactFlash(bank, point, normal, scale = 0.34, seconds = 0.052) {
     const slot = bank.impactFlashes[bank.impactFlashCursor];
     bank.impactFlashCursor = (bank.impactFlashCursor + 1) % IMPACT_FLASH_POOL_SIZE;
     slot.active = true;
     slot.age = 0;
-    slot.duration = 0.052 + Math.random() * 0.022;
+    slot.duration = seconds + Math.random() * 0.022;
     slot.pos.copy(point).addScaledVector(normal, 0.045);
     slot.maxScale = scale * (0.85 + Math.random() * 0.35);
     slot.roll = Math.random() * Math.PI * 2;
@@ -725,32 +738,37 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     isTarget = false,
     decal = true, // false on things that move, a hole would stay behind in the air
     timeline = 0,
+    weapon = 'smg',
   }) {
     const tl = timeline === 1 || timeline === 'NOW' ? 1 : 0;
     const bank = banks[tl];
+    const isArc = weapon === 'arc';
     shotsSpawned += 1;
 
     // 1. Viewmodel muzzle flash sprite + borrowed pooled world point light + rising barrel smoke wisp.
-    muzzleTimer = MUZZLE_FLASH_DURATION;
+    flashSeconds = isArc ? ARC_FLASH_DURATION : MUZZLE_FLASH_DURATION;
+    flashLight = isArc ? ARC_FLASH_LIGHT : null;
+    muzzleTimer = flashSeconds;
     muzzleSprite.visible = true;
-    const flashScale = 20 + Math.random() * 9;
+    const flashScale = (20 + Math.random() * 9) * (isArc ? 1.5 : 1);
     muzzleSprite.scale.set(flashScale, flashScale, 1);
     muzzleMat.rotation = Math.random() * Math.PI * 2;
     muzzleMat.opacity = 1.0;
 
     const muzzlePos = getWorldMuzzlePosition(_worldMuzzle);
-    lighting?.setMuzzleFlashLight?.(muzzlePos, 1.0);
+    lighting?.setMuzzleFlashLight?.(muzzlePos, 1.0, flashLight);
     spawnMuzzleSmoke(bank, muzzlePos);
 
     // 2. Pooled tapered HDR tracer bolt from barrel tip to impact/far point.
-    if (hitPoint) {
-      spawnTracer(bank, muzzlePos, hitPoint);
-    }
+    if (hitPoint && isArc) spawnArcBeam(tl, muzzlePos, hitPoint);
+    else if (hitPoint) spawnTracer(bank, muzzlePos, hitPoint);
 
     // 3. Impact flash, bouncing ember sparks, billowing dust, and bounded world bullet hole decals.
     if (didHit && hitPoint && hitNormal) {
       impactsSpawned += 1;
-      if (isTarget) {
+      if (isArc) {
+        spawnArcImpact(bank, tl, hitPoint, hitNormal, { isTarget, decal });
+      } else if (isTarget) {
         spawnImpactFlash(bank, hitPoint, hitNormal, 0.44);
         spawnSparks(bank, hitPoint, hitNormal, 12, 1.3);
       } else {
@@ -786,6 +804,43 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
       spawnDust(bank, hitPoint, hitNormal, 2);
       if (decal) spawnDecal(bank, hitPoint, hitNormal);
     }
+  }
+
+  /** The main bolt down the line of fire, with cold side arcs that wander off it and die in the air. */
+  function spawnArcBeam(tl, from, to) {
+    bolts.strike(tl, from, to, { width: 0.05, wander: 0.022, seconds: 0.15, tint: ARC_HOT });
+    for (let i = 0; i < 2; i++) bolts.strike(tl, from, to, { width: 0.02, wander: 0.13, seconds: 0.11 + i * 0.03, tint: ARC_COLD });
+    const reach = 0.18 + Math.random() * 0.3;
+    _fork.lerpVectors(from, to, reach);
+    const spread = Math.min(1.1, from.distanceTo(to) * 0.12);
+    _fork.x += (Math.random() - 0.5) * spread;
+    _fork.y += (Math.random() - 0.3) * spread;
+    _fork.z += (Math.random() - 0.5) * spread;
+    bolts.strike(tl, from, _fork, { width: 0.016, wander: 0.09, seconds: 0.09, tint: ARC_COLD });
+  }
+
+  /** Molten splash: a long shower, a white flash, a coal that glows on, and arcs crawling over the surface. */
+  function spawnArcImpact(bank, tl, point, normal, { isTarget, decal }) {
+    spawnImpactFlash(bank, point, normal, 0.78);
+    spawnImpactFlash(bank, point, normal, 0.3, 0.42);
+    spawnSparks(bank, point, normal, isTarget ? 14 : 18, 1.7, 1.9);
+    for (let i = 0; i < 3; i++) {
+      _fork.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(1.3);
+      _fork.addScaledVector(normal, 0.1 - Math.min(0, _fork.dot(normal))).add(point);
+      bolts.strike(tl, point, _fork, { width: 0.014, wander: 0.07, seconds: 0.13 + i * 0.05, tint: ARC_COLD });
+    }
+    if (isTarget) return;
+    spawnDust(bank, point, normal, 4);
+    if (decal) spawnDecal(bank, point, normal);
+  }
+
+  /** The second jump of an arc, from one soldier to the next. */
+  function spawnArcJump({ from, to, normal, timeline = 0 }) {
+    const tl = timeline === 1 || timeline === 'NOW' ? 1 : 0;
+    bolts.strike(tl, from, to, { width: 0.045, wander: 0.16, seconds: 0.2, tint: ARC_COLD });
+    bolts.strike(tl, from, to, { width: 0.02, wander: 0.26, seconds: 0.16, tint: ARC_HOT });
+    spawnImpactFlash(banks[tl], to, normal, 0.5);
+    spawnSparks(banks[tl], to, normal, 8, 1.2);
   }
 
   /** Loose burst of sparks with a flash at its root: cutscene impacts, muzzle pops, broken wiring. */
@@ -974,12 +1029,12 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
   function tick(worldDt, realDt = worldDt) {
     if (realDt > 0 && muzzleTimer > 0) {
       muzzleTimer = Math.max(0, muzzleTimer - realDt);
-      const alpha = muzzleTimer / MUZZLE_FLASH_DURATION;
+      const alpha = muzzleTimer / flashSeconds;
       if (alpha > 0.01) {
         muzzleSprite.visible = true;
         muzzleMat.opacity = alpha;
         const muzzlePos = getWorldMuzzlePosition(_worldMuzzle);
-        lighting?.setMuzzleFlashLight?.(muzzlePos, alpha);
+        lighting?.setMuzzleFlashLight?.(muzzlePos, alpha, flashLight);
       } else {
         muzzleSprite.visible = false;
         muzzleMat.opacity = 0;
@@ -991,6 +1046,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
       for (let i = 0; i < banks.length; i++) {
         updateBank(banks[i], worldDt);
       }
+      bolts.update(worldDt);
     }
   }
 
@@ -1012,6 +1068,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
         _pos.set(0, 1.6, -3.0);
       }
       _mat.compose(_pos, _quat.identity(), _scale.set(0.25, 0.25, 0.25));
+      for (let i = 0; i < banks.length; i++) bolts.strike(i, _pos, _worldMuzzle.copy(_pos).addScaledVector(_up, 0.5), { seconds: 1 });
       for (const bank of banks) {
         bank.tracerMesh.visible = true;
         bank.sparkMesh.visible = true;
@@ -1039,6 +1096,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     muzzleSprite.visible = false;
     muzzleMat.opacity = 0;
     lighting?.setMuzzleFlashLight?.(null, 0);
+    bolts.clear();
     for (const bank of banks) {
       for (const pool of [bank.tracers, bank.sparks, bank.impactFlashes, bank.dust]) for (const slot of pool) slot.active = false;
       clearInstancedMesh(bank.tracerMesh);
@@ -1071,6 +1129,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
       muzzleSprite.parent.remove(muzzleSprite);
     }
     scene.remove(root);
+    bolts.dispose();
     muzzleMat.dispose();
     muzzleTex.dispose();
     dustTex.dispose();
@@ -1092,6 +1151,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     muzzleSprite,
     spawnShot,
     spawnEnemyShot,
+    spawnArcJump,
     spawnBurst,
     tick,
     clear,
