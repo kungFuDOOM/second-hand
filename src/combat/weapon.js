@@ -83,7 +83,39 @@ export const PISTOL_TUNING = Object.freeze({
   postPatternYawHalfCone: 0.005,
 });
 
-const WEAPONS = Object.freeze({ smg: WEAPON_TUNING, pistol: PISTOL_TUNING });
+/**
+ * Halden R-6 rail rifle (level 4): a press charges the capacitors, then three rails go out together. Slow and
+ * heavy: one burst on target drops a trooper, two a man in plate. Locked until the case is found.
+ */
+export const RAIL_TUNING = Object.freeze({
+  ...WEAPON_TUNING,
+  name: 'Halden R-6',
+  auto: false,
+  magSize: 18,
+  maxReserve: 90,
+  startReserve: 54,
+  dropAmount: 6, // rounds in every ammo drop once the rifle is owned
+  fireInterval: 0.58, // from the last rail of a burst to the next charge
+  burst: Object.freeze({ count: 3, charge: 0.17, interval: 0.07 }),
+  maxRange: 160,
+  damage: 54,
+  headDamage: 118,
+  fireBufferSeconds: 0.3,
+  reloadSoundRate: 0.78,
+
+  hipSpreadBase: 0.0105,
+  moveSpreadBonus: 0.012,
+  bloomPerShotHip: 0.004,
+  bloomPerShotAds: 0.0008,
+
+  adsRecoilScale: 0.6,
+  postPatternPitchMin: 0.016,
+  postPatternPitchMax: 0.02,
+  postPatternYawHalfCone: 0.0045,
+});
+
+const WEAPONS = Object.freeze({ smg: WEAPON_TUNING, pistol: PISTOL_TUNING, rail: RAIL_TUNING });
+const WEAPON_ORDER = Object.freeze(['smg', 'pistol', 'rail']);
 
 /** Weapon switch: put one gun away, bring the other up (seconds). */
 export const SWITCH_TIMES = Object.freeze({ holster: 0.18, draw: 0.3 });
@@ -156,6 +188,10 @@ export function createWeapon({
   const stowed = {};
   let switching = null; // { to, phase: 'holster' | 'draw', t }
   stowed.pistol = { ammo: PISTOL_TUNING.magSize, reserve: PISTOL_TUNING.maxReserve };
+  stowed.rail = { ammo: RAIL_TUNING.magSize, reserve: RAIL_TUNING.startReserve };
+  const owned = { smg: true, pistol: true, rail: false };
+  let burst = null; // a rail burst under way: { left, t } with t seconds to the next rail
+  let chargeLeft = 0; // seconds until the first rail of it
   let fireCooldown = 0;
   let fireBuffer = 0;
   let reloadBuffer = 0;
@@ -192,6 +228,7 @@ export function createWeapon({
 
     unsubBeat = vm.onBeat((beat) => {
       audio?.playReloadBeat?.(beat.event, beat.clip, { rate: tuning.reloadSoundRate });
+      if (active === 'rail') audio?.playRailReloadBeat?.(beat.event);
       if (reloading) feelReloadBeat(beat.event);
       if (reloading && beat.commit && !reloadCommitted) {
         commitReloadAmmo();
@@ -266,39 +303,112 @@ export function createWeapon({
     return { ammo, reserve };
   }
 
-  /** Tops both weapons' reserves back up (a resupply cache). Returns the rounds added. */
-  function restock() {
-    const before = reserve + (stowed.pistol && active !== 'pistol' ? stowed.pistol.reserve : 0) + (stowed.smg && active !== 'smg' ? stowed.smg.reserve : 0);
-    reserve = tuning.maxReserve;
-    for (const id of Object.keys(stowed)) {
-      if (id !== active) stowed[id].reserve = WEAPONS[id].maxReserve;
-    }
-    const after = reserve + (stowed.pistol && active !== 'pistol' ? stowed.pistol.reserve : 0) + (stowed.smg && active !== 'smg' ? stowed.smg.reserve : 0);
-    return after - before;
+  const reserveOf = (id) => (id === active ? reserve : (stowed[id]?.reserve ?? WEAPONS[id].maxReserve));
+  function setReserveOf(id, value) {
+    if (id === active) reserve = value;
+    else if (stowed[id]) stowed[id].reserve = value;
   }
 
-  /** Adds rounds to SMG and pistol reserves up to each weapon's max cap. */
+  /** Tops every carried weapon's reserve back up (a resupply cache). Returns the rounds added. */
+  function restock() {
+    let added = 0;
+    for (const id of WEAPON_ORDER) {
+      if (!owned[id]) continue;
+      added += WEAPONS[id].maxReserve - reserveOf(id);
+      setReserveOf(id, WEAPONS[id].maxReserve);
+    }
+    return added;
+  }
+
+  /** Adds rounds to the SMG and pistol reserves up to each weapon's max cap, and rails if Holt has the rifle. */
   function addReserve({ smg = 0, pistol = 0 } = {}) {
-    const smgReserve = active === 'smg' ? reserve : (stowed.smg?.reserve ?? WEAPON_TUNING.maxReserve);
-    const pistolReserve = active === 'pistol' ? reserve : (stowed.pistol?.reserve ?? PISTOL_TUNING.maxReserve);
     const res = computeReserveAddition({
-      smgReserve,
+      smgReserve: reserveOf('smg'),
       smgMaxReserve: WEAPON_TUNING.maxReserve,
-      pistolReserve,
+      pistolReserve: reserveOf('pistol'),
       pistolMaxReserve: PISTOL_TUNING.maxReserve,
       addSmg: smg,
       addPistol: pistol,
     });
     if (res.total > 0) {
-      if (active === 'smg') {
-        reserve = res.smgNext;
-        if (stowed.pistol) stowed.pistol.reserve = res.pistolNext;
-      } else {
-        reserve = res.pistolNext;
-        if (stowed.smg) stowed.smg.reserve = res.smgNext;
-      }
+      setReserveOf('smg', res.smgNext);
+      setReserveOf('pistol', res.pistolNext);
     }
-    return res;
+    if (!owned.rail) return res;
+    const railAdded = Math.min(RAIL_TUNING.dropAmount, RAIL_TUNING.maxReserve - reserveOf('rail'));
+    setReserveOf('rail', reserveOf('rail') + railAdded);
+    return { ...res, railAdded, total: res.total + railAdded };
+  }
+
+  /** Puts a found weapon in its slot, loaded. `equip` draws it straight away. */
+  function unlock(id, { equip = false } = {}) {
+    if (!WEAPONS[id]) return false;
+    if (!owned[id]) {
+      owned[id] = true;
+      stowed[id] = { ammo: WEAPONS[id].magSize, reserve: WEAPONS[id].startReserve ?? WEAPONS[id].maxReserve };
+    }
+    if (equip) switchTo(id);
+    return true;
+  }
+
+  /** Takes a found weapon away again (a new run). The SMG and the pistol are always carried. */
+  function lock(id) {
+    if (id !== 'rail' || !owned.rail) return false;
+    if (active === 'rail' || switching?.to === 'rail') {
+      cancelBurst();
+      switching = null;
+      reloading = false;
+      reloadType = null;
+      reloadCommitted = false;
+      activate('smg');
+      getViewmodel?.()?.setWeapon?.('smg');
+      setState(WEAPON_STATES.IDLE);
+    }
+    owned.rail = false;
+    return true;
+  }
+
+  /** The next or previous carried weapon, seen from the one in hand or on its way there. */
+  function cycle(step) {
+    const carried = WEAPON_ORDER.filter((id) => owned[id]);
+    const at = carried.indexOf(switching?.to ?? active);
+    return switchTo(carried[(at + step + carried.length) % carried.length]);
+  }
+
+  function cancelBurst() {
+    if (!burst) return;
+    if (chargeLeft > 0) audio?.stopRailCharge?.();
+    else fireCooldown = Math.max(fireCooldown, tuning.fireInterval); // rails already gone still cost the pause
+    burst = null;
+    chargeLeft = 0;
+    getViewmodel?.()?.setRailCharge?.(0);
+  }
+
+  /** Runs a burst: capacitors up, then the rails. Whole rails even when one frame spans several. */
+  function stepBurst(dt) {
+    const { charge, interval } = tuning.burst;
+    const vm = getViewmodel ? getViewmodel() : null;
+    if (chargeLeft > 0) {
+      chargeLeft -= dt;
+      vm?.setRailCharge?.(clamp(1 - chargeLeft / charge, 0, 1));
+      if (chargeLeft > 0) return;
+      burst.t = chargeLeft; // the rest of this frame
+      chargeLeft = 0;
+    } else {
+      burst.t -= dt;
+    }
+    while (burst && burst.t <= 0 && burst.left > 0) {
+      fireRound({ burstShot: tuning.burst.count - burst.left });
+      if (!burst) return;
+      burst.left = ammo > 0 ? burst.left - 1 : 0;
+      burst.t += interval;
+      vm?.setRailCharge?.(burst.left / tuning.burst.count);
+    }
+    if (burst.left <= 0) {
+      burst = null;
+      vm?.setRailCharge?.(0);
+      fireCooldown = tuning.fireInterval;
+    }
   }
 
   /** The pistol's slide stays back while its magazine is empty. */
@@ -319,11 +429,12 @@ export function createWeapon({
     fireCooldown = 0;
   }
 
-  /** Holster the current weapon and draw `id` ('smg' | 'pistol'). Cancels a reload first. */
+  /** Holster the current weapon and draw `id` ('smg' | 'pistol' | 'rail'). Cancels a reload first. */
   function switchTo(id) {
-    if (!WEAPONS[id] || player?.dead) return { ok: false };
+    if (!WEAPONS[id] || !owned[id] || player?.dead) return { ok: false };
     if (switching ? switching.to === id : active === id) return { ok: false };
     const vm = getViewmodel ? getViewmodel() : null;
+    cancelBurst();
     if (reloading) cancelReload('switch');
     fireBuffer = 0;
     reloadBuffer = 0;
@@ -459,6 +570,7 @@ export function createWeapon({
     const vm = getViewmodel ? getViewmodel() : null;
     if (!vm) return { ok: false, reason: 'no_viewmodel' };
 
+    cancelBurst();
     const kind = ammo === 0 ? 'empty' : 'tac';
     reloading = true;
     reloadType = kind === 'empty' ? 'reload_empty' : 'reload_tac';
@@ -519,7 +631,7 @@ export function createWeapon({
   /**
    * Executes one hitscan round from the camera through the crosshair.
    */
-  function fireRound({ spreadScale = 1.0 } = {}) {
+  function fireRound({ spreadScale = 1.0, burstShot = 0 } = {}) {
     if (player?.dead || switching) {
       return { fired: false, ammo, reserve, state };
     }
@@ -688,12 +800,15 @@ export function createWeapon({
       isTarget: hitCategory === 'target' || hitCategory === 'enemy',
       decal: worldHit?.box?.tag !== 'door',
       timeline,
+      weapon: active,
     });
 
     // 4. Sample-based gunshot audio + crisp gamepad haptic pulse (stronger on hits/kills).
-    audio?.playGunshot?.({ timeline, weapon: active });
+    audio?.playGunshot?.({ timeline, weapon: active, burstShot });
     if (input?.activeDevice === 'gamepad') {
-      if (killed) {
+      if (active === 'rail') {
+        input.rumble(killed ? 0.95 : 0.75, 0.8, killed ? 130 : 80);
+      } else if (killed) {
         input.rumble(0.45, 0.72, 95);
       } else if (hitCategory === 'enemy' || hitCategory === 'target') {
         input.rumble(0.24, 0.48, 55);
@@ -717,6 +832,12 @@ export function createWeapon({
     cameraRig.addRecoilKick(recoil.pitch, recoil.yaw, tuning.fireInterval);
     const kick = FEEL.kick[active];
     cameraRig.addFireKick(kick, lerp(1, kick.adsScale, adsBlend), vmYawNorm);
+    if (active === 'rail') {
+      // The whole view is pushed back along the bore, hardest on the first rail.
+      _farPoint.copy(_rayOrigin).addScaledVector(_rayDir, 1);
+      cameraRig.addShove?.(_farPoint, player, FEEL.shove.rail * (burstShot === 0 ? 1 : 0.55) * lerp(1, 0.6, adsBlend));
+      events?.emit('railShot', { burstShot, hit: hitCategory === 'enemy', killed, isHead, timeline });
+    }
 
     // 6. Add per-shot spread bloom up to maxBloom.
     const bloomAdd = lerp(tuning.bloomPerShotHip, tuning.bloomPerShotAds, adsBlend);
@@ -796,6 +917,7 @@ export function createWeapon({
 
     // Lock weapon while player is dead.
     if (player?.dead) {
+      cancelBurst();
       fireBuffer = 0;
       reloadBuffer = 0;
       if (reloading) {
@@ -805,10 +927,12 @@ export function createWeapon({
       return;
     }
 
-    // Weapon select: 1 / 2, mouse wheel, D-pad Right or the touch SWAP button.
+    // Weapon select: 1 / 2 / 3, mouse wheel, D-pad Left and Right or the touch SWAP button.
     if (c.weapon1Pressed) switchTo('smg');
     else if (c.weapon2Pressed) switchTo('pistol');
-    else if (c.weaponNextPressed) switchTo((switching?.to ?? active) === 'smg' ? 'pistol' : 'smg');
+    else if (c.weapon3Pressed) switchTo('rail');
+    else if (c.weaponNextPressed) cycle(1);
+    else if (c.weaponPrevPressed) cycle(-1);
 
     // Latched before the busy states below, so a press just ahead of the end of a switch, draw or
     // sprint lock still counts.
@@ -856,7 +980,14 @@ export function createWeapon({
     // SPRINT_LOCK state: respects sprint and 0.15 s sprint-to-fire delay.
     const canFire = player ? player.canFire : true;
     if (!canFire) {
+      cancelBurst();
       setState(WEAPON_STATES.SPRINT_LOCK);
+      return;
+    }
+
+    if (burst) {
+      setState(WEAPON_STATES.FIRING);
+      stepBurst(dt);
       return;
     }
 
@@ -879,7 +1010,12 @@ export function createWeapon({
     const wantsFire = Boolean((tuning.auto && c.fire) || c.firePressed || fireBuffer > 0);
     if (wantsFire) {
       setState(WEAPON_STATES.FIRING);
-      if (fireCooldown <= 0) {
+      if (fireCooldown <= 0 && tuning.burst) {
+        burst = { left: Math.min(tuning.burst.count, ammo), t: 0 };
+        chargeLeft = tuning.burst.charge;
+        fireBuffer = 0;
+        audio?.playRailCharge?.(tuning.burst.charge);
+      } else if (fireCooldown <= 0) {
         fireRound();
         // Carry sub-frame remainder on held full-auto so RPM stays exact at 60/120 Hz.
         fireCooldown = Math.max(0.01, tuning.fireInterval - (tuning.auto && c.fire ? cooldownCarry : 0));
@@ -892,11 +1028,13 @@ export function createWeapon({
     }
   }
 
-  /** Back to the SMG with `nextAmmo` / `nextReserve`; the pistol is refilled. */
+  /** Back to the SMG with `nextAmmo` / `nextReserve`; the pistol is refilled and a found weapon is gone. */
   function reset({ nextAmmo = WEAPON_TUNING.magSize, nextReserve = WEAPON_TUNING.maxReserve } = {}) {
     state = WEAPON_STATES.IDLE;
     switching = null;
+    cancelBurst();
     activate('smg');
+    owned.rail = false;
     stowed.pistol = { ammo: PISTOL_TUNING.magSize, reserve: PISTOL_TUNING.maxReserve };
     getViewmodel?.()?.setWeapon?.('smg');
     ammo = clamp(nextAmmo, 0, WEAPON_TUNING.magSize);
@@ -923,6 +1061,9 @@ export function createWeapon({
     return {
       name: tuning.name,
       active,
+      carried: WEAPON_ORDER.filter((id) => owned[id]),
+      charging: chargeLeft > 0,
+      burstLeft: burst?.left ?? 0,
       switchingTo: switching?.to ?? null,
       state,
       ammo,
@@ -986,6 +1127,9 @@ export function createWeapon({
       return computeCurrentSpread();
     },
     switchTo,
+    unlock,
+    lock,
+    has: (id) => Boolean(owned[id]),
     states: WEAPON_STATES,
     recoilPattern: RECOIL_PATTERN,
     attachViewmodel,

@@ -27,6 +27,7 @@ const POPUP_LIFE_MS = 1300;
 const RELOAD_SECONDS = Object.freeze({
   smg: { tac: 1.6, empty: 2.4 },
   pistol: { tac: 1.2, empty: 1.6 },
+  rail: { tac: 2.0, empty: 2.86 },
 });
 const ENEMY_NAMES = Object.freeze({ asf: 'ASF TROOPER', salvage: 'SALVAGE CREW' });
 const RIFLE_ICON =
@@ -1564,6 +1565,11 @@ export function createHud({
 
     unsubs.push(
       events.on('pickup', (ev) => {
+        if (ev?.kind === 'weapon') {
+          pushTimed(elPopups, `<b>${String(ev.name).toUpperCase()}</b>`, 'hud-popup is-ammo', POPUP_LIFE_MS * 1.6, 3);
+          syncDom();
+          return;
+        }
         if (ev?.kind === 'armor') {
           armorPickupTimer = ARMOR_PICKUP_FLASH;
           pushTimed(elPopups, `<b>+${Math.round(ev.amount)} ARMOR</b>`, 'hud-popup is-armor', POPUP_LIFE_MS, 3);
@@ -1575,6 +1581,7 @@ export function createHud({
           const parts = [];
           if (ev.smg > 0) parts.push(`+${Math.round(ev.smg)} SMG`);
           if (ev.pistol > 0) parts.push(`+${Math.round(ev.pistol)} PISTOL`);
+          if (ev.rail > 0) parts.push(`+${Math.round(ev.rail)} RAIL`);
           const label = ev.restock
             ? 'AMMO RESTOCKED'
             : parts.length > 0

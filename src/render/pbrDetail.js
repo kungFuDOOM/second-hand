@@ -79,6 +79,7 @@ export function enhanceWorldPbr(
     puddleThreshold = 0.56,
     puddleRoughness = 0.14,
     puddleDarken = 0.62,
+    puddleSheen = [0.24, 0.34, 0.44], // sky colour a puddle picks up at a grazing angle
     upwardTint = null,
     upwardStrength = 0.0,
     edgeWear = 0.0,
@@ -331,7 +332,7 @@ export function enhanceWorldPbr(
         }
         ${
           hasPuddles
-            ? `reflectedLight.indirectSpecular += vec3(0.24, 0.34, 0.44) * shFres * shPuddleMask * 0.55;`
+            ? `reflectedLight.indirectSpecular += vec3(${puddleSheen.map((v) => v.toFixed(3)).join(', ')}) * shFres * shPuddleMask * 0.55;`
             : ''
         }
       }

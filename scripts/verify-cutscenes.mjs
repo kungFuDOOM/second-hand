@@ -295,8 +295,8 @@ async function touchRun(browser, baseUrl, size) {
 }
 
 const ENDINGS = [
-  { jump: 'l2-outro', scene: 'l2_outro', mission: 'scrubber', title: /SCRUBBER/, primary: /The Spine/, next: 'spine', speakers: ['ASF CMDR VOSS', 'CONTROL', 'DR SATO'], shot: ['cine-l2-outro.png', 3.05] },
-  { jump: 'l3-outro', scene: 'l3_outro', mission: 'spine', title: /SPINE/, primary: /Replay/, next: 'spine', speakers: ['ASF CMDR VOSS', 'ASF COL GARRICK', 'CPL OKAFOR', 'CONTROL'], shot: ['cine-l3-garrick.png', 9.9] },
+  { jump: 'l2-outro', scene: 'l2_outro', mission: 'scrubber', title: /SCRUBBER/, primary: /The Spine/, next: 'spine', nextStep: 'relay_rise', speakers: ['ASF CMDR VOSS', 'CONTROL', 'DR SATO'], shot: ['cine-l2-outro.png', 3.05] },
+  { jump: 'l3-outro', scene: 'l3_outro', mission: 'spine', title: /SPINE/, primary: /Old Harbour/, next: 'harbour', nextStep: 'quay_arrive', speakers: ['ASF CMDR VOSS', 'ASF COL GARRICK', 'CPL OKAFOR', 'CONTROL'], shot: ['cine-l3-garrick.png', 9.9] },
 ];
 
 /** What the player has in front of them: scene, bars, HUD, viewmodel, end card. */
@@ -384,7 +384,7 @@ async function endingsRun(browser, baseUrl) {
     await page.evaluate(() => window.__sh.setPaused(false));
     await frames(page, 4);
     const next = await stage(page);
-    check(!next.card && next.mission === e.next && next.step === 'relay_rise' && next.current === null && !next.hudHidden, `${e.scene}: "${end.primary}" starts the next run`, `${next.mission}:${next.step}`);
+    check(!next.card && next.mission === e.next && next.step === e.nextStep && next.current === null && !next.hudHidden, `${e.scene}: "${end.primary}" starts the next run`, `${next.mission}:${next.step}`);
     const p0 = await page.evaluate(() => window.__sh.player);
     await page.keyboard.down('KeyW');
     await frames(page, 10);
@@ -483,7 +483,7 @@ async function endingsTouchRun(browser, baseUrl, size) {
     await page.waitForFunction(() => !document.getElementById('end-card').classList.contains('show'), null, { timeout: 30000 }).catch(() => {});
     await frames(page, 4);
     const n = await stage(page);
-    check(n.mission === e.next && n.step === 'relay_rise' && n.touchUI === true && !n.hudHidden && !n.card, `${tag}: "${s.primary}" goes on with HUD and touch controls`, JSON.stringify({ mission: n.mission, step: n.step, ui: n.touchUI }));
+    check(n.mission === e.next && n.step === e.nextStep && n.touchUI === true && !n.hudHidden && !n.card, `${tag}: "${s.primary}" goes on with HUD and touch controls`, JSON.stringify({ mission: n.mission, step: n.step, ui: n.touchUI }));
   }
   await ctx.close();
 }

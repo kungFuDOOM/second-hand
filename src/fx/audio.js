@@ -1085,9 +1085,13 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
    * Plays the next round robin variant of the firing weapon's sample with +-2% pitch,
    * starting on frame 0 so the transient matches the muzzle flash. Voice cap 6.
    */
-  function playGunshot({ timeline = activeTimeline, weapon = 'smg' } = {}) {
+  function playGunshot({ timeline = activeTimeline, weapon = 'smg', burstShot = 0 } = {}) {
     shotSoundCount += 1;
     if (!unlock() || !ctx) return;
+    if (weapon === 'rail') {
+      playRailShot(timeline === 1, burstShot);
+      return;
+    }
 
     const now = ctx.currentTime;
     const keys = weapon === 'pistol' ? PISTOL_SHOT_KEYS : SMG_SHOT_KEYS;
@@ -1194,6 +1198,90 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       panner?.disconnect();
     }, 1500);
     return out;
+  }
+
+  // Rail rifle: all synthesized. A rising whine, then a crack, a slug of low end and a steel ring per rail.
+  let railCharge = null;
+  function stopRailCharge() {
+    if (!railCharge) return;
+    const { osc, env } = railCharge;
+    railCharge = null;
+    const now = ctx.currentTime;
+    env.gain.cancelScheduledValues(now);
+    env.gain.setTargetAtTime(0.0001, now, 0.012);
+    osc.stop(now + 0.08);
+  }
+
+  function playRailCharge(seconds = 0.17) {
+    if (!unlock() || !ctx) return;
+    stopRailCharge();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(170, now);
+    osc.frequency.exponentialRampToValueAtTime(1250, now + seconds);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 3.5;
+    filter.frequency.setValueAtTime(420, now);
+    filter.frequency.exponentialRampToValueAtTime(2600, now + seconds);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.exponentialRampToValueAtTime(0.3, now + seconds);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + seconds + 0.05);
+    osc.connect(filter);
+    filter.connect(env);
+    env.connect(sfxBus);
+    osc.start(now);
+    osc.stop(now + seconds + 0.08);
+    const voice = { osc, env };
+    osc.onended = () => {
+      osc.disconnect();
+      filter.disconnect();
+      env.disconnect();
+      if (railCharge === voice) railCharge = null;
+    };
+    railCharge = voice;
+  }
+
+  function playRailShot(indoor, burstShot) {
+    const now = ctx.currentTime;
+    const up = 1 + burstShot * 0.05; // each rail a shade higher, so three read as three
+    duckForShot(0.4, 0.45);
+    gunNoise(gunBus, now, { type: 'highpass', f0: 2600 * up, peak: 1.5, dur: 0.035, attack: 0.0006 });
+    gunNoise(gunBus, now, { type: 'lowpass', f0: 1500, f1: 90, peak: 2.1, dur: 0.2 });
+    gunNoise(gunBus, now + 0.012, { type: 'bandpass', f0: 3400 * up, f1: 900, q: 2.2, peak: 0.6, dur: 0.16, attack: 0.002 });
+    synthTone(gunBus, { type: 'sine', f0: 150, f1: 38, dur: 0.22, gain: 1.25 });
+    synthTone(gunBus, { type: 'triangle', f0: 1480 * up, f1: 1390 * up, dur: 0.3, gain: 0.1, delay: 0.01 });
+    synthTone(gunBus, { type: 'sine', f0: 2230 * up, f1: 2190 * up, dur: 0.42, gain: 0.05, delay: 0.015 });
+    if (burstShot === 0) playGunTail(gunBus, now + 0.03, indoor);
+  }
+
+  /** What the rail rifle adds to the reload foley: the coils dying, the cell seating, the coils waking. */
+  function playRailReloadBeat(eventName) {
+    if (!unlock() || !ctx) return;
+    const o = synthOut(0.55, null, sfxBus);
+    if (eventName === 'mag_out') {
+      synthTone(o, { type: 'sawtooth', f0: 620, f1: 70, dur: 0.34, gain: 0.16 });
+      synthBurst(o, { type: 'highpass', f0: 5200, f1: 2400, dur: 0.4, gain: 0.26 }); // vent
+    } else if (eventName === 'mag_in') {
+      synthTone(o, { type: 'sine', f0: 130, f1: 52, dur: 0.16, gain: 0.8 });
+      synthTone(o, { type: 'triangle', f0: 240, f1: 940, dur: 0.42, gain: 0.13, delay: 0.09 });
+    } else if (eventName === 'bolt_release') {
+      synthBurst(o, { type: 'bandpass', f0: 1900, f1: 700, dur: 0.07, gain: 0.9, q: 2 });
+      synthTone(o, { type: 'triangle', f0: 880, f1: 1320, dur: 0.2, gain: 0.14, delay: 0.03 });
+    }
+  }
+
+  /** The 2411 sluice wheel: a clunk, iron turning, then water moving somewhere under the stones. */
+  function playSluiceWheel(worldPos) {
+    if (!unlock() || !ctx) return;
+    const near = synthOut(1.1, createPositionalPanner(worldPos));
+    synthTone(near, { type: 'sine', f0: 170, f1: 62, dur: 0.2, gain: 1.0 });
+    synthBurst(near, { type: 'bandpass', f0: 900, f1: 400, dur: 0.09, gain: 1.0, q: 3 });
+    for (const [delay, f0] of [[0.28, 520], [0.52, 470], [0.74, 560]]) synthBurst(near, { type: 'bandpass', f0, f1: f0 * 0.7, dur: 0.12, gain: 0.55, q: 7, delay });
+    synthBurst(near, { type: 'highpass', f0: 3200, f1: 1800, dur: 0.7, gain: 0.16, delay: 0.5 });
+    synthBurst(synthOut(0.9), { type: 'lowpass', f0: 240, f1: 60, dur: 1.1, gain: 0.7, delay: 0.35 });
   }
 
   /**
@@ -1950,6 +2038,12 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     stopStings: stings.stopAll,
     playPlayerHurt,
     playReloadBeat,
+    playRailReloadBeat,
+    playRailCharge,
+    stopRailCharge,
+    playSluiceWheel,
+    /** Dips the music at once, then lets it back up (the sluice coming in). */
+    duckMusic: (depth) => mixer.duckForShot(1 - depth),
     stopReloadFoley,
     setTimelineImmediate,
     duck,
