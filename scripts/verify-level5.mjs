@@ -264,13 +264,15 @@ async function playThrough(browser) {
     __use();
     __run(0.4);
     const s1 = sh.mission.state;
+    __run(2.75); // the lock opens 2.6 s after the lever
+    const lock = sh.mission.state.doors.lock;
     const squad = sh.enemies.filter((e) => e.groupId === 'l5-ambush' && e.active !== false && e.state !== 'DEAD').length;
     for (let n = 0; n < 30 && sh.mission.state.stepId === 'decon_ambush'; n++) { __clear(); __run(0.5); }
     sh.setTimeline(1);
     go(92.4, -2.6); go(94, 0); go(101.6, 0); go(107.6, 0);
     __run(0.5);
     const s2 = sh.mission.state;
-    return { legs, shifts, steam, prompt, valve: s0.stepId, prompt2, lever: s1.stepId, lock: s1.doors.lock, squad, core: s2.stepId, falls: s2.falls };
+    return { legs, shifts, steam, prompt, valve: s0.stepId, prompt2, lever: s1.stepId, lock, squad, core: s2.stepId, falls: s2.falls };
   }, X);
   check(b3.steam.x < X + 88 && /Press E/.test(b3.prompt) && b3.valve === 'decon_interlock' && b3.shifts.every(Boolean), 'beat 3: live steam stops Holt until the 2411 valve is shut', { steam: b3.steam, prompt: b3.prompt, valve: b3.valve, shifts: b3.shifts });
   check(/Press E/.test(b3.prompt2) && b3.lever === 'decon_ambush' && b3.lock && b3.squad >= 4 && b3.core === 'core_fight' && b3.falls === 0 && b3.legs.every(near), 'beat 3: the interlock opens the lock, the ambush falls, the core is ahead', { prompt: b3.prompt2, lever: b3.lever, squad: b3.squad, core: b3.core, legs: b3.legs });
@@ -307,6 +309,7 @@ async function playThrough(browser) {
       copies.push(s.copy);
       if (s.music === 'climax') music = 'climax';
       if (dark < 0 && s.blackout > 0.5) dark = seconds;
+      if (s.stepId !== 'core_hold') break; // the last squad is beat 5's
       __clear();
     }
     const s1 = st();
@@ -320,6 +323,7 @@ async function playThrough(browser) {
     const sh = window.__sh;
     const legs = [];
     const go = (x, z) => legs.push(__walk(X + x, z));
+    __run(1.75); // the last squad is let in 1.5 s after the copy
     const s0 = sh.mission.state;
     const foes = s0.remaining;
     for (let n = 0; n < 4; n++) { __clear(); __run(0.5); }
@@ -379,7 +383,7 @@ async function ending(browser) {
   const speakers = new Set();
   let early = false;
   let nextFrame = 0.4;
-  for (let t = 0.2; t < c0.duration - 0.1; t += 0.2) {
+  for (let t = 0.2; t < c0.duration - 0.1; t += 0.4) {
     await page.evaluate((d) => window.__sh.cinematics.advance(d, { renderNow: true }), Math.max(0.01, t - (await cine()).elapsed));
     const c = await cine();
     if (c.subtitle) speakers.add(c.subtitle.speaker);
@@ -689,11 +693,19 @@ async function shots(browser) {
     }, readFileSync(file).toString('base64'));
     check(px.w === 1600 && px.h === 900 && px.dev > 8 && px.mean > 16 && px.mean < 190, `shot ${name}`, { ...px, info });
   };
-  const E = -Math.PI / 2;
-  await shoot('l5-lab-now.png', `(() => { const sh = window.__sh; sh.jump('recovery:cells_fight'); __run(5.5); __clear(); sh.setTimeline(1); sh.simulate({ weapon6: true }, 0.7); sh.teleport(${X} + 37.2, 0, 3.4, ${E} + 0.12, 0.05); sh.simulate({}, 0.6); return sh.getRenderInfo(); })()`);
-  await shoot('l5-library-then.png', `(() => { const sh = window.__sh; sh.jump('recovery:cells_fight'); __run(5.5); __clear(); sh.setTimeline(0); sh.simulate({ weapon6: true }, 0.7); sh.teleport(${X} + 37.2, 0, 0.6, ${E}, 0.07); sh.simulate({}, 0.6); return sh.getRenderInfo(); })()`);
-  await shoot('l5-core-kestrel.png', `(() => { const sh = window.__sh; sh.jump('recovery:core_fight'); sh.simulate({ weapon6: true }, 0.7); __run(4); sh.setTimeline(1); sh.teleport(${X} + 112.4, 0, -6.6, ${E} - 0.12, 0.03); sh.simulate({ fire: true }, 1 / 60); sh.simulate({}, 0.05); return { step: sh.mission.state.stepId, ...sh.getRenderInfo() }; })()`);
-  await shoot('l5-ending-marsh.png', `(() => { const sh = window.__sh; sh.jump('l5-outro'); sh.cinematics.advance(12, { renderNow: true }); return { scene: sh.cinematics.current, ...sh.getRenderInfo() }; })()`);
+  await shoot('l5-lab-now.png', () => { const sh = window.__sh; sh.jump('recovery:cells_fight'); __run(5.5); __clear(); sh.setTimeline(1); sh.simulate({ weapon6: true }, 0.7); sh.teleport(1635.6, 0, 3, -1.45, 0.08); sh.simulate({}, 0.6); return sh.getRenderInfo(); });
+  await shoot('l5-library-tether.png', () => { const sh = window.__sh; sh.jump('recovery:cells_fight'); __run(5.5); sh.setTimeline(1); sh.simulate({ weapon6: true }, 0.7);
+    const h = sh.enemies.find((e) => e.tether && e.active && e.timeline === 1); const p = h.pos ?? h.position ?? h;
+    sh.teleport(p.x - 9, 0, 2, -Math.PI / 2, 0); __run(3); sh.shift({ renderNow: false }); sh.teleport(1636.8, 0, 0.8, -Math.PI / 2, 0.03);
+    const live = () => sh.enemies.find((e) => e.tether?.phase === 'telegraph');
+    for (let t = 0; t < 12 && !live(); t += 1 / 30) { sh.healPlayer(); sh.teleport(1636.8, 0, 0.8, -Math.PI / 2, 0.03); sh.simulate({}, 1 / 30, 1 / 60, { renderNow: false }); }
+    const a = live()?.tether.arrival; if (a) { const x = a.x - 8.5; const z = a.z + 3.4; sh.teleport(x, 0, z, Math.atan2(-(a.x - x), -(a.z - z)) - 0.2, 0.05); }
+    sh.simulate({}, 0.45); return { arrival: a }; });
+  await shoot('l5-core-kestrel.png', () => { const sh = window.__sh; sh.jump('recovery:core_fight'); sh.simulate({ weapon6: true }, 0.7); sh.setTimeline(1); sh.teleport(1707.5, 0, -7.2, -1.62, 0.02); __run(5.5);
+    const near = sh.enemies.filter((e) => e.active && e.state !== 'DEAD' && e.timeline === 1).map((e) => ({ id: e.id, p: e.pos ?? e.position ?? e })).filter((e) => e.p.y < 1).sort((a, b) => a.p.x - b.p.x)[0];
+    const x = 1710.5; const z = -7.4; const p = near.p; sh.healPlayer(); sh.teleport(x, 0, z, Math.atan2(-(p.x - x), -(p.z - z)), -0.02); sh.simulate({}, 0.1);
+    sh.simulate({ fire: true }, 1 / 60); sh.simulate({}, 1 / 60); return { at: near, step: sh.mission.state.stepId, w: sh.weapon.active, hits: sh.weapon.hits }; });
+  await shoot('l5-ending-marsh.png', () => { const sh = window.__sh; sh.jump('l5-outro'); for (let i = 0; i < 145; i++) sh.cinematics.advance(0.1, { renderNow: i > 142 }); return sh.cinematics.current; });
   await close();
 }
 
