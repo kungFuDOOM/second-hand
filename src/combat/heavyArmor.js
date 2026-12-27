@@ -13,7 +13,10 @@ const ATLAS = 1024;
 const PATCH = Object.freeze({
   plate: Object.freeze([228, 306, 254, 332]), // x0, y0, x1, y1 in atlas pixels: bare painted plate
   accent: Object.freeze([785, 104, 793, 112]), // accent paint
-  cloth: Object.freeze([117, 597, 131, 611]), // dark undersuit weave
+  weave: Object.freeze([117, 597, 131, 611]), // dark undersuit weave
+  steel: Object.freeze([600, 168, 610, 178]), // dark bare metal
+  cloth: Object.freeze([460, 750, 486, 776]), // coat fabric
+  glow: Object.freeze([651, 611, 663, 615]), // lit in the emission map, in the look's emissive tint
 });
 
 const _p = new THREE.Vector3();
@@ -21,7 +24,7 @@ const _q = new THREE.Vector3();
 const _r = new THREE.Vector3();
 const _n = new THREE.Vector3();
 
-function createSink() {
+export function createSink() {
   return { pos: [], nor: [], uv: [], bone: [], hang: [], idx: [] };
 }
 
@@ -39,16 +42,16 @@ function pushVertex(sink, p, n, patch, u, v, bone, hang) {
 
 /**
  * A curved plate of even thickness over surface(u, v, out), u and v in 0..1. `center(u, v, out)` is a
- * point behind the plate and tells the outside from the inside.
+ * point behind the plate and tells the outside from the inside. `rows` places the v rings unevenly.
  */
-function addShell(sink, { surface, center, thickness, nu, nv, bone, hang = null, patch = 'plate' }) {
+export function addShell(sink, { surface, center, thickness, nu, nv, rows = null, bone, hang = null, patch = 'plate' }) {
   const outer = [];
   const inner = [];
   const normals = [];
   for (let j = 0; j <= nv; j++) {
     for (let i = 0; i <= nu; i++) {
       const u = i / nu;
-      const v = j / nv;
+      const v = rows ? rows[j] : j / nv;
       const e = 1e-3;
       surface(Math.min(1, u + e), v, _p);
       surface(Math.max(0, u - e), v, _q);
@@ -99,7 +102,7 @@ function addShell(sink, { surface, center, thickness, nu, nv, bone, hang = null,
   }
 }
 
-const mix = (a, b, t) => a + (b - a) * t;
+export const mix = (a, b, t) => a + (b - a) * t;
 
 function buildPlates(low) {
   const sink = createSink();
@@ -329,7 +332,7 @@ function buildOfficerDress(low) {
       hang: HANG,
       patch,
     });
-  cape(0, 1, 0, 0.01, 'cloth', low ? 4 : 10);
+  cape(0, 1, 0, 0.01, 'weave', low ? 4 : 10);
   cape(0.955, 0.985, 0.01, 0.004, 'accent', 1);
 
   // Coat skirts at the hips, open at the front.
@@ -345,18 +348,19 @@ function buildOfficerDress(low) {
       nu: low ? 4 : 9,
       nv: low ? 2 : 5,
       bone: 'Body',
-      patch: 'cloth',
+      patch: 'weave',
     });
   }
   return sink;
 }
 
 /** The trooper geometry with the plates appended. `scale` is the asset's bind-unit to metre factor. */
-export const buildHeavyGeometry = (base, bones, scale, low = false) => appendPlates(base, bones, scale, buildPlates(low), 'heavy');
+export const buildHeavyGeometry = (base, bones, scale, low = false) => appendShells(base, bones, scale, buildPlates(low), 'heavy');
 /** The trooper geometry in Garrick's command dress. */
-export const buildOfficerGeometry = (base, bones, scale, low = false) => appendPlates(base, bones, scale, buildOfficerDress(low), 'officer');
+export const buildOfficerGeometry = (base, bones, scale, low = false) => appendShells(base, bones, scale, buildOfficerDress(low), 'officer');
 
-function appendPlates(base, bones, scale, sink, suffix) {
+/** `base` with everything in `sink` added to it, each vertex rigid to its one bone unless it hangs. */
+export function appendShells(base, bones, scale, sink, suffix) {
   const boneIndex = new Map(bones.map((b, i) => [b.name, i]));
   const oldCount = base.attributes.position.count;
   const added = sink.bone.length;
@@ -377,10 +381,10 @@ function appendPlates(base, bones, scale, sink, suffix) {
     normal.setXYZ(n, sink.nor[i * 3], -sink.nor[i * 3 + 2], sink.nor[i * 3 + 1]);
     uv.setXY(n, sink.uv[i * 2], sink.uv[i * 2 + 1]);
     const joint = boneIndex.get(sink.bone[i]);
-    if (joint === undefined) throw new Error(`armored trooper is missing bone ${sink.bone[i]}`);
+    if (joint === undefined) throw new Error(`soldier add-ons: the rig is missing bone ${sink.bone[i]}`);
     const [hangBone, w] = sink.hang[i] ?? [null, 0];
     const second = hangBone ? boneIndex.get(hangBone) : 0;
-    if (second === undefined) throw new Error(`armored trooper is missing bone ${hangBone}`);
+    if (second === undefined) throw new Error(`soldier add-ons: the rig is missing bone ${hangBone}`);
     skinIndex.setXYZW(n, joint, second, 0, 0);
     skinWeight.setXYZW(n, 1 - w, w, 0, 0);
   }

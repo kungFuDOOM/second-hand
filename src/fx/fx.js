@@ -1004,27 +1004,30 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     decal = true, // false on things that move, a hole would stay behind in the air
     timeline = 0,
     weapon = 'smg',
+    muzzle = true, // false for the second and later pellets of one shot
+    dense = false, // one of many pellets: smaller impacts, so a blast does not drain the pools
   }) {
     const tl = timeline === 1 || timeline === 'NOW' ? 1 : 0;
     const bank = banks[tl];
-    shotsSpawned += 1;
+    if (muzzle) shotsSpawned += 1;
 
     // 1. Viewmodel muzzle flash sprite + borrowed pooled world point light + rising barrel smoke wisp.
     const isRail = weapon === 'rail';
-    flashSeconds = isRail ? RAIL_FLASH_DURATION : MUZZLE_FLASH_DURATION;
-    railLight = isRail ? RAIL_LIGHT_DURATION : 0;
-    muzzleTimer = flashSeconds;
-    muzzleSprite.visible = true;
-    const flashScale = isRail ? 25 + Math.random() * 7 : 20 + Math.random() * 9;
-    muzzleSprite.scale.set(flashScale, flashScale, 1);
-    muzzleMat.map = isRail ? plasmaTex : muzzleTex;
-    muzzleMat.color.copy(isRail ? PLASMA_FLASH : POWDER_FLASH);
-    muzzleMat.rotation = Math.random() * Math.PI * 2;
-    muzzleMat.opacity = 1.0;
-
     const muzzlePos = getWorldMuzzlePosition(_worldMuzzle);
-    lighting?.setMuzzleFlashLight?.(muzzlePos, 1.0, isRail);
-    spawnMuzzleSmoke(bank, muzzlePos);
+    if (muzzle) {
+      flashSeconds = isRail ? RAIL_FLASH_DURATION : MUZZLE_FLASH_DURATION;
+      railLight = isRail ? RAIL_LIGHT_DURATION : 0;
+      muzzleTimer = flashSeconds;
+      muzzleSprite.visible = true;
+      const flashScale = isRail ? 25 + Math.random() * 7 : 20 + Math.random() * 9;
+      muzzleSprite.scale.set(flashScale, flashScale, 1);
+      muzzleMat.map = isRail ? plasmaTex : muzzleTex;
+      muzzleMat.color.copy(isRail ? PLASMA_FLASH : POWDER_FLASH);
+      muzzleMat.rotation = Math.random() * Math.PI * 2;
+      muzzleMat.opacity = 1.0;
+      lighting?.setMuzzleFlashLight?.(muzzlePos, 1.0, isRail);
+      spawnMuzzleSmoke(bank, muzzlePos);
+    }
 
     // 2. A rail burns one line down its whole path; the other guns send a tapered HDR tracer bolt.
     if (hitPoint && isRail) {
@@ -1048,12 +1051,12 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
           if (decal) spawnDecal(bank, hitPoint, hitNormal);
         }
       } else if (isTarget) {
-        spawnImpactFlash(bank, hitPoint, hitNormal, 0.44);
-        spawnSparks(bank, hitPoint, hitNormal, 12, 1.3);
+        spawnImpactFlash(bank, hitPoint, hitNormal, dense ? 0.26 : 0.44);
+        spawnSparks(bank, hitPoint, hitNormal, dense ? 3 : 12, 1.3);
       } else {
-        spawnImpactFlash(bank, hitPoint, hitNormal, 0.30);
-        spawnSparks(bank, hitPoint, hitNormal, 6, 0.9);
-        spawnDust(bank, hitPoint, hitNormal, 3);
+        spawnImpactFlash(bank, hitPoint, hitNormal, dense ? 0.2 : 0.3);
+        spawnSparks(bank, hitPoint, hitNormal, dense ? 2 : 6, 0.9);
+        spawnDust(bank, hitPoint, hitNormal, dense ? 1 : 3);
         if (decal) spawnDecal(bank, hitPoint, hitNormal);
       }
     }

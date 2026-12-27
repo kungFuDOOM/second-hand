@@ -16,10 +16,10 @@ function setup() {
   return { weapon, player, shots, run, draw };
 }
 
-test('the rail rifle stays locked until it is found, and goes with a new run', () => {
+test('the rail rifle stays locked until it is found, and can be taken away again', () => {
   const { weapon, run, draw } = setup();
   assert.equal(weapon.switchTo('rail').ok, false);
-  run(0.1, { weapon3Pressed: true });
+  run(0.1, { weapon5Pressed: true });
   assert.equal(weapon.active, 'smg');
   draw();
   assert.equal(weapon.active, 'rail');
@@ -27,7 +27,7 @@ test('the rail rifle stays locked until it is found, and goes with a new run', (
   assert.equal(weapon.reserve, RAIL_TUNING.startReserve);
   weapon.lock('rail');
   assert.equal(weapon.active, 'smg');
-  assert.deepEqual(weapon.getState().carried, ['smg', 'pistol']);
+  assert.deepEqual(weapon.getState().unlocked, ['pistol', 'smg']);
 });
 
 test('one press charges, then sends three rails', () => {
@@ -66,7 +66,7 @@ test('switching away or sprinting drops the charge without spending a rail', () 
   const a = setup();
   a.draw();
   a.run(0.05, { firePressed: true });
-  a.run(1, { weapon1Pressed: true });
+  a.run(1, { weapon2Pressed: true });
   assert.equal(a.shots.length, 0);
   assert.equal(a.weapon.active, 'smg');
   const b = setup();
@@ -86,9 +86,32 @@ test('next and previous cycle through what Holt carries', () => {
   assert.equal(weapon.active, 'smg');
   draw();
   run(1, { weaponNextPressed: true });
-  assert.equal(weapon.active, 'smg');
+  assert.equal(weapon.active, 'pistol');
   run(1, { weaponPrevPressed: true });
   assert.equal(weapon.active, 'rail');
+});
+
+test('the starters are never taken away, and a respawn keeps the rifle with its first load', () => {
+  const { weapon, run, draw } = setup();
+  assert.equal(weapon.lock('smg'), false);
+  assert.equal(weapon.lock('rail'), false);
+  draw();
+  run(1, { firePressed: true });
+  weapon.reset();
+  assert.equal(weapon.active, 'smg');
+  run(1, { weapon5Pressed: true });
+  assert.deepEqual([weapon.active, weapon.ammo, weapon.reserve], ['rail', RAIL_TUNING.magSize, RAIL_TUNING.startReserve]);
+});
+
+test('a reset in the middle of a burst stops it', () => {
+  const { weapon, shots, run, draw } = setup();
+  draw();
+  run(RAIL_TUNING.burst.charge + 0.04, { firePressed: true });
+  assert.equal(shots.length, 1);
+  weapon.reset();
+  run(1);
+  assert.equal(shots.length, 1);
+  assert.equal(weapon.getState().burstLeft, 0);
 });
 
 test('ammo drops carry rails only once the rifle is owned', () => {

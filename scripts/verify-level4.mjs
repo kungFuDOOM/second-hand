@@ -121,8 +121,8 @@ async function playThrough(browser) {
   const programs = await page.evaluate(() => window.__sh.programCount);
   const near = (p, y) => p.short < 0.5 && Math.abs(p.y - y) < 0.1;
 
-  const boot = await page.evaluate(() => ({ id: window.__sh.mission.id, s: window.__sh.mission.state, tl: window.__sh.timeline, x: window.__sh.player.x, date: document.body.innerText.includes('19 OCT 2411'), carried: window.__sh.weapon.carried }));
-  check(boot.id === 'harbour' && boot.s.stepId === 'quay_arrive' && boot.s.missionId === 'old-harbour' && boot.tl === 1 && Math.abs(boot.x - X - 2.4) < 1 && boot.carried.length === 2, '?mission=harbour starts level 4 in 2650', { id: boot.id, step: boot.s.stepId, x: boot.x, carried: boot.carried });
+  const boot = await page.evaluate(() => ({ id: window.__sh.mission.id, s: window.__sh.mission.state, tl: window.__sh.timeline, x: window.__sh.player.x, date: document.body.innerText.includes('19 OCT 2411'), carried: window.__sh.weapon.unlocked }));
+  check(boot.id === 'harbour' && boot.s.stepId === 'quay_arrive' && boot.s.missionId === 'old-harbour' && boot.tl === 1 && Math.abs(boot.x - X - 2.4) < 1 && boot.carried.join() === 'pistol,smg,shotgun,carbine', '?mission=harbour starts level 4 in 2650', { id: boot.id, step: boot.s.stepId, x: boot.x, carried: boot.carried });
 
   // The rail rifle: picked up, fired at a soldier, swapped away and back, reloaded.
   const gun = await page.evaluate((X) => {
@@ -145,16 +145,16 @@ async function playThrough(browser) {
     const hurt = sh.enemies.find((e) => e.id === foe.id);
     const hud = document.getElementById('hud').innerText;
     const swap = [];
-    for (const cmd of [{ weapon1: true }, { weapon2: true }, { weapon3: true }, { weaponNext: true }, { weaponPrev: true }]) {
+    for (const cmd of [{ weapon1: true }, { weapon2: true }, { weapon3: true }, { weapon4: true }, { weapon5: true }, { weaponNext: true }, { weaponPrev: true }]) {
       sh.simulate(cmd, 0.7);
       swap.push(sh.weapon.active);
     }
     sh.simulate({ reload: true }, 4.5);
     return { at, got, before, after: hurt?.health, state: hurt?.state, charging, fired: shot.shotsFired - s0, hits: shot.hits, hud, swap, ammo: sh.weapon.ammo, reserve: sh.weapon.reserve };
   }, X);
-  check(gun.got.active === 'rail' && gun.got.name === 'Halden R-6' && gun.got.carried.join() === 'smg,pistol,rail' && gun.got.step === 'quay_patrol', 'rail rifle: walking up to the case equips it', { active: gun.got.active, step: gun.got.step });
+  check(gun.got.active === 'rail' && gun.got.name === 'Halden R-6' && gun.got.unlocked.join() === 'pistol,smg,shotgun,carbine,rail' && gun.got.step === 'quay_patrol', 'rail rifle: walking up to the case equips it', { active: gun.got.active, step: gun.got.step });
   check(gun.charging && gun.fired === 3 && gun.hits > 0 && (gun.after < gun.before || gun.state === 'DEAD'), 'rail rifle: a press charges and sends three rails into a soldier', { fired: gun.fired, hits: gun.hits, before: gun.before, after: gun.after, state: gun.state });
-  check(gun.swap.join() === 'smg,pistol,rail,smg,rail', 'rail rifle: 1, 2, 3 and next / previous swap to and from it', gun.swap);
+  check(gun.swap.join() === 'pistol,smg,shotgun,carbine,rail,pistol,rail', 'rail rifle: 1 to 5 and next / previous swap to and from it', gun.swap);
   check(gun.ammo === 18 && gun.reserve === 51 && /RAIL|R-6/i.test(gun.hud), 'rail rifle: reloads from its own reserve and shows on the HUD', { ammo: gun.ammo, reserve: gun.reserve });
 
   // Beat 1: promenade past the breach (2411), concrete past the slip (2650).
@@ -358,7 +358,7 @@ async function ending(browser) {
       for (let i = 0; i < 16; i++) sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
     }
     const d = sh.mission.state;
-    return { hurt, step: d.stepId, deaths: d.runStats.deaths, dead: sh.player.dead, y: sh.player.y, carried: sh.weapon.carried };
+    return { hurt, step: d.stepId, deaths: d.runStats.deaths, dead: sh.player.dead, y: sh.player.y, carried: sh.weapon.unlocked };
   }, X);
   check(fall.hurt.falls === 1 && !fall.hurt.dead && fall.hurt.health < 100 && Math.abs(fall.hurt.y) < 0.1 && fall.hurt.x < 62.4, 'a fall in the harbour hurts and returns Holt to his footing', fall.hurt);
   check(fall.step === 'lock_fight' && fall.deaths >= 1 && !fall.dead && Math.abs(fall.y) < 0.2 && fall.carried.includes('rail'), 'dying in the water respawns at the lock with the rail rifle', fall);
@@ -398,7 +398,7 @@ async function tour(browser) {
     const bad = [];
     for (const id of steps) {
       const r = sh.jump(`harbour:${id}`);
-      sh.simulate({ weapon3: true }, 0.6);
+      sh.simulate({ weapon5: true }, 0.6);
       if (!r.ok || sh.mission.state.stepId !== id) bad.push(id);
       sh.simulate({ fire: true }, 1 / 60);
       sh.simulate({}, 0.4);
@@ -421,13 +421,13 @@ async function tour(browser) {
     for (const m of ['sealing', 'harbour', 'spine', 'harbour', 'scrubber', 'sealing']) {
       sh.jump(m === 'sealing' ? 'sealing:sweep' : m);
       sh.simulate({}, 0.2);
-      order.push([sh.mission.id, [...new Set(sh.enemies.filter((e) => e.active && e.state !== 'DEAD').map((e) => String(e.groupId).slice(0, 3)))].join('+'), sh.weapon.carried.length]);
+      order.push([sh.mission.id, [...new Set(sh.enemies.filter((e) => e.active && e.state !== 'DEAD').map((e) => String(e.groupId).slice(0, 3)))].join('+'), sh.weapon.unlocked.join()]);
     }
     return { bad, views, order };
   }, X);
   check(seen.bad.length === 0, 'every step loads by jump and renders in both eras', seen.bad);
   check(seen.views.every((v) => v.mean > 14 && v.mean < 185 && v.dev > 12 && v.hot < 0.06), 'both eras are exposed in every section: no black, no washout', seen.views);
-  check(seen.order.map((o) => o[0]).join() === 'sealing,harbour,spine,harbour,scrubber,sealing' && seen.order.every(([id, g, n]) => (id === 'harbour' ? g === 'l4-' : !g.includes('l4-')) && n === 2), 'switching missions leaves no soldiers and no rail rifle behind', seen.order);
+  check(seen.order.map((o) => o[0]).join() === 'sealing,harbour,spine,harbour,scrubber,sealing' && seen.order.every(([id, g, n]) => (id === 'harbour' ? g === 'l4-' : !g.includes('l4-')) && n === { sealing: 'pistol,smg', scrubber: 'pistol,smg', spine: 'pistol,smg,shotgun', harbour: 'pistol,smg,shotgun,carbine' }[id]), 'switching missions leaves no soldiers and no rail rifle behind', seen.order);
   const after = await page.evaluate(() => window.__sh.programCount);
   check(after === programs, 'no new shader programs across all four levels', `${programs}->${after}`);
   await close();
@@ -440,7 +440,7 @@ async function save(browser) {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.__sh?.ready !== true, null, { timeout: 5000 }).catch(() => {});
   await page.waitForFunction(() => window.__sh?.ready === true, null, { timeout: 180000 });
-  const re = await page.evaluate(() => ({ step: window.__sh.mission.state.stepId, x: window.__sh.player.x, carried: window.__sh.weapon.carried }));
+  const re = await page.evaluate(() => ({ step: window.__sh.mission.state.stepId, x: window.__sh.player.x, carried: window.__sh.weapon.unlocked }));
   check(kept === 'lock_controls' && re.step === 'lock_controls' && Math.abs(re.x - X - 80.4) < 1 && re.carried.includes('rail'), 'a reload goes on from the saved beat with the rail rifle', { kept, re });
   await close();
 }
@@ -497,10 +497,10 @@ async function touch(browser) {
         await b.page.touchscreen.tap((r.l + r.r) / 2, (r.t + r.b) / 2);
         return r;
       };
-      // SWAP cycles SMG, pistol, rail; FIRE sends a burst.
+      // SWAP cycles SMG, shotgun, DMR, rail; FIRE sends a burst.
       await b.page.evaluate(() => (window.__sh.jump('harbour:quay_patrol'), window.__sh.killAllEnemies()));
       const cycle = [];
-      for (const want of ['pistol', 'rail']) {
+      for (const want of ['shotgun', 'carbine', 'rail']) {
         await tap('.touch-btn-swap');
         await b.page.waitForFunction((w) => window.__sh.weapon.active === w && window.__sh.weapon.state === 'IDLE', want, { timeout: 30000 }).catch(() => {});
         cycle.push(await b.page.evaluate(() => window.__sh.weapon.active));
@@ -509,7 +509,7 @@ async function touch(browser) {
       await tap('.touch-btn-fire');
       await b.page.waitForFunction((n) => window.__sh.weapon.shotsFired >= n + 3, shots0, { timeout: 30000 }).catch(() => {});
       const fired = await b.page.evaluate((n) => window.__sh.weapon.shotsFired - n, shots0);
-      check(cycle.join() === 'pistol,rail' && fired === 3, 'touch: SWAP reaches the rail rifle and FIRE sends a burst', { cycle, fired });
+      check(cycle.join() === 'shotgun,carbine,rail' && fired === 3, 'touch: SWAP reaches the rail rifle and FIRE sends a burst', { cycle, fired });
       await b.page.evaluate((X) => {
         window.__sh.jump('harbour:sluice_gate');
         window.__sh.killAllEnemies();
@@ -531,7 +531,7 @@ async function touch(browser) {
 }
 
 async function pad(browser) {
-  // Pad: the d-pad chooses without starting, A starts, then d-pad left draws the rail rifle and RT fires it.
+  // Pad: the d-pad chooses without starting, A starts, then d-pad left twice draws the rail rifle and RT fires it.
   const g = await open(browser, '?nocutscenes=1&quality=low');
   const press = async (i) => {
     await g.page.evaluate((n) => {
@@ -553,7 +553,10 @@ async function pad(browser) {
   const go = await state(g.page);
   check(d.sel === 'harbour' && !d.hidden && !d.playing && go.id === 'harbour' && go.hidden && go.playing, 'title: d-pad chooses mission 4, A plays', { d, go });
   await g.page.evaluate(() => (window.__sh.jump('harbour:quay_patrol'), window.__sh.killAllEnemies()));
-  await press(14);
+  for (const want of ['pistol', 'rail']) {
+    await press(14);
+    await g.page.waitForFunction((w) => window.__sh.weapon.active === w && window.__sh.weapon.state === 'IDLE', want, { timeout: 30000 }).catch(() => {});
+  }
   await g.page.waitForFunction(() => window.__sh.weapon.active === 'rail' && window.__sh.weapon.state === 'IDLE', null, { timeout: 30000 }).catch(() => {});
   const drawn = await g.page.evaluate(() => ({ active: window.__sh.weapon.active, n: window.__sh.weapon.shotsFired }));
   await press(7);
@@ -611,10 +614,10 @@ async function shots(browser) {
     check(px.w === 1600 && px.h === 900 && px.dev > 8 && px.mean > 16 && px.mean < 190, `shot ${name}`, { ...px, info });
   };
   const E = -Math.PI / 2;
-  await shoot('l4-drydock-now.png', `(() => { const sh = window.__sh; sh.jump('harbour:docks_climb'); __run(5.5); __clear(); sh.setTimeline(1); sh.simulate({ weapon3: true }, 0.7); sh.teleport(${X} + 41.6, 0, 1.4, ${E} - 0.16, 0.05); sh.simulate({}, 0.6); return sh.getRenderInfo(); })()`);
+  await shoot('l4-drydock-now.png', `(() => { const sh = window.__sh; sh.jump('harbour:docks_climb'); __run(5.5); __clear(); sh.setTimeline(1); sh.simulate({ weapon5: true }, 0.7); sh.teleport(${X} + 41.6, 0, 1.4, ${E} - 0.16, 0.05); sh.simulate({}, 0.6); return sh.getRenderInfo(); })()`);
   await shoot('l4-waterfront-then.png', `(() => { const sh = window.__sh; sh.jump('harbour:quay_cross'); __run(5.5); __clear(); sh.setTimeline(0); sh.teleport(${X} + 3.4, 0, 3.2, ${E} + 0.22, 0.05); sh.simulate({}, 0.6); return sh.getRenderInfo(); })()`);
-  await shoot('l4-sluice-rail-rifle.png', `(() => { const sh = window.__sh; sh.jump('harbour:sluice_gate'); __run(5.5); __clear(); sh.setTimeline(0); sh.simulate({ weapon3: true }, 0.7); sh.teleport(${X} + 115.2, 0, 5.6, 0.12, -0.16); sh.simulate({}, 0.6); return sh.getRenderInfo(); })()`);
-  await shoot('l4-bulkhead-combat.png', `(() => { const sh = window.__sh; sh.jump('harbour:breach'); sh.simulate({ weapon3: true }, 0.7); __run(4); sh.setTimeline(1); sh.teleport(${X} + 109.2, -4.2, -0.4, ${E}, 0.04); __run(0.5); sh.teleport(${X} + 109.2, -4.2, -0.4, ${E}, 0.04); sh.simulate({ fire: true }, 1 / 60); sh.simulate({}, 0.2); return { step: sh.mission.state.stepId, drained: sh.mission.state.drained, ...sh.getRenderInfo() }; })()`);
+  await shoot('l4-sluice-rail-rifle.png', `(() => { const sh = window.__sh; sh.jump('harbour:sluice_gate'); __run(5.5); __clear(); sh.setTimeline(0); sh.simulate({ weapon5: true }, 0.7); sh.teleport(${X} + 115.2, 0, 5.6, 0.12, -0.16); sh.simulate({}, 0.6); return sh.getRenderInfo(); })()`);
+  await shoot('l4-bulkhead-combat.png', `(() => { const sh = window.__sh; sh.jump('harbour:breach'); sh.simulate({ weapon5: true }, 0.7); __run(4); sh.setTimeline(1); sh.teleport(${X} + 109.2, -4.2, -0.4, ${E}, 0.04); __run(0.5); sh.teleport(${X} + 109.2, -4.2, -0.4, ${E}, 0.04); sh.simulate({ fire: true }, 1 / 60); sh.simulate({}, 0.2); return { step: sh.mission.state.stepId, drained: sh.mission.state.drained, ...sh.getRenderInfo() }; })()`);
   await close();
 }
 

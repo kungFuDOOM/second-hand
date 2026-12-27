@@ -368,7 +368,7 @@ export function createHarbourMission({
   /** Loaded past the pickup, Holt already carries it. Before it, the case is full and the slot is empty. */
   function syncRailRifle(owned) {
     level.setRailCrate(!owned);
-    if (owned) weapon?.unlock?.('rail');
+    if (owned) weapon?.unlock?.('rail', { equip: false });
     else weapon?.lock?.('rail');
   }
 
@@ -377,9 +377,9 @@ export function createHarbourMission({
     if (tl !== c.timeline || Math.hypot(player.pos.x - c.x, player.pos.z - c.z) > c.reach || Math.abs(player.pos.y - c.y) > 1.3) return;
     level.setRailCrate(false);
     weapon?.unlock?.('rail', { equip: true });
-    audio?.playAmmoPickup?.();
-    events?.emit('pickup', { id: c.id, kind: 'weapon', weapon: 'rail', name: 'Halden R-6 Rail Rifle', timeline: tl });
-    const how = { kbm: '3 or the wheel swaps to it.', gamepad: 'D-pad right swaps to it.', touch: 'SWAP cycles to it.' }[input?.activeDevice] ?? '';
+    audio?.playWeaponPickup?.();
+    events?.emit('pickup', { id: c.id, kind: 'weapon', weapon: 'rail', amount: 1, timeline: tl });
+    const how = { kbm: '5 or the wheel swaps to it.', gamepad: 'LB or the D-pad swaps to it.', touch: 'SWAP cycles to it.' }[input?.activeDevice] ?? '';
     hud?.hint?.(`Rail rifle: hold steady, it charges, then fires three. ${how}`, 5);
     advanceStep();
   }
