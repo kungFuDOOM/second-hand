@@ -18,7 +18,7 @@ export const RECOVERY_LINES = Object.freeze({
   l5_log_transit: line('LONGCASE LOG', 'Pilot Garrick reports full transit. Anchor holds. The window is real. Recommendation. Close the program, seal the device, classify all reports as equipment fault.'),
   l5_sato_redacted: line('DR SATO', 'They knew. Sixty years ago, they knew. And the anchor date is blacked out on every page.'),
   l5_garrick_hold: line('COL GARRICK', 'Step away from the console, Sergeant. What is in there has only ever cost people.'),
-  l5_wren_blackout: line('CONTROL', "That's the grid. Every tier from here down. That isn't them, Holt. That's the shifting."),
+  l5_wren_blackout: line('CONTROL', "That's the grid. Every tier from here down. That isn't them, Holt. They're in the dark too."),
   l5_sato_copied: line('DR SATO', "I have it. All of it. Now get out of there, please."),
   l5_okafor_lift: line('CPL OKAFOR', "Lift's at the east end, Sarge. I've got the door."),
 });

@@ -18,6 +18,12 @@ export const ARC_RELOAD_SCALE = Object.freeze({ reload_tac: 0.86, reload_empty: 
 const CLIP_NODE = Object.freeze([0, -5.31, 18.12]); // rest position of the magazine node
 const BOLT_NODE = Object.freeze([0, 11.32, 31.89]);
 const BORE = 7.9;
+/** The emitter rides on the jacket: thrown back this far (cm) by each shot, and pushed out to vent while the cell is changed. */
+export const EMITTER_TRAVEL = 1.5;
+const EMITTER_VENT = 0.9;
+const LADDER = Object.freeze([5.4, 17.2]); // the charge studs along the receiver, cm
+export const RECHARGE_SECONDS = 0.13; // between two shots, just inside the fire interval
+export const POWER_UP_SECONDS = 0.55; // a fresh cell, or the gun coming up
 const UV_SCALE = 0.07; // tiles per cm
 const OWN_UV = new Set(['reticle', 'mark']);
 
@@ -50,9 +56,9 @@ function tint(geo, edge, blued) {
 }
 
 /**
- * Merged geometry per node and material: { body, cell, lever } each { material: geometry }. Materials: steel
- * (gunmetal), carbon, trim (bare metal), grip (stipple), ceramic (insulators), core (the hot barrel), arc (the
- * live electrodes), glass, reticle and mark (stencil).
+ * Merged geometry per node and material: { body, emitter, cell, lever } each { material: geometry }. Materials:
+ * steel (gunmetal), carbon, trim (bare metal), grip (stipple), ceramic (insulators), core (the hot barrel), arc
+ * (the live electrodes), ladder (the charge studs), glass, reticle and mark (stencil).
  */
 export function buildArcCarbineGeometry() {
   const parts = {};
@@ -105,7 +111,7 @@ export function buildArcCarbineGeometry() {
     plate([[3.2, 6.8], [2.0, 9.0], [18.6, 9.0], [19.8, 7.9], [19.2, 6.8]], 'trim', 0.24, 0.1);
     // Charge ladder: a row of live studs sunk in a black slot.
     box('grip', s * 3.05 - 0.05, 7.4, 4.6, s * 3.05 + 0.05, 8.4, 17.8, { bevel: 0 });
-    for (let i = 0; i < 6; i++) box('arc', s * 3.09 - 0.05, 7.68, 5.4 + i * 2.1, s * 3.09 + 0.05, 8.12, 6.7 + i * 2.1, { bevel: 0 });
+    for (let i = 0; i < 6; i++) box('ladder', s * 3.09 - 0.05, 7.68, 5.4 + i * 2.1, s * 3.09 + 0.05, 8.12, 6.7 + i * 2.1, { bevel: 0 });
     for (const [y, z] of [[4.6, -5.4], [4.6, 11.0], [4.6, 22.2], [9.4, -4.8], [9.6, 19.6]]) pin('trim', s * 2.3 - 0.2, s * 2.3 + 0.2, y, z, 0.38, 6);
     for (let i = 0; i < 5; i++) slab('grip', [[-3.6 + i * 1.5, 3.4], [-2.7 + i * 1.5, 5.8], [-2.1 + i * 1.5, 5.8], [-3.0 + i * 1.5, 3.4]], s * 2.27 - 0.04, s * 2.27 + 0.04, { bevel: 0, edge: 0 });
   }
@@ -168,7 +174,8 @@ export function buildArcCarbineGeometry() {
   slab('trim', [[27.4, -9.2], [32.2, -8.8], [32.0, -9.9], [27.6, -10.1]], -1.35, 1.35, { bevel: 0.2 });
 
   // --- Emitter: a ceramic throat, a faceted brake, and three forks closing on the live electrode.
-  rod('ceramic', 0, BORE, 50.4, 53.2, 2.0, 18, 1.5);
+  node = 'emitter';
+  rod('ceramic', 0, BORE, 48.8, 53.2, 1.8, 18, 1.5);
   rod('ceramic', 0, BORE, 53.2, 54.2, 1.75, 18);
   const throat = ring(1.0, 12);
   beam('steel', ring(3.1, 6, Math.PI / 6), 49.6, 51.6, { bevel: 0.35, holes: [ring(1.9, 12)], blued: true });
@@ -183,6 +190,8 @@ export function buildArcCarbineGeometry() {
     const tip = new THREE.BoxGeometry(0.34, 0.16, 2.6).translate(0, 1.72, 57.4).rotateZ(a - Math.PI / 2).translate(0, BORE, 0);
     put('arc', tip);
   }
+
+  node = 'body';
 
   // --- Top rail and the holographic sight: a hooded window on the SMG's sight line.
   box('steel', -0.95, 10.9, -7.2, 0.95, 11.5, 20.4, { bevel: 0.1 });
@@ -284,6 +293,9 @@ function createReticleMaterial() {
 
 const CORE_IDLE = 0.5;
 const ARC_IDLE = 0.9;
+const LADDER_GLOW = 1.5;
+/** Slides the ladder's fill so that studs up to `charge` (0..1) are lit. */
+export const ladderOffset = (charge) => 0.5 - (LADDER[0] - 0.4 + (LADDER[1] - LADDER[0] + 0.8) * charge) * UV_SCALE;
 
 /** The carbine in Holt's hands. Hangs its pieces on the SMG's own animated nodes. */
 export function createArcCarbine({ baseNode, clipNode, boltNode }) {
@@ -303,13 +315,14 @@ export function createArcCarbine({ baseNode, clipNode, boltNode }) {
     ceramic: surface(maps.stipple, '#8c8375', 0.55, 0.05, 0.1, 0.9),
     core: new THREE.MeshStandardMaterial({ color: '#1c0d08', emissive: '#ff5a14', emissiveIntensity: CORE_IDLE, roughness: 0.6, metalness: 0.3 }),
     arc: new THREE.MeshStandardMaterial({ color: '#0c1018', emissive: '#a9b8ff', emissiveIntensity: ARC_IDLE, roughness: 0.3, metalness: 0 }),
+    ladder: new THREE.MeshStandardMaterial({ color: '#0c1018', emissive: '#a9b8ff', emissiveMap: maps.ladder, emissiveIntensity: LADDER_GLOW, roughness: 0.3, metalness: 0 }),
     glass: new THREE.MeshStandardMaterial({ color: '#4a2a1c', roughness: 0.05, metalness: 0.4, envMapIntensity: 1.1, transparent: true, opacity: 0.14, depthWrite: false }),
     reticle: createReticleMaterial(),
     mark: new THREE.MeshBasicMaterial({ map: maps.mark, color: new THREE.Color(0.3, 0.32, 0.34), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }),
   };
 
   const groups = {};
-  const homes = { body: baseNode, cell: clipNode, lever: boltNode };
+  const homes = { body: baseNode, emitter: baseNode, cell: clipNode, lever: boltNode };
   for (const [name, mats] of Object.entries(geometry)) {
     const g = new THREE.Group();
     g.name = `vm-arc-${name}`;
@@ -329,6 +342,10 @@ export function createArcCarbine({ baseNode, clipNode, boltNode }) {
   let heat = 0; // 0 cold .. 1 a magazine held down
   let surge = 0; // the flare of the last shot
   let clock = 0;
+  let charge = 0; // 0 spent .. 1 the capacitors are full
+  let chargeSeconds = POWER_UP_SECONDS;
+  let throwBack = 0; // 1 as the shot goes, 0 once the emitter is home
+  let vent = 0;
   return {
     groups,
     materials,
@@ -337,7 +354,9 @@ export function createArcCarbine({ baseNode, clipNode, boltNode }) {
     },
     fire() {
       heat = Math.min(1, heat + 0.1);
-      surge = 1;
+      surge = throwBack = 1;
+      charge = 0;
+      chargeSeconds = RECHARGE_SECONDS;
     },
     /** `reloadTime` is the clip time of a running reload, or null; `ads` is 0..1. */
     update(dt, reloadTime = null, ads = 0) {
@@ -345,20 +364,33 @@ export function createArcCarbine({ baseNode, clipNode, boltNode }) {
       surge = Math.max(0, surge - dt * 11);
       const swapping = reloadTime !== null && reloadTime > 0.5 && reloadTime < 1.07;
       heat = Math.max(0, heat - dt * (reloadTime === null ? 0.16 : 0.5));
+      if (swapping) {
+        charge = 0;
+        chargeSeconds = POWER_UP_SECONDS;
+      } else charge = Math.min(1, charge + dt / chargeSeconds);
+      throwBack = Math.max(0, throwBack - dt * 8.5);
+      vent += ((swapping ? 1 : 0) - vent) * Math.min(1, dt * 11);
+      groups.emitter.position.z = vent * EMITTER_VENT - throwBack * throwBack * (3 - 2 * throwBack) * EMITTER_TRAVEL;
+      maps.ladder.offset.x = ladderOffset(charge);
       const breathe = 0.5 + 0.5 * Math.sin(clock * 2.3);
       // Between a dull red idle and an orange barrel; the electrodes die while the cell is out.
       materials.core.emissiveIntensity = (swapping ? 0.12 : CORE_IDLE + breathe * 0.12) + heat * heat * 3.6 + surge * 1.5;
       materials.core.emissive.setRGB(1, 0.1 + heat * 0.2 + surge * 0.1, 0.012 + heat * 0.045);
-      materials.arc.emissiveIntensity = (swapping ? 0.02 : ARC_IDLE + 0.25 * Math.sin(clock * 31) * Math.sin(clock * 7.3)) + surge * 6;
+      materials.arc.emissiveIntensity = (swapping ? 0.02 : (ARC_IDLE + 0.25 * Math.sin(clock * 31) * Math.sin(clock * 7.3)) * (0.35 + 0.65 * charge)) + surge * 6;
+      materials.ladder.emissiveIntensity = LADDER_GLOW + surge * 2.2;
       materials.reticle.uniforms.uAds.value = ads;
       materials.reticle.uniforms.uGain.value = swapping ? 0.25 : 1;
     },
+    /** The gun is put away or drawn: it comes up cold, and the capacitors fill while it is raised. */
     reset() {
-      heat = surge = 0;
+      heat = surge = charge = throwBack = vent = 0;
+      chargeSeconds = POWER_UP_SECONDS;
+      groups.emitter.position.z = 0;
+      maps.ladder.offset.x = ladderOffset(0);
       materials.core.emissiveIntensity = CORE_IDLE;
       materials.arc.emissiveIntensity = ARC_IDLE;
     },
-    getState: () => ({ heat: Number(heat.toFixed(3)), surge: Number(surge.toFixed(3)) }),
+    getState: () => ({ heat: Number(heat.toFixed(3)), surge: Number(surge.toFixed(3)), charge: Number(charge.toFixed(3)), emitter: Number(groups.emitter.position.z.toFixed(3)) }),
     dispose() {
       for (const mats of Object.values(geometry)) for (const g of Object.values(mats)) g.dispose();
       for (const m of Object.values(materials)) m.dispose();
@@ -374,9 +406,10 @@ export function createArcCarbineProp(materials, layer) {
   const offsets = { cell: CLIP_NODE, lever: BOLT_NODE };
   for (const [name, mats] of Object.entries(geometry)) {
     for (const [mat, geo] of Object.entries(mats)) {
-      if (!materials[mat]) continue; // glass, reticle and stencil are only for the one in the hands
+      const material = materials[mat] ?? (mat === 'ladder' ? materials.arc : null);
+      if (!material) continue; // glass, reticle and stencil are only for the one in the hands
       geo.deleteAttribute('color');
-      const mesh = new THREE.Mesh(geo, materials[mat]);
+      const mesh = new THREE.Mesh(geo, material);
       if (offsets[name]) mesh.position.fromArray(offsets[name]);
       if (name === 'cell') mesh.rotation.x = -0.22;
       mesh.castShadow = mesh.receiveShadow = true;

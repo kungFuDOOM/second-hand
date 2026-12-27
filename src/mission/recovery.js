@@ -9,7 +9,8 @@
  */
 import { getControlPrompts } from '../core/input.js';
 import {
-  CACHES, CONSOLE, CORE, DOORS, FALL_LIMIT, INTERLOCK, ORIGIN_X, RACK, SPAWNS, TRENCH, TRIGGERS, VALVE, recoveryZoneFor,
+  CACHES, CONSOLE, CORE, DOORS, FALL_LIMIT, INTERLOCK, ORIGIN_X, RACK, SPAWNS, TRENCH, TRIGGERS, VALVE,
+  isRecoveryX, recoveryZoneFor,
 } from '../world/recovery/layout.js';
 import { ALL_GROUPS, ENEMY_SPECS, GROUPS } from '../world/recovery/encounters.js';
 import { RECOVERY_LINES, RECOVERY_VOICE_IDS } from './recoveryLines.js';
@@ -25,6 +26,11 @@ const END_FADE_SECONDS = 1.8;
 const SLAM_LEAD = 3.35; // the hit in sfx-bulkhead-slam.mp3 is 3.6 s in, so it starts part way
 const CACHE_RADIUS = 1.9;
 const USE_BUFFER_SECONDS = 0.2; // like the shift's: a press just out of reach or mid shift still counts
+
+// The first crossing, taught in play.
+const TIP_DELAY = 3.2; // from the first arrival to the tip on snapping a tether: Okafor and the shooting come first
+const TIP_SECONDS = 7;
+const DRY_SECONDS = 4; // this long with an empty gun in hand in a fight, and the used lockers open again
 
 // Falling in the trench.
 export const FALL_DAMAGE = 35;
@@ -177,6 +183,11 @@ export function createRecoveryMission({
   let breachOn = false;
   let crossings = 0;
   let snaps = 0;
+  let followTaught = false; // a trooper has come through and Holt has been told what that was
+  let nudged = false; // the one look toward the first arrival point has been spent
+  let tipIn = -1; // seconds to the tip on snapping a tether, -1 when none is due
+  let tipShown = false;
+  let dryFor = 0; // seconds in a fight with an empty gun in hand
   let nudge = null; // a short turn of the head toward something: { x, z, left }
   let usePrompt = '';
   let useBuffer = 0; // seconds a USE press is still good for
@@ -219,7 +230,13 @@ export function createRecoveryMission({
   // --- HUD ------------------------------------------------------------------------------------------
   const relX = () => player.pos.x - ORIGIN_X;
   /** Says what to do in this era, or to shift for it. */
-  const inEra = ([era, text]) => (timelineNow() === era ? text : `Shift to ${year(era)}. ${text}`);
+  const inEra = ([era, text]) => (timelineNow() === era ? text : shiftLine(era, text));
+  /** The core trench is only there in 2650: nobody is told to shift while he stands over it. */
+  const overTrench = () => {
+    const { x, z } = player.pos;
+    return timelineNow() === 0 && x > TRENCH.minX - 0.6 && x < TRENCH.maxX + 0.6 && Math.abs(z) < TRENCH.halfZ + 0.6;
+  };
+  const shiftLine = (era, text) => (era === 1 && overTrench() ? 'The trench is right below you in 2650. Step clear of it, then shift.' : `Shift to ${year(era)}. ${text}`);
   const inCore = () => player.pos.x > CORE.minX && player.pos.x < CORE.maxX && Math.abs(player.pos.z) < CORE.halfZ + 0.4;
 
   /** A fight: who is left and where, and which way to shift when this era is empty. */
@@ -227,7 +244,7 @@ export function createRecoveryMission({
     const tl = timelineNow();
     const here = countAlive(stepGroups(), tl);
     const there = countAlive(stepGroups(), 1 - tl);
-    if (here === 0 && there > 0) return `Shift to ${year(1 - tl)}. ${there} of them left there.`;
+    if (here === 0 && there > 0) return shiftLine(1 - tl, `${there} of them left there.`);
     const [then, now] = tl === 0 ? [here, there] : [there, here];
     return `${text} ASF: ${then} in 2411, ${now} in 2650.`;
   }
@@ -330,7 +347,7 @@ export function createRecoveryMission({
         // Round the open trench in 2650, by whichever side he is on.
         const side = player.pos.z < 0 ? -7 : 7;
         if (timelineNow() === 1 && player.pos.x < TRENCH.maxX) return player.pos.x < TRENCH.minX + 2.5 ? at(121, side) : at(129.2, side);
-        return at(143, 0);
+        return overTrench() ? at(131, 0) : at(143, 0); // straight across in 2411
       }
       default:
         return null;
@@ -505,6 +522,7 @@ export function createRecoveryMission({
     wave += 1;
     waveAt = stepTime;
     releaseGroup(groupId);
+    armFirst();
   }
 
   /** Enemy groups for a step. `rebuild` is a load or respawn: everything not of this step is cleared. */
@@ -543,6 +561,8 @@ export function createRecoveryMission({
       voiceFree = clock;
       dipFade = 0;
       nudge = null;
+      tipIn = -1; // the next crossing sets it again
+      dryFor = 0;
       coreShut = stepIndex > AT.core_fight;
       const [spawn, timeline] = STEP_START[id];
       const sp = fromCheckpoint && lastCheckpoint ? lastCheckpoint.spawn : spawn;
@@ -606,6 +626,19 @@ export function createRecoveryMission({
       hud?.sync();
       return;
     }
+  }
+
+  /** An empty gun with men still standing: the used lockers open again, so a fight can never run out of rounds. */
+  function updateDry(dt) {
+    const dry = weapon?.ammo === 0 && weapon.reserve === 0 && countAlive(stepGroups()) > 0;
+    dryFor = dry ? dryFor + dt : 0;
+    if (dryFor < DRY_SECONDS || !CACHES.some((c) => cachesUsed[c.id])) return;
+    dryFor = 0;
+    for (const c of CACHES) {
+      cachesUsed[c.id] = false;
+      level.setCacheUsed(c.id, false);
+    }
+    hud?.hint?.('The supply lockers are open again.', 4);
   }
 
   // --- Things with a USE prompt --------------------------------------------------------------------------
@@ -690,26 +723,49 @@ export function createRecoveryMission({
     player.setLook(player.yaw + Math.sign(off) * Math.min(Math.abs(off) * 5, 3.2) * Math.min(dt, 0.1));
   }
 
-  const followedTold = () => spoken.has('l5_okafor_followed');
+  /** Until one has come through, every fight waits with the slowed crossing. */
+  function armFirst() {
+    if (!followTaught && stepIndex >= AT.cells_fight) enemies?.armFirstCrossing?.();
+  }
+  /** One look toward the first arrival point per run, at the telegraph so there is still time to act on it. */
+  function nudgeOnce(pos) {
+    if (nudged || !pos) return;
+    nudged = true;
+    nudgeLook(pos);
+  }
   function onTetherTelegraph(ev) {
-    if (active && !ending && crossings === 0) nudgeLook(ev?.pos);
+    if (active && !ending && !followTaught) nudgeOnce(ev?.pos);
   }
   function onTetherArrive(ev) {
     if (!active || ending) return;
     crossings += 1;
     recoveryFx?.burst?.('glitch', ev?.pos);
-    if (followedTold()) return;
+    if (!tipShown && snaps === 0 && tipIn < 0) tipIn = TIP_DELAY;
+    if (followTaught) return;
+    followTaught = true;
     say('l5_okafor_followed', 0.2, { first: true });
-    hud?.banner?.('THEY CAN FOLLOW YOU', 'SHIFT WHILE ONE COMES THROUGH TO SNAP HIS TETHER', 4.5);
-    nudgeLook(ev?.pos);
+    hud?.banner?.('THEY CAN FOLLOW YOU', 'NEITHER YEAR IS SAFE NOW');
+    nudgeOnce(ev?.pos);
   }
   function onTetherSnap(ev) {
     if (!active || ending) return;
     snaps += 1;
     recoveryFx?.burst?.('glitch', ev?.pos);
-    if (spoken.has('l5_okafor_snap')) return;
+    tipIn = -1; // he has found it out himself
+    armFirst(); // the slowed one never came through, so the next is slowed too
+    if (snaps > 1) return;
     say('l5_okafor_snap', 0.3);
     hud?.banner?.('TETHER SNAPPED', 'HE IS BACK WHERE HE STARTED, AND REELING');
+  }
+
+  /** How to snap a tether, once per run, in the words of the device in Holt's hands. */
+  function updateTip(dt) {
+    if (tipIn < 0) return;
+    tipIn = Math.max(0, tipIn - dt);
+    if (tipIn > 0 || usePrompt) return;
+    tipIn = -1;
+    tipShown = true;
+    hud?.hint?.(`${getControlPrompts(input ? input.activeDevice : 'kbm').hints.shift} while one is still coming through. It snaps his tether.`, TIP_SECONDS);
   }
 
   // --- Falling in the trench ---------------------------------------------------------------------------------
@@ -770,7 +826,7 @@ export function createRecoveryMission({
       waveAt = stepTime;
       alertGroup(GROUPS.cellsA);
       bark('Movement in the block. Hold the barricade.', 0.3);
-      if (!followedTold()) enemies?.armFirstCrossing?.();
+      armFirst();
     }
     const age = stepTime - waveAt;
     if (wave === 1 && age >= P.cellsMin && (countAlive([GROUPS.cellsA]) <= P.cellsAlive || age >= P.cellsMax)) {
@@ -794,6 +850,7 @@ export function createRecoveryMission({
       if (player.pos.x < TRIGGERS.core.minX) return;
       entered = true;
       alertGroup(GROUPS.coreA);
+      armFirst();
       bark('He is in the core. Keep him off the archive.', 0.4);
     }
     if (countAlive([GROUPS.coreA]) === 0) advanceStep();
@@ -959,6 +1016,8 @@ export function createRecoveryMission({
     if (updateFall(tl)) return;
     updateFooting(dt, tl);
     updateNudge(dt, cmd);
+    updateTip(dt);
+    updateDry(dt);
     updateCoreDoor();
 
     switch (currentStep().id) {
@@ -1032,7 +1091,7 @@ export function createRecoveryMission({
       const idx = raw ? indexOf(raw.stepId) : -1;
       if (idx < 0) return null;
       const [spawn, timeline] = STEP_START[raw.stepId];
-      return { ...raw, stepIndex: idx, timeline: raw.timeline === 0 || raw.timeline === 1 ? raw.timeline : timeline, spawn: cloneSpawn(raw.spawn ?? spawn) };
+      return { ...raw, stepIndex: idx, timeline: raw.timeline === 0 || raw.timeline === 1 ? raw.timeline : timeline, spawn: cloneSpawn(isRecoveryX(raw.spawn?.x) ? raw.spawn : spawn) };
     } catch {
       return null;
     }
@@ -1058,6 +1117,9 @@ export function createRecoveryMission({
     falls = 0;
     crossings = 0;
     snaps = 0;
+    followTaught = false;
+    nudged = false;
+    tipShown = false;
     spoken.clear();
     Object.assign(runStats, { seconds: 0, kills: 0, shifts: 0, deaths: 0 });
     enemies?.deactivateGroup('merrow');

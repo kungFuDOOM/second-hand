@@ -109,6 +109,21 @@ function markTexture() {
   return tex;
 }
 
+/** The charge ladder's fill: lit up to the middle, dead beyond it, with a hot leading edge. Slid along the studs. */
+function ladderTexture() {
+  const W = 256;
+  const data = new Uint8Array(W * 4);
+  for (let x = 0; x < W; x++) {
+    const past = (x - W / 2) / W;
+    const v = past < 0 ? 0.62 + 0.38 * Math.exp(past * 26) : 0.03 * Math.exp(-past * 60) + 0.02;
+    data.set([v * 255, v * 255, v * 255, 255], x * 4);
+  }
+  const t = new THREE.DataTexture(data, W, 1, THREE.RGBAFormat);
+  t.magFilter = t.minFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+
 export function createArcCarbineMaps() {
   const rand = mulberry(90210247);
   const broad = tileNoise(rand, 5);
@@ -144,14 +159,17 @@ export function createArcCarbineMaps() {
     return { h: dot, c: 0.5 + dot * 0.2 + (broad(u, v) - 0.5) * 0.14, r: 0.86 + fine(u, v) * 0.12, m: 0 };
   }, 2.4);
   const mark = markTexture();
+  const ladder = ladderTexture();
   return {
     steel,
     carbon,
     stipple,
     mark,
+    ladder,
     dispose() {
       for (const set of [steel, carbon, stipple]) for (const t of Object.values(set)) t.dispose();
       mark.dispose();
+      ladder.dispose();
     },
   };
 }

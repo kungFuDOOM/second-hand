@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { HARBOUR_NOW_LIGHTS, HARBOUR_THEN_LIGHTS, hazardPulse } from './harbourLights.js';
-import { blackoutBlend, blackoutLevel, emergencyGain, lampGain, RECOVERY_NOW_LIGHTS, RECOVERY_THEN_LIGHTS } from './recoveryLights.js';
+import { blackoutBlend, blackoutLevel, cutFill, emergencyGain, lampGain, RECOVERY_NOW_LIGHTS, RECOVERY_THEN_LIGHTS } from './recoveryLights.js';
 import { indoorShadowRadius, softShadowsReady } from './softShadows.js';
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
@@ -893,7 +893,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   const pointGain = () => (darkPreset() ? (blackout.shown < 0.5 ? lampGain(blackout.shown) : emergencyGain(blackout.shown)) : 1);
 
   /** Key, fill and haze for the era, zone and blackout in force, written into one scratch object. */
-  const level = { key: 0, hemi: 0, env: 0, fogDensity: 0, keyColor: new THREE.Color(), fogColor: new THREE.Color() };
+  const level = { key: 0, hemi: 0, env: 0, fogDensity: 0, keyColor: new THREE.Color(), fogColor: new THREE.Color(), sky: new THREE.Color(), ground: new THREE.Color() };
   const _darkColor = new THREE.Color();
   function resolveLevel() {
     const preset = TIMELINE_PRESETS[currentTimeline];
@@ -904,19 +904,24 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     level.fogDensity = own?.fogDensity ?? preset.fogDensity;
     level.keyColor.set(own?.keyColor ?? preset.key.color);
     level.fogColor.set(own?.fogColor ?? preset.fogColor);
+    level.sky.set(own?.hemiSky ?? preset.hemi.skyColor);
+    level.ground.set(own?.hemiGround ?? preset.hemi.groundColor);
     const dark = darkPreset();
     blackoutLevel.value = dark ? blackout.shown : 0;
     if (!dark) return level;
     const k = blackoutBlend(blackout.shown);
     const mix = THREE.MathUtils.lerp;
     // Phones draw without the grade pass that lifts the dark for the others, and get looked at in daylight.
-    const lift = settings.quality === 'Low' ? 1.45 : 1;
+    const ungraded = settings.quality === 'Low' || settings.getDynamicRung?.().directRender;
+    const lift = (ungraded ? 1.45 : 1) * cutFill(blackout.shown);
     level.key = mix(level.key, dark.keyIntensity, k);
     level.hemi = mix(level.hemi, dark.hemiIntensity * lift, k);
     level.env = mix(level.env, dark.envIntensity * lift, k);
     level.fogDensity = mix(level.fogDensity, dark.fogDensity, k);
     level.keyColor.lerp(_darkColor.set(dark.keyColor), k);
-    level.fogColor.lerp(_darkColor.set(dark.fogColor), k);
+    level.fogColor.lerp(_darkColor.set(dark.fogColor).multiplyScalar(cutFill(blackout.shown)), k);
+    level.sky.lerp(_darkColor.set(dark.hemiSky), k);
+    level.ground.lerp(_darkColor.set(dark.hemiGround), k);
     return level;
   }
 
@@ -925,6 +930,8 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     keyLight.color.copy(l.keyColor);
     keyLight.intensity = l.key;
     hemiLight.intensity = l.hemi;
+    hemiLight.color.copy(l.sky);
+    hemiLight.groundColor.copy(l.ground);
     scene.environmentIntensity = l.env;
     fog.color.copy(l.fogColor);
     fog.density = l.fogDensity;
@@ -973,12 +980,13 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     for (let i = 0; i < pointLights.length; i++) if (!isBorrowed(i)) restorePointLightSlot(i);
   }
 
+  const flashScale = () => (settings.state?.reducedFlash ? 0.25 : Math.max(0.25, Math.min(1, settings.state?.flashIntensity ?? 1)));
+
   /** How much further a muzzle flash reaches with the lamps out. Follows the flash settings. */
   function flashReach() {
     const dark = darkPreset();
     if (!dark) return 0;
-    const s = settings.state ?? {};
-    return blackoutBlend(blackout.shown) * (s.reducedFlash ? 0.25 : Math.max(0.25, Math.min(1, s.flashIntensity ?? 1)));
+    return blackoutBlend(blackout.shown) * flashScale();
   }
 
   function applyShadowFrustum(preset, override) {
@@ -1043,10 +1051,11 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     }
   }
 
-  // Old Harbour is one open space and Recovery's rooms look into each other, so their zones melt together: the lamps of the old zone go down,
-  // then the new ones come up, while key, fill and fog slide across. A jump (teleport, respawn) cuts.
+  // Old Harbour is one open space and Recovery's rooms look into each other, so their zones melt together: the
+  // lamps of the old zone go down, then the new ones come up, while key, fill and fog slide across. A jump
+  // (teleport, respawn) cuts.
   const FADE_SECONDS = 0.55;
-  const fade = { left: 0, swapped: true, key: 0, hemi: 0, env: 0, fogDensity: 0, keyColor: new THREE.Color(), fogColor: new THREE.Color(), points: pointLights.map(() => 0) };
+  const fade = { left: 0, swapped: true, key: 0, hemi: 0, env: 0, fogDensity: 0, keyColor: new THREE.Color(), fogColor: new THREE.Color(), sky: new THREE.Color(), ground: new THREE.Color(), points: pointLights.map(() => 0) };
   const lastCam = new THREE.Vector3(Infinity, 0, 0);
   let cutUntil = 0; // on flickerClock
   const melts = (from, to) => (from.startsWith('l4-') && to.startsWith('l4-')) || (inRecovery(from) && inRecovery(to));
@@ -1060,6 +1069,8 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     fade.fogDensity = fog.density;
     fade.keyColor.copy(keyLight.color);
     fade.fogColor.copy(fog.color);
+    fade.sky.copy(hemiLight.color);
+    fade.ground.copy(hemiLight.groundColor);
     pointLights.forEach((l, i) => (fade.points[i] = l.intensity));
   }
 
@@ -1074,6 +1085,8 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     fog.density = mix(fade.fogDensity, to.fogDensity, k);
     keyLight.color.copy(fade.keyColor).lerp(to.keyColor, k);
     fog.color.copy(fade.fogColor).lerp(to.fogColor, k);
+    hemiLight.color.copy(fade.sky).lerp(to.sky, k);
+    hemiLight.groundColor.copy(fade.ground).lerp(to.ground, k);
     if (k >= 0.5 && !fade.swapped) {
       fade.swapped = true;
       for (let i = 0; i < pointLights.length; i++) if (!isBorrowed(i)) restorePointLightSlot(i);
@@ -1227,6 +1240,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   }
 
   function tick(dt, camera = null) {
+    blackoutLevel.flash = flashScale();
     if (dt > 0) {
       skyDome.uniforms.uCloudOffset.value = (skyDome.uniforms.uCloudOffset.value + dt * 0.00075) % 1.0;
       flickerClock += dt;
@@ -1257,6 +1271,15 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     }
   }
 
+  /**
+   * The lowest phone rung goes without shadows. Under the roofs of level 5 the shadow is what keeps the key light
+   * out of the room, so there it stays: baked once per era and zone, it costs a phone next to nothing.
+   */
+  function shadowsWanted(rung) {
+    if (!rung || rung.shadows) return true;
+    return Boolean((currentTimeline === 1 ? NOW_ZONE_OVERRIDES : THEN_ZONE_OVERRIDES)[currentZone]?.indoor);
+  }
+
   let shadowFrameCounter = 0;
   let shadowDirty = true;
   let lastShadowCamX = Infinity;
@@ -1270,7 +1293,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
 
   function scheduleShadows(cameraPos = null) {
     const rung = settings.getDynamicRung ? settings.getDynamicRung() : null;
-    const shadowsEnabled = rung ? Boolean(rung.shadows) : true;
+    const shadowsEnabled = shadowsWanted(rung);
     if (keyLight.castShadow !== shadowsEnabled) {
       keyLight.castShadow = shadowsEnabled;
       shadowDirty = true;
@@ -1300,7 +1323,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   function updateShadowResolution() {
     const rung = settings.getDynamicRung ? settings.getDynamicRung() : null;
     const size = settings.getShadowMapSize();
-    const shadowsEnabled = rung ? Boolean(rung.shadows) : true;
+    const shadowsEnabled = shadowsWanted(rung);
     // Never auto-render shadow maps every single frame; scheduleShadows() drives baked/periodic updates.
     renderer.shadowMap.autoUpdate = false;
     keyLight.castShadow = shadowsEnabled;

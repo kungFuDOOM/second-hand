@@ -145,6 +145,7 @@ export function createTether(id, gate, { tuning = TETHER_TUNING, random = Math.r
         held += dt;
         if (held < tuning.holdSeconds) return null;
         gate.release(id);
+        if (first) gate.arm(); // the slowed one is still owed
         enter('follow', tuning.retrySeconds);
         return 'cancel';
       }

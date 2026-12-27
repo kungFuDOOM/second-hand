@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ALL_GROUPS, ENEMY_SPECS, GROUPS } from '../world/recovery/encounters.js';
-import { CONSOLE, DOORS, INTERLOCK, ORIGIN_X, RACK, VALVE } from '../world/recovery/layout.js';
+import { CACHES, CONSOLE, DOORS, INTERLOCK, ORIGIN_X, RACK, VALVE } from '../world/recovery/layout.js';
 import { RECOVERY_LINES } from './recoveryLines.js';
 import {
   BLACKOUT_EMERGENCY, COPY_AT_HOLD, FALL_DAMAGE, RECOVERY_CHECKPOINT_KEY, RECOVERY_PACING, RECOVERY_STEPS, RECOVERY_VOICE_IDS, STEP_START,
@@ -280,19 +280,81 @@ test('voices never talk over each other', () => {
   const g = setup();
   let clock = 0;
   let free = 0;
+  const heard = [];
   g.deps.audio.playVoice = (id) => {
     assert.ok(clock >= free - 0.06, `${id} cuts in`);
     free = clock + lineSeconds(id);
+    heard.push(id);
   };
   g.mission.start({ fresh: true });
   const run = (s) => { for (let t = 0; t < s; t += 0.05) { clock += 0.05; g.run(0.05); } };
+  run(RECOVERY_PACING.airlock + 0.1); // nobody is out before the airlock opens, and by then Wren is talking
   g.era(0); g.go(20); run(0.1);
   g.era(1); g.to(RACK); run(12);
   g.kill(); run(0.1); g.go(38);
   g.events.emit('tetherArrive', { pos: g.player.pos });
   g.events.emit('tetherSnap', { pos: g.player.pos });
   run(60);
+  assert.deepEqual(heard, ['l5_wren_intro', 'l5_wren_kestrel', 'l5_okafor_followed', 'l5_garrick_tethers', 'l5_okafor_snap']);
   assert.ok(free > 30);
+});
+
+test('the tip on snapping a tether comes once, for the device in hand, and not to someone who has done it', () => {
+  const tips = (g) => g.log.hints.filter((t) => /snaps his tether/.test(t));
+  for (const [device, words] of [['kbm', /^Press Q/], ['gamepad', /^Press Y/], ['touch', /^Tap SHIFT/]]) {
+    const g = setup();
+    g.deps.input.activeDevice = device;
+    g.mission.start({ fresh: true });
+    g.load('cells_fight');
+    g.go(40); g.run(0.1);
+    const arrive = () => g.events.emit('tetherArrive', { pos: g.player.pos, timeline: 1 });
+    arrive(); g.run(1); arrive();
+    assert.equal(tips(g).length, 0, 'not on top of the banner');
+    g.player.dead = true; g.mission.handleRespawn(); // before he could read it
+    g.go(40); g.run(6);
+    assert.equal(tips(g).length, 0);
+    arrive(); g.run(6); arrive(); g.run(6);
+    assert.equal(tips(g).length, 1);
+    assert.match(tips(g)[0], words);
+    assert.equal(g.log.banners.filter((t) => t === 'THEY CAN FOLLOW YOU').length, 1);
+  }
+  const g = setup();
+  g.load('cells_fight');
+  g.go(40); g.run(0.1);
+  g.events.emit('tetherSnap', { pos: g.player.pos, timeline: 1 });
+  assert.equal(g.enemies.armed, 2, 'the slowed crossing is owed until one has come through');
+  g.events.emit('tetherArrive', { pos: g.player.pos, timeline: 1 });
+  g.run(8);
+  assert.equal(tips(g).length, 0);
+});
+
+test('nobody is told to shift over the trench', () => {
+  const g = setup();
+  g.load('core_escape');
+  g.era(0);
+  for (const [x, z, over] of [[114, 2, false], [123, 0, true], [118, 5.9, true], [123, 8, false], [131, 0, false]]) {
+    g.go(x, z); g.run(0.05);
+    if (over) assert.match(g.s.objective, /^The trench/);
+    else assert.match(g.s.objective, /^Shift to 2650/);
+  }
+});
+
+test('an empty gun in a fight opens the lockers again', () => {
+  const g = setup();
+  g.load('core_hold');
+  g.weapon.restock = () => 60;
+  Object.assign(g.weapon, { ammo: 0, reserve: 0 });
+  const locker = CACHES.find((c) => c.id === 'core-now');
+  g.to(locker); g.run(0.1);
+  assert.ok(g.s.cachesUsed['core-now']);
+  g.go(114); g.run(4);
+  assert.ok(g.s.cachesUsed['core-now'], 'not while nobody is there');
+  g.run(8);
+  assert.ok(!g.s.cachesUsed['core-now']);
+  g.to(locker); g.run(0.1);
+  g.weapon.ammo = 24;
+  g.go(114); g.run(10);
+  assert.ok(g.s.cachesUsed['core-now'], 'and not for a gun with rounds in it');
 });
 
 test('the copy only runs inside the core, stops at the door, and picks up again', () => {

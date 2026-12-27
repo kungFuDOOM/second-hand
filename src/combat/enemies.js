@@ -3,9 +3,12 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinnedHierarchy } from 'three/addons/utils/SkeletonUtils.js';
 import { clamp, damp, lerp } from '../core/math.js';
 import { ENEMY_FIRE_TUNING, MARKSMAN_FIRE_TUNING, enemyHitChance, laserWidth } from './enemyAccuracy.js';
-import { findSoldierMesh, CHARACTER_VARIANTS, SOLDIER_VARIANTS, HEAVY_KEY, MARKSMAN_KEY, addCharacterFill } from './soldierModel.js';
+import { findSoldierMesh, CHARACTER_VARIANTS, SOLDIER_VARIANTS, HEAVY_KEY, MARKSMAN_KEY, TETHER_KEY, addCharacterFill } from './soldierModel.js';
 import { MARKSMAN_MUZZLE } from './marksmanKit.js';
-import { getSharedContactShadow } from './armoredSoldier.js';
+import { TETHER_LIGHT, getSharedContactShadow } from './armoredSoldier.js';
+import { ARRIVAL_TUNING, chooseArrival, createTether, createTetherGate, standingY } from './tether.js';
+import { COIL, COIL_BONE } from './tetherKit.js';
+import { bakePose, createTetherGhosts } from './tetherGhost.js';
 import { createSoldierRigPose } from './soldierRigPose.js';
 import { FALLS, createWeaponRest, toppleModel, weaponDropWeight } from './soldierFall.js';
 import { createClipBlender } from './soldierClipBlend.js';
@@ -101,7 +104,7 @@ const factionKey = (variant) => (LOOK_KEYS.has(variant) ? variant : 'salvage');
 const ACTOR_SCALE = Object.freeze({ garrick: 1.05 }); // he stands over his own men
 
 /** Add-on kit worn over the ASF look, if any. */
-const kitOf = (spec) => (spec.armored ? HEAVY_KEY : spec.role === 'marksman' ? MARKSMAN_KEY : null);
+const kitOf = (spec) => (spec.armored ? HEAVY_KEY : spec.role === 'marksman' ? MARKSMAN_KEY : spec.tether ? TETHER_KEY : null);
 
 // Animation clip timing.
 const ANIM_FADE = 0.2;
@@ -592,6 +595,7 @@ export function createEnemies({
   root.add(warmupBeam);
 
   const enemies = [];
+  const layerFor = (era) => (era === 1 ? LAYER_NOW : LAYER_THEN);
 
   function setObjectLayer(obj, layer) {
     obj.traverse((child) => {
@@ -622,6 +626,7 @@ export function createEnemies({
       .loadTier('Low')
       .then(() => {
         for (const rig of rigs) rig.applyDetail();
+        tetherGhosts.setSilhouette(tetherSilhouette());
       })
       .catch((error) => console.warn('[enemies] far soldier meshes failed to load', error));
   }
@@ -724,6 +729,39 @@ export function createEnemies({
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Tether crossings (spec.tether, tether.js): the gate they share and the ghost at the arrival point.
+  // ---------------------------------------------------------------------------
+  const tetherGate = createTetherGate();
+  /** The Recovery trooper as he lands, weapon up, from the lightest mesh there is. */
+  function tetherSilhouette() {
+    if (!soldierAsset) {
+      return mergePrimitiveParts([
+        [new THREE.BoxGeometry(0.46, 0.62, 0.3).translate(0, 1.22, 0), null],
+        [new THREE.BoxGeometry(0.26, 0.28, 0.28).translate(0, 1.66, 0.02), null],
+        [new THREE.BoxGeometry(0.15, 0.92, 0.18).translate(0.12, 0.46, 0), null],
+        [new THREE.BoxGeometry(0.15, 0.92, 0.18).translate(-0.12, 0.46, 0), null],
+        [new THREE.BoxGeometry(0.1, 0.12, 0.8).translate(-0.12, 1.34, 0.42), null],
+      ]);
+    }
+    const rig = cloneSoldierRig('tether-ghost', 'asf', TETHER_KEY);
+    rigs.delete(rig);
+    const low = soldierAsset.tiers.Low?.[TETHER_KEY];
+    if (low) rig.mesh.geometry = low.geometry;
+    const holder = new THREE.Group();
+    holder.add(rig.model);
+    const mixer = new THREE.AnimationMixer(rig.model);
+    mixer.clipAction(soldierAsset.clips.get('Idle_Gun_Pointing')).play();
+    mixer.update(0);
+    const baked = bakePose(rig.mesh, holder);
+    mixer.stopAllAction();
+    mixer.uncacheRoot(rig.model);
+    return baked;
+  }
+  const indexed = (g) => (g.index ? g : g.setIndex(Array.from({ length: g.attributes.position.count }, (_, i) => i)));
+  const tetherGhosts = createTetherGhosts({ silhouette: indexed(tetherSilhouette()), tint: TETHER_LIGHT, sharedLayer: LAYER_SHARED });
+  root.add(tetherGhosts.object);
+
   function createSkinnedVisual(spec) {
     const rig = cloneSoldierRig(spec.id, spec.variant, kitOf(spec));
     rig.gameplay = true;
@@ -738,8 +776,37 @@ export function createEnemies({
     fadeMat.map = [rig.material].flat()[0].map; // first: the textured surface
     if (rig.lookKey === HEAVY_KEY) fadeMat.color.setRGB(0.62, 0.59, 0.57); // the charcoal paint is not in the map
     else if (rig.lookKey === MARKSMAN_KEY) fadeMat.color.setRGB(0.8, 1.0, 0.76);
+    else if (rig.lookKey === TETHER_KEY) fadeMat.color.setRGB(0.86, 0.84, 0.94);
     addCharacterFill(fadeMat, true); // faces must not drop to black as the body fades
     ownedMaterials.push(fadeMat);
+
+    // Tether coil: a glow on the mast that swells as the line winds up.
+    let coil = null;
+    const chest = rig.lookKey === TETHER_KEY ? mesh.skeleton.bones.findIndex((b) => b.name === COIL_BONE) : -1;
+    if (chest >= 0) {
+      const { restScale } = soldierAsset.rig;
+      const bone = mesh.skeleton.bones[chest];
+      const material = new THREE.SpriteMaterial({
+        map: glintTex,
+        color: new THREE.Color(...TETHER_LIGHT).multiplyScalar(4),
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      ownedMaterials.push(material);
+      const sprite = new THREE.Sprite(material);
+      sprite.name = `${spec.id}-tether-coil`;
+      sprite.position
+        .set(COIL.x / restScale, -COIL.f / restScale, COIL.h / restScale)
+        .applyMatrix4(mesh.bindMatrix)
+        .applyMatrix4(mesh.skeleton.boneInverses[chest]);
+      sprite.visible = false;
+      bone.add(sprite);
+      model.updateMatrixWorld(true);
+      coil = { sprite, material, unit: 1 / bone.getWorldScale(new THREE.Vector3()).x };
+    }
 
     const rigPose = createSoldierRigPose(model, soldierAsset.rig);
 
@@ -1061,6 +1128,20 @@ export function createEnemies({
       onHit() {
         hitPending = true;
       },
+      /** He stands somewhere else now: the feet are planted afresh. */
+      relocate() {
+        gait.ready = false;
+        legRig?.reset();
+      },
+      /** 0 to 1: how brightly the tether coil burns. */
+      setCharge(k) {
+        if (!coil) return;
+        coil.sprite.visible = k > 0.02;
+        if (!coil.sprite.visible) return;
+        coil.sprite.scale.setScalar((0.16 + 0.55 * k) * coil.unit);
+        coil.material.opacity = Math.min(1, 0.2 + k);
+        coil.material.rotation = k * 9;
+      },
       reset,
       getAnimState,
       dispose() {
@@ -1178,6 +1259,8 @@ export function createEnemies({
       update,
       onShot() {},
       onHit() {},
+      relocate() {},
+      setCharge() {},
       reset,
       getAnimState() {
         return { clip: '', time: 0, duration: 0, finished: false, crouch: 0 };
@@ -1215,7 +1298,13 @@ export function createEnemies({
     const bandHalf = (tune.preferredRangeMax - tune.preferredRangeMin) / 2;
     const groupId = options.groupId ?? spec.groupId ?? 'merrow';
     let active = options.active !== undefined ? Boolean(options.active) : spec.active !== false;
-    const layer = spec.timeline === 1 ? LAYER_NOW : LAYER_THEN;
+    let era = spec.timeline; // where he is now; a tether can change it
+    let layer = layerFor(era);
+    const tether = spec.tether ? createTether(spec.id, tetherGate) : null;
+    const arrival = { x: 0, y: 0, z: 0, yaw: 0, seen: false };
+    let whine = null; // the telegraph's sound, to cut it short
+    /** Where he may walk. His post counts until he has crossed; from then on the box of the era he is in. */
+    const zone = () => (tether && tether.crossings > 0 ? (spec.crossBounds?.[era] ?? spec.bounds) : spec.bounds);
 
     // Warm muzzle glint sprite (brightens during the attack telegraph windup).
     const glintMat = new THREE.SpriteMaterial({
@@ -1372,7 +1461,7 @@ export function createEnemies({
     let deathAge = 0;
     let usingFadeMat = false;
     const lastShotOrigin = new THREE.Vector3(spec.x, spec.y, spec.z);
-    let lastActiveTimeline = spec.timeline;
+    let lastActiveTimeline = era;
     const animCtx = {
       state,
       attackPhase,
@@ -1395,7 +1484,7 @@ export function createEnemies({
     const probeDown = new THREE.Vector3(0, -1, 0);
     /** Floor under a foot, or the soldier's own floor where there is none within a step. */
     function groundAt(x, z) {
-      const collision = getCollisionForTimeline(spec.timeline);
+      const collision = getCollisionForTimeline(era);
       if (!collision || !grounded) return drawnY;
       const hit = collision.raycast(probe.set(x, pos.y + FOOT_PROBE_UP, z), probeDown, FOOT_PROBE_UP + FOOT_PROBE_DOWN);
       // A hit at the probe itself means it started inside a wall or crate.
@@ -1404,7 +1493,7 @@ export function createEnemies({
     animCtx.gait.groundAt = groundAt;
     /** Free distance along a ray, for laying a dropped rifle clear of walls and crates. */
     animCtx.clearance = (origin, dir, length) =>
-      getCollisionForTimeline(spec.timeline)?.raycast(origin, dir, length)?.distance ?? length;
+      getCollisionForTimeline(era)?.raycast(origin, dir, length)?.distance ?? length;
     const peekSign = spec.id.length % 2 === 0 ? 1 : -1;
     /** Crouch depth as drawn: a peek rises out of cover. Hit volumes follow it. */
     const shownCrouch = () => crouchBlend * (1 - 0.65 * peekAmount);
@@ -1431,6 +1520,7 @@ export function createEnemies({
         attackPhase = 'idle';
         telegraphTimer = 0;
       } else if (nextState === ENEMY_STATES.DEAD) {
+        dropTether();
         attackPhase = 'idle';
         telegraphTimer = 0;
         hasLineOfSight = false;
@@ -1442,6 +1532,136 @@ export function createEnemies({
         glintSprite.visible = false;
         glintMat.opacity = 0;
       }
+    }
+
+    // --- Tether (tether.js decides, this acts) ---
+    const at3 = (p) => ({ x: Number(p.x.toFixed(3)), y: Number(p.y.toFixed(3)), z: Number(p.z.toFixed(3)) });
+
+    /** Lets go of a crossing that is under way, and of its ghost and sound. */
+    function dropTether() {
+      if (!tether) return;
+      const cut = tether.abort();
+      visual.setCharge(0);
+      if (cut) endTelegraph();
+    }
+    function endTelegraph() {
+      whine?.stop?.();
+      whine = null;
+      tetherGhosts.cancel(spec.id);
+      events?.emit('tetherCancel', { id: spec.id });
+    }
+
+    function setEra(next) {
+      if (era === next) return;
+      era = next;
+      layer = layerFor(era);
+      setObjectLayer(group, layer);
+      beam.layers.set(layer);
+    }
+
+    function findArrival() {
+      const to = 1 - era;
+      const taken = [];
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i];
+        if (e.id === spec.id || !e.active || e.state === ENEMY_STATES.DEAD) continue;
+        if (e.arrival && e.timeline !== to) taken.push(e.arrival);
+        else if (e.timeline === to) taken.push(e.pos);
+      }
+      return chooseArrival(
+        {
+          collision: getCollisionForTimeline(to),
+          bounds: spec.crossBounds?.[to],
+          from: pos,
+          holt: { x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: player.yaw },
+          taken,
+          radius: tune.radius,
+          height: tune.height,
+        },
+        arrival
+      );
+    }
+
+    /** False while Holt, another soldier or a door is where he wants to land. */
+    function canLand() {
+      const to = 1 - era;
+      if (Math.hypot(player.pos.x - arrival.x, player.pos.z - arrival.z) < ARRIVAL_TUNING.landDistance && Math.abs(player.pos.y - arrival.y) < 2) return false;
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i];
+        if (e.id === spec.id || !e.active || e.timeline !== to || e.state === ENEMY_STATES.DEAD) continue;
+        if (Math.hypot(e.pos.x - arrival.x, e.pos.z - arrival.z) < tune.radius * 2.4) return false;
+      }
+      return standingY(getCollisionForTimeline(to), arrival.x, arrival.z, arrival.y, tune.radius, tune.height) !== null;
+    }
+
+    /** Puts him on the arrival point as if he had been standing there. */
+    function land() {
+      setEra(1 - era);
+      pos.set(arrival.x, arrival.y, arrival.z);
+      vel.set(0, 0, 0);
+      travel.x = travel.z = 0;
+      tickX = pos.x;
+      tickZ = pos.z;
+      drawnY = pos.y;
+      grounded = true;
+      yaw = aimYaw = prevYaw = turn.yaw = wrapAngle(arrival.yaw);
+      turn.rate = 0;
+      blockedTime = wallAvoidTimer = crouchBlend = peekAmount = 0;
+      hitWallNow = false;
+      sightDuration = 0; // he has to find Holt in his sights all over again
+      group.position.copy(pos);
+      group.rotation.y = yaw;
+      group.updateMatrixWorld(true);
+      visual.relocate();
+    }
+
+    /** Stops whatever he was doing; he takes it up again as somebody who has just been alerted. */
+    function holdStill() {
+      activeCoverPoint = null;
+      enterState(ENEMY_STATES.ALERT);
+      attackPhase = 'idle';
+      telegraphTimer = 0;
+      alertTimer = 0; // the rest after a crossing is his reaction time
+      if (player) lastKnownPos.copy(player.pos);
+      memoryTimer = tune.memoryDuration;
+    }
+
+    /** Runs the tether for one tick. True while it holds him in place and nothing else may happen. */
+    function tickTether(dt, activeTimeline, collision) {
+      if (retreatRoute || !player || player.dead) {
+        if (tether.phase !== 'idle') dropTether();
+        return false;
+      }
+      if (spec.route && routeIndex < spec.route.length) return false; // still on his way in
+      const event = tether.step(dt, era, activeTimeline, memoryTimer > 0, findArrival, canLand);
+      if (event === 'telegraph') {
+        holdStill();
+        const to = 1 - era;
+        tetherGhosts.begin(spec.id, arrival, layerFor(to), tether.duration);
+        whine = audio?.playTetherWhine?.({ x: arrival.x, y: arrival.y + 1.2, z: arrival.z }, tether.duration) ?? null;
+        events?.emit('tetherTelegraph', { id: spec.id, pos: at3(arrival), from: era, to, seconds: tether.duration, first: tether.first });
+      } else if (event === 'arrive') {
+        land();
+        holdStill();
+        whine = null; // it ends on its own
+        tetherGhosts.arrive(spec.id, arrival, layer);
+        audio?.playTetherArrive?.({ x: pos.x, y: pos.y + 1.2, z: pos.z });
+        events?.emit('tetherArrive', { id: spec.id, pos: at3(pos), timeline: era });
+      } else if (event === 'snap') {
+        whine?.stop?.();
+        whine = null;
+        holdStill();
+        visual.onHit(false);
+        tetherGhosts.snap(spec.id, { x: pos.x, y: pos.y, z: pos.z, yaw }, layer);
+        audio?.playTetherSnap?.({ x: pos.x, y: pos.y + 1.2, z: pos.z });
+        events?.emit('tetherSnap', { id: spec.id, pos: at3(pos), timeline: era });
+      } else if (event === 'cancel') endTelegraph();
+      visual.setCharge(tether.charge);
+      if (tether.canAttack) return false;
+      if (tether.phase === 'rest') yaw = turnBody(Math.atan2(player.pos.x - pos.x, player.pos.z - pos.z), tune.turnRate, dt);
+      moveTowards(pos.x, pos.z, 0, dt, collision);
+      updateVisuals(dt);
+      return true;
     }
 
     function getMuzzleWorldPosition(out = _muzzleWorld) {
@@ -1460,7 +1680,7 @@ export function createEnemies({
       else audio?.playEnemyTelegraph?.(muzzlePos);
       events?.emit('enemyTelegraph', {
         enemyId: spec.id,
-        timeline: spec.timeline,
+        timeline: era,
         position: {
           x: Number(pos.x.toFixed(3)),
           y: Number(pos.y.toFixed(3)),
@@ -1471,11 +1691,12 @@ export function createEnemies({
     }
 
     function findBestCoverPoint(collision, threatPos) {
-      const candidates = getCoverPointsForTimeline(spec.timeline);
+      const candidates = getCoverPointsForTimeline(era);
       if (candidates.length === 0) return null;
 
       let best = null;
       let bestScore = Infinity;
+      const area = zone();
 
       _vecB.set(threatPos.x, (threatPos.y ?? 0) + 1.55, threatPos.z);
 
@@ -1484,10 +1705,7 @@ export function createEnemies({
         const distFromSelf = Math.hypot(cp.x - pos.x, cp.z - pos.z);
         if (distFromSelf > 22 || Math.abs((cp.y ?? 0) - pos.y) > 1.5) continue; // not one on another floor
         // Walled-in groups opt out of cover on the far side of their walls, which they can never reach.
-        if (
-          spec.coverInBounds &&
-          (cp.x < spec.bounds.minX || cp.x > spec.bounds.maxX || cp.z < spec.bounds.minZ || cp.z > spec.bounds.maxZ)
-        ) {
+        if (spec.coverInBounds && (cp.x < area.minX || cp.x > area.maxX || cp.z < area.minZ || cp.z > area.maxZ)) {
           continue;
         }
 
@@ -1495,7 +1713,7 @@ export function createEnemies({
         let occupied = false;
         for (let j = 0; j < enemies.length; j++) {
           const other = enemies[j];
-          if (other.id === spec.id || other.timeline !== spec.timeline || other.state === ENEMY_STATES.DEAD) {
+          if (other.id === spec.id || other.timeline !== era || other.state === ENEMY_STATES.DEAD) {
             continue;
           }
           if (Math.hypot(other.pos.x - cp.x, other.pos.z - cp.z) < 1.2) {
@@ -1532,7 +1750,7 @@ export function createEnemies({
       mates.length = 0;
       for (let i = 0; i < enemies.length; i++) {
         const e = enemies[i];
-        if (e.pos !== pos && e.active && e.timeline === spec.timeline && e.state !== ENEMY_STATES.DEAD) mates.push(e.pos);
+        if (e.pos !== pos && e.active && e.timeline === era && e.state !== ENEMY_STATES.DEAD) mates.push(e.pos);
       }
       return mates;
     }
@@ -1553,7 +1771,7 @@ export function createEnemies({
      * continuous sight and hit probability penalized by distance, player speed, and sliding.
      */
     function fireEnemyShot(collision, activeTimeline) {
-      if (state === ENEMY_STATES.DEAD || spec.timeline !== activeTimeline || !player || player.dead) {
+      if (state === ENEMY_STATES.DEAD || era !== activeTimeline || !player || player.dead) {
         return;
       }
 
@@ -1615,7 +1833,7 @@ export function createEnemies({
         player.applyDamage(tune.shotDamage, {
           sourcePos: pos,
           sourceId: spec.id,
-          timeline: spec.timeline,
+          timeline: era,
         });
         audio?.playPlayerHurt?.(tune.shotDamage);
       } else {
@@ -1651,9 +1869,9 @@ export function createEnemies({
         hitNormal,
         didHit: didHitWorld,
         decal: !hitDoor,
-        timeline: spec.timeline,
+        timeline: era,
       });
-      audio?.playEnemyShot?.(muzzlePos, { timeline: spec.timeline, heavy: marksman });
+      audio?.playEnemyShot?.(muzzlePos, { timeline: era, heavy: marksman });
     }
 
     /** Side with more room to slip past what is in the way: +1 or -1 for wall-tangent steering. */
@@ -1700,7 +1918,7 @@ export function createEnemies({
       // Anti-stacking repulsion from other living enemies in the same timeline.
       for (let i = 0; i < enemies.length; i++) {
         const other = enemies[i];
-        if (other.id === spec.id || other.timeline !== spec.timeline || other.state === ENEMY_STATES.DEAD) {
+        if (other.id === spec.id || other.timeline !== era || other.state === ENEMY_STATES.DEAD) {
           continue;
         }
         const sx = pos.x - other.pos.x;
@@ -1754,9 +1972,10 @@ export function createEnemies({
       }
 
       // Clamp to navigable bounds (optional per-spec bounds for Sealing sections, or Merrow block default).
-      if (spec.bounds && !retreatRoute) {
-        const bx = clamp(pos.x, spec.bounds.minX, spec.bounds.maxX);
-        const bz = clamp(pos.z, spec.bounds.minZ, spec.bounds.maxZ);
+      const area = zone();
+      if (area && !retreatRoute) {
+        const bx = clamp(pos.x, area.minX, area.maxX);
+        const bz = clamp(pos.z, area.minZ, area.maxZ);
         if (bx !== pos.x) vel.x = 0;
         if (bz !== pos.z) vel.z = 0;
         hitWallNow ||= bx !== pos.x || bz !== pos.z;
@@ -1775,7 +1994,7 @@ export function createEnemies({
       }
 
       // Strictly isolate perception to the enemy's own timeline and living player.
-      if (spec.timeline !== activeTimeline || !player || player.dead) {
+      if (era !== activeTimeline || !player || player.dead) {
         hasLineOfSight = false;
         sightDuration = Math.max(0, sightDuration - dt * 2.0);
         memoryTimer = Math.max(0, memoryTimer - dt);
@@ -1864,7 +2083,7 @@ export function createEnemies({
       animCtx.fall = fallName;
       animCtx.pose = pose;
       // Only animate what can be seen: active, on the timeline being rendered, not faded out.
-      animCtx.animate = active && group.visible && spec.timeline === lastActiveTimeline;
+      animCtx.animate = active && group.visible && era === lastActiveTimeline;
       animCtx.far = player
         ? Math.hypot(player.pos.x - pos.x, player.pos.z - pos.z) > ANIM_FAR_DISTANCE
         : false;
@@ -1941,6 +2160,14 @@ export function createEnemies({
       if (flinchZone === 'leg') pose.flinchPitch = f * 0.26; // folds forward over the hit leg
       pose.flinchTwist = f * flinchSide * (arm ? 0.55 : 0.18);
       pose.headSnap = f * (head ? 1.3 : 0.35);
+      if (tether?.phase === 'snapped') {
+        // Reeling: doubled over and swaying, but upright enough to stay inside his hit volumes.
+        const reel = smooth01((tether.timer / tether.duration) * 1.6);
+        pose.flinchPitch += reel * 0.2;
+        pose.flinchRoll += reel * 0.13 * Math.sin(t * 9);
+        pose.flinchTwist += reel * 0.24 * Math.sin(t * 6.5 + 1);
+        pose.headSnap += reel * 0.5;
+      }
 
       // Cover peek: lean out to the side while holding cover, back in between.
       let wantPeek = 0;
@@ -2029,7 +2256,7 @@ export function createEnemies({
 
       visual.update(fillAnimContext(dt), animCtx);
 
-      const lasing = state === ENEMY_STATES.ATTACK && attackPhase === 'telegraph' && player && lastActiveTimeline === spec.timeline;
+      const lasing = state === ENEMY_STATES.ATTACK && attackPhase === 'telegraph' && player && lastActiveTimeline === era;
       beam.visible = Boolean(lasing && group.visible && visual.root.visible);
       if (beam.visible) {
         const t = clamp(1 - telegraphTimer / tune.telegraphDuration, 0, 1);
@@ -2076,7 +2303,7 @@ export function createEnemies({
         coverCooldownTimer = Math.max(0, coverCooldownTimer - dt);
       }
 
-      const collision = getCollisionForTimeline(spec.timeline);
+      const collision = getCollisionForTimeline(era);
 
       if (state === ENEMY_STATES.DEAD) {
         // Momentum runs out as the body drops, and a soldier shot in the air still comes down.
@@ -2095,6 +2322,7 @@ export function createEnemies({
 
       // 1. Perception update (strictly within enemy's own timeline).
       updatePerception(dt, collision, activeTimeline);
+      if (tether && tickTether(dt, activeTimeline, collision)) return;
 
       // Scripted fall back: no fighting, walk the points, then stand down on arrival.
       if (retreatRoute) {
@@ -2144,7 +2372,7 @@ export function createEnemies({
       if (state === ENEMY_STATES.IDLE) {
         if (hasLineOfSight) {
           enterState(ENEMY_STATES.ALERT);
-        } else if (patrolPoints.length > 1) {
+        } else if (patrolPoints.length > 1 && !tether?.crossings) {
           const wp = patrolPoints[patrolIndex];
           const wpDist = Math.hypot(wp.x - pos.x, wp.z - pos.z);
           if (wpDist < 0.45) {
@@ -2485,7 +2713,7 @@ export function createEnemies({
         }
 
         // Seek cover when health drops below 50% or after taking 2 hits within 1 s.
-        const collision = getCollisionForTimeline(spec.timeline);
+        const collision = getCollisionForTimeline(era);
         const lowHpTrigger = health < tune.coverHealthThreshold;
         const burstHitTrigger = recentHitTimes.length >= tune.coverHitBurstCount;
         if ((lowHpTrigger || burstHitTrigger) && stimulus) {
@@ -2509,7 +2737,7 @@ export function createEnemies({
       let name = Math.abs(localX) > Math.abs(localZ) ? (localX > 0 ? 'left' : 'right') : localZ > 0 ? 'forward' : 'back';
       if (Math.hypot(vel.x, vel.z) > 2.2) name = 'forward';
       else if (name === 'back' && Math.random() < 0.28) name = 'knees';
-      const collision = getCollisionForTimeline(spec.timeline);
+      const collision = getCollisionForTimeline(era);
       if (collision?.raycast) {
         const fall = FALLS[name];
         const fx = fall.x * Math.sin(yaw) - fall.z * Math.cos(yaw);
@@ -2531,7 +2759,7 @@ export function createEnemies({
         target: entity,
         targetId: spec.id,
         isHead: false,
-        timeline: spec.timeline,
+        timeline: era,
         position: {
           x: Number(pos.x.toFixed(3)),
           y: Number(pos.y.toFixed(3)),
@@ -2542,6 +2770,11 @@ export function createEnemies({
     }
 
     function reset() {
+      if (tether) {
+        dropTether();
+        tether.reset();
+        setEra(spec.timeline);
+      }
       pos.set(spec.x, spec.y, spec.z);
       vel.set(0, 0, 0);
       lastKnownPos.set(spec.x, spec.y, spec.z);
@@ -2629,6 +2862,7 @@ export function createEnemies({
       active = Boolean(nextActive);
       group.visible = active && !(state === ENEMY_STATES.DEAD && deathAge >= tune.corpseHoldDuration + tune.corpseFadeDuration);
       if (!active) {
+        dropTether();
         beam.visible = false;
         glintSprite.visible = false;
         glintMat.opacity = 0;
@@ -2659,13 +2893,24 @@ export function createEnemies({
         id: spec.id,
         groupId,
         active,
-        timeline: spec.timeline,
-        timelineLabel: spec.timeline === 1 ? 'NOW' : 'THEN',
+        timeline: era,
+        timelineLabel: era === 1 ? 'NOW' : 'THEN',
         state,
         health,
         maxHealth,
         armored: Boolean(spec.armored),
         role: spec.role ?? null,
+        tether: tether
+          ? {
+              phase: tether.busy ? tether.phase : 'idle',
+              stage: tether.phase, // the same with 'follow', 'rest' and 'cooldown' told apart
+              remaining: Number(tether.timer.toFixed(3)),
+              charge: Number(tether.charge.toFixed(3)),
+              arrival: tether.phase === 'telegraph' ? at3(arrival) : null,
+              crossings: tether.crossings,
+              snaps: tether.snaps,
+            }
+          : null,
         position: {
           x: Number(pos.x.toFixed(3)),
           y: Number(pos.y.toFixed(3)),
@@ -2707,8 +2952,18 @@ export function createEnemies({
       groupId,
       kind: 'enemy',
       role: spec.role ?? null,
-      timeline: spec.timeline,
-      layer,
+      tethered: Boolean(tether),
+      /** The era he is in right now. */
+      get timeline() {
+        return era;
+      },
+      get layer() {
+        return layer;
+      },
+      /** Where he is about to land, during a telegraph. */
+      get arrival() {
+        return tether?.phase === 'telegraph' ? arrival : null;
+      },
       group,
       visualRoot: visual.root,
       rig: visual.rig || null,
@@ -2799,6 +3054,8 @@ export function createEnemies({
       e.setActive(false);
       count += 1;
     }
+    // An armed first crossing does not outlive the soldiers it was meant for.
+    if (count > 0 && !enemies.some((e) => e.tethered && e.active)) tetherGate.reset();
     return count;
   }
 
@@ -2860,6 +3117,12 @@ export function createEnemies({
       if (!enemies[i].active) continue;
       enemies[i].tick(dt, tl);
     }
+    tetherGhosts.tick(dt);
+  }
+
+  /** The next crossing gets the long telegraph, and runs alone. */
+  function armFirstCrossing() {
+    tetherGate.arm();
   }
 
   function killAll() {
@@ -2878,6 +3141,8 @@ export function createEnemies({
       if (!enemies[i].active) continue;
       enemies[i].reset();
     }
+    tetherGate.reset();
+    tetherGhosts.clear();
   }
 
   /**
@@ -2894,7 +3159,9 @@ export function createEnemies({
         warmupFadeMesh.position.copy(_vecA).addScaledVector(_vecB, 2.5);
         warmupGlintSprite.position.copy(_vecA).addScaledVector(_vecB, 2.6);
         warmupBeam.position.copy(_vecA).addScaledVector(_vecB, 2.4);
+        tetherGhosts.setWarmupVisible(true, _vecA, _vecB);
       } else {
+        tetherGhosts.setWarmupVisible(true, _vecA.set(0, 1.5, 0), _vecB.set(0, 0, -1));
         warmupFadeMesh.position.set(0, 1.5, -2.5);
         warmupGlintSprite.position.set(0, 1.5, -2.6);
         warmupBeam.position.set(0, 1.5, -2.4);
@@ -2927,6 +3194,7 @@ export function createEnemies({
       warmupFadeMesh.visible = false;
       warmupGlintSprite.visible = false;
       warmupBeam.visible = false;
+      tetherGhosts.setWarmupVisible(false);
       for (let i = 0; i < warmupSoldiers.length; i++) warmupSoldiers[i].visible = false;
       for (let i = 0; i < enemies.length; i++) {
         enemies[i].glintSprite.visible = false;
@@ -3076,6 +3344,7 @@ export function createEnemies({
     scene.remove(actorRoot);
     for (const g of ownedGeometries) g.dispose();
     for (const m of ownedMaterials) m.dispose();
+    tetherGhosts.dispose();
     glintTex.dispose();
     for (let i = 0; i < enemies.length; i++) enemies[i].disposeVisual?.();
     enemies.length = 0;
@@ -3130,6 +3399,8 @@ export function createEnemies({
     tick,
     killAll,
     resetAll,
+    armFirstCrossing,
+    tetherGhosts,
     setWarmupVisible,
     acquireActor,
     releaseActor,

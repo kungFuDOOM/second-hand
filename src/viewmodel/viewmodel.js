@@ -6,6 +6,7 @@ import { PLAYER_TUNING } from '../player/player.js';
 import { createEscapement } from './escapement.js';
 import { createArmSkin } from './armSkin.js';
 import { createViewmodelFeel, SecondOrderSpring } from './feel.js';
+import { blackoutLevel } from '../render/recoveryLights.js';
 import { ARC_EJECT, ARC_MUZZLE, ARC_RELOAD_SCALE, createArcCarbine } from './arcCarbine.js';
 import { createRailRifle, RAIL_EJECT, RAIL_MUZZLE, RAIL_RELOAD_SCALE } from './railRifle.js';
 import { createPistol } from './pistol.js';
@@ -482,11 +483,49 @@ function createViewmodelLights(vmScene) {
 
   vmScene.add(group);
 
+  // The gun has lights of its own, so a dark room has to be told to it (level 5's blackout, render/recoveryLights.js),
+  // and so does the flash of a shot: in the dark for every gun, and always for the Kestrel's open arc.
+  let shown = VM_LIGHT_PRESETS[0];
+  let flare = 0;
+  let flareGain = 0;
+  let resting = true;
+  const flareColor = new THREE.Color('#ffbe86');
+  const _rimHome = new THREE.Color();
+
   return {
     group,
     keyLight,
     rimLight,
     fillLight,
+    flash(arc) {
+      flare = 1;
+      flareGain = arc ? 1 : 0;
+    },
+    /** Intensities and one colour only, and nothing at all while the lamps are on and no arc is burning. */
+    update(dt) {
+      const dark = blackoutLevel.value;
+      const gain = Math.max(flareGain, dark) * blackoutLevel.flash;
+      const f = flare * flare * gain;
+      flare = Math.max(0, flare - dt * 11);
+      if (dark === 0 && f < 1e-4) {
+        if (!resting) this.applyPreset();
+        return;
+      }
+      resting = false;
+      keyLight.intensity = shown.keyIntensity * (1 - 0.86 * dark) + 1.5 * f * dark;
+      fillLight.intensity = shown.fillIntensity * (1 - 0.62 * dark);
+      vmScene.environmentIntensity = shown.envIntensity * (1 - 0.7 * dark);
+      rimLight.color.copy(_rimHome.set(shown.rimColor)).lerp(flareColor, Math.min(1, f * 1.5));
+      rimLight.intensity = shown.rimIntensity * (1 - 0.62 * dark) + 3.2 * f;
+    },
+    applyPreset() {
+      resting = true;
+      keyLight.intensity = shown.keyIntensity;
+      fillLight.intensity = shown.fillIntensity;
+      vmScene.environmentIntensity = shown.envIntensity;
+      rimLight.color.set(shown.rimColor);
+      rimLight.intensity = shown.rimIntensity;
+    },
     applyTimeline(timeline) {
       const preset = VM_LIGHT_PRESETS[timeline === 1 || timeline === 'NOW' ? 1 : 0];
       keyLight.color.set(preset.keyColor);
@@ -502,6 +541,8 @@ function createViewmodelLights(vmScene) {
       fillLight.intensity = preset.fillIntensity;
 
       vmScene.environmentIntensity = preset.envIntensity;
+      shown = preset;
+      resting = true;
     },
   };
 }
@@ -1310,6 +1351,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
 
   function triggerRecoil(shot) {
     feel.kick(shot, weaponId);
+    vmLights.flash(weaponId === 'arc');
   }
 
   /** Extra gun jolt when the magazine seats ('mag_in') or the bolt is pulled ('bolt_pull'). */
@@ -1856,6 +1898,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     }
 
     escapement.tick(dt);
+    vmLights.update(dt);
     applyRigTransforms();
     applyArmPose();
     updateHierarchyMatrices();

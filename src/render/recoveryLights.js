@@ -62,18 +62,24 @@ const now = (room, points, emergency, floorY = 0) =>
   zone(room, NOW_KEY, floorY, {
     keyColor: '#d6ecff',
     keyIntensity: 5.6,
-    hemiIntensity: 0.19,
+    // Cold from the ceiling, a little rust off the floor, so nothing in the shade is plain grey.
+    hemiSky: '#54758e',
+    hemiGround: '#3a2c20',
+    hemiIntensity: 0.21,
     envIntensity: 0.26,
     fogColor: '#23272b',
     fogDensity: 0.0052,
     points: Object.freeze(points),
     // The grid is down: the wells are dead, two low strips show the way and the haze stands a little lighter
-    // than what is in it, so a soldier is a dark shape against it even where no lamp reaches him.
+    // than what is in it, so a soldier is a dark shape against it even where no lamp reaches him. The fill comes
+    // from straight above over a dark floor: it draws helmets, shoulders and the tops of cover, and nothing else.
     blackout: Object.freeze({
       keyColor: '#86a8c4',
       keyIntensity: 0.2,
-      hemiIntensity: 0.46,
-      envIntensity: 0.17,
+      hemiSky: '#4f86ae',
+      hemiGround: '#0c1114',
+      hemiIntensity: 0.5,
+      envIntensity: 0.19,
       fogColor: '#2b3740',
       fogDensity: 0.0125,
       points: Object.freeze(emergency),
@@ -83,25 +89,34 @@ const then = (room, points) =>
   zone(room, THEN_KEY, 0, {
     keyColor: '#ffcf8e',
     keyIntensity: 5.4,
-    hemiIntensity: 0.34,
+    // The bounce of a room, not of a sky: cream plaster above, sunlit walnut and terrazzo below.
+    hemiSky: '#ffe3bd',
+    hemiGround: '#b87f4a',
+    hemiIntensity: 0.27,
     envIntensity: 0.3,
     fogColor: '#7a6347',
     fogDensity: 0.0056,
     points: Object.freeze(points),
   });
 
-/** How dark 2650 is right now, 0..1, and 0 in 2411. Set by lighting.js, read by the fog and grade passes. */
-export const blackoutLevel = { value: 0 };
+/**
+ * How dark 2650 is right now, 0..1, and 0 in 2411. Set by lighting.js, read by the fog and grade passes and by
+ * the hands and gun, which have lights of their own. `flash` is how bright a flash may be (the flash settings).
+ */
+export const blackoutLevel = { value: 0, flash: 1 };
 
 /** What is left of the room's own lamps at blackout `k`: gone by the half way point. */
 export const lampGain = (k) => Math.max(0, 1 - 2 * k);
-/** The emergency strips: up from the half way point, full at 0.8. At 1, the moment of the cut, they only glow. */
+/** 0 up to 0.85, the dark that is fought in, and 1 at the moment of the cut, when only flashes light the room. */
+export const cutDepth = (k) => Math.max(0, Math.min(1, (k - 0.85) / 0.15));
+/** The emergency strips: up from the half way point, full at 0.8. At 1 they only glow. */
 export function emergencyGain(k) {
   if (k <= 0.5) return 0;
   const up = Math.min(1, (k - 0.5) / 0.3);
-  const cut = Math.max(0, Math.min(1, (k - 0.85) / 0.15));
-  return up * up * (3 - 2 * up) * (1 - 0.38 * cut);
+  return up * up * (3 - 2 * up) * (1 - 0.74 * cutDepth(k));
 }
+/** What the cut leaves of the fill and the haze: enough for an outline, no more. */
+export const cutFill = (k) => 1 - 0.5 * cutDepth(k);
 /** Key, fill and haze go faster than the count: by 0.6 the wells are dark. */
 export const blackoutBlend = (k) => Math.max(0, Math.min(1, k / 0.6));
 
@@ -125,10 +140,10 @@ export const RECOVERY_NOW_LIGHTS = Object.freeze({
     lamp(100.4, 4.8, 0, COLD, 54, 14, 0.02),
   ], [strip(101, 0.7, 2.2, 56, 15), strip(86.6, 0.6, -7.8, 48, 14), strip(91.6, 0.6, 7.6, 44, 14), strip(77.4, 0.7, 0, 36, 12)]),
   'l5-core': now(CORE, [
-    lamp(123, 1.2, 0, '#48e0e8', 120, 19, 0.05),
-    lamp(137.6, 6.2, 0, RED, 130, 24, 0.02, 0.6),
-    lamp(110, 6.6, 8, AMBER, 100, 22, 0.05),
-    lamp(123, 8.4, -11, AMBER, 90, 22, 0.05),
+    lamp(123, 3.4, 0, '#48e0e8', 215, 27, 0.05), // the vessel, the brightest thing in the level
+    lamp(137.6, 6.2, 0, RED, 100, 22, 0.02, 0.6),
+    lamp(110, 6.6, 8, AMBER, 80, 20, 0.05),
+    lamp(123, 8.4, -11, AMBER, 70, 20, 0.05),
   ], [lamp(137.4, 1.5, 0, '#ffd2a0', 92, 21, 0.03), strip(114, 0.8, -9.8, 62, 18), lamp(123, -0.6, 0, '#2a93a0', 60, 17, 0.08), strip(127.6, 0.8, 10.6, 54, 16)], TRENCH_Y),
 });
 

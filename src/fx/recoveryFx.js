@@ -2,24 +2,25 @@
  * Level 5's own particles, all motion in the vertex shader. One draw call for the era in view, plus one while a
  * burst is alive:
  *   2411  dust that lights up where the October sun falls through the north windows, and loose sheets of paper
- *   2650  ash, sparks off dead cable, cold vapour on the floor and shards of glitch
+ *   2650  sixty years of dust, white under the lamp wells and all but gone beside them, ash, sparks off dead
+ *         cable, cold vapour on the floor and shards of glitch
  *   burst 'glitch' (a tether crossing or snapping), 'paper', 'sparks'
  *
  * The air follows the camera: every particle lives in a box that wraps round it, so a few hundred fill a level
  * 150 m long. Colour goes out premultiplied: alpha 0 adds light, alpha 1 covers.
  */
 import * as THREE from 'three';
-import { CELLS, CORE, DECON, INTAKE } from '../world/recovery/layout.js';
-import { THEN_KEY } from '../render/recoveryLights.js';
+import { CELLS, CORE, DECON, INTAKE, ORIGIN_X } from '../world/recovery/layout.js';
+import { NOW_KEY, THEN_KEY } from '../render/recoveryLights.js';
 
 const LAYER_THEN = 1;
 const LAYER_NOW = 2;
 
-export const KIND = Object.freeze({ dust: 0, paper: 1, ash: 2, spark: 3, vapour: 4, shard: 5 });
+export const KIND = Object.freeze({ dust: 0, paper: 1, ash: 2, spark: 3, vapour: 4, shard: 5, grit: 6 });
 /** Particles per era at full density: { kind: [count, smallest, largest size in metres] }. */
 export const AIR = Object.freeze({
   0: Object.freeze({ dust: [230, 0.012, 0.032], paper: [16, 0.17, 0.23] }),
-  1: Object.freeze({ ash: [130, 0.016, 0.05], spark: [42, 0.008, 0.016], vapour: [16, 1.7, 3.0], shard: [22, 0.05, 0.3] }),
+  1: Object.freeze({ grit: [210, 0.01, 0.026], ash: [130, 0.016, 0.05], spark: [42, 0.008, 0.016], vapour: [16, 1.7, 3.0], shard: [22, 0.05, 0.3] }),
 });
 export const BURSTS = Object.freeze({ glitch: Object.freeze({ id: 0, seconds: 0.6 }), paper: Object.freeze({ id: 1, seconds: 3.4 }), sparks: Object.freeze({ id: 2, seconds: 0.95 }) });
 const SLOTS = 6; // bursts alive at once; the oldest makes room
@@ -51,6 +52,14 @@ export function pickSlot(ages) {
 /** Room table for the sun test: [east end, half width, sill, window head]. Sills as in recoveryLevel.js. */
 export const SUN_ROOMS = Object.freeze([[INTAKE, 2.7], [CELLS, 5.3], [DECON, 2.8], [CORE, 5.3]].map(([r, sill]) => Object.freeze([r.maxX + 0.3, r.halfZ, sill, r.height - 0.9])));
 
+/** The lamp wells in the 2650 roof, [x0, x1, z0, z1] from the level's west end. As cut by recoveryLevel.js (WELLS). */
+export const LAMP_WELLS = Object.freeze([
+  [3.0, 5.4, -1.3, 1.3], [11.4, 13.4, -4.6, -2.2], [11.4, 13.4, 2.0, 4.4], [20.6, 23.8, -6.6, -4.2], [20.6, 23.8, 1.0, 3.2], [29.4, 31.6, -2.4, 0.6],
+  [39, 42, -7, -4], [39, 42, 3, 6], [47, 50, -1.8, 1.8], [54.4, 57.2, -9.4, -6.4], [54.4, 57.2, 4.4, 7.4], [61.6, 64.6, -3.6, 0], [69.4, 72, -7.4, -4.8], [69.4, 72, 2.4, 5.2],
+  [76.4, 78.8, -3.4, -0.8], [76.4, 78.8, 1.2, 3.6], [86.4, 89.4, -8.6, -6.0], [86.4, 89.4, 3.0, 5.4], [92.2, 94.4, -2.4, 0.4], [99.4, 102, -3.8, -1.2], [99.4, 102, 1.6, 4.2],
+  [107.6, 110.4, -6, -2.8], [107.6, 110.4, 2, 5.2], [114.8, 117.4, -2.6, 0.8], [120.6, 125.4, -13.4, -10], [120.6, 125.4, -3.6, 1.2], [120.6, 125.4, 6.4, 9.6], [130.4, 133.6, -7.4, -4], [130.4, 133.6, 3, 6.4], [136.6, 139, -2.6, 0.8],
+].map(Object.freeze));
+
 const COMMON_VERT = /* glsl */ `
 varying vec2 vUv;
 varying vec4 vTint;  // linear colour, opacity
@@ -73,13 +82,30 @@ uniform float uDark;
 uniform float uCalm;
 uniform vec4 uRooms[4];
 uniform vec3 uSun;    // toward the sun
+uniform vec3 uWork;   // toward the 2650 lamps
+uniform vec4 uWells[${LAMP_WELLS.length}]; // x0, x1, z0, z1
 ${COMMON_VERT}
+vec4 roomAt(float x) {
+  vec4 room = uRooms[3];
+  if (x < uRooms[2].x) room = uRooms[2];
+  if (x < uRooms[1].x) room = uRooms[1];
+  if (x < uRooms[0].x) room = uRooms[0];
+  return room;
+}
+/** 1 in the light of a lamp well, traced back up to the hole in the roof. */
+float underLamp(vec3 p) {
+  vec2 at = p.xz + uWork.xz * ((roomAt(p.x).w + 0.9 - p.y) / uWork.y);
+  float lit = 0.0;
+  for (int i = 0; i < ${LAMP_WELLS.length}; i++) {
+    vec4 w = uWells[i];
+    vec2 inside = smoothstep(vec2(-0.1), vec2(0.15), min(at - w.xz, w.yw - at));
+    lit = max(lit, inside.x * inside.y);
+  }
+  return lit;
+}
 /** 1 where the sun comes in through a north window, traced back to the wall. */
 float sunlit(vec3 p) {
-  vec4 room = uRooms[3];
-  if (p.x < uRooms[2].x) room = uRooms[2];
-  if (p.x < uRooms[1].x) room = uRooms[1];
-  if (p.x < uRooms[0].x) room = uRooms[0];
+  vec4 room = roomAt(p.x);
   float y = p.y + (p.z + room.y) * uSun.y / max(-uSun.z, 0.05);
   return smoothstep(room.z, room.z + 0.5, y) * (1.0 - smoothstep(room.w - 0.5, room.w, y));
 }
@@ -104,6 +130,8 @@ void main() {
   } else if (kind < 4.5) {
     box = vec3(30.0, 1.0, 28.0);
     drift = vec3(0.16 * (r - 0.3), 0.0, 0.12 * (r2 - 0.5));
+  } else if (kind > 5.5) {
+    drift = vec3(0.04 + 0.05 * r, -0.02 - 0.03 * r2, 0.05 * (r - 0.5));
   } else {
     float hop = floor(t * mix(7.0, 1.5, uCalm) + r * 7.0);
     seed.x = fract(seed.x + floor(hop / 9.0) * 0.37);
@@ -166,6 +194,14 @@ void main() {
     mv.xy += mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * corner * vec2(size, size * 0.62);
     color = vec3(0.05, 0.072, 0.086) * (1.0 - 0.55 * uDark);
     alpha = 0.17 * smoothstep(1.4, 4.0, -mv.z);
+  } else if (kind > 5.5) {
+    p.x += sin(t * (0.22 + 0.25 * r) + r2 * 40.0) * 0.3;
+    p.z += cos(t * (0.2 + 0.25 * r2) + r * 40.0) * 0.3;
+    float lamp = underLamp(p) * (1.0 - uDark);
+    color = vec3(0.68, 0.86, 1.0) * (0.035 + 1.15 * lamp);
+    alpha = 0.6 + 0.4 * sin(t * 0.9 + r * 30.0);
+    mv = viewMatrix * vec4(p, 1.0);
+    mv.xy += corner * size * (1.0 + 0.7 * lamp);
   } else {
     p.y = 0.2 + seed.y * 4.2;
     show = (1.0 - smoothstep(0.34, 0.49, max(rim.x, rim.y))) * cycle;
@@ -271,7 +307,7 @@ void main() {
   vec3 color = vTint.rgb;
   float a = 1.0;
   float cover = 0.0; // 0 adds light, 1 hides what is behind
-  if (kind < 0.5) {
+  if (kind < 0.5 || kind > 5.5) {
     a = smoothstep(1.0, 0.15, length(q));
   } else if (kind < 1.5) {
     // A typed page: margins, lines of uneven length, a heading.
@@ -346,6 +382,8 @@ export function createRecoveryFx({ scene, settings }) {
     ...shared,
     uRooms: { value: SUN_ROOMS.map((r) => new THREE.Vector4(...r)) },
     uSun: { value: new THREE.Vector3(...THEN_KEY).normalize() },
+    uWork: { value: new THREE.Vector3(...NOW_KEY).normalize() },
+    uWells: { value: LAMP_WELLS.map(([x0, x1, z0, z1]) => new THREE.Vector4(ORIGIN_X + x0, ORIGIN_X + x1, z0, z1)) },
   });
   const air = [0, 1].map((era) => {
     const seed = [];

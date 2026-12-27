@@ -643,7 +643,7 @@ async function pad(browser) {
 
 async function shots(browser) {
   mkdirSync(SHOTS_DIR, { recursive: true });
-  const { page, close } = await open(browser, '?test=1&mission=recovery&quality=high', { viewport: { width: 1600, height: 900 } });
+  const { page, close } = await open(browser, '?test=1&mission=recovery&quality=high&cutscenes=1', { viewport: { width: 1600, height: 900 } });
   await page.evaluate(() => {
     window.__sh.setPaused(true);
     window.__sh.setQuality('High');
@@ -689,7 +689,10 @@ async function shots(browser) {
     check(px.w === 1600 && px.h === 900 && px.dev > 8 && px.mean > 16 && px.mean < 190, `shot ${name}`, { ...px, info });
   };
   const E = -Math.PI / 2;
-  /*SHOTS*/
+  await shoot('l5-lab-now.png', `(() => { const sh = window.__sh; sh.jump('recovery:cells_fight'); __run(5.5); __clear(); sh.setTimeline(1); sh.simulate({ weapon6: true }, 0.7); sh.teleport(${X} + 37.2, 0, 3.4, ${E} + 0.12, 0.05); sh.simulate({}, 0.6); return sh.getRenderInfo(); })()`);
+  await shoot('l5-library-then.png', `(() => { const sh = window.__sh; sh.jump('recovery:cells_fight'); __run(5.5); __clear(); sh.setTimeline(0); sh.simulate({ weapon6: true }, 0.7); sh.teleport(${X} + 37.2, 0, 0.6, ${E}, 0.07); sh.simulate({}, 0.6); return sh.getRenderInfo(); })()`);
+  await shoot('l5-core-kestrel.png', `(() => { const sh = window.__sh; sh.jump('recovery:core_fight'); sh.simulate({ weapon6: true }, 0.7); __run(4); sh.setTimeline(1); sh.teleport(${X} + 112.4, 0, -6.6, ${E} - 0.12, 0.03); sh.simulate({ fire: true }, 1 / 60); sh.simulate({}, 0.05); return { step: sh.mission.state.stepId, ...sh.getRenderInfo() }; })()`);
+  await shoot('l5-ending-marsh.png', `(() => { const sh = window.__sh; sh.jump('l5-outro'); sh.cinematics.advance(12, { renderNow: true }); return { scene: sh.cinematics.current, ...sh.getRenderInfo() }; })()`);
   await close();
 }
 

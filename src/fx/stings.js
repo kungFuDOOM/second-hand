@@ -1,8 +1,10 @@
 /**
- * Long one-shot set piece samples (cutter blast, temporal breach, bulkhead slam, turbine purge).
+ * One-shot set piece samples (cutter blast, temporal breach, bulkhead slam, turbine purge, the grid going
+ * down, the archive copied).
  * They are fetched in the background so boot never waits on them, can be positional, follow the
  * cutscene pause, and fade out when a scene is skipped. play() returns false when the sample is not
- * ready yet, so the caller can fall back to a synthesized sound.
+ * ready yet, so the caller can fall back to a synthesized sound. A sample whose file was not there at build
+ * time (vite.config.js) is never requested: play() stays false for it.
  */
 
 const STINGS = Object.freeze({
@@ -10,11 +12,18 @@ const STINGS = Object.freeze({
   temporalBreach: { file: 'sfx-temporal-breach.mp3', gain: 0.95, duckMusic: 0.4, duckAmbience: 0.4, refDistance: 20 },
   bulkheadSlam: { file: 'sfx-bulkhead-slam.mp3', gain: 0.95, duckMusic: 0.6, duckAmbience: 0.5, refDistance: 14 },
   scrubberPurge: { file: 'sfx-scrubber-purge.mp3', gain: 0.9, duckMusic: 0.4, duckAmbience: 0.3, refDistance: 24 },
+  gridDown: { file: 'sfx-grid-down.mp3', gain: 1.0, duckMusic: 0.2, duckAmbience: 0.2, refDistance: 30 },
+  copyDone: { file: 'sfx-copy-done.mp3', gain: 0.6, duckMusic: 0.6, duckAmbience: 0.7, refDistance: 14 },
 });
 
 export const STING_IDS = Object.freeze(Object.keys(STINGS));
 
-export function createStings({ assetUrl, getGraph, createPanner, duckForShot }) {
+/** The sample files of this build, or null outside one (unit tests), where every file is taken to be there. */
+const BUILD_FILES = typeof __STING_FILES__ === 'undefined' ? null : __STING_FILES__;
+
+export function createStings({ assetUrl, getGraph, createPanner, duckForShot, files = BUILD_FILES }) {
+  const present = files && new Set(files);
+  const hasFile = (id) => !present || present.has(STINGS[id].file);
   const buffers = new Map();
   const loading = new Map();
   const live = new Set();
@@ -22,7 +31,7 @@ export function createStings({ assetUrl, getGraph, createPanner, duckForShot }) 
   let disposed = false;
 
   function load(id) {
-    if (disposed || !STINGS[id]) return Promise.resolve(false);
+    if (disposed || !STINGS[id] || !hasFile(id)) return Promise.resolve(false);
     if (buffers.has(id)) return Promise.resolve(true);
     if (loading.has(id)) return loading.get(id);
     const { ctx } = getGraph();
@@ -66,11 +75,12 @@ export function createStings({ assetUrl, getGraph, createPanner, duckForShot }) 
     voice.panner?.disconnect();
   }
 
-  /** Plays a sting from `offset` seconds in; `at` makes it positional. False when it is unknown or still loading. */
+  /** Plays a sting from `offset` seconds in; `at` makes it positional. False when it is unknown, has no file or is still loading. */
   function play(id, { at = null, volume = 1, offset = 0 } = {}) {
     const spec = STINGS[id];
     if (!spec || disposed) return false;
     counts[id] += 1;
+    if (!hasFile(id)) return false;
     const { ctx, bus } = getGraph();
     const buffer = buffers.get(id);
     if (!ctx || !bus || !buffer || ctx.state !== 'running') {

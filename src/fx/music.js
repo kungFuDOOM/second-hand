@@ -27,6 +27,7 @@ const SYNC_MAX_RATE = 1.25;
 const RESYNC_GAP = 0.5;
 const STALL_SPEED = 0.05; // scene seconds per real second below which the scene counts as frozen
 const RESYNC_FADE = 0.08;
+const VOICE_REF_DISTANCE = 6; // metres from a positional line at which it starts to drop
 const RETRY_GAP = 2;
 const HELD_LINE_LIMIT = 1.5; // a line held for a stopped context is skipped once this stale
 const EXPLORE_FALLBACK_MS = 20000;
@@ -96,7 +97,7 @@ export function createMusicMixer({ assetUrl, settings = null }) {
   let rimPos = 0; // resume position after a stop
   let rimStartedAt = 0;
 
-  const voices = new Set(); // { id, buffer, volume, offset, startedAt, src, gain }
+  const voices = new Set(); // { id, buffer, volume, at, offset, startedAt, src, gain, panner }
   let voiceEpoch = 0;
   let lastVoiceId = null;
   let held = []; // lines waiting for the context to run
@@ -346,7 +347,7 @@ export function createMusicMixer({ assetUrl, settings = null }) {
       setRim(state);
       return;
     }
-    setRim(null, state === 'cutscene' ? 1.5 : CROSSFADE);
+    setRim(null, state === 'cutscene' ? 1.5 : fade);
     // 'cutscene' always restarts from the top.
     if (state === desired && state !== 'cutscene') return;
     desired = state;
@@ -380,15 +381,35 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     g.setTargetAtTime(1, now + SHOT_DUCK_HOLD, SHOT_DUCK_RELEASE_TC);
   }
 
+  /** A line out of a loudspeaker in the room: full level beside it, still readable from across the hall. */
+  function placeVoice(at) {
+    const panner = ctx.createPanner();
+    panner.panningModel = settings?.quality === 'Low' ? 'equalpower' : 'HRTF';
+    panner.distanceModel = 'inverse';
+    panner.refDistance = VOICE_REF_DISTANCE;
+    panner.maxDistance = 80;
+    panner.rolloffFactor = 0.7;
+    if (panner.positionX) {
+      panner.positionX.value = at.x;
+      panner.positionY.value = at.y;
+      panner.positionZ.value = at.z;
+    } else panner.setPosition(at.x, at.y, at.z);
+    return panner;
+  }
+
   function startVoice(voice) {
     const src = ctx.createBufferSource();
     src.buffer = voice.buffer;
     const gain = ctx.createGain();
     gain.gain.value = voice.volume;
     src.connect(gain);
-    gain.connect(voiceBus);
+    const panner = voice.at ? placeVoice(voice.at) : null;
+    if (panner) gain.connect(panner).connect(voiceBus);
+    else gain.connect(voiceBus);
+    voice.panner = panner;
     src.onended = () => {
       gain.disconnect();
+      panner?.disconnect();
       voices.delete(voice);
       if (voices.size === 0) duck(false);
     };
@@ -405,6 +426,7 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     voice.src.onended = null;
     voice.src.stop();
     voice.gain?.disconnect();
+    voice.panner?.disconnect();
     voice.src = null;
   }
 
@@ -436,8 +458,8 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     for (const line of lines) if (!stale(line)) addVoice(line.voice);
   }
 
-  /** One line at a time, unless `overlap` layers it over the current one. */
-  function playVoice(id, { volume: level = 1, overlap = false } = {}) {
+  /** One line at a time, unless `overlap` layers it over the current one. `at` {x, y, z}: it comes from there. */
+  function playVoice(id, { volume: level = 1, overlap = false, at = null } = {}) {
     if (!overlap) stopVoice();
     const epoch = voiceEpoch;
     const request = { sceneTime: scene?.time ?? null, wallTime: performance.now() };
@@ -448,7 +470,7 @@ export function createMusicMixer({ assetUrl, settings = null }) {
     return load(voiceUrl(id)).then((buffer) => {
       if (buffer) loaded.add(id);
       if (!buffer || disposed || epoch !== voiceEpoch) return false;
-      const voice = { id, buffer, volume: level, offset: 0, startedAt: 0, src: null };
+      const voice = { id, buffer, volume: level, at: at && { x: at.x, y: at.y, z: at.z }, offset: 0, startedAt: 0, src: null };
       const line = { voice, ...request };
       if (!running()) held.push(line);
       else if (waited && stale(line)) return false;

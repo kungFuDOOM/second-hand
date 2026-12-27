@@ -54,7 +54,7 @@ import { createHud } from './ui/hud.js';
 import { createCinematicDirector } from './cinematics/director.js';
 import { CUTSCENES, sceneVoiceIds } from './cinematics/scenes.js';
 import { createSceneFx } from './cinematics/sceneFx.js';
-import { FEEL } from './viewmodel/feelConfig.js';
+import { hitStopSeconds, tetherTrauma } from './viewmodel/feelConfig.js';
 import { createIntroStage } from './cinematics/introSet.js';
 import { loadBaseKit } from './world/sealing/baseKit.js';
 import { buildPodBaySection } from './world/sealing/podBay.js';
@@ -575,20 +575,20 @@ events.on('playerDamaged', (ev) => {
 
 // Kills land: the world hitches for a couple of frames and a phone taps the hand.
 events.on('kill', (ev) => {
-  const base = ev?.isHead ? FEEL.hitStop.headshot : FEEL.hitStop.kill;
-  const heavy = ev?.weapon === 'shotgun' ? FEEL.hitStop.shotgun : ev?.weapon === 'carbine' && ev.isHead ? FEEL.hitStop.carbineHead : 0;
-  time.hitStop(Math.max(base, heavy));
+  time.hitStop(hitStopSeconds('kill', ev));
   if (input.activeDevice === 'touch') input.vibrate(ev?.isHead ? [14, 24, 26] : 18);
 });
 
 // A rail slug that lands on a body checks the world for a frame, kill or not. A kill holds longer, above.
-events.on('railShot', (ev) => {
-  if (ev?.hit && !ev.killed) time.hitStop(FEEL.hitStop.rail);
-});
+events.on('railShot', (ev) => time.hitStop(hitStopSeconds('railShot', ev)));
 // The Kestrel's arc does the same, more lightly: it fires far faster.
-events.on('arcShot', (ev) => {
-  if (ev?.hit && !ev.killed) time.hitStop(FEEL.hitStop.arc);
-});
+events.on('arcShot', (ev) => time.hitStop(hitStopSeconds('arcShot', ev)));
+events.on('tetherSnap', () => time.hitStop(hitStopSeconds('tetherSnap')));
+for (const name of ['tetherArrive', 'tetherSnap']) {
+  events.on(name, (ev) => {
+    if (ev?.pos) cameraRig.addShakeTrauma?.(tetherTrauma(name, Math.hypot(ev.pos.x - player.pos.x, ev.pos.z - player.pos.z)));
+  });
+}
 
 // A found weapon is kept for every later mission and visit.
 events.on('pickup', (ev) => {

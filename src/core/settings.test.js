@@ -66,3 +66,13 @@ test('touch look follows the touch slider alone', () => {
   assert.ok(Math.abs(gain(2, 1) - gain(0.5, 1)) < 1e-9);
   assert.ok(Math.abs(gain(1, 2) - 2 * gain(1, 1)) < 1e-9);
 });
+
+test('someone who asked the system for less motion starts with little screen shake, and can turn it up', () => {
+  const { store } = visit();
+  globalThis.window.matchMedia = (q) => ({ matches: q.includes('prefers-reduced-motion'), addEventListener() {} });
+  const settings = createSettings('');
+  assert.equal(settings.state.screenShake, 0.25);
+  settings.setScreenShake(0.8);
+  assert.equal(visit(store).settings.state.screenShake, 0.8);
+  assert.equal(visit().settings.state.screenShake, 1);
+});

@@ -540,6 +540,7 @@ export function createCinematicDirector({
   function runEvent(cue) {
     if (sceneFx?.run(cue, t)) return;
     if (cue.name === 'shake') shakeAmp = Math.max(shakeAmp, cue.trauma ?? 0.4);
+    if (cue.name === 'music') audio?.setMusicState?.(cue.state, { fade: cue.fade });
     if (cue.name === 'stage' && scene?.stage) stage?.show(cue.id);
     // Hooks hand a named beat back to whoever started the scene (the mission's set pieces).
     if (cue.name === 'hook') onHook?.(cue.id);

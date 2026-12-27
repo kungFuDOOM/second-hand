@@ -17,6 +17,7 @@
  *   fallback? (a cue to play while that sample has no file) }.
  *   events: { t, name: 'shake', trauma }, { t, name: 'stage', id } (stage: true scenes only), or
  *   { t, name: 'hook', id }, which calls the onEvent(id) given to play().
+ *   { t, name: 'music', state, fade } changes the music state in the middle of a scene.
  * - more events, run by sceneFx.js: flash { color, strength, dur, bloom, vignette }, surge, lamp { slot, at,
  *   color, intensity, distance, dur, shape: hold | burst | alarm, to?, laps?, ease? } (to: it travels there), sparks { at, normal, count, scale, dust },
  *   shot { from, to, normal }, steam { strength, dur }. steam[] and fires[] list a scene's jets and fires.
@@ -1025,7 +1026,7 @@ const STRIP_LAMP = { at: core(138.3, 2.9, -6.6), color: '#ff3418', intensity: 34
 const L5_OUTRO = {
   id: 'l5_outro',
   handoff: 'fade',
-  music: 'rimQuiet',
+  music: 'rimClimax', // still running from the escape, until the grid goes
   fadeOut: 0.6,
   shots: [
     // 1. On the deck behind the last barrier: Holt runs past the lens at the one bright door in the room.
@@ -1078,8 +1079,8 @@ const L5_OUTRO = {
       dur: L5_BACK - L5_KNEEL,
       cam: {
         pos: [core(137.5, 0.62, -5.75), core(137.75, 0.6, -5.65)],
-        look: [core(139.0, 0.62, -3.9)],
-        fov: [40, 34],
+        look: [core(139.0, 0.66, -3.9), core(139.0, 0.78, -3.9)],
+        fov: [41, 37],
         sway: 0.008,
       },
     },
@@ -1174,7 +1175,7 @@ const L5_OUTRO = {
     { t: L5_KNEEL, type: 'spawn', id: 'holt', variant: 'holt', at: core(138.55, 0, -3.3), yaw: 2.44, pose: 'kneel' },
     // He walks. Behind him the gun stays where it is.
     { t: L5_BACK, type: 'spawn', id: 'holt', variant: 'holt', at: core(138.35, 0, -2.75), yaw: 0, clip: 'Walk' },
-    { t: L5_BACK, type: 'move', id: 'holt', path: [core(138.2, 0, -0.5), core(140.4, 0, -0.1)], speed: 1.45, clip: 'Walk', after: 'Idle_Gun' },
+    { t: L5_BACK, type: 'move', id: 'holt', path: [core(138.2, 0, -0.5), core(140.4, 0, -0.1)], speed: 1.0, clip: 'Walk', after: 'Idle_Gun' },
     { t: L5_BACK, type: 'spawn', id: 'okafor', variant: 'okafor', at: core(139.0, 0, 0.7), yaw: Math.PI + 0.3, clip: 'Idle_Gun' },
     { t: L5_BACK + 0.2, type: 'pose', id: 'marsh', pose: 'watching', dur: 1.3 },
     // Both into the car.
@@ -1203,10 +1204,10 @@ const L5_OUTRO = {
   ],
   subtitles: [
     { t: 0.4, dur: 2.5, speaker: 'CPL OKAFOR', voice: 'l5_outro_okafor_01', text: "Sarge! Lift's on backup power. Move, move!" },
-    { t: 4.5, dur: 2.4, speaker: 'PVT MARSH', voice: 'l5_outro_marsh_01', text: "Sarge. Don't. I'm still armed." },
-    { t: 7.1, dur: 3.3, speaker: 'CPL OKAFOR', voice: 'l5_outro_okafor_02', text: "That's Marsh. You taught him to shoot, Sarge." },
-    { t: 10.9, dur: 4.2, speaker: 'PVT MARSH', voice: 'l5_outro_marsh_02', text: "Colonel says bring you in, Sarge. Says it's for your own good." },
-    { t: 17.3, dur: 2.7, speaker: 'PVT MARSH', voice: 'l5_outro_marsh_03', text: 'You said never turn your back on a rifle.' },
+    { t: 4.5, dur: 2.4, speaker: 'ASF PVT MARSH', voice: 'l5_outro_marsh_01', text: "Sarge. Don't. I'm still armed." },
+    { t: 7.1, dur: 3.3, speaker: 'CPL OKAFOR', voice: 'l5_outro_okafor_02', text: 'I know that voice. You taught him to shoot, Sarge.' },
+    { t: 10.9, dur: 4.2, speaker: 'ASF PVT MARSH', voice: 'l5_outro_marsh_02', text: "Colonel says bring you in, Sarge. Says it's for your own good." },
+    { t: 17.3, dur: 2.7, speaker: 'ASF PVT MARSH', voice: 'l5_outro_marsh_03', text: 'You said never turn your back on a rifle.' },
     { t: 20.1, dur: 3.5, speaker: 'CIVIL NOTICE', voice: 'l5_outro_notice_01', text: 'Total lockdown is in effect. Remain in your block.' },
     { t: 23.8, dur: 2.7, speaker: 'ASF COL GARRICK', voice: 'l5_outro_garrick_01', text: 'You left him breathing, Vaughn. Thank you.' },
     { t: 26.6, dur: 3.3, speaker: 'ASF COL GARRICK', voice: 'l5_outro_garrick_02', text: "I'm still coming. I won't let anyone else do it." },
@@ -1228,6 +1229,7 @@ const L5_OUTRO = {
     { t: 0.5, name: 'shake', trauma: 0.35 },
     // The grid goes: one arc over the door, then nothing.
     { t: L5_DARK, name: 'hook', id: 'lights_out' },
+    { t: L5_DARK, name: 'music', state: 'off', fade: 0.12 },
     { t: L5_DARK, name: 'shake', trauma: 0.95 },
     { t: L5_DARK, name: 'flash', color: '#cfe8ff', strength: 0.45, dur: 0.3, bloom: 0.9, vignette: 0.8 },
     { t: L5_DARK, name: 'sparks', at: core(139.2, 3.7, 0.9), normal: [-1, -0.5, -0.2], count: 22, scale: 1.7 },
@@ -1238,6 +1240,8 @@ const L5_OUTRO = {
     { t: L5_STRIPS, name: 'hook', id: 'emergency' },
     { t: L5_STRIPS, name: 'shake', trauma: 0.3 },
     { t: L5_NAMED, name: 'steam', strength: 0.45, dur: 0.8 },
+    // Nothing plays while the two of them talk. The score comes back, low, on the walk away.
+    { t: L5_BACK, name: 'music', state: 'rimQuiet' },
     { t: L5_NOTICE, name: 'steam', strength: 0.9, dur: 0.8 },
     { t: 21.6, name: 'sparks', at: core(139.2, 3.7, -0.9), normal: [-1, -0.8, 0], count: 12, scale: 1.4 },
     { t: 21.6, name: 'shake', trauma: 0.3 },
@@ -1249,6 +1253,7 @@ const L5_OUTRO = {
     { t: L5_SLAM + 0.1, name: 'sparks', at: core(140.75, 0.12, -0.8), normal: [1, 0.8, 0.2], count: 18, scale: 1.6, dust: 4 },
     { t: L5_SLAM + 0.1, name: 'sparks', at: core(140.75, 0.12, 0.8), normal: [1, 0.8, -0.2], count: 18, scale: 1.6, dust: 4 },
     { t: L5_SLAM + 1.0, name: 'shake', trauma: 0.45 },
+    { t: L5_LAST, name: 'music', state: 'off', fade: L5_END - L5_LAST },
     // The last strips go out over the two of them.
     { t: 36.0, name: 'hook', id: 'lights_out' },
     { t: 36.0, name: 'shake', trauma: 0.4 },
@@ -1305,7 +1310,7 @@ const L5_OUTRO = {
   ],
   titles: [
     { t: 11.3, dur: 2.6, style: 'name', title: 'PVT. TEO MARSH', place: 'ASF 4TH CONTAINMENT COMPANY' },
-    { t: 34.7, dur: 2.2, style: 'sting', title: 'RECOVERY', place: 'THE TRANSIT SPINE' },
+    { t: 34.7, dur: 2.2, style: 'sting', title: 'THE TRANSIT SPINE', place: 'NEXT SHIFT' },
   ],
   // The door frame venting, a dead pipe over Marsh, and the haze on the deck.
   steam: [
