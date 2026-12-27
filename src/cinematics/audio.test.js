@@ -18,7 +18,7 @@ test('level 5 voice ids are complete: every id in the code has a line, every lin
   assert.equal(new Set(all).size, all.length);
   for (const id of all) assert.match(id, /^l5_[a-z]+_[a-z0-9_]+$/);
   for (const id of outro) assert.match(id, /^l5_outro_[a-z]+_\d\d$/);
-  assert.match(source('../main.js'), /recovery: \[\.\.\.RECOVERY_VOICE_IDS, \.\.\.sceneVoiceIds\(CUTSCENES\.l5_outro\)\]/);
+  assert.match(source('../main.js'), /recovery: \[.*l5_wren_intro.*\.\.\.sceneVoiceIds\(CUTSCENES\.l5_outro\)\]/);
 });
 
 test('level 5 lines: known speakers, plain text, no dashes', () => {

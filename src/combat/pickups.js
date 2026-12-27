@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LAYER_NOW, LAYER_THEN } from '../world/levelMerrow.js';
+import { LAYER_NOW, LAYER_THEN } from '../world/layers.js';
 import { AMMO_DROP_TUNING, allocateAmmoPoolSlot, shouldAutoPickupAmmo } from './ammoMath.js';
 
 export { AMMO_DROP_TUNING };

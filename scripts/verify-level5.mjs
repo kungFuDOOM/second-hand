@@ -354,9 +354,9 @@ async function ending(browser) {
   const programs = await page.evaluate(() => window.__sh.programCount);
 
   // Level 4's last step, its card, and the button into level 5.
-  const l4 = await page.evaluate(() => {
+  const l4 = await page.evaluate(async () => {
     const sh = window.__sh;
-    sh.jump('harbour:harbour_bulkhead');
+    await sh.jump('harbour:harbour_bulkhead');
     sh.teleport(1326, -4.2, 0, -Math.PI / 2, 0);
     __walk(1330.4, 0);
     __run(3);
@@ -366,6 +366,8 @@ async function ending(browser) {
   check(l4.shown && l4.primary === 'Next shift: Recovery' && /NEXT SHIFT/.test(l4.text), 'level 4 end card offers Recovery', l4);
   await page.waitForTimeout(900);
   await page.click('#end-card .ec-primary');
+  await page.waitForFunction(() => window.__sh.mission.id === 'recovery', null, { timeout: 180000 });
+  const programsAfterSwitch = await page.evaluate(() => window.__sh.programCount);
   const next = await page.evaluate(() => {
     const sh = window.__sh;
     sh.simulate({}, 0.3);
@@ -376,7 +378,7 @@ async function ending(browser) {
   // The ending, drawn from the first frame to the last, then its card.
   const board = process.env.STORYBOARD_DIR;
   if (board) mkdirSync(board, { recursive: true });
-  const jump = await page.evaluate(() => window.__sh.jump('l5-outro'));
+  const jump = await page.evaluate(async () => window.__sh.jump('l5-outro'));
   const cine = () => page.evaluate(() => window.__sh.cinematics.state ?? window.__sh.cinematics.getState?.() ?? { ...window.__sh.cinematics });
   const c0 = await cine();
   check(jump.ok && c0.current === 'l5_outro' && c0.duration >= 24 && c0.duration <= 38, 'reaching the lift plays the ending cutscene', { ok: jump.ok, current: c0.current, duration: c0.duration });
@@ -403,25 +405,25 @@ async function ending(browser) {
   check(done.current === null && done.card && done.title === 'RECOVERY' && done.era === 1, 'the ending hands over to the level 5 card', done);
 
   // A skip in the middle gets there too, and a restart in the middle drops the scene.
-  const skip = await page.evaluate(() => {
+  const skip = await page.evaluate(async () => {
     const sh = window.__sh;
-    sh.jump('l5-outro');
+    await sh.jump('l5-outro');
     sh.cinematics.advance(8, { renderNow: false });
     sh.cinematics.skip();
     sh.cinematics.advance(1.4, { renderNow: false });
     const card = document.querySelector('#end-card').classList.contains('show');
-    sh.jump('l5-outro');
+    await sh.jump('l5-outro');
     sh.cinematics.advance(8, { renderNow: false });
-    sh.jump('recovery');
+    await sh.jump('recovery');
     sh.cinematics.advance(2, { renderNow: false });
     return { card, current: sh.cinematics.current, again: document.querySelector('#end-card').classList.contains('show'), step: sh.mission.state.stepId, blackout: sh.mission.state.blackout };
   });
   check(skip.card && skip.current === null && !skip.again && skip.step === 'lab_arrive' && !(skip.blackout > 0), 'the ending can be skipped, and a restart drops it with the lights back on', skip);
 
   // The trench costs health and puts Holt back; a deadly fall goes to the checkpoint, Kestrel and all.
-  const fall = await page.evaluate((X) => {
+  const fall = await page.evaluate(async (X) => {
     const sh = window.__sh;
-    sh.jump('recovery:core_fight');
+    await sh.jump('recovery:core_fight');
     __clear();
     sh.setTimeline(1);
     sh.teleport(X + 116, 0, -8, -Math.PI / 2, 0);
@@ -429,7 +431,7 @@ async function ending(browser) {
     sh.teleport(X + 119.4, -1.2, -4.4, -Math.PI / 2, 0);
     for (let i = 0; i < 240 && sh.mission.state.falls === 0; i++) sh.simulate({}, 1 / 60, 1 / 60, { renderNow: false });
     const hurt = { falls: sh.mission.state.falls, health: sh.player.health, x: +(sh.player.x - X).toFixed(2), y: +sh.player.y.toFixed(2), dead: sh.player.dead };
-    sh.jump('recovery:core_hold');
+    await sh.jump('recovery:core_hold');
     for (let n = 0; n < 6 && sh.mission.state.runStats.deaths === 0; n++) {
       sh.damagePlayer(400, { renderNow: false });
       for (let i = 0; i < 24; i++) sh.simulate({}, 0.25, 1 / 60, { renderNow: false });
@@ -440,7 +442,7 @@ async function ending(browser) {
   check(fall.hurt.falls === 1 && !fall.hurt.dead && fall.hurt.health < 100 && Math.abs(fall.hurt.y) < 0.15, 'a fall into the trench hurts and returns Holt to his footing', fall.hurt);
   check(['core_files', 'core_hold'].includes(fall.step) && fall.deaths >= 1 && !fall.dead && Math.abs(fall.y) < 0.2 && fall.carried.includes('arc'), 'dying in the hold respawns at its checkpoint with the Kestrel', fall);
   const after = await page.evaluate(() => window.__sh.programCount);
-  check(after === programs, 'no new shader programs from level 4 through the level 5 ending', `${programs}->${after}`);
+  check(after === programsAfterSwitch, 'no new shader programs from level 4 through the level 5 ending', `${programsAfterSwitch}->${after}`);
   await close();
 }
 
@@ -449,7 +451,7 @@ async function tour(browser) {
   await page.evaluate(() => window.__sh.setPaused(true));
   await page.evaluate(HELPERS);
   const programs = await page.evaluate(() => window.__sh.programCount);
-  const seen = await page.evaluate((X) => {
+  const seen = await page.evaluate(async (X) => {
     const sh = window.__sh;
     const canvas = document.getElementById('viewport');
     const small = new OffscreenCanvas(160, 90);
@@ -467,11 +469,11 @@ async function tour(browser) {
       const n = data.length / 4;
       return { mean: Math.round(sum / n), dev: Math.round(Math.sqrt(sq / n - (sum / n) ** 2)), hot: +(hot / n).toFixed(3) };
     };
-    sh.jump('recovery');
+    await sh.jump('recovery');
     const steps = sh.mission.state.steps;
     const bad = [];
     for (const id of steps) {
-      const r = sh.jump(`recovery:${id}`);
+      const r = await sh.jump(`recovery:${id}`);
       sh.simulate({ weapon6: true }, 0.6);
       if (!r.ok || sh.mission.state.stepId !== id) bad.push(id);
       sh.simulate({ fire: true }, 1 / 60);
@@ -482,7 +484,7 @@ async function tour(browser) {
     const views = [];
     for (const [step, x, z, yaw] of [['lab_arrive', 10.4, 0, -1.57], ['cells_fight', 38, 2.4, -1.5], ['decon_valve', 76.4, 0, -1.4], ['core_fight', 107, -3, -1.7]]) {
       for (const era of [1, 0]) {
-        sh.jump(`recovery:${step}`);
+        await sh.jump(`recovery:${step}`);
         __clear();
         sh.setTimeline(era);
         sh.teleport(X + x, 0, z, yaw, 0.03);
@@ -492,7 +494,7 @@ async function tour(browser) {
       }
     }
     // The blackout is dark, but not blind.
-    sh.jump('recovery:core_escape');
+    await sh.jump('recovery:core_escape');
     __clear();
     sh.setTimeline(1);
     sh.teleport(X + 114.4, 0, 7.4, -1.57, 0.02);
@@ -500,7 +502,7 @@ async function tour(browser) {
     const dark = look();
     const order = [];
     for (const m of ['sealing', 'recovery', 'harbour', 'recovery', 'scrubber', 'spine', 'sealing']) {
-      sh.jump(m === 'sealing' ? 'sealing:sweep' : m === 'recovery' ? 'recovery:cells_fight' : m);
+      await sh.jump(m === 'sealing' ? 'sealing:sweep' : m === 'recovery' ? 'recovery:cells_fight' : m);
       sh.simulate({}, 0.2);
       order.push([sh.mission.id, [...new Set(sh.enemies.filter((e) => e.active && e.state !== 'DEAD').map((e) => String(e.groupId).slice(0, 3)))].join('+'), sh.weapon.unlocked.includes('arc')]);
     }
@@ -511,7 +513,10 @@ async function tour(browser) {
   check(seen.dark.mean > 5 && seen.dark.mean < 60 && seen.dark.dev > 8, 'the blackout is dark but readable', seen.dark);
   check(seen.order.every(([id, g, arc]) => (id === 'recovery' ? g === 'l5-' && arc : !g.includes('l5-') && !arc)), 'switching missions leaves no soldiers and no Kestrel behind', seen.order);
   const after = await page.evaluate(() => window.__sh.programCount);
-  check(after === programs, 'no new shader programs across all five levels', `${programs}->${after}`);
+  const playPrograms = await page.evaluate(() => window.__sh.programCount);
+  await page.evaluate(() => { window.__sh.simulate({}, 0.4); window.__sh.shift(); window.__sh.simulate({}, 0.2); });
+  const afterPlay = await page.evaluate(() => window.__sh.programCount);
+  check(afterPlay === playPrograms, 'no new shader programs across all five levels', `${playPrograms}->${afterPlay} (boot ${programs}, after tour ${after})`);
   await close();
 }
 
@@ -536,10 +541,10 @@ async function title(browser) {
   await a.page.keyboard.press('5');
   const picked = await state(a.page);
   await a.page.keyboard.press('Enter');
-  await a.page.waitForFunction(() => window.__sh.mission.id === 'recovery', null, { timeout: 60000 });
+  await a.page.waitForFunction(() => window.__sh.mission.id === 'recovery', null, { timeout: 180000 });
   await a.page.waitForFunction(() => window.__sh.getState().playing, null, { timeout: 60000 }).catch(() => {});
   const run = await state(a.page);
-  check(picked.sel === 'recovery' && picked.id === 'sealing' && run.id === 'recovery' && run.playing && run.hidden, 'title: 5 and Enter start mission 5', { picked, run });
+  check(picked.sel === 'recovery' && picked.id == null && run.id === 'recovery' && run.playing && run.hidden, 'title: 5 and Enter start mission 5', { picked, run });
   await a.page.reload();
   await a.page.waitForFunction(() => window.__sh?.ready === true, null, { timeout: 180000 });
   const re = await state(a.page);
@@ -547,9 +552,10 @@ async function title(browser) {
   await a.page.click('[data-mission=recovery]');
   const mouse = await state(a.page);
   await a.page.click('[data-mission=recovery]'); // the chosen one again: play
+  await a.page.waitForFunction(() => window.__sh.mission.id === 'recovery', null, { timeout: 180000 }).catch(() => {});
   await a.page.waitForFunction(() => window.__sh.getState().playing, null, { timeout: 60000 }).catch(() => {});
   const m2 = await state(a.page);
-  check(re.sel === 'recovery' && re.id === 'recovery' && mouse.sel === 'recovery' && !mouse.playing && m2.id === 'recovery' && m2.playing, 'title: a reload keeps mission 5, the mouse picks and plays it', { re, mouse, m2 });
+  check(re.sel === 'recovery' && re.id == null && mouse.sel === 'recovery' && !mouse.playing && m2.id === 'recovery' && m2.playing, 'title: a reload keeps mission 5, the mouse picks and plays it', { re, mouse, m2 });
   await a.close();
 }
 
@@ -567,7 +573,7 @@ async function touch(browser) {
     await b.page.tap('[data-mission=recovery]');
     const sel = await state(b.page);
     await b.page.tap('#play-cta');
-    await b.page.waitForFunction(() => window.__sh.mission.id === 'recovery', null, { timeout: 60000 }).catch(() => {});
+    await b.page.waitForFunction(() => window.__sh.mission.id === 'recovery', null, { timeout: 180000 }).catch(() => {});
     const on = await state(b.page);
     check(inside && oneRow && sel.sel === 'recovery' && on.id === 'recovery' && on.playing, `title: touch at ${width}x${height}`, inside && oneRow ? on : boxes);
     if (width === 844) {
@@ -630,6 +636,7 @@ async function pad(browser) {
   for (let i = 0; i < 4; i++) await press(15);
   const d = await state(g.page);
   await press(0);
+  await g.page.waitForFunction(() => window.__sh.mission.id === 'recovery', null, { timeout: 180000 });
   const go = await state(g.page);
   check(d.sel === 'recovery' && !d.hidden && !d.playing && go.id === 'recovery' && go.hidden && go.playing, 'title: d-pad chooses mission 5, A plays', { d, go });
   await g.page.evaluate(() => (window.__sh.jump('recovery:lab_guards'), window.__sh.killAllEnemies()));

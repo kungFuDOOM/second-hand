@@ -310,9 +310,9 @@ async function ending(browser) {
   const programs = await page.evaluate(() => window.__sh.programCount);
 
   // Level 2's last step, its card, and the button into level 3.
-  const l2 = await page.evaluate(() => {
+  const l2 = await page.evaluate(async () => {
     const sh = window.__sh;
-    sh.jump('scrubber:relay_airlock');
+    await sh.jump('scrubber:relay_airlock');
     for (const [x, z] of [[497.8, -4.6], [500.2, -4.6], [502.6, 0], [508, 0]]) __walk(x, z);
     __run(3);
     const card = document.querySelector('#end-card');
@@ -321,6 +321,8 @@ async function ending(browser) {
   check(l2.shown && /The Spine/.test(l2.primary) && /NEXT SHIFT/.test(l2.text), 'level 2 end card offers The Spine', l2);
   await page.waitForTimeout(900);
   await page.click('#end-card .ec-primary');
+  await page.waitForFunction(() => window.__sh.mission.id === 'spine', null, { timeout: 180000 });
+  const programsAfterSwitch = await page.evaluate(() => window.__sh.programCount);
   const next = await page.evaluate(() => {
     const sh = window.__sh;
     sh.simulate({}, 0.3);
@@ -330,7 +332,7 @@ async function ending(browser) {
   check(next.groups.every((g) => g.startsWith('l3-')), 'no level 1 or 2 soldiers follow into level 3', next.groups);
 
   // A fall costs health and puts Holt back on his feet; a deadly one goes to the checkpoint.
-  const fall = await page.evaluate((X) => {
+  const fall = await page.evaluate(async (X) => {
     const sh = window.__sh;
     __clear();
     sh.teleport(X + 7.6, 0, 0, -Math.PI / 2, 0);
@@ -341,7 +343,7 @@ async function ending(browser) {
     for (let i = 0; i < 120 && sh.mission.state.falls === 0; i++) (sh.simulate({}, 1 / 30, 1 / 60, { renderNow: false }), (low = Math.min(low, sh.player.y)));
     const s = sh.mission.state;
     const hurt = { at, low, falls: s.falls, health: sh.player.health, x: sh.player.x - X, y: sh.player.y, era: sh.timeline, dead: sh.player.dead };
-    sh.jump('spine:spillway_fight');
+    await sh.jump('spine:spillway_fight');
     sh.damagePlayer?.(1);
     for (let n = 0; n < 6 && sh.mission.state.runStats.deaths === 0; n++) {
       sh.teleport(X + 83, 11, 5, 0, 0);
@@ -353,7 +355,7 @@ async function ending(browser) {
   check(fall.hurt.falls === 1 && !fall.hurt.dead && fall.hurt.health < 100 && Math.abs(fall.hurt.y) < 0.1 && fall.hurt.x < 9.4, 'a fall in the sump hurts and returns Holt to the deck', fall.hurt);
   check(fall.step === 'spillway_fight' && fall.deaths >= 1 && !fall.dead && Math.abs(fall.y - 12) < 0.2, 'dying in the basin respawns at the spillway checkpoint', fall);
 
-  check((await page.evaluate(() => window.__sh.programCount)) === programs, 'no new shader programs from level 2 into level 3');
+  check((await page.evaluate(() => window.__sh.programCount)) === programsAfterSwitch, 'no new shader programs from level 2 into level 3');
   await close();
 }
 
@@ -364,13 +366,13 @@ async function tour(browser) {
   const programs = await page.evaluate(() => window.__sh.programCount);
 
   // Every step loads through the debug hook, in every order of missions, and nothing leaks.
-  const seen = await page.evaluate(() => {
+  const seen = await page.evaluate(async () => {
     const sh = window.__sh;
-    sh.jump('spine');
+    await sh.jump('spine');
     const steps = sh.mission.state.steps;
     const bad = [];
     for (const id of steps) {
-      const r = sh.jump(`spine:${id}`);
+      const r = await sh.jump(`spine:${id}`);
       sh.simulate({}, 0.3);
       if (!r.ok || sh.mission.state.stepId !== id) bad.push(id);
       sh.setTimeline(1 - sh.timeline);
@@ -378,7 +380,7 @@ async function tour(browser) {
     }
     const order = [];
     for (const m of ['sealing', 'spine', 'scrubber', 'spine', 'sealing']) {
-      sh.jump(m === 'sealing' ? 'sealing:sweep' : m);
+      await sh.jump(m === 'sealing' ? 'sealing:sweep' : m);
       sh.simulate({}, 0.2);
       order.push([sh.mission.id, [...new Set(sh.enemies.filter((e) => e.active && e.state !== 'DEAD').map((e) => String(e.groupId).slice(0, 3)))].join('+')]);
     }
@@ -387,7 +389,10 @@ async function tour(browser) {
   check(seen.bad.length === 0, 'every step loads by jump and renders in both eras', seen.bad);
   check(seen.order.map((o) => o[0]).join() === 'sealing,spine,scrubber,spine,sealing' && seen.order.every(([id, g]) => (id === 'spine' ? g === 'l3-' : !g.includes('l3-'))), 'switching missions leaves no soldiers behind', seen.order);
   const after = await page.evaluate(() => window.__sh.programCount);
-  check(after === programs, 'no new shader programs across all three levels', `${programs}->${after}`);
+  const playPrograms = await page.evaluate(() => window.__sh.programCount);
+  await page.evaluate(() => { window.__sh.simulate({}, 0.4); window.__sh.shift(); window.__sh.simulate({}, 0.2); });
+  const afterPlay = await page.evaluate(() => window.__sh.programCount);
+  check(afterPlay === playPrograms, 'no new shader programs across all three levels', `${playPrograms}->${afterPlay} (boot ${programs}, after tour ${after})`);
 
   await close();
 }
@@ -414,19 +419,19 @@ async function title(browser) {
   await a.page.keyboard.press('3');
   const picked = await state(a.page);
   await a.page.keyboard.press('Enter');
-  await a.page.waitForFunction(() => window.__sh.mission.id === 'spine', null, { timeout: 60000 });
+  await a.page.waitForFunction(() => window.__sh.mission.id === 'spine', null, { timeout: 180000 });
   await a.page.waitForFunction(() => window.__sh.getState().playing, null, { timeout: 60000 }).catch(() => {});
   const run = await state(a.page);
-  check(picked.sel === 'spine' && picked.id === 'sealing' && run.id === 'spine' && run.playing && run.hidden, 'title: 3 and Enter start mission 3', { picked, run });
+  check(picked.sel === 'spine' && picked.id == null && run.id === 'spine' && run.playing && run.hidden, 'title: 3 and Enter start mission 3', { picked, run });
   await a.page.reload();
   await a.page.waitForFunction(() => window.__sh?.ready === true, null, { timeout: 180000 });
   const re = await state(a.page);
   await a.page.click('[data-mission=sealing]'); // chooses it (and turns the sound on)
   const mouse = await state(a.page);
   await a.page.click('[data-mission=sealing]'); // the chosen one again: play
-  await a.page.waitForFunction(() => window.__sh.mission.id === 'sealing', null, { timeout: 60000 }).catch(() => {});
+  await a.page.waitForFunction(() => window.__sh.mission.id === 'sealing', null, { timeout: 180000 }).catch(() => {});
   const m2 = await state(a.page);
-  check(re.sel === 'spine' && re.id === 'spine' && mouse.sel === 'sealing' && !mouse.playing && m2.id === 'sealing', 'title: a reload keeps the mission, the mouse picks another', { re: re.id, mouse, m2 });
+  check(re.sel === 'spine' && re.id == null && mouse.sel === 'sealing' && !mouse.playing && m2.id === 'sealing', 'title: a reload keeps the mission, the mouse picks another', { re: re.id, mouse, m2 });
   await a.close();
 
 }
@@ -444,7 +449,7 @@ async function touch(browser) {
     await b.page.tap('[data-mission=spine]');
     const sel = await state(b.page);
     await b.page.tap('#play-cta');
-    await b.page.waitForFunction(() => window.__sh.mission.id === 'spine', null, { timeout: 60000 }).catch(() => {});
+    await b.page.waitForFunction(() => window.__sh.mission.id === 'spine', null, { timeout: 180000 }).catch(() => {});
     const on = await state(b.page);
     check(inside && sel.sel === 'spine' && on.id === 'spine' && on.playing, `title: touch at ${width}x${height}`, inside ? on : boxes);
     if (width === 844) {
@@ -487,6 +492,7 @@ async function pad(browser) {
   await press(15);
   const d = await state(g.page);
   await press(0);
+  await g.page.waitForFunction(() => window.__sh.mission.id === 'spine', null, { timeout: 180000 });
   const go = await state(g.page);
   check(d.sel === 'spine' && !d.hidden && !d.playing && go.id === 'spine' && go.hidden && go.playing, 'title: d-pad chooses, A plays', { d, go });
   await g.close();

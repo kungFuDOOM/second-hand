@@ -58,7 +58,7 @@ const WELLS = [
 ];
 
 export function buildRecoveryLevel({ scene, kit, quality = 'High' }) {
-  const notices = createNotices([T, N]);
+  const notices = createNotices([T, N], { size: quality === 'Low' ? 1024 : 2048 });
   const root = new THREE.Group();
   root.name = 'level-recovery';
   const then = new CollisionWorld('recovery-then');

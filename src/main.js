@@ -5,30 +5,7 @@ import { createTimeController } from './core/time.js';
 import { createEventBus } from './core/events.js';
 import { createInput, getControlPrompts, normalizeCommand } from './core/input.js';
 import { clamp } from './core/math.js';
-import {
-  buildLevelMerrow,
-  LAYER_NOW,
-  LAYER_SHARED,
-  LAYER_THEN,
-} from './world/levelMerrow.js';
-import { buildRationCorridorSection } from './world/sealing/rationCorridor.js';
-import { buildThenArcadeSection } from './world/sealing/thenArcade.js';
-import { buildThenMarketSection } from './world/sealing/thenMarket.js';
-import { buildHarbourWorksSection } from './world/sealing/harbourWorks.js';
-import { createLevelDressing } from './world/levelDressing.js';
-import { createSealingMission } from './mission/sealing.js';
-import { createScrubberMission, SCRUBBER_VOICE_IDS } from './mission/scrubberHalls.js';
-import { buildScrubberLevel } from './world/scrubber/scrubberLevel.js';
-import { createSpineMission, SPINE_VOICE_IDS } from './mission/spine.js';
-import { buildSpineLevel } from './world/spine/spineLevel.js';
-import { createHarbourMission, HARBOUR_VOICE_IDS } from './mission/harbour.js';
-import { buildHarbourLevel } from './world/harbour/harbourLevel.js';
-import { HARBOUR_LIGHT_ZONES } from './world/harbour/layout.js';
-import { createRecoveryMission, RECOVERY_VOICE_IDS } from './mission/recovery.js';
-import { buildRecoveryLevel } from './world/recovery/recoveryLevel.js';
-import { RECOVERY_ZONES } from './world/recovery/layout.js';
-import { createRecoveryFx } from './fx/recoveryFx.js';
-import { S4_SPAWNS, S4_TRIGGERS } from './world/sealing/harbourWorks.js';
+import { LAYER_NOW, LAYER_SHARED, LAYER_THEN } from './world/layers.js';
 import { createEndCard } from './ui/endCard.js';
 import { createShiftSystem } from './world/shift.js';
 import { createShiftBleed } from './world/bleedGhosts.js';
@@ -55,10 +32,10 @@ import { createCinematicDirector } from './cinematics/director.js';
 import { CUTSCENES, sceneVoiceIds } from './cinematics/scenes.js';
 import { createSceneFx } from './cinematics/sceneFx.js';
 import { hitStopSeconds, tetherTrauma } from './viewmodel/feelConfig.js';
-import { createIntroStage } from './cinematics/introSet.js';
-import { loadBaseKit } from './world/sealing/baseKit.js';
-import { buildPodBaySection } from './world/sealing/podBay.js';
 import { createDebugHook } from './debug/hook.js';
+import { createLoadingScreen } from './ui/loadingScreen.js';
+import { bindContextRecovery } from './render/contextRecovery.js';
+import { releaseSceneCanvases } from './render/canvasMemory.js';
 
 const params = new URLSearchParams(window.location.search);
 const isTestMode = params.get('test') === '1';
@@ -70,11 +47,15 @@ const MISSION_STORAGE_KEY = 'sh-mission'; // last mission played, so a reload co
 const isSandboxMode = params.get('sandbox') === '1';
 // Cutscenes: off in ?test=1 sandbox runs unless ?cutscenes=1, and off everywhere with ?nocutscenes=1.
 const cutscenesEnabled = params.get('nocutscenes') !== '1' && (!isTestMode || params.get('cutscenes') === '1');
-const startInMission = MISSION_IDS.includes(missionParam) || (!isTestMode && !isSandboxMode);
+// ?mission= still enters that mission before ready. The title screen itself builds no world.
+const startInMission = MISSION_IDS.includes(missionParam);
+const startInSandbox = isTestMode && !startInMission;
 
 const canvas = document.getElementById('viewport');
-const loadingScreen = document.getElementById('loading-screen');
-const loadingStatus = document.getElementById('loading-status');
+const loadingScreenEl = document.getElementById('loading-screen');
+const loading = createLoadingScreen();
+const contextLostEl = document.getElementById('context-lost');
+const contextLostStatus = document.getElementById('context-lost-status');
 const playOverlay = document.getElementById('play-overlay');
 const playCta = document.getElementById('play-cta');
 const playStatus = document.getElementById('play-status');
@@ -276,8 +257,7 @@ const input = createInput({
     // A pad starts straight away, so the sound step is over: pause must offer Play, not sound.
     titleAwaitingSound = false;
     titleSoundStarted = false;
-    commitMissionPick();
-    resumePlay('gamepad');
+    commitMissionPick().then(() => resumePlay('gamepad'));
   },
 });
 
@@ -325,22 +305,24 @@ function syncCampaignPanel() {
 }
 syncCampaignPanel();
 
-function commitMissionPick() {
-  if (missionPick.pending) startMission(missionPick.selected, { fresh: missionPick.finished && missionPick.selected === missionPick.loaded });
+async function commitMissionPick() {
+  if (missionPick.pending || missionPick.loaded !== missionPick.selected) {
+    await startMission(missionPick.selected, { fresh: missionPick.finished && missionPick.selected === missionPick.loaded });
+  }
   missionPick.inRun = true;
 }
 
-/** Makes a level the world: what is drawn, collided with, lit and fogged. The others stay loaded but hidden. */
+/** Makes a level the world: what is drawn, collided with, lit and fogged. */
 function enterLevel(id) {
   const next = levels[id];
-  if (!next || level === next) return;
+  if (!next) return;
   const inMerrow = id === 'sealing';
   level = next;
-  levels.sealing.root.visible = inMerrow;
-  levels.scrubber.setVisible(id === 'scrubber');
-  levels.spine.setVisible(id === 'spine');
-  levels.harbour.setVisible(id === 'harbour');
-  levels.recovery.setVisible(id === 'recovery');
+  if (levels.sealing?.root) levels.sealing.root.visible = inMerrow;
+  levels.scrubber?.setVisible(id === 'scrubber');
+  levels.spine?.setVisible(id === 'spine');
+  levels.harbour?.setVisible(id === 'harbour');
+  levels.recovery?.setVisible(id === 'recovery');
   recoveryFx?.setVisible(id === 'recovery');
   dressing?.setAway(inMerrow ? null : next.fogVolumes, next.fogLook ?? null);
   post.setLook(next.postLook ?? null);
@@ -349,11 +331,369 @@ function enterLevel(id) {
   lighting?.invalidateShadows?.();
 }
 
+const yieldFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+let missionLoad = Promise.resolve();
+let worldKit = null;
+let introStage = null;
+let soldierAsset = null;
+let loadedWorldId = null;
+let sealingSpawns = null;
+
+const stageProxy = {
+  load: (...args) => introStage?.load?.(...args),
+  begin: (...args) => introStage?.begin?.(...args),
+  show: (...args) => introStage?.show?.(...args),
+  update: (...args) => introStage?.update?.(...args),
+  end: (...args) => introStage?.end?.(...args),
+  setWarmupVisible: (...args) => introStage?.setWarmupVisible?.(...args),
+};
+
+async function ensureSharedCombat() {
+  if (enemies) return;
+  loading.setProgress(0.18, 'Loading soldiers and weapons...');
+  const samplesReady = audio.preload();
+  const [loadedLighting, loadedViewmodel, , soldier] = await Promise.all([
+    lighting ? Promise.resolve(lighting) : createLightingRig({ renderer, scene, vmScene, settings }),
+    viewmodel ? Promise.resolve(viewmodel) : createViewmodel({ vmScene, vmCamera, renderer, initialTimeline: appState.timeline, quality: settings.quality }),
+    samplesReady,
+    soldierAsset ? Promise.resolve(soldierAsset) : loadSoldierModel({ height: ENEMY_TUNING.height, quality: settings.quality }),
+  ]);
+  lighting = loadedLighting;
+  viewmodel = loadedViewmodel;
+  soldierAsset = soldier;
+  atmosphere ??= createAtmosphere({ scene, settings });
+  atmosphere.resize(window.innerHeight || 720, Math.min(window.devicePixelRatio || 1, settings.getMaxPixelRatio()));
+  targets ??= createTargets({ scene });
+  fx ??= createCombatFx({ scene, vmScene, camera, vmCamera, lighting, viewmodel });
+  enemies ??= createEnemies({
+    scene,
+    getLevel: () => level,
+    player,
+    fx,
+    audio,
+    events,
+    soldierAsset,
+    quality: settings.quality,
+  });
+  pickups ??= createPickups({ scene, player, weapon, audio, events, createWeaponModel: viewmodel.createWorldModel });
+  weapon.attachViewmodel(viewmodel);
+  sceneFx ??= createSceneFx({
+    scenes: CUTSCENES,
+    scene,
+    post,
+    lighting,
+    fx,
+    getTimeline: () => appState.timeline,
+    getTier: () => settings.quality,
+  });
+  cine ??= createCinematicDirector({
+    stage: stageProxy,
+    sceneFx,
+    camera,
+    cameraRig,
+    player,
+    vmScene,
+    hud,
+    input,
+    audio,
+    settings,
+    getEnemies: () => enemies,
+    isPlaying: () => appState.playing || appState.testMode,
+    enabled: cutscenesEnabled,
+  });
+}
+
+async function ensureKit() {
+  if (worldKit) return worldKit;
+  const { buildLevelMerrow } = await import('./world/levelMerrow.js');
+  worldKit = await buildLevelMerrow({ renderer, scene, settings, kitOnly: true });
+  return worldKit;
+}
+
+function disposeWorld(id) {
+  if (!id) return;
+  if (id === 'sealing') {
+    dressing?.dispose?.();
+    dressing = null;
+    introStage = null;
+    levels.sealing?.dispose?.();
+    levels.sealing = null;
+  } else {
+    levels[id]?.dispose?.();
+    levels[id] = null;
+  }
+  if (id === 'recovery') {
+    recoveryFx?.dispose?.();
+    recoveryFx = null;
+  }
+  missions[id] = null;
+  if (loadedWorldId === id) loadedWorldId = null;
+  if (level && levels[id] == null) {
+    level = null;
+    activeCollision = null;
+  }
+}
+
+async function buildMissionWorld(id) {
+  if (loadedWorldId === id && levels[id]) return levels[id];
+  if (loadedWorldId && loadedWorldId !== id) {
+    loading.setProgress(0.22, 'Clearing the last mission...');
+    disposeWorld(loadedWorldId);
+    if (id === 'sealing' || loadedWorldId === 'sealing') {
+      worldKit?.dispose?.();
+      worldKit = null;
+    }
+    await yieldFrame();
+  }
+
+  loading.setProgress(0.3, 'Loading mission code...');
+  await ensureSharedCombat();
+  await yieldFrame();
+
+  if (id === 'sealing') {
+    loading.setProgress(0.4, 'Building Merrow...');
+    const [
+      { buildLevelMerrow },
+      { buildRationCorridorSection },
+      { buildPodBaySection },
+      { buildThenArcadeSection },
+      { buildThenMarketSection },
+      harbourWorks,
+      { loadBaseKit },
+      { createLevelDressing },
+      { createIntroStage },
+      { createSealingMission },
+    ] = await Promise.all([
+      import('./world/levelMerrow.js'),
+      import('./world/sealing/rationCorridor.js'),
+      import('./world/sealing/podBay.js'),
+      import('./world/sealing/thenArcade.js'),
+      import('./world/sealing/thenMarket.js'),
+      import('./world/sealing/harbourWorks.js'),
+      import('./world/sealing/baseKit.js'),
+      import('./world/levelDressing.js'),
+      import('./cinematics/introSet.js'),
+      import('./mission/sealing.js'),
+    ]);
+    await loadBaseKit();
+    const { buildHarbourWorksSection } = harbourWorks;
+    const loadedLevel = await buildLevelMerrow({
+      renderer,
+      scene,
+      settings,
+      extensions: [buildRationCorridorSection, buildPodBaySection, buildThenArcadeSection, buildThenMarketSection, buildHarbourWorksSection],
+    });
+    levels.sealing = loadedLevel;
+    worldKit = loadedLevel;
+    level = loadedLevel;
+    loadedWorldId = 'sealing';
+    await yieldFrame();
+    loading.setProgress(0.55, 'Dressing Merrow...');
+    dressing = await createLevelDressing({
+      renderer,
+      scene,
+      camera,
+      level: loadedLevel,
+      post,
+      audio,
+      settings,
+      onBeforeDepthExtra: () => {
+        enemies?.setDepthProxy?.(true);
+        level?.extensions?.['sealing-pod']?.setDepthProxy?.(true);
+      },
+      onAfterDepthExtra: () => {
+        enemies?.setDepthProxy?.(false);
+        level?.extensions?.['sealing-pod']?.setDepthProxy?.(false);
+      },
+    });
+    loadedLevel.extensions['sealing-pod']?.setQuality(settings.quality);
+    introStage = createIntroStage({ scene, lighting, getTier: () => settings.quality });
+    if (cutscenesEnabled) await introStage.load();
+    sealingSpawns = harbourWorks;
+    missions.sealing = createSealingMission({ ...missionDeps(), cutscenes: cine, level: loadedLevel });
+    applyTimeline(1, { renderNow: false });
+    dressing.captureReflections();
+    applyTimeline(0, { renderNow: false });
+    return loadedLevel;
+  }
+
+  const kit = await ensureKit();
+  await yieldFrame();
+  if (id === 'scrubber') {
+    loading.setProgress(0.45, 'Building the Scrubber Halls...');
+    const [{ buildScrubberLevel }, { createScrubberMission }] = await Promise.all([
+      import('./world/scrubber/scrubberLevel.js'),
+      import('./mission/scrubberHalls.js'),
+    ]);
+    levels.scrubber = buildScrubberLevel({ scene, kit, quality: settings.quality });
+    missions.scrubber = createScrubberMission({ ...missionDeps(), cutscenes: cine, level: levels.scrubber });
+  } else if (id === 'spine') {
+    loading.setProgress(0.45, 'Building the Spine...');
+    const [{ buildSpineLevel }, { createSpineMission }] = await Promise.all([
+      import('./world/spine/spineLevel.js'),
+      import('./mission/spine.js'),
+    ]);
+    levels.spine = buildSpineLevel({ scene, kit, quality: settings.quality });
+    missions.spine = createSpineMission({ ...missionDeps(), cutscenes: cine, level: levels.spine });
+  } else if (id === 'harbour') {
+    loading.setProgress(0.45, 'Building Old Harbour...');
+    const [{ buildHarbourLevel }, { createHarbourMission }] = await Promise.all([
+      import('./world/harbour/harbourLevel.js'),
+      import('./mission/harbour.js'),
+    ]);
+    levels.harbour = buildHarbourLevel({ scene, kit, quality: settings.quality, settings, audio, getTimeline: () => appState.timeline, getHazard: () => lighting?.hazard ?? 0 });
+    missions.harbour = createHarbourMission({ ...missionDeps(), level: levels.harbour });
+  } else if (id === 'recovery') {
+    loading.setProgress(0.45, 'Building Recovery...');
+    const [{ buildRecoveryLevel }, { createRecoveryMission }, { createRecoveryFx }] = await Promise.all([
+      import('./world/recovery/recoveryLevel.js'),
+      import('./mission/recovery.js'),
+      import('./fx/recoveryFx.js'),
+    ]);
+    levels.recovery = buildRecoveryLevel({ scene, kit, quality: settings.quality });
+    recoveryFx = createRecoveryFx({ scene, settings });
+    recoveryFx.setVisible(false);
+    missions.recovery = createRecoveryMission({ ...missionDeps(), cutscenes: cine, level: levels.recovery, recoveryFx });
+  }
+  loadedWorldId = id;
+  return levels[id];
+}
+
+function missionDeps() {
+  return {
+    player,
+    cameraRig,
+    weapon,
+    targets,
+    enemies,
+    pickups,
+    shift,
+    hud,
+    lighting,
+    post,
+    time,
+    audio,
+    events,
+    input,
+    applyTimeline,
+    getTimeline: () => appState.timeline,
+    getCollision: () => activeCollision,
+    onComplete: showEndCard,
+  };
+}
+
+async function warmMission(id) {
+  loading.setProgress(0.62, 'Warming shaders...');
+  appState.warmup = await warmupRenderer({
+    renderer,
+    scene,
+    camera,
+    vmScene,
+    vmCamera,
+    post,
+    lighting,
+    onProgress(p, text) {
+      loading.setProgress(0.62 + p * 0.3, text);
+    },
+    beforeWarmup() {
+      shift.setWarmupVisible(true, camera);
+      shiftBleed.setWarmupVisible(true, camera);
+      post.uniforms.uPushback.value = 0.5;
+      viewmodel?.setWarmupVisible(true);
+      fx?.setWarmupVisible(true, camera);
+      enemies?.setWarmupVisible(true, camera);
+      pickups?.setWarmupVisible(true, camera);
+      level?.extensions?.['sealing-pod']?.setWarmupVisible(true);
+      level?.extensions?.['sealing-s2']?.setWarmupVisible?.(true);
+      level?.extensions?.['sealing-s3']?.setWarmupVisible?.(true);
+      level?.extensions?.['sealing-s4']?.setWarmupVisible?.(true);
+      if (cutscenesEnabled) introStage?.setWarmupVisible?.(true, camera);
+      sceneFx?.setWarmupVisible(true);
+      levels[id]?.setWarmupVisible?.(true);
+      if (id === 'recovery') recoveryFx?.setWarmupVisible(true, camera);
+      post.uniforms.uFlash.value = 0.12;
+      post.uniforms.uSweepIntensity.value = 0.5;
+      post.uniforms.uSweepProgress.value = 0.5;
+      post.uniforms.uShockwaveProgress.value = 0.45;
+      post.uniforms.uShockwaveStrength.value = 0.85;
+      post.uniforms.uSurgeProgress.value = 0.4;
+      post.uniforms.uSurgeIntensity.value = 0.85;
+      post.uniforms.uTickStep.value = 0.25;
+      post.uniforms.uTickStepDecay.value = 0.6;
+    },
+    afterWarmup() {
+      shift.setWarmupVisible(false, camera);
+      shiftBleed.setWarmupVisible(false, camera);
+      post.uniforms.uPushback.value = 0;
+      viewmodel?.setWarmupVisible(false);
+      fx?.setWarmupVisible(false, camera);
+      enemies?.setWarmupVisible(false, camera);
+      pickups?.setWarmupVisible(false);
+      level?.extensions?.['sealing-pod']?.setWarmupVisible(false);
+      level?.extensions?.['sealing-s2']?.setWarmupVisible?.(false);
+      level?.extensions?.['sealing-s3']?.setWarmupVisible?.(false);
+      level?.extensions?.['sealing-s4']?.setWarmupVisible?.(false);
+      if (cutscenesEnabled) introStage?.setWarmupVisible?.(false, camera);
+      sceneFx?.setWarmupVisible(false);
+      levels[id]?.setWarmupVisible?.(false);
+      if (id === 'recovery') recoveryFx?.setWarmupVisible(false, camera);
+      post.uniforms.uFlash.value = 0.0;
+      post.uniforms.uSweepIntensity.value = 0.0;
+      post.uniforms.uSweepProgress.value = 0.0;
+      post.uniforms.uShockwaveProgress.value = 0.0;
+      post.uniforms.uShockwaveStrength.value = 0.0;
+      post.uniforms.uSurgeProgress.value = 0.0;
+      post.uniforms.uSurgeIntensity.value = 0.0;
+      post.uniforms.uTickStep.value = 0.0;
+      post.uniforms.uTickStepDecay.value = 0.0;
+    },
+    warmFrames: 2,
+  });
+
+  if (id !== 'sealing' && levels[id]) {
+    let views = [[1, lighting.zone], [0, lighting.zone]];
+    if (id === 'scrubber') views = [[1, 'scrubber-core'], [0, 'scrubber-core'], [0, 'scrubber-gallery']];
+    if (id === 'spine') {
+      views = ['spine-atrium', 'spine-shaft', 'spine-spillway', 'spine-crown'].flatMap((zone) => [[1, zone], [0, zone]]);
+    }
+    if (id === 'harbour') {
+      const { HARBOUR_LIGHT_ZONES } = await import('./world/harbour/layout.js');
+      views = HARBOUR_LIGHT_ZONES.flatMap((zone) => [[1, zone], [0, zone]]);
+    }
+    if (id === 'recovery') {
+      const { RECOVERY_ZONES } = await import('./world/recovery/layout.js');
+      views = RECOVERY_ZONES.flatMap((zone) => [[1, zone], [0, zone]]);
+    }
+    const { x, y, z } = levels[id].spawn;
+    enterLevel(id);
+    levels[id].setWarmupVisible?.(true);
+    if (id === 'recovery') recoveryFx?.setWarmupVisible(true, camera);
+    camera.position.set(x, y + 1.6, z);
+    camera.rotation.set(0, -Math.PI / 2, 0);
+    camera.updateMatrixWorld(true);
+    const zones = views.length ? views : [[1, lighting.zone], [0, lighting.zone]];
+    for (const [t, shadowZone] of zones) {
+      if (shadowZone) lighting.setZone(shadowZone);
+      applyTimelineSwap(t);
+      post.setTimeline(t);
+      lighting.invalidateShadows();
+      post.render(1 / 60);
+      await yieldFrame();
+    }
+    levels[id].setWarmupVisible?.(false);
+    if (id === 'recovery') recoveryFx?.setWarmupVisible(false, camera);
+  }
+
+  post.resetTemporalHistory();
+  releaseSceneCanvases(scene, renderer);
+  releaseSceneCanvases(vmScene, renderer);
+}
+
 /**
- * Loads a mission in place (every level is built and warmed at boot, so there is no loading screen).
+ * Loads a mission, building and warming only that world.
  * `fresh` ignores and clears the saved checkpoint.
  */
-function startMission(id, { fresh = false, useSavedCheckpoint = true, renderNow = false } = {}) {
+function beginLoadedMission(id, { fresh = false, useSavedCheckpoint = true, renderNow = false } = {}) {
   if (!missions[id]) return null;
   cine?.reset();
   if (mission?.isActive) mission.stop({ restoreSandbox: false });
@@ -380,6 +720,8 @@ function startMission(id, { fresh = false, useSavedCheckpoint = true, renderNow 
   }
   hud?.setThenDate(THEN_DATES[id] ?? null);
   audio.preloadVoices?.(MISSION_VOICES[id]);
+  player.teleport(level.spawn.x, level.spawn.y, level.spawn.z, level.spawn.yaw, level.spawn.pitch, activeCollision);
+  cameraRig.snap(player);
   const state = mission.start({ fresh, useSavedCheckpoint, renderNow });
   const { shotsFired, hits } = weapon.getState();
   run = { full: state?.stepIndex === 0, shotsFired, hits };
@@ -387,15 +729,33 @@ function startMission(id, { fresh = false, useSavedCheckpoint = true, renderNow 
   return state;
 }
 
+async function startMission(id, { fresh = false, useSavedCheckpoint = true, renderNow = false } = {}) {
+  if (!MISSION_IDS.includes(id)) return null;
+  if (loadedWorldId === id && missions[id]) return beginLoadedMission(id, { fresh, useSavedCheckpoint, renderNow });
+  const runLoad = async () => {
+    loading.show(`Loading mission ${MISSION_IDS.indexOf(id) + 1}...`);
+    appState.playing = false;
+    cine?.reset();
+    if (mission?.isActive) mission.stop({ restoreSandbox: false });
+    await buildMissionWorld(id);
+    await warmMission(id);
+    const state = beginLoadedMission(id, { fresh, useSavedCheckpoint, renderNow });
+    loading.hide();
+    return state;
+  };
+  missionLoad = missionLoad.then(runLoad, runLoad);
+  return missionLoad;
+}
+
 /** What the 2411 clock reads, where it is not the day of the Sealing. */
 const THEN_DATES = { spine: '1 OCT 2411', harbour: '19 OCT 2411', recovery: '4 OCT 2411' };
 
 const MISSION_VOICES = {
   sealing: [...sceneVoiceIds(CUTSCENES.sendoff), ...sceneVoiceIds(CUTSCENES.outro)],
-  scrubber: [...SCRUBBER_VOICE_IDS, ...sceneVoiceIds(CUTSCENES.l2_outro)],
-  spine: [...SPINE_VOICE_IDS, ...sceneVoiceIds(CUTSCENES.l3_outro)],
-  harbour: HARBOUR_VOICE_IDS,
-  recovery: [...RECOVERY_VOICE_IDS, ...sceneVoiceIds(CUTSCENES.l5_outro)],
+  scrubber: ['l2_wren_intro', 'l2_wren_shift_hint', 'l2_voss_stalker', 'l2_wren_core', 'l2_wren_purge', 'l2_wren_clear', ...sceneVoiceIds(CUTSCENES.l2_outro)],
+  spine: ['l3_wren_intro', 'l3_wren_shaft', 'l3_voss_spine', 'l3_wren_spillway', 'l3_wren_crown', 'l3_wren_extract', ...sceneVoiceIds(CUTSCENES.l3_outro)],
+  harbour: ['l4_wren_intro', 'l4_wren_rail', 'l4_wren_docks', 'l4_voss_harbour', 'l4_wren_lock', 'l4_wren_sluice', 'l4_wren_drain', 'l4_garrick_breach', 'l4_wren_extract'],
+  recovery: ['l5_wren_intro', 'l5_sato_lab', 'l5_wren_kestrel', 'l5_garrick_tethers', 'l5_okafor_followed', 'l5_okafor_snap', 'l5_brandt_steam', 'l5_brandt_lock', 'l5_sato_core', 'l5_log_transit', 'l5_sato_redacted', 'l5_garrick_hold', 'l5_wren_blackout', 'l5_sato_copied', 'l5_okafor_lift', ...sceneVoiceIds(CUTSCENES.l5_outro)],
 };
 
 const END_CARDS = {
@@ -468,8 +828,10 @@ function onEndCardAction(action) {
     hud?.sync();
     return;
   }
-  startMission(action === 'next' ? nextMission() : missionPick.loaded, { fresh: true });
-  if (!appState.testMode) resumePlay(input.activeDevice);
+  if (!appState.testMode && input.activeDevice === 'kbm') input.requestLock();
+  startMission(action === 'next' ? nextMission() : missionPick.loaded, { fresh: true }).then(() => {
+    if (!appState.testMode) resumePlay(input.activeDevice);
+  });
 }
 
 /** The end of a mission: stop play and show its end card. */
@@ -1318,9 +1680,12 @@ function handleOverlayActivate() {
     lastOverlayPointerType === 'touch' ||
     (lastOverlayPointerType !== 'mouse' && input.isTouchDevice);
   lastOverlayPointerType = null;
+  const device = isTouchTap ? 'touch' : 'kbm';
+  // Pointer lock and fullscreen must start inside the gesture; mission load is async.
+  if (device === 'kbm') input.requestLock();
+  else if (device === 'touch') tryFullscreenLandscape();
 
-  commitMissionPick();
-  resumePlay(isTouchTap ? 'touch' : 'kbm');
+  commitMissionPick().then(() => resumePlay(device));
 }
 
 /** Mobile browsers move a near miss onto the closest button; true when the finger was really on this one. */
@@ -1394,7 +1759,23 @@ const LATER_ENDINGS = {
  * real mission flow, 'l2-outro', 'l3-outro' and 'l5-outro' the endings of levels 2, 3 and 5, 'scrubber' or 'scrubber:<step>' loads level 2,
  * 'spine:<step>' level 3, 'harbour:<step>' level 4, 'recovery:<step>' level 5, 'sealing:<step>' level 1.
  */
+function jumpMissionId(target) {
+  const [id] = String(target).split(':');
+  if (MISSION_IDS.includes(id)) return id;
+  if (LATER_ENDINGS[id]) return LATER_ENDINGS[id].mission;
+  if (['sendoff', 'outro', 'l1-end'].includes(id)) return 'sealing';
+  return null;
+}
+
 function jumpTo(target) {
+  const needed = jumpMissionId(target);
+  if (needed && (loadedWorldId !== needed || !missions[needed])) {
+    return Promise.resolve(startMission(needed, { fresh: true })).then(() => jumpNow(target));
+  }
+  return jumpNow(target);
+}
+
+function jumpNow(target) {
   const [id, stepId] = String(target).split(':');
   if (MISSION_IDS.includes(id)) {
     startMission(id, { fresh: true });
@@ -1416,6 +1797,7 @@ function jumpTo(target) {
   startMission('sealing', { fresh: true });
   run.full = false;
   cine.setEnabled(true);
+  const { S4_SPAWNS, S4_TRIGGERS } = sealingSpawns;
   const place = (sp) => {
     player.teleport(sp.x, sp.y, sp.z, sp.yaw, sp.pitch, activeCollision);
     cameraRig.snap(player);
@@ -1476,209 +1858,35 @@ function getBootMission() {
   return 'sealing';
 }
 
-/**
- * Draws levels 2 to 5 once per era behind the loading card, so switching to them uploads and compiles
- * nothing. Each zone has its own shadow frustum, and which casters fall in it decides the depth programs.
- */
-const WARM_VIEWS = {
-  scrubber: [[1, 'scrubber-core'], [0, 'scrubber-core'], [0, 'scrubber-gallery']],
-  spine: ['spine-atrium', 'spine-shaft', 'spine-spillway', 'spine-crown'].flatMap((zone) => [[1, zone], [0, zone]]),
-  harbour: HARBOUR_LIGHT_ZONES.flatMap((zone) => [[1, zone], [0, zone]]),
-  recovery: RECOVERY_ZONES.flatMap((zone) => [[1, zone], [0, zone]]),
-};
-function warmLaterLevels() {
-  const era = appState.timeline;
-  const zone = lighting.zone;
-  for (const [id, views] of Object.entries(WARM_VIEWS)) {
-    const { x, y, z } = levels[id].spawn;
-    enterLevel(id);
-    levels[id].setWarmupVisible(true);
-    if (id === 'recovery') recoveryFx.setWarmupVisible(true, camera);
-    camera.position.set(x, y + 1.6, z);
-    camera.rotation.set(0, -Math.PI / 2, 0);
-    camera.updateMatrixWorld(true);
-    for (const [t, shadowZone] of views) {
-      lighting.setZone(shadowZone);
-      applyTimelineSwap(t);
-      post.setTimeline(t);
-      lighting.invalidateShadows();
-      post.render(1 / 60);
-    }
-    levels[id].setWarmupVisible(false);
-    if (id === 'recovery') recoveryFx.setWarmupVisible(false, camera);
-  }
-  enterLevel('sealing');
-  lighting.setZone(zone);
-  applyTimeline(era);
-  cameraRig.snap(player);
-}
-
-// Bootstrap: load HDRIs, PBR textures, Merrow block, and authored arms GLB, warm shaders, then start loop.
+// Bootstrap: title first. A mission world is built only when that mission starts.
 async function boot() {
-  loadingStatus.textContent = 'Loading environments, Merrow block, and arms...';
+  loading.show('Starting...');
+  loading.setProgress(0.08, 'Starting audio and renderer...');
 
-  // The context exists as soon as preload() is called; decoding works before any gesture.
-  const samplesReady = audio.preload();
+  bindContextRecovery({
+    canvas,
+    onLost() {
+      contextLostEl?.classList.remove('hidden');
+      if (contextLostStatus) contextLostStatus.textContent = 'The GPU reset the picture. Restoring...';
+      loop?.stop?.();
+    },
+    onRestored() {
+      if (contextLostStatus) contextLostStatus.textContent = 'Restored. Reloading the mission...';
+      window.location.reload();
+    },
+  });
+
+  audio.preload();
   if (cutscenesEnabled) {
-    // Not awaited: the intro should have its sound ready, without holding up the Play screen.
     audio.preloadScore();
     audio.preloadVoices(sceneVoiceIds(CUTSCENES.intro));
   }
 
-  const [loadedLighting, loadedLevel, loadedViewmodel, , soldierAsset] = await Promise.all([
-    createLightingRig({ renderer, scene, vmScene, settings }),
-    // Extensions build synchronously, so the base kit models load first.
-    loadBaseKit().then(() =>
-      buildLevelMerrow({
-        renderer,
-        scene,
-        settings,
-        extensions: [buildRationCorridorSection, buildPodBaySection, buildThenArcadeSection, buildThenMarketSection, buildHarbourWorksSection],
-      })
-    ),
-    createViewmodel({ vmScene, vmCamera, renderer, initialTimeline: appState.timeline, quality: settings.quality }),
-    samplesReady,
-    // Animated enemy soldier GLB; resolves null on failure so enemies fall back to primitives.
-    loadSoldierModel({ height: ENEMY_TUNING.height, quality: settings.quality }),
-  ]);
+  loading.setProgress(0.2, 'Loading lights and viewmodel...');
+  await ensureSharedCombat();
+  await yieldFrame();
 
-  lighting = loadedLighting;
-  level = loadedLevel;
-  levels.sealing = loadedLevel;
-  viewmodel = loadedViewmodel;
-  // Levels 2 to 5 borrow level 1's textures, materials and batcher; they stay hidden until played.
-  levels.scrubber = buildScrubberLevel({ scene, kit: loadedLevel, quality: settings.quality });
-  levels.spine = buildSpineLevel({ scene, kit: loadedLevel, quality: settings.quality });
-  levels.harbour = buildHarbourLevel({ scene, kit: loadedLevel, quality: settings.quality, settings, audio, getTimeline: () => appState.timeline, getHazard: () => lighting?.hazard ?? 0 });
-  levels.recovery = buildRecoveryLevel({ scene, kit: loadedLevel, quality: settings.quality });
-  recoveryFx = createRecoveryFx({ scene, settings });
-  recoveryFx.setVisible(false);
-  activeCollision = level.collision.then;
-
-  // Blender prop dressing, storm, fire, fog and reflections (before warmup so shaders compile once).
-  dressing = await createLevelDressing({
-    renderer,
-    scene,
-    camera,
-    level,
-    post,
-    audio,
-    settings,
-    onBeforeDepthExtra: () => {
-      enemies?.setDepthProxy?.(true);
-      level?.extensions?.['sealing-pod']?.setDepthProxy?.(true);
-      if (level !== levels.sealing) level.setDepthProxy(true);
-      recoveryFx?.setDepthProxy(true);
-    },
-    onAfterDepthExtra: () => {
-      enemies?.setDepthProxy?.(false);
-      level?.extensions?.['sealing-pod']?.setDepthProxy?.(false);
-      levels.scrubber?.setDepthProxy(false);
-      levels.spine?.setDepthProxy(false);
-      levels.harbour?.setDepthProxy(false);
-      levels.recovery?.setDepthProxy(false);
-      recoveryFx?.setDepthProxy(false);
-    },
-  });
-
-  // Build lightweight per-timeline atmosphere (THEN drifting petals, NOW dust motes, lamp light cards).
-  atmosphere = createAtmosphere({ scene, settings });
-  atmosphere.resize(
-    window.innerHeight || 720,
-    Math.min(window.devicePixelRatio || 1, settings.getMaxPixelRatio())
-  );
-
-  // Build reactive range targets, pooled combat FX, and 6 salvage-crew enemies (4 NOW, 2 THEN).
-  targets = createTargets({ scene });
-  fx = createCombatFx({ scene, vmScene, camera, vmCamera, lighting, viewmodel });
-  enemies = createEnemies({
-    scene,
-    getLevel: () => level,
-    player,
-    fx,
-    audio,
-    events,
-    soldierAsset,
-    quality: settings.quality,
-  });
-  pickups = createPickups({ scene, player, weapon, audio, events, createWeaponModel: viewmodel.createWorldModel });
-  weapon.attachViewmodel(viewmodel);
-
-  level.extensions['sealing-pod']?.setQuality(settings.quality);
-  const introStage = createIntroStage({ scene, lighting, getTier: () => settings.quality });
-  if (cutscenesEnabled) await introStage.load();
-
-  // Cutscene effects (flash, lamps, sparks, steam, wreck fires). Built hidden here so they warm up with the rest.
-  sceneFx = createSceneFx({
-    scenes: CUTSCENES,
-    scene,
-    post,
-    lighting,
-    fx,
-    getTimeline: () => appState.timeline,
-    getTier: () => settings.quality,
-  });
-
-  cine = createCinematicDirector({
-    stage: introStage,
-    sceneFx,
-    camera,
-    cameraRig,
-    player,
-    vmScene,
-    hud,
-    input,
-    audio,
-    settings,
-    getEnemies: () => enemies,
-    isPlaying: () => appState.playing || appState.testMode,
-    enabled: cutscenesEnabled,
-  });
-
-  const missionDeps = {
-    player,
-    cameraRig,
-    weapon,
-    targets,
-    enemies,
-    pickups,
-    shift,
-    hud,
-    lighting,
-    post,
-    time,
-    audio,
-    events,
-    input,
-    applyTimeline,
-    getTimeline: () => appState.timeline,
-    getCollision: () => activeCollision,
-    onComplete: showEndCard,
-  };
-  missions.sealing = createSealingMission({ ...missionDeps, cutscenes: cine, level: levels.sealing });
-  missions.scrubber = createScrubberMission({ ...missionDeps, cutscenes: cine, level: levels.scrubber });
-  missions.spine = createSpineMission({ ...missionDeps, cutscenes: cine, level: levels.spine });
-  missions.harbour = createHarbourMission({ ...missionDeps, level: levels.harbour });
-  missions.recovery = createRecoveryMission({ ...missionDeps, cutscenes: cine, level: levels.recovery, recoveryFx });
-  mission = missions.sealing;
-
-  player.teleport(
-    level.spawn.x,
-    level.spawn.y,
-    level.spawn.z,
-    level.spawn.yaw,
-    level.spawn.pitch,
-    activeCollision
-  );
-  cameraRig.snap(player);
-
-  // Capture the reflection probes under NOW lighting, then start in THEN (2411).
-  applyTimeline(1, { renderNow: false });
-  dressing.captureReflections();
-  applyTimeline(0, { renderNow: false });
-
-  loadingStatus.textContent = 'Warming shaders and post pipeline...';
-
+  loading.setProgress(0.55, 'Warming the title screen...');
   appState.warmup = await warmupRenderer({
     renderer,
     scene,
@@ -1687,73 +1895,25 @@ async function boot() {
     vmCamera,
     post,
     lighting,
-    beforeWarmup() {
-      shift.setWarmupVisible(true, camera);
-      shiftBleed.setWarmupVisible(true, camera);
-      post.uniforms.uPushback.value = 0.5;
-      viewmodel?.setWarmupVisible(true);
-      fx?.setWarmupVisible(true, camera);
-      enemies?.setWarmupVisible(true, camera);
-      pickups?.setWarmupVisible(true, camera);
-      level?.extensions?.['sealing-pod']?.setWarmupVisible(true);
-      level?.extensions?.['sealing-s2']?.setWarmupVisible?.(true);
-      level?.extensions?.['sealing-s3']?.setWarmupVisible?.(true);
-      level?.extensions?.['sealing-s4']?.setWarmupVisible?.(true);
-      if (cutscenesEnabled) introStage.setWarmupVisible(true, camera);
-      sceneFx.setWarmupVisible(true);
-      post.uniforms.uFlash.value = 0.12;
-      post.uniforms.uSweepIntensity.value = 0.5;
-      post.uniforms.uSweepProgress.value = 0.5;
-      post.uniforms.uShockwaveProgress.value = 0.45;
-      post.uniforms.uShockwaveStrength.value = 0.85;
-      post.uniforms.uSurgeProgress.value = 0.4;
-      post.uniforms.uSurgeIntensity.value = 0.85;
-      post.uniforms.uTickStep.value = 0.25;
-      post.uniforms.uTickStepDecay.value = 0.6;
-    },
-    afterWarmup() {
-      shift.setWarmupVisible(false, camera);
-      shiftBleed.setWarmupVisible(false, camera);
-      post.uniforms.uPushback.value = 0;
-      viewmodel?.setWarmupVisible(false);
-      fx?.setWarmupVisible(false, camera);
-      enemies?.setWarmupVisible(false, camera);
-      pickups?.setWarmupVisible(false);
-      level?.extensions?.['sealing-pod']?.setWarmupVisible(false);
-      level?.extensions?.['sealing-s2']?.setWarmupVisible?.(false);
-      level?.extensions?.['sealing-s3']?.setWarmupVisible?.(false);
-      level?.extensions?.['sealing-s4']?.setWarmupVisible?.(false);
-      if (cutscenesEnabled) introStage.setWarmupVisible(false, camera);
-      sceneFx.setWarmupVisible(false);
-      post.uniforms.uFlash.value = 0.0;
-      post.uniforms.uSweepIntensity.value = 0.0;
-      post.uniforms.uSweepProgress.value = 0.0;
-      post.uniforms.uShockwaveProgress.value = 0.0;
-      post.uniforms.uShockwaveStrength.value = 0.0;
-      post.uniforms.uSurgeProgress.value = 0.0;
-      post.uniforms.uSurgeIntensity.value = 0.0;
-      post.uniforms.uTickStep.value = 0.0;
-      post.uniforms.uTickStepDecay.value = 0.0;
+    onProgress(p, text) {
+      loading.setProgress(0.55 + p * 0.3, text);
     },
     warmFrames: 2,
   });
 
-  warmLaterLevels();
-
-  // Clear warmup AO history before the first live frame.
-  post.resetTemporalHistory();
   audio.unlock();
-
-  // Set piece samples load in the background; until they are in, the synthesized sounds stand in.
   audio.preloadStings?.();
-
-  // Start the mission from ?mission=, else the last one played; keep ?test=1 in the Merrow sandbox.
-  if (startInMission) startMission(getBootMission());
-
-  // Play authored weapon draw animation on start (enters EQUIP weapon state).
   weapon.startEquip();
 
-  loadingScreen.classList.add('hidden');
+  const bootMission = startInMission ? getBootMission() : startInSandbox ? 'sealing' : null;
+  if (bootMission) {
+    loading.setProgress(0.88, `Loading mission ${MISSION_IDS.indexOf(bootMission) + 1}...`);
+    await startMission(bootMission, { fresh: false, useSavedCheckpoint: true });
+  } else {
+    selectMission(getBootMission());
+  }
+
+  loading.hide();
   if (!appState.testMode) {
     appState.playing = false;
     input.setGameplayActive(false);
@@ -1771,5 +1931,5 @@ async function boot() {
 
 boot().catch((error) => {
   console.error('SECOND HAND boot failed:', error);
-  loadingStatus.textContent = 'Initialization failed. Check console for details.';
+  loading.setProgress(1, 'Initialization failed. Check console for details.');
 });

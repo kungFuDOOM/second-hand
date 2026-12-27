@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp } from '../core/math.js';
-import { LAYER_NOW, LAYER_SHARED, LAYER_THEN } from '../world/levelMerrow.js';
+import { LAYER_NOW, LAYER_SHARED, LAYER_THEN } from '../world/layers.js';
 
 const RESET_DELAY_SECONDS = 3.0;
 const FLIP_DOWN_ANGLE = -Math.PI * 0.48;

@@ -135,6 +135,7 @@ export function createSettings(search = window.location.search) {
     isTouchDevice,
     isMobileUA,
     isLowEndGpu: false,
+    isLowMemory: typeof navigator !== 'undefined' && Number(navigator.deviceMemory) > 0 && Number(navigator.deviceMemory) <= 4,
     isSoftwareRenderer: false,
     warmFramesSeen: 0,
     initialSampleCount: 0,
@@ -155,6 +156,7 @@ export function createSettings(search = window.location.search) {
       autoState.isTouchDevice ||
         autoState.isMobileUA ||
         autoState.isLowEndGpu ||
+        autoState.isLowMemory ||
         (autoState.autoDowngraded && mode === QUALITY_MODES.AUTO)
     );
   }
@@ -174,7 +176,9 @@ export function createSettings(search = window.location.search) {
         ? 'mobile-device'
         : autoState.isLowEndGpu
           ? 'low-end-gpu'
-          : 'default-high';
+          : autoState.isLowMemory
+            ? 'low-memory'
+            : 'default-high';
   }
 
   const initialQualityMode = urlForcesLow

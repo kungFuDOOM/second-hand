@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LAYER_SHARED } from './levelMerrow.js';
+import { LAYER_SHARED } from './layers.js';
 import { BLEED_TUNING, createBleedVoice, createEraDiff, createPushback, nearestThreat } from './shiftBleed.js';
 
 const ERA_COLOR = [new THREE.Color(0.95, 0.56, 0.2), new THREE.Color(0.24, 0.72, 0.86)]; // THEN, NOW

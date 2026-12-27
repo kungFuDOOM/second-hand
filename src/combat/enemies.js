@@ -15,7 +15,7 @@ import { createClipBlender } from './soldierClipBlend.js';
 import { approachVelocity, turnToward, pickStrafeSign } from './soldierMotion.js';
 import { createGait, stepGait, createLegRig, chooseLocomotion, WALK_CLIP_SPEED, RUN_CLIP_SPEED } from './soldierLocomotion.js';
 import { PLAYER_TUNING } from '../player/player.js';
-import { LAYER_NOW, LAYER_SHARED, LAYER_THEN } from '../world/levelMerrow.js';
+import { LAYER_NOW, LAYER_SHARED, LAYER_THEN } from '../world/layers.js';
 
 /**
  * Enemy AI state machine states (perception-driven, ActionRoguelike-inspired).

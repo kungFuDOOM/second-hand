@@ -12,9 +12,8 @@ import {
   setWorldPbrQuality,
 } from '../render/pbrDetail.js';
 
-export const LAYER_SHARED = 0;
-export const LAYER_THEN = 1;
-export const LAYER_NOW = 2;
+export { LAYER_SHARED, LAYER_THEN, LAYER_NOW } from './layers.js';
+import { LAYER_SHARED, LAYER_THEN, LAYER_NOW } from './layers.js';
 
 /**
  * Hand-placed tactical cover points near crates, barriers, bulkheads, arcade
@@ -775,7 +774,7 @@ function makeJerseyBarrierShape(baseHalfW = 0.34, topHalfW = 0.14, height = 1.02
  *
  * Exposes `level.collision.then` and `level.collision.now`.
  */
-export async function buildLevelMerrow({ renderer, scene, settings = null, extensions = [] }) {
+export async function buildLevelMerrow({ renderer, scene, settings = null, extensions = [], kitOnly = false } = {}) {
   const root = new THREE.Group();
   root.name = 'level-merrow';
 
@@ -1336,6 +1335,26 @@ export async function buildLevelMerrow({ renderer, scene, settings = null, exten
     } catch {
       // Keep active texture set if a live tier swap is interrupted.
     }
+  }
+
+  if (kitOnly) {
+    return {
+      kitOnly: true,
+      materials,
+      createBatcher: () => new GeometryBatcher(materials),
+      setQuality,
+      dispose() {
+        disposed = true;
+        qualityRequestId += 1;
+        for (const mat of Object.values(materials)) mat.dispose?.();
+        disposePbrSets(activeSets);
+        windowMaps.map.dispose();
+        windowMaps.roughnessMap.dispose();
+        windowMaps.normalMap.dispose();
+        wovenMaps.normalMap.dispose();
+        wovenMaps.roughnessMap.dispose();
+      },
+    };
   }
 
   // Bespoke CanvasTexture materials for signs, notices, and the bronze plaque.

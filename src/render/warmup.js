@@ -69,10 +69,25 @@ function compileShadowCasters({ renderer, scene, camera }) {
   renderer.setRenderTarget(target);
 }
 
+const yieldFrame = () => new Promise((resolve) => {
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
+  else setTimeout(resolve, 0);
+});
+
+async function compileScene(renderer, scene, camera) {
+  if (typeof renderer.compileAsync === 'function') {
+    await renderer.compileAsync(scene, camera);
+    return;
+  }
+  renderer.compile(scene, camera);
+  await yieldFrame();
+}
+
 /**
  * Pre-compiles shaders for both the world scene (across all timeline layers)
  * and the viewmodel scene, then renders two warm frames through the full
  * EffectComposer stack before the loading screen is dismissed.
+ * Compilation is spread across frames so the main thread can paint the loading bar.
  */
 export async function warmupRenderer({
   renderer,
@@ -85,8 +100,10 @@ export async function warmupRenderer({
   beforeWarmup = null,
   afterWarmup = null,
   warmFrames = 2,
+  onProgress = null,
 }) {
   const startMs = performance.now();
+  const report = (p, text) => onProgress?.(p, text);
 
   // Wait for SMAAPass data-URI lookup textures to finish decoding if enabled.
   const smaa = post?.passes?.smaaPass;
@@ -114,11 +131,16 @@ export async function warmupRenderer({
 
   if (beforeWarmup) beforeWarmup();
 
-  renderer.compile(scene, camera);
+  report(0.15, 'Compiling world shaders...');
+  await compileScene(renderer, scene, camera);
+  await yieldFrame();
   if (vmScene && vmCamera) {
-    renderer.compile(vmScene, vmCamera);
+    report(0.4, 'Compiling weapon shaders...');
+    await compileScene(renderer, vmScene, vmCamera);
+    await yieldFrame();
   }
   compileInstancedNormalPass({ renderer, scene, camera, post });
+  await yieldFrame();
 
   const compileMs = performance.now() - startMs;
 
@@ -126,14 +148,18 @@ export async function warmupRenderer({
   const warmStartMs = performance.now();
   const totalFrames = Math.max(2, warmFrames);
   for (let i = 0; i < totalFrames; i++) {
+    report(0.55 + (0.3 * i) / totalFrames, `Warming ${i % 2 === 0 ? '2411' : '2650'} lighting...`);
     if (lighting) {
       const t = i % 2;
       lighting.setTimeline(t);
       post.setTimeline(t);
     }
     post.render(1 / 60);
+    await yieldFrame();
   }
+  report(0.9, 'Warming shadow shaders...');
   compileShadowCasters({ renderer, scene, camera }); // after a frame, so the shadow map exists
+  await yieldFrame();
   const warmMs = performance.now() - warmStartMs;
 
   // Restore original active timeline, lighting, and transient mesh visibility.
