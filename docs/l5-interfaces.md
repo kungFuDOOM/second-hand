@@ -45,3 +45,12 @@ Stings: new ids only play when the file is there (no failed requests). 'gridDown
 No browser of any kind. No git add/commit/stash/checkout. No npm install. Do not write dist: check with `npx vite build --outDir /tmp/l5-build-<letter> --emptyOutDir` (may fail on someone else's half finished file: retry).
 Run your own unit tests with `node --test <files>`. Levels 1-4 must keep working and look no worse. No program may first compile during play: everything new must be drawable in warmup.
 Do not kill processes you did not start. Do not start agents of your own.
+
+## RESUME STATUS (second swarm; the drafts at 57f8283 are the base, extend them, do not restart)
+Build passes; 1 unit test fails (recovery.test.js "voices never talk over each other").
+- (a) recovery.js complete draft (1262 lines) + tests. Left: that failure, a review against the final encounters, a 5 to 8 minute pace.
+- (b) recoveryLevel.js predates the swarm. MISSING: setBlackout, setCopyProgress, consolePos, layout.test.js, the LONGCASE lab / Central Library identity and dressing (old text says "Containment and Triage Wing" and "Civic Archive and Clinic": both are wrong now).
+- (c) tether.js, tetherKit.js, soldierModel/armoredSoldier variants done. MISSING: tetherGhost.js, all wiring in enemies.js, armFirstCrossing, events, groups coreC + escape, tether/crossBounds in specs, HUD tick, audio.playTether*, tests.
+- (d) softShadows, recoveryLights, lighting.setBlackout, recoveryFx, post/atmosphere/fogVolumes edits drafted. Left: review, the gaps of the graphics and feel list, player/viewmodel/core feel.
+- (e) scenes.js l5_outro, actorPoses.js, director poses, recoveryLines.js, recoveryOutro.test.js done. MISSING: stings gridDown/copyDone (skip when no file), vite config list for stings, music cues, VO manifest, CREDITS, story.md.
+- ORCHESTRATOR: main.js wiring and verify-level5.mjs drafted; browser work is all done at integration.
