@@ -50,6 +50,9 @@ const STYLE = `
 #cine-title.sting b { font-size: clamp(34px, 7.2vw, 96px); letter-spacing: 0.08em; }
 #cine-title.sting.show b { animation: cine-sting 520ms cubic-bezier(0.1, 0.8, 0.2, 1) both; }
 #cine-title.sting span { display: inline-block; margin-top: 10px; padding: 8px 0 0 0.5em; color: #f4b942; border-top-color: rgba(244, 185, 66, 0.6); }
+#cine-title.name { transition: opacity 260ms ease; text-shadow: 0 0 18px rgba(0, 0, 0, 0.9), 0 2px 4px #000; }
+#cine-title.name b { font-size: clamp(30px, 5vw, 72px); letter-spacing: 0.06em; }
+#cine-title.name span { font-size: clamp(12px, 1.5vw, 20px); letter-spacing: 0.26em; color: #f4b942; border-top-color: rgba(244, 185, 66, 0.7); }
 @keyframes cine-sting { from { letter-spacing: 0.34em; opacity: 0; } to { letter-spacing: 0.08em; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { #cine-title.sting.show b { animation: none; } }
 #cine-sub .cine-spk { display: block; font-size: 0.72em; letter-spacing: 0.16em; font-weight: 700;
@@ -197,6 +200,7 @@ export function createCinematicDirector({
       elTitle.firstElementChild.textContent = card.title;
       elTitle.lastElementChild.textContent = card.place;
       elTitle.classList.toggle('sting', card.style === 'sting');
+      elTitle.classList.toggle('name', card.style === 'name');
     }
     elTitle.classList.toggle('show', Boolean(card));
   }

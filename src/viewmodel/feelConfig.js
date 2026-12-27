@@ -73,6 +73,45 @@ export const FEEL = Object.freeze({
       shakeRoll: 0.0045,
       shakePos: 0.004,
     },
+    // One big shove: the gun jumps back and up and the view rocks with it.
+    shotgun: {
+      back: 0.085,
+      pitch: 0.17,
+      lift: 0.012,
+      yaw: 0.02,
+      roll: 0.05,
+      adsScale: 0.62,
+      camPunch: 0.012,
+      camRoll: 0.008,
+      shakeRoll: 0.013,
+      shakePos: 0.012,
+    },
+    // Sharp and straight back: the sight leaves the target and drops onto it again.
+    carbine: {
+      back: 0.05,
+      pitch: 0.075,
+      lift: 0.004,
+      yaw: 0.008,
+      roll: 0.022,
+      adsScale: 0.5,
+      camPunch: 0.0062,
+      camRoll: 0.003,
+      shakeRoll: 0.006,
+      shakePos: 0.0055,
+    },
+    // Each of the three rails in a burst: mostly straight back, heavy, with the shoulder in it.
+    rail: {
+      back: 0.052,
+      pitch: 0.075,
+      lift: 0.006,
+      yaw: 0.014,
+      roll: 0.034,
+      adsScale: 0.5,
+      camPunch: 0.0052,
+      camRoll: 0.004,
+      shakeRoll: 0.0075,
+      shakePos: 0.007,
+    },
     // The Kestrel-9: a deep shove into the shoulder with a hard twist, every shot.
     arc: {
       back: 0.044,
@@ -95,6 +134,16 @@ export const FEEL = Object.freeze({
       gun: { y: -0.016, z: 0.004, pitch: -0.035, roll: 0.02 },
       camPitch: -0.014,
       camRoll: 0.004,
+    },
+    shellIn: {
+      gun: { y: 0.007, z: 0.003, pitch: 0.014, roll: 0.012 },
+      camPitch: -0.004,
+      camRoll: 0.002,
+    },
+    pump: {
+      gun: { y: -0.004, z: 0.016, pitch: 0.018, roll: -0.024 },
+      camPitch: -0.004,
+      camRoll: -0.004,
     },
     boltPull: {
       gun: { y: -0.004, z: 0.026, pitch: 0.03, roll: -0.04 },
@@ -124,10 +173,10 @@ export const FEEL = Object.freeze({
   inputBufferSeconds: 0.12,
 
   // World-only hit stop on a kill, in seconds (core/time.js). Aim, movement and sound run on.
-  hitStop: { kill: 0.035, headshot: 0.06, arc: 0.022 },
+  hitStop: { kill: 0.035, headshot: 0.06, shotgun: 0.055, carbineHead: 0.075, rail: 0.028, arc: 0.022 },
 
   // Directional shove of the view, away from a blast or a hit (metres at full strength).
-  shove: { spring: { omega: 20, zeta: 0.6 }, maxPos: 0.05, arc: 0.26 },
+  shove: { spring: { omega: 20, zeta: 0.6 }, maxPos: 0.05, rail: 0.34, arc: 0.26 },
 
   // Rendered frames held on a headshot kill (0 = never stall rendering on kills).
   headshotHitStopFrames: 0,

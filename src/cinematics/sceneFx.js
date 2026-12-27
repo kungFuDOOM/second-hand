@@ -59,7 +59,7 @@ export function createSceneFx({ scenes, scene, post, lighting, fx, getTimeline =
         post?.triggerShiftEffects?.(getTimeline());
         return true;
       case 'lamp':
-        lamps.push({ t, dur: ev.dur ?? 1, at: ev.at, color: ev.color ?? '#ff8c2c', intensity: ev.intensity ?? 60, distance: ev.distance ?? 16, slot: ev.slot ?? 0, shape: ev.shape ?? 'hold' });
+        lamps.push({ t, dur: ev.dur ?? 1, at: ev.at, to: ev.to ?? null, laps: ev.laps ?? 1, ease: ev.ease, color: ev.color ?? '#ff8c2c', intensity: ev.intensity ?? 60, distance: ev.distance ?? 16, slot: ev.slot ?? 0, shape: ev.shape ?? 'hold' });
         return true;
       case 'sparks':
         fx?.spawnBurst?.({ point: _to.fromArray(ev.at), normal: _n.fromArray(ev.normal ?? [0, 1, 0]).normalize(), count: ev.count ?? 10, scale: ev.scale ?? 1, dust: ev.dust ?? 0, timeline: getTimeline() });
@@ -111,6 +111,11 @@ export function createSceneFx({ scenes, scene, post, lighting, fx, getTimeline =
       if (!dst) continue;
       lit = true;
       dst.position.fromArray(lamp.at);
+      if (lamp.to) {
+        const u = Math.max(0, (t - lamp.t) / lamp.dur) * lamp.laps;
+        const k = lamp.laps > 1 ? u % 1 : u;
+        dst.position.lerp(_to.fromArray(lamp.to), lamp.ease === 'in' ? k * k : k);
+      }
       dst.color.set(lamp.color);
       dst.intensity = lamp.intensity * lampLevel(lamp, Math.max(0, (t - lamp.t) / lamp.dur));
       dst.distance = lamp.distance;

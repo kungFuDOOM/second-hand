@@ -20,7 +20,7 @@ vShRest = vec3(position.x, position.z, -position.y) * shRestScale;`;
 
 export const SURFACE_FRAGMENT_PARS = /* glsl */ `
 varying vec3 vShRest;
-uniform vec4 shWear; // scuffs, dirt, armored (0 or 1), arm bands (0 or 1)
+uniform vec4 shWear; // scuffs, dirt, armored (0, 1, or 2 for accent paint without hazard bars), arm bands (0 or 1)
 uniform vec3 shDirt;
 uniform vec3 shPlateTint;
 uniform vec3 shAccent;
@@ -61,11 +61,11 @@ export const surfaceFragment = (low) => /* glsl */ `
   diffuseColor.rgb *= mix(vec3(1.0), shPlateTint, sPlate * sBody);
   float sPaint = smoothstep(0.05, 0.12, diffuseColor.r - diffuseColor.b * 1.6) * sBody * (1.0 - sMetal);
   float sLuma = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1));
-  diffuseColor.rgb = mix(diffuseColor.rgb, shAccent * (0.55 + sLuma * 3.0), sPaint * shWear.z);
+  diffuseColor.rgb = mix(diffuseColor.rgb, shAccent * (0.55 + sLuma * 3.0), sPaint * min(shWear.z, 1.0));
   // Hazard bars along the foot of the chest slab (armored) and a pale unit band round the upper arms.
   float sSlab = step(0.2, sP.z) * step(abs(sP.x), 0.125) * step(1.19, sP.y) * step(sP.y, 1.232);
   float sBar = step(0.5, fract((sP.x + sP.y) * 21.0));
-  diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.018), shAccent, sBar), sSlab * sPlate * shWear.z * 0.9);
+  diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.018), shAccent, sBar), sSlab * sPlate * shWear.z * step(shWear.z, 1.5) * 0.9);
   float sArm = abs(sP.x);
   float sBand = step(0.452, sArm) * step(sArm, 0.47) + step(0.482, sArm) * step(sArm, 0.488);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.46, 0.5, 0.52), sBand * sPlate * shWear.w * 0.75);

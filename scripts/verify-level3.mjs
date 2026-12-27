@@ -295,7 +295,7 @@ async function playThrough(browser) {
   check(/Press E/.test(b4.prompt) && b4.step === 'breach' && b4.purge > 0.8, 'beat 4: the manifold vents the crown', { prompt: b4.prompt, purge: b4.purge });
   check(b4.out && b4.squad === 6 && b4.heavies === 2 && b4.doors.breachN && b4.doors.breachS && b4.cleared === 'crown_lift' && b4.lift, 'beat 4: both service locks open on the breach squad', { squad: b4.squad, heavies: b4.heavies, inside: b4.inside });
   check(b4.inside.length === 4 && b4.inside.every((z) => Math.abs(z) < 13), 'beat 4: the squad gets out of the locks', b4.inside);
-  check(b4.ending && b4.shown && b4.title === 'THE SPINE' && /Mission 3/.test(b4.all) && /TO BE CONTINUED/.test(b4.all) && b4.buttons.length === 2 && b4.cp === null, 'beat 4: the crown lift ends the level on its own card', { buttons: b4.buttons, stats: b4.stats, all: b4.all });
+  check(b4.ending && b4.shown && b4.title === 'THE SPINE' && /Mission 3/.test(b4.all) && /NEXT SHIFT/.test(b4.all) && b4.buttons[0] === 'Next shift: Old Harbour' && b4.buttons.length === 3 && b4.cp === null, 'beat 4: the crown lift ends the level on its own card', { buttons: b4.buttons, stats: b4.stats, all: b4.all });
   check(['l3_wren_intro', 'l3_wren_shaft', 'l3_voss_spine', 'l3_wren_spillway', 'l3_wren_crown', 'l3_wren_extract'].every((v) => b4.said.includes(v)), 'all six radio lines were spoken', b4.said);
 
   const after = await page.evaluate(() => window.__sh.programCount);

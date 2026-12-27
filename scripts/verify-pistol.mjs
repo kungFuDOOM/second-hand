@@ -73,7 +73,7 @@ try {
   const smg = await weapon();
   check(smg.active === 'smg' && smg.ammo < 30, 'starts on the SMG and fires', JSON.stringify(smg));
 
-  await sim({ weapon2: true }, 0.1);
+  await sim({ weapon1: true }, 0.1);
   let w = await weapon();
   check(w.state === 'EQUIP' && w.switchingTo === 'pistol', 'switch holsters under EQUIP', `${w.state} ${w.switchingTo}`);
   await sim({}, 0.5);
@@ -122,7 +122,7 @@ try {
   await sim({ fire: true }, 0.05);
   await sim({}, 0.3);
   await sim({ reload: true }, 0.3);
-  await sim({ weapon1: true }, 0.1);
+  await sim({ weapon2: true }, 0.1);
   await sim({}, 0.6);
   w = await weapon();
   check(w.active === 'smg' && w.ammo === smg.ammo && !w.reloading, 'SMG magazine untouched by pistol use', `${w.ammo} vs ${smg.ammo}`);
@@ -143,10 +143,10 @@ try {
   await heard('pistol');
   await sim({}, 0.8);
   check((await weapon()).active === 'smg', 'mouse wheel swaps');
-  await page.keyboard.press('Digit2');
+  await page.keyboard.press('Digit1');
   await heard('smg');
   await sim({}, 0.8);
-  check((await weapon()).active === 'pistol', 'key 2 selects the pistol');
+  check((await weapon()).active === 'pistol', 'key 1 selects the pistol');
 
   await heldShot('melee', { melee: true }, 0.22);
   await sim({}, 1);
@@ -171,7 +171,7 @@ try {
   await page.evaluate(() => window.__sh.vm.resume());
 
   // The view punch is back on the true aim within 80 ms of a shot.
-  for (const key of [{ weapon2: true }, { weapon1: true }]) {
+  for (const key of [{ weapon1: true }, { weapon2: true }]) {
     await page.evaluate(() => window.__sh.resetCombat());
     await sim(key, 0.8);
     await sim({ fire: true }, 1 / 60);
@@ -185,21 +185,21 @@ try {
 
   // Presses landing just before the draw ends are buffered.
   await page.evaluate(() => window.__sh.resetCombat());
-  await sim({ weapon2: true }, 0.4);
+  await sim({ weapon1: true }, 0.4);
   await sim({ fire: true }, 1 / 60);
   await sim({}, 0.3);
   w = await weapon();
   check(w.active === 'pistol' && w.ammo === 11, 'fire pressed late in the draw is buffered', `${w.active} ${w.ammo}`);
-  await sim({ weapon1: true }, 0.1);
+  await sim({ weapon2: true }, 0.1);
   await sim({}, 0.6);
-  await sim({ weapon2: true }, 0.4);
+  await sim({ weapon1: true }, 0.4);
   await sim({ reload: true }, 1 / 60);
   await sim({}, 0.2);
   check((await weapon()).reloading, 'reload pressed late in the draw is buffered');
 
   // Trick inspect on F. Each run stays inside one task so the live loop cannot move its clock.
   await page.evaluate(() => window.__sh.resetCombat());
-  await sim({ weapon2: true }, 0.8);
+  await sim({ weapon1: true }, 0.8);
   await sim({}, 1);
   const run = await page.evaluate(async (frames) => {
     const sh = window.__sh;
@@ -251,10 +251,10 @@ try {
     ['F again', { inspect: true }],
     ['aim', { ads: true }],
     ['reload', { reload: true }],
-    ['weapon switch', { weapon1: true }],
+    ['weapon switch', { weapon2: true }],
   ]) {
     await page.evaluate(() => window.__sh.resetCombat());
-    await sim({ weapon2: true }, 0.8);
+    await sim({ weapon1: true }, 0.8);
     await sim({}, 1);
     const r = await page.evaluate((c) => {
       const sh = window.__sh;
@@ -266,7 +266,7 @@ try {
       return { mid, ammo, after: sh.weapon.ammo, active: s.inspect.active, slide: s.pistol?.slide, tilt: sh.player.viewTilt, gun: s.pistol?.gun };
     }, cmd);
     // Aim and switching move the gun elsewhere, so only the others are compared with the hip pose.
-    const home = cmd.ads || cmd.weapon1 || cmd.reload || cmd.moveZ || cmd.jump || far(r.gun, run.rest.gun) < 0.5;
+    const home = cmd.ads || cmd.weapon2 || cmd.reload || cmd.moveZ || cmd.jump || far(r.gun, run.rest.gun) < 0.5;
     check(r.mid && !r.active && r.tilt < 0.001 && r.ammo === r.after && home, `${label} cancels within 0.1 s`, JSON.stringify(r));
   }
 
@@ -281,7 +281,7 @@ try {
     })],
   ]) {
     await page.evaluate(() => window.__sh.resetCombat());
-    await sim({ weapon2: true }, 0.8);
+    await sim({ weapon1: true }, 0.8);
     await sim({}, 1);
     await page.keyboard.press('KeyF');
     await page.waitForFunction(() => window.__sh.vm.getState().inspect.active, null, { timeout: 60000 }).catch(() => {});

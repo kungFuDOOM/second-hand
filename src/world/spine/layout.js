@@ -35,6 +35,8 @@ export const SLUICE = room(54.6, 66, 9, DECK_Y, 20);
 export const SPILLWAY = room(66.6, 106, 16, DECK_Y, 28);
 export const CROWN = room(106.6, 130, 13, CROWN_Y, 32);
 export const LIFT = room(130.6, 135.6, 2.4, CROWN_Y, CROWN_Y + 3.6);
+/** The crown lift's well, a staging set for the ending cutscene (cinematics/liftShaft.js), clear of the level. */
+export const CROWN_SHAFT = Object.freeze({ x: X(176), y: 0 });
 export const BASIN = Object.freeze({ minX: X(76), maxX: X(94), halfZ: 9 });
 
 // ---------------------------------------------------------------------------------------------
@@ -173,6 +175,8 @@ export const ARMOR = Object.freeze([
   Object.freeze({ id: 'l3-armor-pier', timeline: NOW, x: X(79.2), y: DECK_Y, z: -12.6 }),
   Object.freeze({ id: 'l3-armor-crown', timeline: THEN, x: X(111.4), y: CROWN_Y, z: 8.4 }),
 ]);
+/** The DMR, in the gap between the barriers on the pressure pier, which is the only way over the sump. */
+export const WEAPON_PICKUP = Object.freeze({ id: 'l3-carbine', weapon: 'carbine', timeline: NOW, x: X(20.4), y: 0, z: 0 });
 
 // ---------------------------------------------------------------------------------------------
 // Enemies. Bounds keep every soldier on solid floor (they have no pathfinding).
@@ -225,6 +229,7 @@ const asf = (id, timeline, x, y, z, zone, extra = {}) =>
     ...(extra.patrol ? { patrol: extra.patrol.map(([rx, rz]) => Object.freeze({ x: X(rx), z: rz })) } : {}),
   });
 const armored = { health: 220, armored: true };
+const marksman = { role: 'marksman' };
 
 export const ENEMY_SPECS = Object.freeze({
   // Voss's forward scouts: a pair on the pier and one behind them, then the ones holding the lobby.
@@ -253,7 +258,7 @@ export const ENEMY_SPECS = Object.freeze({
   [GROUPS.spillA]: Object.freeze([
     asf('sa1', NOW, 97.4, DECK_Y, -4.6, 'apronEast'),
     asf('sa2', NOW, 97.6, DECK_Y, 5.4, 'apronEast'),
-    asf('sa3', NOW, 103.4, MEZZ_Y, 10.4, 'mezzNow'),
+    asf('sa3', NOW, 103.4, MEZZ_Y, 10.4, 'mezzNow', marksman),
     asf('sa4', THEN, 98.0, DECK_Y, 7.4, 'spillThen', { route: [[88, 9.8]] }),
     asf('sa5', THEN, 98.0, DECK_Y, -7.4, 'spillThen', { route: [[88, -9.8]] }),
     asf('sa6', THEN, 95.0, MEZZ_Y, -14.0, 'mezzThen', { patrol: [[95, -14], [85, -14]] }),
@@ -272,7 +277,7 @@ export const ENEMY_SPECS = Object.freeze({
     asf('br3', NOW, 124.0, CROWN_Y, 15.4, 'breachS', { route: [[124, 11], [120.6, 8]] }),
     asf('br4', NOW, 124.0, CROWN_Y, 17.0, 'breachS', { route: [[124, 11], [127, 5.6]] }),
     asf('br5', THEN, 126.6, CROWN_Y, 4.4, 'crownNow', armored),
-    asf('br6', THEN, 127.0, CROWN_Y, -5.6, 'crownNow'),
+    asf('br6', THEN, 127.0, CROWN_Y, -5.6, 'crownNow', marksman),
   ]),
 });
 
@@ -358,4 +363,4 @@ export function fallLimitFor(x) {
   return CROWN_Y - 3;
 }
 
-export const isSpineX = (x) => x > ORIGIN_X - 40;
+export const isSpineX = (x) => x > ORIGIN_X - 40 && x < ORIGIN_X + 200;

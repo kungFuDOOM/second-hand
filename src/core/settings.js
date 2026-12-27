@@ -11,6 +11,7 @@ export const QUALITY_TIERS = Object.freeze({
 export const QUALITY_MODES = Object.freeze({
   AUTO: 'Auto',
   HIGH: 'High',
+  MEDIUM: 'Medium', // the High look on a cheaper rung (dynamicRes.js), not a tier of its own
   LOW: 'Low',
 });
 
@@ -58,6 +59,7 @@ const DEFAULTS = Object.freeze({
   qualityMode: QUALITY_MODES.AUTO,
   quality: QUALITY_TIERS.HIGH,
   sensitivity: 1.0,
+  touchSensitivity: 1.0,
   adsSensitivityScale: 0.6,
   reducedFlash: false,
   flashIntensity: 1.0,
@@ -65,6 +67,8 @@ const DEFAULTS = Object.freeze({
   screenShake: 1.0,
   haptics: true,
   fov: 80,
+  masterVolume: 1.0,
+  sfxVolume: 1.0,
   musicVolume: 0.6,
   voiceVolume: 1.0,
   ambienceVolume: 1.0,
@@ -89,15 +93,17 @@ function writeStoredSettings(data) {
   }
 }
 
-function normalizeQualityMode(value) {
+export function normalizeQualityMode(value) {
   if (typeof value !== 'string') return QUALITY_MODES.AUTO;
   const lower = value.toLowerCase();
   if (lower === 'low') return QUALITY_MODES.LOW;
+  if (lower === 'medium') return QUALITY_MODES.MEDIUM;
   if (lower === 'high') return QUALITY_MODES.HIGH;
   return QUALITY_MODES.AUTO;
 }
 
-function resolveQualityTier(mode, preferLow) {
+/** Assets and shaders come in two tiers. Medium takes the High ones except on a phone or a weak GPU. */
+export function resolveQualityTier(mode, preferLow) {
   if (mode === QUALITY_MODES.LOW) return QUALITY_TIERS.LOW;
   if (mode === QUALITY_MODES.HIGH) return QUALITY_TIERS.HIGH;
   return preferLow ? QUALITY_TIERS.LOW : QUALITY_TIERS.HIGH;
@@ -113,6 +119,7 @@ export function createSettings(search = window.location.search) {
 
   const urlForcesLow = params.get('low') === '1' || params.get('quality')?.toLowerCase() === 'low';
   const urlForcesHigh = params.get('low') === '0' || params.get('quality')?.toLowerCase() === 'high';
+  const urlForcesMedium = params.get('quality')?.toLowerCase() === 'medium';
   const isTouchDevice = detectTouchDevice();
   const isMobileUA = detectMobileUA();
 
@@ -137,12 +144,12 @@ export function createSettings(search = window.location.search) {
   const initialSamples = new Float64Array(AUTO_INITIAL_SAMPLE_FRAMES);
   const rollingSamples = new Float64Array(AUTO_ROLLING_WINDOW);
 
-  function shouldAutoPreferLow() {
+  function shouldAutoPreferLow(mode = state.qualityMode) {
     return Boolean(
       autoState.isTouchDevice ||
         autoState.isMobileUA ||
         autoState.isLowEndGpu ||
-        autoState.autoDowngraded
+        (autoState.autoDowngraded && mode === QUALITY_MODES.AUTO)
     );
   }
 
@@ -168,16 +175,19 @@ export function createSettings(search = window.location.search) {
     ? QUALITY_MODES.LOW
     : urlForcesHigh
       ? QUALITY_MODES.HIGH
-      : stored.qualityMode !== undefined
-        ? normalizeQualityMode(stored.qualityMode)
-        : stored.quality !== undefined
-          ? normalizeQualityMode(stored.quality)
-          : QUALITY_MODES.AUTO;
+      : urlForcesMedium
+        ? QUALITY_MODES.MEDIUM
+        : stored.qualityMode !== undefined
+          ? normalizeQualityMode(stored.qualityMode)
+          : stored.quality !== undefined
+            ? normalizeQualityMode(stored.quality)
+            : QUALITY_MODES.AUTO;
 
   const state = {
     qualityMode: initialQualityMode,
-    quality: resolveQualityTier(initialQualityMode, shouldAutoPreferLow()),
+    quality: resolveQualityTier(initialQualityMode, shouldAutoPreferLow(initialQualityMode)),
     sensitivity: clamp(Number(stored.sensitivity ?? DEFAULTS.sensitivity) || DEFAULTS.sensitivity, 0.1, 5.0),
+    touchSensitivity: clamp(Number(stored.touchSensitivity ?? stored.sensitivity ?? DEFAULTS.touchSensitivity) || DEFAULTS.touchSensitivity, 0.1, 5.0),
     adsSensitivityScale: clamp(
       Number(stored.adsSensitivityScale ?? DEFAULTS.adsSensitivityScale) || DEFAULTS.adsSensitivityScale,
       0.1,
@@ -201,6 +211,8 @@ export function createSettings(search = window.location.search) {
     ),
     haptics: stored.haptics !== undefined ? Boolean(stored.haptics) : DEFAULTS.haptics,
     fov: clamp(Number(stored.fov ?? DEFAULTS.fov) || DEFAULTS.fov, 60, 110),
+    masterVolume: clamp(Number(stored.masterVolume ?? DEFAULTS.masterVolume), 0.0, 1.0),
+    sfxVolume: clamp(Number(stored.sfxVolume ?? DEFAULTS.sfxVolume), 0.0, 1.0),
     musicVolume: clamp(Number(stored.musicVolume ?? DEFAULTS.musicVolume), 0.0, 1.0),
     voiceVolume: clamp(Number(stored.voiceVolume ?? DEFAULTS.voiceVolume), 0.0, 1.0),
     ambienceVolume: clamp(Number(stored.ambienceVolume ?? DEFAULTS.ambienceVolume), 0.0, 1.0),
@@ -209,6 +221,8 @@ export function createSettings(search = window.location.search) {
   if (Number.isNaN(state.flashIntensity)) state.flashIntensity = DEFAULTS.flashIntensity;
   if (Number.isNaN(state.caIntensity)) state.caIntensity = DEFAULTS.caIntensity;
   if (Number.isNaN(state.screenShake)) state.screenShake = DEFAULTS.screenShake;
+  if (Number.isNaN(state.masterVolume)) state.masterVolume = DEFAULTS.masterVolume;
+  if (Number.isNaN(state.sfxVolume)) state.sfxVolume = DEFAULTS.sfxVolume;
   if (Number.isNaN(state.musicVolume)) state.musicVolume = DEFAULTS.musicVolume;
   if (Number.isNaN(state.voiceVolume)) state.voiceVolume = DEFAULTS.voiceVolume;
   if (Number.isNaN(state.ambienceVolume)) state.ambienceVolume = DEFAULTS.ambienceVolume;
@@ -235,13 +249,7 @@ export function createSettings(search = window.location.search) {
       notify('dynamicRes');
     },
   });
-  governor.setMode(
-    initialQualityMode === QUALITY_MODES.HIGH
-      ? 'high'
-      : initialQualityMode === QUALITY_MODES.LOW
-        ? 'low'
-        : 'auto'
-  );
+  governor.setMode(initialQualityMode.toLowerCase());
 
   return {
     state,
@@ -306,7 +314,8 @@ export function createSettings(search = window.location.search) {
           devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
         });
 
-        if (state.qualityMode === QUALITY_MODES.AUTO && shouldAutoPreferLow()) {
+        const adaptive = state.qualityMode === QUALITY_MODES.AUTO || state.qualityMode === QUALITY_MODES.MEDIUM;
+        if (adaptive && shouldAutoPreferLow()) {
           if (state.quality !== QUALITY_TIERS.LOW) {
             state.quality = QUALITY_TIERS.LOW;
             autoState.autoReason = autoState.isTouchDevice || autoState.isMobileUA ? 'mobile-device' : 'low-end-gpu';
@@ -404,17 +413,11 @@ export function createSettings(search = window.location.search) {
       if (nextMode === QUALITY_MODES.AUTO) {
         resetAutoSampling();
       }
-      const nextTier = resolveQualityTier(nextMode, shouldAutoPreferLow());
+      const nextTier = resolveQualityTier(nextMode, shouldAutoPreferLow(nextMode));
       const changed = state.qualityMode !== nextMode || state.quality !== nextTier;
       state.qualityMode = nextMode;
       state.quality = nextTier;
-      governor.setMode(
-        nextMode === QUALITY_MODES.HIGH
-          ? 'high'
-          : nextMode === QUALITY_MODES.LOW
-            ? 'low'
-            : 'auto'
-      );
+      governor.setMode(nextMode.toLowerCase());
       if (!changed) return nextTier;
       persist();
       notify('quality');
@@ -426,17 +429,11 @@ export function createSettings(search = window.location.search) {
       if (nextMode === QUALITY_MODES.AUTO) {
         resetAutoSampling();
       }
-      const nextTier = resolveQualityTier(nextMode, shouldAutoPreferLow());
+      const nextTier = resolveQualityTier(nextMode, shouldAutoPreferLow(nextMode));
       const changed = state.qualityMode !== nextMode || state.quality !== nextTier;
       state.qualityMode = nextMode;
       state.quality = nextTier;
-      governor.setMode(
-        nextMode === QUALITY_MODES.HIGH
-          ? 'high'
-          : nextMode === QUALITY_MODES.LOW
-            ? 'low'
-            : 'auto'
-      );
+      governor.setMode(nextMode.toLowerCase());
       if (!changed) return nextTier;
       persist();
       notify('quality');
@@ -498,6 +495,35 @@ export function createSettings(search = window.location.search) {
       state.haptics = next;
       persist();
       notify('haptics');
+      return next;
+    },
+
+    setTouchSensitivity(value) {
+      const next = clamp(Number(value) || DEFAULTS.touchSensitivity, 0.1, 5.0);
+      if (state.touchSensitivity === next) return next;
+      state.touchSensitivity = next;
+      persist();
+      notify('touchSensitivity');
+      return next;
+    },
+
+    /** Everything, on top of the other volumes. */
+    setMasterVolume(value) {
+      const next = clamp(Number(value), 0.0, 1.0);
+      if (Number.isNaN(next) || state.masterVolume === next) return state.masterVolume;
+      state.masterVolume = next;
+      persist();
+      notify('masterVolume');
+      return next;
+    },
+
+    /** Gunfire, impacts, foley, the shift and set pieces. */
+    setSfxVolume(value) {
+      const next = clamp(Number(value), 0.0, 1.0);
+      if (Number.isNaN(next) || state.sfxVolume === next) return state.sfxVolume;
+      state.sfxVolume = next;
+      persist();
+      notify('sfxVolume');
       return next;
     },
 
