@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LAYER_SHARED } from './levelMerrow.js';
+import { LAYER_SHARED } from './layers.js';
 
 // Shift contract constants (campaign sections 4.1, 4.2, 4.4, 13.3 + U13 surge).
 export const SHIFT_TUNING = Object.freeze({

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
-import { LAYER_NOW, LAYER_THEN } from '../world/levelMerrow.js';
+import { LAYER_NOW, LAYER_THEN } from '../world/layers.js';
 import { createArcBolts } from './arcBolts.js';
 
 const TRACER_POOL_SIZE = 12;

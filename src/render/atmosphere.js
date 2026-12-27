@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { QUALITY_TIERS } from '../core/settings.js';
-import { LAYER_NOW, LAYER_THEN } from '../world/levelMerrow.js';
+import { LAYER_NOW, LAYER_THEN } from '../world/layers.js';
 import { stormFlash } from './fogVolumes.js';
 
 /**

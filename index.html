@@ -1927,9 +1927,14 @@
         pointer-events: none;
       }
 
-      #loading-screen {
+      #loading-screen,
+      #context-lost {
         z-index: 30;
         background: #0b0d10;
+      }
+
+      #context-lost {
+        z-index: 40;
       }
 
       #play-overlay {
@@ -2329,26 +2334,25 @@
       }
 
       .loading-bar {
-        width: 220px;
-        height: 2px;
+        width: min(280px, 70vw);
+        height: 6px;
         background: rgba(255, 255, 255, 0.12);
         overflow: hidden;
+        border-radius: 99px;
       }
 
       .loading-bar-fill {
-        width: 45%;
+        width: 0%;
         height: 100%;
         background: #46d8d2;
-        animation: loading-pulse 1.1s ease-in-out infinite alternate;
+        transition: width 160ms linear;
       }
 
-      @keyframes loading-pulse {
-        from {
-          transform: translateX(-30%);
-        }
-        to {
-          transform: translateX(150%);
-        }
+      #loading-percent {
+        font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+        font-size: 12px;
+        letter-spacing: 0.16em;
+        color: #9ba5b0;
       }
     </style>
   </head>
@@ -2389,11 +2393,18 @@
       </div>
     </div>
 
-    <div id="loading-screen" class="overlay">
+    <div id="loading-screen" class="overlay" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
       <div class="brand-kicker">LONGCASE ESC-2</div>
       <div class="brand-title">SECOND HAND</div>
-      <div class="loading-bar"><div class="loading-bar-fill"></div></div>
-      <div id="loading-status" class="overlay-status">Compiling shaders...</div>
+      <div class="loading-bar"><div id="loading-bar-fill" class="loading-bar-fill"></div></div>
+      <div id="loading-percent">0%</div>
+      <div id="loading-status" class="overlay-status">Starting...</div>
+    </div>
+
+    <div id="context-lost" class="overlay hidden" role="alertdialog" aria-live="assertive">
+      <div class="brand-kicker">GRAPHICS INTERRUPTED</div>
+      <div class="brand-title">SECOND HAND</div>
+      <div id="context-lost-status" class="overlay-status">The GPU reset the picture. Restoring...</div>
     </div>
 
     <script type="module" src="/src/main.js"></script>

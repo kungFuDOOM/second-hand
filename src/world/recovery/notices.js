@@ -5,7 +5,8 @@
  */
 import * as THREE from 'three';
 
-const SIZE = 2048;
+const SIZE_HIGH = 2048;
+const SIZE_LOW = 1024;
 const PAD = 6;
 const SANS = '"Barlow Condensed", "Arial Narrow", Arial, sans-serif';
 const SERIF = 'Georgia, "Times New Roman", serif';
@@ -356,7 +357,8 @@ export function packShelves(cells, size, pad = PAD) {
   return y + row + pad;
 }
 
-export function createNotices(layers) {
+export function createNotices(layers, { size = SIZE_HIGH } = {}) {
+  const SIZE = size;
   const eras = new Map(layers.map((layer) => [layer, { cells: new Map(), quads: [] }]));
   const place = (layer, key, make, w, h, at) => {
     const era = eras.get(layer);
@@ -366,14 +368,18 @@ export function createNotices(layers) {
   return {
     /** A board of lines, `w` metres wide. `px`: how many pixels wide it is painted. */
     sign(group, layer, lines, w, x, y, z, rotY, style = {}) {
-      const px = Math.round(style.px ?? Math.min(820, Math.max(360, w * 170)));
+      const scale = SIZE / SIZE_HIGH;
+      const px = Math.round((style.px ?? Math.min(820, Math.max(360, w * 170))) * scale);
       const h = Math.round(px * 0.3125);
       place(layer, `${lines.join('|')}|${style.bg}`, () => ({ w: px, h, glow: style.glow ?? 0.35, paint: (g) => paintSign(g, px, h, lines, style) }), w, w * 0.3125, { group, x, y, z, rotY });
     },
     /** One of KINDS on a wall facing `rotY`, or lying flat (`flat`: its turn about y). */
     note(group, layer, kind, w, x, y, z, { rotY = 0, flat = null, glow = 0, roll = 0 } = {}) {
+      const scale = SIZE / SIZE_HIGH;
       const [pw, ph, paint] = KINDS[kind];
-      place(layer, kind, () => ({ w: pw, h: ph, glow, paint: (g) => paint(g, pw, ph) }), w, (w * ph) / pw, { group, x, y, z, rotY, flat, roll });
+      const cw = Math.max(8, Math.round(pw * scale));
+      const ch = Math.max(8, Math.round(ph * scale));
+      place(layer, kind, () => ({ w: cw, h: ch, glow, paint: (g) => paint(g, cw, ch) }), w, (w * ph) / pw, { group, x, y, z, rotY, flat, roll });
     },
     build() {
       const textures = [];

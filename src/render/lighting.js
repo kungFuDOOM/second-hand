@@ -618,9 +618,9 @@ function paintThenClouds(ctx, w, h, sunDir) {
  * cumulus cloud banks (cool sky-slate bases, pearl mid-bodies, warm cream-gold crowns).
  * Single texture tap per pixel keeps mobile & SwiftShader rendering blazing fast.
  */
-function createBakedThenSkyTexture(sunDir) {
-  const w = 1536;
-  const h = 768;
+function createBakedThenSkyTexture(sunDir, quality = 'High') {
+  const w = quality === 'Low' ? 768 : 1536;
+  const h = quality === 'Low' ? 384 : 768;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -668,8 +668,8 @@ function createBakedThenSkyTexture(sunDir) {
  * plus physically inspired Mie forward solar scatter, golden horizon warmth, subtle
  * solar crepuscular rays, and a crisp HDR sun disc/corona.
  */
-function createThenSkyDome(sunDir) {
-  const skyTex = createBakedThenSkyTexture(sunDir.clone().normalize());
+function createThenSkyDome(sunDir, quality = 'High') {
+  const skyTex = createBakedThenSkyTexture(sunDir.clone().normalize(), quality);
   const uniforms = {
     tSky: { value: skyTex },
     uCloudOffset: { value: 0 },
@@ -830,7 +830,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     thenPreset.key.position[1] - thenPreset.key.target[1],
     thenPreset.key.position[2] - thenPreset.key.target[2]
   ).normalize();
-  const skyDome = createThenSkyDome(sunDir);
+  const skyDome = createThenSkyDome(sunDir, settings.quality);
   scene.add(skyDome.mesh);
 
   // Single FogExp2 instance whose color and density swap per timeline (zero shader churn).

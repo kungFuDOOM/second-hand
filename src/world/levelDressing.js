@@ -604,6 +604,15 @@ export async function createLevelDressing({
       collision: level.collision,
       cover: level.coverPoints,
     }),
+    dispose() {
+      scene.remove(root);
+      root.traverse((object) => {
+        object.geometry?.dispose?.();
+      });
+      fire?.dispose?.();
+      storm?.dispose?.();
+      fog?.dispose?.();
+    },
   };
   window.__shDressing = api;
   return api;
