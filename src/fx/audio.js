@@ -260,6 +260,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let doorWarningSoundCount = 0;
   let weaponPickupSoundCount = 0;
   let bleedSoundCount = 0;
+  let tetherSoundCount = 0;
   let explosionSoundCount = 0;
   let chargeBeepSoundCount = 0;
   let reloadBeatSoundCount = 0;
@@ -1534,6 +1535,94 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     }
   }
 
+  /**
+   * Tether sounds carry further than other enemy sounds and go out on the dry bus: a crossing comes right after
+   * a shift, while the world bus is still muffled, and it is the warning that has to get through.
+   */
+  function tetherOut(level, worldPos) {
+    const panner = createPositionalPanner(worldPos);
+    if (panner) {
+      panner.refDistance = 8.0;
+      panner.rolloffFactor = 0.8;
+    }
+    return synthOut(level, panner, sfxBus);
+  }
+
+  /**
+   * A tether winding up at the arrival point: detuned saws sweeping up over `seconds`, and a cheap escapement
+   * that ticks faster and faster. Returns { stop } to cut it off, or null when nothing plays.
+   */
+  function playTetherWhine(worldPos, seconds = 0.4) {
+    tetherSoundCount += 1;
+    if (!unlock() || !ctx) return null;
+    const now = ctx.currentTime;
+    const end = now + clamp(Number(seconds) || 0.4, 0.15, 1.2);
+    const out = tetherOut(1.0, worldPos);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = 5;
+    filter.frequency.setValueAtTime(520, now);
+    filter.frequency.exponentialRampToValueAtTime(5200, end);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.05, now);
+    env.gain.exponentialRampToValueAtTime(0.3, end);
+    env.gain.exponentialRampToValueAtTime(0.001, end + 0.05);
+    filter.connect(env);
+    env.connect(out);
+    const voices = [[1, -14], [1, 11], [1.498, 5]].map(([ratio, cents]) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.detune.value = cents;
+      osc.frequency.setValueAtTime(150 * ratio, now);
+      osc.frequency.exponentialRampToValueAtTime(1180 * ratio, end);
+      osc.connect(filter);
+      osc.start(now);
+      osc.stop(end + 0.07);
+      return osc;
+    });
+    voices[0].onended = () => {
+      for (const osc of voices) osc.disconnect();
+      filter.disconnect();
+      env.disconnect();
+    };
+    const length = end - now;
+    const ticks = Math.max(4, Math.round(length / 0.07));
+    for (let i = 0; i < ticks; i++) {
+      const delay = length * (1 - (1 - i / ticks) ** 1.5);
+      synthBurst(out, { type: 'bandpass', f0: i % 2 ? 2500 : 3500, f1: 1900, dur: 0.016, gain: 0.8 + (0.5 * i) / ticks, q: 5, delay });
+    }
+    return {
+      stop() {
+        if (!ctx || disposed) return;
+        out.gain.setTargetAtTime(0, ctx.currentTime, 0.012);
+      },
+    };
+  }
+
+  /** He is through: the sweep slams shut, a knock of air, and the wheel stops. */
+  function playTetherArrive(worldPos) {
+    tetherSoundCount += 1;
+    if (!unlock() || !ctx) return;
+    const o = tetherOut(1.0, worldPos);
+    synthTone(o, { type: 'sine', f0: 150, f1: 42, dur: 0.26, gain: 1.1 });
+    synthTone(o, { type: 'sawtooth', f0: 1700, f1: 130, dur: 0.12, gain: 0.26 });
+    synthBurst(o, { type: 'bandpass', f0: 3600, f1: 420, dur: 0.16, gain: 1.0, q: 1.2 });
+    synthBurst(o, { type: 'bandpass', f0: 2300, f1: 1700, dur: 0.02, gain: 0.9, q: 5, delay: 0.13 });
+  }
+
+  /** The line parts: a steel cable letting go, whipping down in pitch, and loose teeth running out. */
+  function playTetherSnap(worldPos) {
+    tetherSoundCount += 1;
+    if (!unlock() || !ctx) return;
+    const o = tetherOut(1.15, worldPos);
+    synthBurst(o, { type: 'highpass', f0: 4200, f1: 1500, dur: 0.05, gain: 1.2 });
+    for (const [f0, dur, gain] of [[1960, 0.34, 0.26], [1890, 0.4, 0.22], [2930, 0.2, 0.14]]) {
+      synthTone(o, { type: 'sawtooth', f0, f1: 74, dur, gain });
+    }
+    synthTone(o, { type: 'triangle', f0: 118, f1: 48, dur: 0.3, gain: 0.9 });
+    for (let i = 0; i < 6; i++) synthBurst(o, { type: 'bandpass', f0: 3300 - i * 260, f1: 1500, dur: 0.018, gain: 0.8 - i * 0.1, q: 5, delay: 0.07 + 0.024 * i * (1 + i * 0.25) });
+  }
+
   /** Short bright ricochet sizzle for rounds that hit the world (BVS ricochet). */
   function playRicochet() {
     if (!unlock() || !ctx) return;
@@ -2101,6 +2190,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       doorWarningSoundCount,
       weaponPickupSoundCount,
       bleedSoundCount,
+      tetherSoundCount,
       explosionSoundCount,
       chargeBeepSoundCount,
       reloadBeatSoundCount,
@@ -2214,6 +2304,9 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     playBleed,
     playPushback,
     playMarksmanCharge,
+    playTetherWhine,
+    playTetherArrive,
+    playTetherSnap,
     playEnemyShot,
     playEnemyTelegraph,
     playDoorWarning,

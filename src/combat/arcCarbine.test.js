@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { ARC_TUNING, SWITCH_TIMES, createWeapon } from './weapon.js';
 import { FEEL } from '../viewmodel/feelConfig.js';
+import { WEAPON_ORDER } from './arsenal.js';
 
 const DT = 1 / 60;
 
@@ -69,6 +70,7 @@ test('a hit jumps once, to the nearest man close by in the same era', () => {
   assert.deepEqual(soldiers.map((s) => s.taken.length), [1, 0, 1, 0, 0]);
   assert.equal(soldiers[2].taken[0], Math.round(soldiers[0].taken[0] * ARC_TUNING.chain.share));
   assert.equal(jumps.length, 1);
+  assert.equal(events.find((e) => e.name === 'arcShot').chained, true);
   assert.deepEqual(events.filter((e) => e.name === 'hit').map((e) => [e.targetId, e.weapon]), [['s0', 'arc'], ['s2', 'arc']]);
 });
 
@@ -77,6 +79,7 @@ test('a wall stops the jump, and the other guns never jump', () => {
   walled.draw();
   walled.weapon.fireRound();
   assert.deepEqual(walled.soldiers.map((s) => s.taken.length), [1, 0]);
+  assert.equal(walled.events.find((e) => e.name === 'arcShot').chained, false);
   const smg = setup([[0, -10], [1.5, -10]]);
   smg.weapon.fireRound();
   assert.deepEqual(smg.soldiers.map((s) => s.taken.length), [1, 0]);
@@ -94,4 +97,18 @@ test('ammo drops and caches fill it once it is owned', () => {
 test('every feel number the shot reads is there', () => {
   assert.ok(FEEL.kick.arc && FEEL.shove.arc > 0 && FEEL.hitStop.arc > 0);
   assert.ok(FEEL.kick.rail && FEEL.shove.rail > 0 && FEEL.hitStop.rail > 0);
+});
+
+test('all six slots: by number, by stepping either way (wheel, LB, D-pad, touch SWAP) and back to the last one', () => {
+  const { weapon, run } = setup();
+  for (const id of WEAPON_ORDER) weapon.unlock(id, { equip: false });
+  const press = (name) => (run(SWITCH_TIMES.holster + SWITCH_TIMES.draw + 0.1, { [name]: true }), weapon.active);
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map((n) => press(`weapon${n}Pressed`)), WEAPON_ORDER);
+  assert.deepEqual(WEAPON_ORDER.map(() => press('weaponNextPressed')), WEAPON_ORDER); // from the last slot round to it again
+  assert.deepEqual(WEAPON_ORDER.map(() => press('weaponPrevPressed')), ['rail', 'carbine', 'shotgun', 'smg', 'pistol', 'arc']);
+  press('weapon3Pressed');
+  assert.deepEqual([press('weaponLastPressed'), press('weaponLastPressed')], ['arc', 'shotgun']);
+  // Two quick flicks of the wheel while the first swap is still under way go two slots on.
+  run(0.05, { weaponNextPressed: true });
+  assert.equal(press('weaponNextPressed'), 'rail');
 });

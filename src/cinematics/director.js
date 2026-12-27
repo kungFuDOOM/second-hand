@@ -302,7 +302,7 @@ export function createCinematicDirector({
   function updateCameraPose(time, outPos, outQuat) {
     let idx = shots.length - 1;
     for (let i = 0; i < shots.length; i++) {
-      if (time < shots[i].start + shots[i].dur) {
+      if (time + 1e-6 < shots[i].start + shots[i].dur) { // the same tolerance as the cues, so both cut on one frame
         idx = i;
         break;
       }

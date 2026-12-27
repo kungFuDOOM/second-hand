@@ -1,6 +1,7 @@
 /**
- * Painted surfaces of level 5: riveted plate and scuffed deck for 2650, terrazzo, walnut and book spines for
- * 2411, plus server fronts and stencils. Canvas drawn once at boot; each has colour, normal and roughness.
+ * Painted surfaces of level 5: riveted plate, scuffed deck and the lab's old enamel panels for 2650, terrazzo,
+ * walnut, book spines and rugs for 2411, plus server fronts, stencils and dust. Canvas drawn once at boot; each
+ * has colour, normal and roughness.
  */
 import * as THREE from 'three';
 
@@ -148,7 +149,7 @@ function rivetPlate(rand) {
   return { map: toTexture(color, true), normalMap: normalFrom(height, 2.4), roughnessMap: toTexture(rough, false) };
 }
 
-/** Resin deck: big cast tiles with a sunk joint, boot scuffs, dragged-gurney arcs and worn, shinier tracks. */
+/** Resin deck: big cast tiles with a sunk joint, boot scuffs, the arcs of dragged trolleys and worn, shinier tracks. */
 function quarantineDeck(rand) {
   const S = 512;
   const [color, c] = canvasOf(S, S);
@@ -362,12 +363,245 @@ function serverFronts(rand) {
   return { map: toTexture(color, true), emissiveMap: toTexture(glow, true) };
 }
 
-/** Stencils for floors and walls, as an atlas of 2 by 4 cells. Alpha worn through like old paint. */
+/** LONGCASE wall panels of the 2590s: grey green enamel in steel trims, screwed at the corners, chipped to the primer. */
+function labPanel(rand) {
+  const S = 512;
+  const [color, c] = canvasOf(S, S);
+  const [height, h] = canvasOf(S, S);
+  const [rough, r] = canvasOf(S, S);
+  c.fillStyle = '#a3a898';
+  c.fillRect(0, 0, S, S);
+  h.fillStyle = grey(160);
+  h.fillRect(0, 0, S, S);
+  r.fillStyle = grey(116);
+  r.fillRect(0, 0, S, S);
+  const panels = [[0, 0, 256, 352], [256, 0, 256, 352], [0, 352, 170, 160], [170, 352, 172, 160], [342, 352, 170, 160]];
+  for (const [x, y, w, d] of panels) {
+    c.fillStyle = `rgba(${rand() < 0.5 ? '124, 134, 122' : '176, 176, 156'}, ${0.14 + rand() * 0.26})`;
+    c.fillRect(x, y, w, d);
+    h.fillStyle = grey(Math.round(156 + rand() * 18));
+    h.fillRect(x + 5, y + 5, w - 10, d - 10);
+  }
+  blotches(c, S, rand, 22, '92, 78, 54', 0.2, 30, 120);
+  blotches(c, S, rand, 14, '52, 54, 48', 0.2, 26, 90);
+  blotches(r, S, rand, 26, '232, 232, 232', 0.36, 24, 100);
+  // Damp has run down from every joint.
+  for (let i = 0; i < 70; i++) {
+    const [x, y, len, w] = [rand() * S, rand() < 0.5 ? 0 : 352, 40 + rand() * 170, 1.5 + rand() * 6];
+    const rgb = rand() < 0.45 ? '104, 62, 32' : '48, 46, 38';
+    const grad = c.createLinearGradient(0, y, 0, y + len);
+    grad.addColorStop(0, `rgba(${rgb}, ${0.22 + rand() * 0.3})`);
+    grad.addColorStop(1, `rgba(${rgb}, 0)`);
+    c.fillStyle = grad;
+    c.fillRect(x, y, w, Math.min(len, S - y));
+    r.fillStyle = grey(205, 0.3);
+    r.fillRect(x, y, w, Math.min(len, S - y));
+  }
+  // Chips: enamel gone, rust primer under it, deepest at the edges.
+  for (let i = 0; i < 90; i++) {
+    const [px, py, w, d] = pick(rand, panels);
+    const onEdge = rand() < 0.7;
+    const x = onEdge && rand() < 0.5 ? px + rand() * 14 : px + rand() * w;
+    const y = onEdge ? py + (rand() < 0.5 ? rand() * 14 : d - rand() * 14) : py + rand() * d;
+    const size = 1.5 + rand() * rand() * 13;
+    for (const [g, style] of [[c, rand() < 0.5 ? '#5a3a26' : '#4a4c48'], [h, grey(104)], [r, grey(224)]]) {
+      g.fillStyle = style;
+      g.beginPath();
+      for (let k = 0; k < 7; k++) {
+        const a = (k / 7) * 6.283;
+        const q = size * (0.55 + ((i * 13 + k * 29) % 10) * 0.07);
+        g.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q * 0.8);
+      }
+      g.fill();
+    }
+  }
+  for (const [x, y, w, d] of panels) {
+    for (const [g, v, a] of [[c, 44, 0.85], [h, 60, 1], [r, 200, 0.8]]) {
+      g.strokeStyle = grey(v, a);
+      g.lineWidth = 5;
+      g.strokeRect(x, y, w, d);
+    }
+    h.strokeStyle = grey(232);
+    h.lineWidth = 3;
+    h.strokeRect(x + 6, y + 6, w - 12, d - 12);
+    for (const [px, py] of [[x + 17, y + 17], [x + w - 17, y + 17], [x + 17, y + d - 17], [x + w - 17, y + d - 17]]) {
+      for (const [g, v] of [[c, 78], [h, 236]]) {
+        g.fillStyle = grey(v);
+        g.beginPath();
+        g.arc(px, py, 5, 0, 6.3);
+        g.fill();
+      }
+    }
+  }
+  speckle(c, S, S, rand, 14);
+  speckle(r, S, S, rand, 22);
+  return { map: toTexture(color, true), normalMap: normalFrom(height, 2.0), roughnessMap: toTexture(rough, false) };
+}
+
+/** Reading room rug: oxblood ground, a green and gold border, wear down the middle. One tile is one rug. */
+function rug(rand) {
+  const [W, H] = [512, 512];
+  const [color, c] = canvasOf(W, H);
+  const [height, h] = canvasOf(W, H);
+  c.fillStyle = '#58211a';
+  c.fillRect(0, 0, W, H);
+  const frame = (inset, width, style) => {
+    c.strokeStyle = style;
+    c.lineWidth = width;
+    c.strokeRect(inset, inset, W - inset * 2, H - inset * 2);
+  };
+  frame(12, 24, '#22382c');
+  frame(30, 5, '#b98c44');
+  frame(52, 26, '#7a3524');
+  frame(70, 4, '#b98c44');
+  for (let i = 0; i < 22; i++) {
+    for (const [x, y] of [[i * 24, 52], [i * 24, H - 52], [52, i * 24], [W - 52, i * 24]]) {
+      c.fillStyle = i % 2 ? '#c49a54' : '#2c4838';
+      c.save();
+      c.translate(x, y);
+      c.rotate(Math.PI / 4);
+      c.fillRect(-5, -5, 10, 10);
+      c.restore();
+    }
+  }
+  for (let y = 104; y < H - 90; y += 44) {
+    for (let x = 104 + ((y / 44) % 2 < 1 ? 0 : 22); x < W - 90; x += 44) {
+      c.strokeStyle = 'rgba(190, 140, 70, 0.55)';
+      c.lineWidth = 2;
+      c.beginPath();
+      for (const [dx, dy] of [[0, -13], [11, 0], [0, 13], [-11, 0], [0, -13]]) c.lineTo(x + dx, y + dy);
+      c.stroke();
+    }
+  }
+  blotches(c, W, rand, 14, '150, 120, 88', 0.14, 50, 150);
+  blotches(c, W, rand, 10, '20, 10, 8', 0.2, 40, 110);
+  h.fillStyle = grey(140);
+  h.fillRect(0, 0, W, H);
+  for (let y = 0; y < H; y += 4) {
+    h.fillStyle = grey(y % 8 ? 176 : 104);
+    h.fillRect(0, y, W, 2);
+  }
+  speckle(c, W, H, rand, 26);
+  speckle(h, W, H, rand, 60);
+  return { map: toTexture(color, true), normalMap: normalFrom(height, 0.9) };
+}
+
+/** One cloth spine, pale so the instance colour decides: bands, a label and a rubbed edge. */
+function spine(rand) {
+  const [W, H] = [64, 128];
+  const [color, c] = canvasOf(W, H);
+  c.fillStyle = '#c4c0b8';
+  c.fillRect(0, 0, W, H);
+  const round = c.createLinearGradient(0, 0, W, 0);
+  round.addColorStop(0, 'rgba(0, 0, 0, 0.45)');
+  round.addColorStop(0.4, 'rgba(255, 255, 255, 0.2)');
+  round.addColorStop(1, 'rgba(0, 0, 0, 0.5)');
+  c.fillStyle = round;
+  c.fillRect(0, 0, W, H);
+  c.fillStyle = '#fff6d8';
+  for (const y of [14, 19, 104]) c.fillRect(6, y, W - 12, 2.5);
+  c.fillRect(14, 30, W - 28, 26);
+  c.fillStyle = 'rgba(60, 50, 40, 0.7)';
+  for (const y of [35, 41, 47]) c.fillRect(19, y, W - 38, 2);
+  speckle(c, W, H, rand, 18);
+  return { map: toTexture(color, true) };
+}
+
+/** LONGCASE file box: grey board, a typed label with the anchor date struck out. */
+function fileBox(rand) {
+  const S = 256;
+  const [color, c] = canvasOf(S, S);
+  c.fillStyle = '#6d6a58';
+  c.fillRect(0, 0, S, S);
+  blotches(c, S, rand, 12, '40, 34, 24', 0.3, 20, 80);
+  c.fillStyle = 'rgba(20, 18, 14, 0.6)';
+  c.fillRect(0, 40, S, 4);
+  c.fillStyle = '#b5ab8c';
+  c.fillRect(58, 84, 140, 96);
+  c.fillStyle = '#2a2620';
+  c.font = '800 28px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillText('LONGCASE', S / 2, 104);
+  c.font = '700 17px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
+  c.fillText('ANCHOR DATE', S / 2, 130);
+  c.fillRect(78, 146, 100, 20);
+  speckle(c, S, S, rand, 16);
+  const tex = toTexture(color, true);
+  tex.offset.set(0.5, 0.5); // the boxes are mapped from their own middle
+  return { map: tex };
+}
+
+/** Dust, as an atlas of 2 by 2 cells: a drift against a wall, a loose film, boot prints through it, a drag mark. */
+export const DUST = Object.freeze({ drift: [0, 0], film: [1, 0], prints: [0, 1], drag: [1, 1] });
+function dustAtlas(rand) {
+  const S = 512;
+  const C = S / 2;
+  const [canvas, g] = canvasOf(S, S);
+  const soft = (x, y, r, a) => {
+    const grad = g.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, `rgba(255, 255, 255, ${a})`);
+    grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    g.fillStyle = grad;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
+  };
+  const cell = ([cx, cy], draw) => {
+    g.save();
+    g.beginPath();
+    g.rect(cx * C, cy * C, C, C);
+    g.clip();
+    g.translate(cx * C, cy * C);
+    draw();
+    g.restore();
+  };
+  cell(DUST.drift, () => {
+    // Deepest along the top edge (the wall), thinning out in tongues; the ends fade.
+    for (let i = 0; i < 420; i++) {
+      const y = rand() * rand() * 190;
+      const x = 34 + rand() * (C - 68);
+      soft(x, y, 10 + rand() * 26, 0.2 * (1 - y / 230));
+    }
+  });
+  cell(DUST.film, () => {
+    for (let i = 0; i < 260; i++) {
+      const [a, d] = [rand() * 6.283, rand() * 92];
+      soft(C / 2 + Math.cos(a) * d, C / 2 + Math.sin(a) * d, 8 + rand() * 30, 0.1);
+    }
+  });
+  cell(DUST.prints, () => {
+    for (let i = 0; i < 200; i++) soft(C / 2 + (rand() - 0.5) * 120, 24 + rand() * (C - 48), 10 + rand() * 24, 0.12);
+    g.globalCompositeOperation = 'destination-out';
+    for (let k = 0; k < 5; k++) {
+      const [x, y] = [C / 2 + (k % 2 ? 20 : -20), 30 + k * 46];
+      g.fillStyle = 'rgba(0, 0, 0, 0.9)';
+      g.beginPath();
+      g.ellipse(x, y, 10, 17, 0, 0, 6.3);
+      g.ellipse(x, y + 25, 8, 8, 0, 0, 6.3);
+      g.fill();
+    }
+    g.globalCompositeOperation = 'source-over';
+  });
+  cell(DUST.drag, () => {
+    for (let i = 0; i < 200; i++) soft(C / 2 + (rand() - 0.5) * 150, 24 + rand() * (C - 48), 12 + rand() * 24, 0.13);
+    g.globalCompositeOperation = 'destination-out';
+    for (const x of [C / 2 - 34, C / 2 + 34]) for (let i = 0; i < 26; i++) {
+      g.fillStyle = `rgba(0, 0, 0, ${0.3 + rand() * 0.5})`;
+      g.fillRect(x - 8 + rand() * 14, rand() * 60, 1 + rand() * 4, C - rand() * 60);
+    }
+    g.globalCompositeOperation = 'source-over';
+  });
+  return toTexture(canvas, true, false);
+}
+
+/** Stencils for floors and walls, as an atlas of 2 by 6 cells. Alpha worn through like old paint. */
+export const STENCIL_ROWS = 6;
 export const STENCILS = Object.freeze({
-  hold: [0, 0], arrow: [1, 0], biohazard: [0, 1], numerals: [1, 1], keepclear: [0, 2], triage: [1, 2], chevrons: [0, 3], core: [1, 3],
+  hold: [0, 0], arrow: [1, 0], program: [0, 1], tier: [1, 1], keepclear: [0, 2], lanes: [1, 2], chevrons: [0, 3], core: [1, 3],
+  longcase: [0, 4], years: [1, 4], esc: [0, 5], recovery: [1, 5],
 });
 function stencilAtlas(rand) {
-  const [W, H, CW, CH] = [1024, 1024, 512, 256];
+  const [CW, CH] = [512, 256];
+  const [W, H] = [CW * 2, CH * STENCIL_ROWS];
   const [canvas, g] = canvasOf(W, H);
   const cell = ([cx, cy], draw) => {
     g.save();
@@ -385,40 +619,43 @@ function stencilAtlas(rand) {
     g.fillStyle = color;
     g.fillText(s, x, y);
   };
-  const [AMBER, WHITE, RED] = ['#e8a020', '#c8ccca', '#c8281a'];
+  // AMBER and RED are Recovery's fresh paint, OLD is what the program laid down in the 2590s.
+  const [AMBER, OLD, RED] = ['#e8a020', '#a9b8a8', '#c8281a'];
   cell(STENCILS.hold, () => {
     text('HOLD', 256, 96, 170, AMBER);
-    text('FOR BIOMETRIC SCAN', 256, 206, 50, AMBER);
+    text('STAND ON THE MARK', 256, 206, 50, AMBER);
   });
   cell(STENCILS.arrow, () => {
-    g.fillStyle = WHITE;
+    g.fillStyle = AMBER;
     g.beginPath();
     for (const [x, y] of [[40, 98], [330, 98], [330, 36], [476, 128], [330, 220], [330, 158], [40, 158]]) g.lineTo(x, y);
     g.fill();
   });
-  cell(STENCILS.biohazard, () => {
-    g.strokeStyle = AMBER;
-    g.lineWidth = 17;
-    for (let i = 0; i < 3; i++) {
-      const a = -Math.PI / 2 + (i / 3) * Math.PI * 2;
-      g.beginPath();
-      g.arc(128 + Math.cos(a) * 50, 132 + Math.sin(a) * 50, 45, a + 0.55, a + Math.PI * 2 - 0.55);
-      g.stroke();
-    }
+  cell(STENCILS.program, () => {
+    // The program's mark: an escape wheel under its anchor.
+    g.strokeStyle = OLD;
+    g.lineWidth = 11;
     g.beginPath();
-    g.arc(128, 132, 34, 0, 6.3);
+    for (let i = 0; i <= 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const d = i % 2 ? 74 : 54;
+      g.lineTo(120 + Math.cos(a) * d, 146 + Math.sin(a) * d);
+    }
     g.stroke();
-    text('LEVEL 4', 368, 96, 92, AMBER);
-    text('RECOVERY', 368, 176, 66, AMBER);
+    g.beginPath();
+    for (const [x, y] of [[58, 84], [120, 22], [182, 84]]) g.lineTo(x, y);
+    g.stroke();
+    text('LONGCASE', 352, 104, 92, OLD);
+    text('TIER MINUS 6', 352, 178, 52, OLD);
   });
-  cell(STENCILS.numerals, () => text('B-17', 256, 132, 240, WHITE));
+  cell(STENCILS.tier, () => text('T 6', 256, 132, 240, OLD));
   cell(STENCILS.keepclear, () => {
     text('KEEP CLEAR', 256, 90, 108, RED);
     text('BLAST DOOR', 256, 190, 90, RED);
   });
-  cell(STENCILS.triage, () => {
-    text('TRIAGE', 256, 88, 140, WHITE);
-    text('LANE A  /  LANE B', 256, 196, 62, AMBER);
+  cell(STENCILS.lanes, () => {
+    text('LANE A', 256, 80, 116, OLD);
+    text('LANE B', 256, 188, 116, AMBER);
   });
   cell(STENCILS.chevrons, () => {
     g.fillStyle = AMBER;
@@ -429,16 +666,26 @@ function stencilAtlas(rand) {
     }
   });
   cell(STENCILS.core, () => {
-    text('CORE', 256, 92, 166, RED);
-    text('CONTAINMENT IN FORCE', 256, 204, 54, RED);
+    text('DEVICE HALL', 256, 92, 104, RED);
+    text('PILOTS AND CREW ONLY', 256, 190, 54, RED);
+  });
+  cell(STENCILS.longcase, () => text('LONGCASE', 256, 132, 138, OLD));
+  cell(STENCILS.years, () => {
+    text('PROGRAM', 256, 84, 110, OLD);
+    text('2581 TO 2594', 256, 184, 84, OLD);
+  });
+  cell(STENCILS.esc, () => text('ESC 1', 256, 132, 220, OLD));
+  cell(STENCILS.recovery, () => {
+    text('ASF RECOVERY', 256, 92, 92, AMBER);
+    text('TETHERS ON PAST THIS LINE', 256, 184, 46, AMBER);
   });
   // Wear: grit and streaks knocked out of the paint.
   g.globalCompositeOperation = 'destination-out';
-  for (let i = 0; i < 9000; i++) {
+  for (let i = 0; i < 13500; i++) {
     g.globalAlpha = 0.25 + rand() * 0.75;
     g.fillRect(rand() * W, rand() * H, 1 + rand() * 4, 1 + rand() * 3);
   }
-  for (let i = 0; i < 170; i++) {
+  for (let i = 0; i < 255; i++) {
     g.globalAlpha = 0.2 + rand() * 0.5;
     g.save();
     g.translate(rand() * W, rand() * H);
@@ -450,14 +697,20 @@ function stencilAtlas(rand) {
 }
 
 export function createRecoverySurfaces(rand) {
-  const sets = { rivet: rivetPlate(rand), deck: quarantineDeck(rand), terrazzo: terrazzo(rand), walnut: walnutPanel(rand), books: bookSpines(rand), servers: serverFronts(rand) };
+  const sets = {
+    rivet: rivetPlate(rand), deck: quarantineDeck(rand), labPanel: labPanel(rand), servers: serverFronts(rand), fileBox: fileBox(rand),
+    terrazzo: terrazzo(rand), walnut: walnutPanel(rand), books: bookSpines(rand), rug: rug(rand), spine: spine(rand),
+  };
   const stencils = stencilAtlas(rand);
+  const dust = dustAtlas(rand);
   return {
     ...sets,
     stencils,
+    dust,
     dispose() {
       for (const set of Object.values(sets)) for (const t of Object.values(set)) t.dispose();
       stencils.dispose();
+      dust.dispose();
     },
   };
 }

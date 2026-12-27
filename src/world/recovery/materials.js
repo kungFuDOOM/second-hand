@@ -36,6 +36,26 @@ export function createRecoveryMaterials(shared, timeUniform, rand) {
     macroScale: 0.21, macroColorAmp: 0.22, macroRoughAmp: 0.22, puddleStrength: 0.92, puddleScale: 0.19, puddleThreshold: 0.5, puddleRoughness: 0.07,
     puddleDarken: 0.42, puddleSheen: [0.05, 0.055, 0.06], wetRipples: 0.004, timeUniform, stains: 0.9, wetness: 0.6, scratches: 0.5, microBump: 0.03,
   });
+  // The program's own fittings, sixty years on.
+  make('labPanel', { ...maps.labPanel, color: '#7d847a', roughness: 0.86, metalness: 0.12, normalScale: v2(0.9), envMapIntensity: 0.8 }, {
+    ...plateWear, grimeHeight: 1.1, edgeWear: 0.5, edgeTint: [0.5, 0.46, 0.4], stains: 0.8, scratches: 0.35,
+  });
+  const dusted = { key: 'l5-dusted', macroScale: 0.6, macroColorAmp: 0.18, macroRoughAmp: 0.14, upwardTint: [1.9, 1.8, 1.6], upwardStrength: 0.8, stains: 0.5, microBump: 0.02 };
+  make('labPaint', { color: '#5f6c62', roughness: 0.62, metalness: 0.25, envMapIntensity: 0.8 }, dusted);
+  make('labCream', { color: '#8c8570', roughness: 0.7, metalness: 0.05, envMapIntensity: 0.6 }, dusted);
+  make('oldWood', { ...maps.walnut, color: '#6a5a4c', roughness: 0.82, metalness: 0, envMapIntensity: 0.4 }, dusted);
+  make('dustSheet', { color: '#7f7a6c', normalMap: shared.paintedPlaster.normalMap, normalScale: v2(0.5), roughness: 1, metalness: 0, side: THREE.DoubleSide }, {
+    macroScale: 0.8, macroColorAmp: 0.16, macroRoughAmp: 0.05, grimeHeight: 0.5, grimeStrength: 0.5, grimeTint: [0.5, 0.46, 0.4],
+  });
+  make('fileBox', { ...maps.fileBox, color: '#b4ae9c', roughness: 0.95, metalness: 0 });
+  make('oldLens', { color: '#1c2422', roughness: 0.16, metalness: 0.4, envMapIntensity: 1.6 });
+  make('rubber', { color: '#0d0f10', roughness: 0.85, metalness: 0 });
+  make('floodGlow', { color: '#ffe6c4', emissive: '#ffab52', emissiveIntensity: 6, roughness: 0.3 });
+  make('liftGlow', { color: '#ffe8cc', emissive: '#ffd2a0', emissiveIntensity: 2.6, roughness: 0.4 }); // on its own supply
+  make('dust', {
+    map: maps.dust, color: '#8d8473', transparent: true, depthWrite: false, roughness: 1, metalness: 0, opacity: 0.7, envMapIntensity: 0.3,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
   const servers = make('servers', { ...maps.servers, color: '#ffffff', emissive: '#ffffff', emissiveIntensity: 2.6, roughness: 0.5, metalness: 0.4 });
   const pane = { transparent: true, depthWrite: false, roughness: 0.05, side: THREE.DoubleSide };
   make('cellGlass', { ...pane, color: '#5a8c92', metalness: 0.25, opacity: 0.22, envMapIntensity: 1.6 });
@@ -61,6 +81,10 @@ export function createRecoveryMaterials(shared, timeUniform, rand) {
   make('plaster', { color: '#a8936f', normalMap: shared.paintedPlaster.normalMap, normalScale: v2(0.4), roughness: 0.92, metalness: 0 }, {
     macroScale: 0.2, macroColorAmp: 0.1, macroRoughAmp: 0.08, grimeHeight: 1.2, grimeStrength: 0.2, grimeTint: [0.7, 0.62, 0.5], microBump: 0.02,
   });
+  make('rug', { ...maps.rug, color: '#c0aa98', roughness: 0.96, metalness: 0, normalScale: v2(0.8), envMapIntensity: 0.3 });
+  make('spine', { ...maps.spine, color: '#ffffff', roughness: 0.74, metalness: 0.02, envMapIntensity: 0.5 });
+  make('wool', { color: '#33424a', roughness: 1, metalness: 0 });
+  make('china', { color: '#d8d0bc', roughness: 0.3, metalness: 0, envMapIntensity: 0.9 });
   make('paper', { color: '#d8c8a4', roughness: 0.9 });
   make('leather', { color: '#3f1d12', roughness: 0.5, metalness: 0.02 });
   make('lampShade', { color: '#123a26', emissive: '#1c7a46', emissiveIntensity: 0.55, roughness: 0.25 });
@@ -79,6 +103,7 @@ export function createRecoveryMaterials(shared, timeUniform, rand) {
     screenDead: a.own.screenDead,
     emberGlow: a.own.emberGlow,
     aidGreen: a.own.aidGreen,
+    oldBrass: tint(b.own.brass, '#7d6236', { roughness: 0.46, metalness: 0.8 }),
     // 2411
     brass: tint(a.own.brass, '#b98a44'),
     creamSteel: tint(a.own.brushedSteel, '#6e5a40', { metalness: 0.5, roughness: 0.5 }), // bronze glazing bars
@@ -97,7 +122,7 @@ export function createRecoveryMaterials(shared, timeUniform, rand) {
     syncTextures() {
       a.syncTextures();
       b.syncTextures();
-      if (mine.plaster.normalMap !== shared.paintedPlaster.normalMap) mine.plaster.normalMap = shared.paintedPlaster.normalMap;
+      for (const m of [mine.plaster, mine.dustSheet]) if (m.normalMap !== shared.paintedPlaster.normalMap) m.normalMap = shared.paintedPlaster.normalMap;
     },
     dispose() {
       a.dispose();

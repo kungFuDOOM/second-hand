@@ -1627,7 +1627,7 @@ export function createEnemies({
     }
 
     /** Runs the tether for one tick. True while it holds him in place and nothing else may happen. */
-    function tickTether(dt, activeTimeline, collision) {
+    function tickTether(dt, activeTimeline) {
       if (retreatRoute || !player || player.dead) {
         if (tether.phase !== 'idle') dropTether();
         return false;
@@ -1659,7 +1659,7 @@ export function createEnemies({
       visual.setCharge(tether.charge);
       if (tether.canAttack) return false;
       if (tether.phase === 'rest') yaw = turnBody(Math.atan2(player.pos.x - pos.x, player.pos.z - pos.z), tune.turnRate, dt);
-      moveTowards(pos.x, pos.z, 0, dt, collision);
+      moveTowards(pos.x, pos.z, 0, dt, getCollisionForTimeline(era)); // he may just have changed worlds
       updateVisuals(dt);
       return true;
     }
@@ -2322,7 +2322,7 @@ export function createEnemies({
 
       // 1. Perception update (strictly within enemy's own timeline).
       updatePerception(dt, collision, activeTimeline);
-      if (tether && tickTether(dt, activeTimeline, collision)) return;
+      if (tether && tickTether(dt, activeTimeline)) return;
 
       // Scripted fall back: no fighting, walk the points, then stand down on arrival.
       if (retreatRoute) {

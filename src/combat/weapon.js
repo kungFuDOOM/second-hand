@@ -794,7 +794,7 @@ export function createWeapon({
     return result;
   }
 
-  /** The Kestrel's second jump: from the man it hit to the nearest one it can see close by. */
+  /** The Kestrel's second jump: from the man it hit to the nearest one it can see close by. True when it jumped. */
   function chainArc(first, point, damage, timeline) {
     const { radius, share } = tuning.chain;
     const enemies = getEnemies ? getEnemies() : null;
@@ -810,18 +810,19 @@ export function createWeapon({
         next = e;
       }
     }
-    if (!next) return;
+    if (!next) return false;
     _chainFrom.copy(point);
     _chainTo.set(next.pos.x, next.pos.y + 1.2, next.pos.z);
     _chainDir.subVectors(_chainTo, _chainFrom);
     const reach = _chainDir.length();
-    if (reach < 0.05) return;
+    if (reach < 0.05) return false;
     _chainDir.divideScalar(reach);
     const wall = collision?.raycast(_chainFrom, _chainDir, reach);
-    if (wall && wall.distance < reach - 0.3) return;
+    if (wall && wall.distance < reach - 0.3) return false;
     _chainDir.negate();
     strike(next, true, _chainTo, _chainDir, Math.max(1, Math.round(damage * share)), false, timeline);
     fx?.spawnArcJump?.({ from: _chainFrom, to: _chainTo, normal: _chainDir, timeline });
+    return true;
   }
 
   /**
@@ -928,6 +929,7 @@ export function createWeapon({
     let hitResult = null;
     let damageDealt = 0;
     let killed = false;
+    let chained = false;
     let isHead = Boolean(chosenHit?.isHead);
 
     // 3. Resolve each victim once. An arc jumps on from the man it hit.
@@ -943,7 +945,7 @@ export function createWeapon({
       }
       if (!result?.hit) continue;
       killed ||= enemyHit && Boolean(result.killed);
-      if (enemyHit && tuning.chain) chainArc(v.body, v.hit.point, damage, timeline);
+      if (enemyHit && tuning.chain && chainArc(v.body, v.hit.point, damage, timeline)) chained = true;
     }
 
     if (hitCategory === 'world' && Math.random() < 0.35) {
@@ -989,7 +991,7 @@ export function createWeapon({
     } else if (active === 'arc') {
       _farPoint.copy(_rayOrigin).add(_aimDir);
       cameraRig.addShove?.(_farPoint, player, FEEL.shove.arc * lerp(1, 0.6, adsBlend));
-      events?.emit('arcShot', { hit: hitCategory === 'enemy', killed, isHead, timeline });
+      events?.emit('arcShot', { hit: hitCategory === 'enemy', killed, isHead, chained, timeline });
     }
 
     // 6. Add per-shot spread bloom up to maxBloom.

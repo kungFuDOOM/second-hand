@@ -1079,7 +1079,7 @@ const L5_OUTRO = {
       dur: L5_BACK - L5_KNEEL,
       cam: {
         pos: [core(137.5, 0.62, -5.75), core(137.75, 0.6, -5.65)],
-        look: [core(139.0, 0.66, -3.9), core(139.0, 0.78, -3.9)],
+        look: [core(139.0, 0.76, -3.9), core(139.0, 0.88, -3.9)],
         fov: [41, 37],
         sway: 0.008,
       },
@@ -1143,7 +1143,7 @@ const L5_OUTRO = {
     {
       dur: L5_END - L5_LAST,
       cam: {
-        pos: [core(135.9, 0.9, -5.9), core(133.6, 1.5, -6.6)],
+        pos: [core(136.4, 0.9, -6.1), core(134.5, 1.8, -7.3)], // north of the last barrier, which would hide them
         look: [core(139.2, 0.9, -3.4), core(139.4, 1.4, -2.2)],
         fov: [38, 50],
         roll: [0, 0.02],
@@ -1286,7 +1286,7 @@ const L5_OUTRO = {
       [L5_DARK, null],
       [L5_DARK + 0.6, { at: core(137.6, 1.5, -0.9), to: core(137.7, 1.4, -3.3), ease: 'in', color: '#dfeaff', intensity: 13, distance: 6 }],
       [L5_FOUND + 1.0, { at: core(137.7, 1.4, -3.3), color: '#dfeaff', intensity: 13, distance: 6 }],
-      [L5_NAMED, { at: core(137.9, 1.35, -3.3), color: '#dfeaff', intensity: 10, distance: 5 }],
+      [L5_NAMED, { at: core(138.5, 1.2, -3.8), color: '#dfeaff', intensity: 6, distance: 5 }],
       [L5_FACE, { at: core(137.5, 1.3, -4.9), color: '#dfeaff', intensity: 7, distance: 5 }],
       [L5_KNEEL, { at: core(138.0, 1.1, -5.0), color: '#dfeaff', intensity: 6, distance: 5 }],
       [L5_BACK, null],

@@ -76,7 +76,20 @@ const COMPASS_PIP_COLOR = '#ff3b30';
 const COMPASS_ATTACK_HALO = 'rgba(255, 59, 48, 0.38)';
 const COMPASS_POINTS = Object.freeze({ 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' });
 
+const TETHER_TICKS = 2; // as many as there are crossings at once
+const TETHER_LANDED_SECONDS = 0.6;
+const TETHER_SNAPPED_SECONDS = 0.45;
+
 const _projectVec = new THREE.Vector3();
+
+/** Clockwise angle from where the player looks to (x, z): 0 ahead, a quarter turn to the right. */
+export function bearingTo(player, x, z) {
+  const dx = x - player.pos.x;
+  const dz = z - player.pos.z;
+  const s = Math.sin(player.yaw);
+  const c = Math.cos(player.yaw);
+  return Math.atan2(dx * c - dz * s, -dx * s - dz * c);
+}
 
 // SVG dial circumference for r = 10 circle: 2 * PI * 10.
 const DIAL_CIRCUMFERENCE = 2 * Math.PI * 10;
@@ -234,6 +247,7 @@ export function createHud({
 
     <div id="hud-reticle-layer" class="hud-reticle-layer" aria-hidden="true">
       <div id="hud-damage-arcs" class="hud-damage-arcs"></div>
+      <div id="hud-tether-ticks" class="hud-damage-arcs"></div>
 
       <div id="hud-crosshair" class="hud-crosshair is-then">
         <span class="xhair-tick xhair-t"></span>
@@ -413,6 +427,20 @@ export function createHud({
     });
   }
   let nextArcIndex = 0;
+
+  // Tether ticks: where a Recovery trooper is about to arrive. A pointer inside the damage ring, told from it by
+  // its shape (a double chevron over a diamond, a cross when the line snaps) as much as by its violet.
+  const tetherTicks = Array.from({ length: TETHER_TICKS }, () => {
+    const el = document.createElement('div');
+    el.className = 'hud-tether-tick';
+    el.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;';
+    el.hidden = true;
+    const shape = (d, name, fill = 'none') =>
+      `<g class="${name}" fill="none" stroke-linejoin="round" stroke-linecap="round"><path d="${d}" stroke="#0a0610" stroke-width="7"/><path d="${d}" stroke="#ffffff" stroke-width="3.6"/><path d="${d}" stroke="#a838ff" stroke-width="2.4" fill="${fill}"/></g>`;
+    el.innerHTML = `<svg viewBox="0 0 44 44" width="44" height="44" style="position:absolute;left:-22px;overflow:visible" aria-hidden="true">${shape('M8 16L22 5L36 16M8 25L22 14L36 25', 'tt-point')}${shape('M22 26L28 33L22 40L16 33Z', 'tt-core', '#a838ff')}${shape('M12 12L32 32M32 12L12 32', 'tt-cross')}</svg>`;
+    root.querySelector('#hud-tether-ticks').appendChild(el);
+    return { el, svg: el.querySelector('svg'), point: [...el.querySelectorAll('.tt-point, .tt-core')], cross: el.querySelector('.tt-cross'), id: null, mode: 'off', x: 0, z: 0, age: 0, seconds: 0, angle: 0 };
+  });
 
   // Build settings & inspect toggle buttons on the play/pause overlay and the settings modal drawer.
   let settingsToggleBtn = null;
@@ -1237,6 +1265,50 @@ export function createHud({
     }
   }
 
+  function startTetherTick(ev) {
+    if (!ev?.pos) return;
+    const tick = tetherTicks.find((t) => t.id === ev.id && t.mode !== 'off') ?? tetherTicks.find((t) => t.mode === 'off') ?? tetherTicks.reduce((a, b) => (b.age > a.age ? b : a));
+    Object.assign(tick, { id: ev.id, mode: 'wind', x: ev.pos.x, z: ev.pos.z, age: 0, seconds: ev.seconds || 0.4 });
+    applyTetherTicksDom();
+  }
+  /** The crossing is over: 'landed' keeps pointing for a moment, 'snapped' shows the cross, 'off' just goes. */
+  function endTetherTick(ev, mode) {
+    const tick = tetherTicks.find((t) => t.id === ev?.id && t.mode === 'wind');
+    if (!tick) return;
+    Object.assign(tick, { mode, age: 0, seconds: mode === 'landed' ? TETHER_LANDED_SECONDS : TETHER_SNAPPED_SECONDS });
+    if (ev.pos) Object.assign(tick, { x: ev.pos.x, z: ev.pos.z });
+    applyTetherTicksDom();
+  }
+  function updateTetherTicks(dt) {
+    for (const tick of tetherTicks) {
+      if (tick.mode === 'off') continue;
+      tick.age += dt;
+      // A wind up waits for its own end; the slack only covers a lost event.
+      if (tick.age >= tick.seconds + (tick.mode === 'wind' ? 2 : 0)) tick.mode = 'off';
+    }
+  }
+  function applyTetherTicksDom() {
+    for (const tick of tetherTicks) {
+      const { el, svg, mode } = tick;
+      if (mode === 'off' || !player) {
+        if (!el.hidden) el.hidden = true;
+        continue;
+      }
+      tick.angle = bearingTo(player, tick.x, tick.z);
+      const t = clamp(tick.age / tick.seconds, 0, 1);
+      // It closes in on the crosshair as he comes through, and stays clear of the damage ring outside it.
+      const reach = mode === 'wind' ? lerp(80, 62, t) : 62;
+      const size = root.classList.contains('device-touch') ? 1.2 : 1;
+      el.hidden = false;
+      el.style.transform = `rotate(${tick.angle.toFixed(4)}rad)`;
+      el.style.opacity = (mode === 'wind' ? 1 : 1 - t * t).toFixed(3);
+      svg.style.top = `${(-reach * size).toFixed(1)}px`;
+      svg.style.transform = `scale(${(size * (mode === 'landed' ? 1.2 - 0.2 * t : 0.8 + 0.2 * t)).toFixed(3)})`;
+      for (const g of tick.point) g.style.display = mode === 'snapped' ? 'none' : '';
+      tick.cross.style.display = mode === 'snapped' ? '' : 'none';
+    }
+  }
+
   function applyDeathDom() {
     elDeathScreen.hidden = !deadActive;
     root.classList.toggle('is-dead', deadActive);
@@ -1539,6 +1611,7 @@ export function createHud({
     // 6. Hitmarker, directional damage arcs, and death screen.
     applyHitmarkerDom();
     applyDamageArcsDom();
+    applyTetherTicksDom();
     applyDeathDom();
   }
 
@@ -1592,6 +1665,12 @@ export function createHud({
       })
     );
 
+    unsubs.push(
+      events.on('tetherTelegraph', startTetherTick),
+      events.on('tetherArrive', (ev) => endTetherTick(ev, 'landed')),
+      events.on('tetherSnap', (ev) => endTetherTick(ev, 'snapped')),
+      events.on('tetherCancel', (ev) => endTetherTick(ev, 'off'))
+    );
     unsubs.push(
       events.on('playerDamaged', (ev) => {
         const amount = Number(ev?.amount) || 0;
@@ -1736,6 +1815,7 @@ export function createHud({
           damageArcSlots[i].timer = Math.max(0, damageArcSlots[i].timer - dt);
         }
       }
+      updateTetherTicks(dt);
       if (deadActive) {
         deathElapsed = Math.min(deathRespawnDelay, deathElapsed + dt);
       }
@@ -1810,6 +1890,8 @@ export function createHud({
       damageArcSlots[i].timer = 0;
       damageArcSlots[i].el.hidden = true;
     }
+    for (const tick of tetherTicks) tick.mode = 'off';
+    applyTetherTicksDom();
     post?.setLowHealth?.(0);
     syncDom();
   }
@@ -1853,6 +1935,7 @@ export function createHud({
       reloadPromptText: elReloadPrompt.textContent || '',
       lowHealthIntensity: Number(lowHealthIntensity.toFixed(3)),
       damageFlashAlpha: Number(damageFlashAlpha.toFixed(4)),
+      tetherTicks: tetherTicks.filter((t) => t.mode !== 'off').map((t) => ({ id: t.id, mode: t.mode, angle: Number(t.angle.toFixed(3)) })),
       radarEnemies: radarEnemyCount,
       compassEnemies: compassEnemyCount,
       radarPickups: radarPickupCount,
