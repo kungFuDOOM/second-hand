@@ -65,8 +65,8 @@ const now = (room, points, emergency, floorY = 0) =>
     // Cold from the ceiling, a little rust off the floor, so nothing in the shade is plain grey.
     hemiSky: '#54758e',
     hemiGround: '#3a2c20',
-    hemiIntensity: 0.21,
-    envIntensity: 0.26,
+    hemiIntensity: 0.46,
+    envIntensity: 0.5,
     fogColor: '#23272b',
     fogDensity: 0.0052,
     points: Object.freeze(points),
@@ -78,10 +78,10 @@ const now = (room, points, emergency, floorY = 0) =>
       keyIntensity: 0.2,
       hemiSky: '#4f86ae',
       hemiGround: '#0c1114',
-      hemiIntensity: 0.5,
-      envIntensity: 0.19,
+      hemiIntensity: 0.42,
+      envIntensity: 0.17,
       fogColor: '#2b3740',
-      fogDensity: 0.0125,
+      fogDensity: 0.0105,
       points: Object.freeze(emergency),
     }),
   });
@@ -128,9 +128,9 @@ export const RECOVERY_NOW_LIGHTS = Object.freeze({
     lamp(31.4, 4.6, 0, RED, 58, 14, 0.02, 0.55),
   ], [strip(30.8, 0.7, -3.4, 52, 15), strip(13.6, 0.6, 5.4, 44, 14), strip(22.4, 0.7, -6.2, 30, 11), strip(6, 0.6, 2.6, 30, 11)]),
   'l5-cells': now(CELLS, [
-    lamp(45, 5.4, -4, AMBER, 105, 21, 0.05),
+    lamp(45, 5.4, -4, AMBER, 135, 23, 0.05),
     lamp(70.6, 5.0, 0, RED, 110, 20, 0.02, 0.7),
-    lamp(56, 6.4, 7.5, COLD, 60, 18, 0.02),
+    lamp(56, 6.4, 7.5, COLD, 100, 21, 0.02),
     lamp(61, 6.6, -8, AMBER, 80, 19, 0.06),
   ], [strip(70.4, 0.8, 0, 66, 18), strip(48.4, 0.7, -8.6, 58, 17), strip(58.2, 0.7, 8.8, 48, 15), strip(38, 0.7, 3.4, 40, 14)]),
   'l5-decon': now(DECON, [

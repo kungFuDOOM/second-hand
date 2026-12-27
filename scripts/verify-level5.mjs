@@ -151,6 +151,7 @@ async function playThrough(browser) {
     const at = __walk(X + 22.2, -5.0);
     __run(0.75);
     const got = { ...sh.weapon, step: sh.mission.state.stepId };
+    __run(4.25); // the arms door opens four seconds after the pickup
     const guards = sh.enemies.filter((e) => e.groupId === 'l5-guards' && e.active !== false && e.state !== 'DEAD');
     const foe = guards[0];
     const p = foe.pos ?? foe.position ?? foe;

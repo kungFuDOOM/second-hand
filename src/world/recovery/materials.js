@@ -31,7 +31,7 @@ export function createRecoveryMaterials(shared, timeUniform, rand) {
     edgeWear: 0.9, edgeTint: [0.62, 0.62, 0.6], rainStreaks: 0.75, scratches: 0.6, stains: 0.7, microBump: 0.03,
   };
   make('rivet', { ...maps.rivet, color: '#646c72', roughness: 0.74, metalness: 0.62, normalScale: v2(1.1), envMapIntensity: 0.9 }, plateWear);
-  make('rivetRed', { ...maps.rivet, color: '#7c2c20', roughness: 0.72, metalness: 0.45, normalScale: v2(1.1), envMapIntensity: 0.85 }, plateWear);
+  make('rivetRed', { ...maps.rivet, color: '#7c2c20', roughness: 0.72, metalness: 0.45, normalScale: v2(1.1), envMapIntensity: 0.85 }, { ...plateWear, key: 'l5-rivet' }); // the same shader as the grey plate
   make('deck', { ...maps.deck, color: '#5e6468', roughness: 0.72, metalness: 0.12, normalScale: v2(0.9), envMapIntensity: 1.0 }, {
     macroScale: 0.21, macroColorAmp: 0.22, macroRoughAmp: 0.22, puddleStrength: 0.92, puddleScale: 0.19, puddleThreshold: 0.5, puddleRoughness: 0.07,
     puddleDarken: 0.42, puddleSheen: [0.05, 0.055, 0.06], wetRipples: 0.004, timeUniform, stains: 0.9, wetness: 0.6, scratches: 0.5, microBump: 0.03,
