@@ -71,6 +71,7 @@ Shipped as 1K and 512 WebP pairs via `tools/textures/process.py`:
 
 - Time shift (`shift-impact.mp3`), enemy shot (`enemy-shot.mp3`), body hit (`body-hit.mp3`), reload foley (`reload-mag-out.mp3`, `reload-mag-in.mp3`, `reload-bolt.mp3`), and THEN/NOW ambience loops (`amb-then.mp3`, `amb-now.mp3`): source takes generated with ElevenLabs Sound Effects v3 for SECOND HAND, then sound designed offline with spotify/pedalboard (layering, distortion, compression, room reverb, limiting, seamless equal-power loop crossfades) and librosa (transient aligned to frame 0). Script: `tools/sound/design.py`.
 - Player gunshots (`smg-shot-1..4.mp3`, `pistol-shot-1..4.mp3`) and headshot confirm (`headshot-1..3.mp3`): original synthesis for SECOND HAND. Script: `tools/sound/weapons.py`.
+- Grid failure (`sfx-grid-down.mp3`) and archive copied (`sfx-copy-done.mp3`) of level 5: original synthesis for SECOND HAND, made offline with numpy, scipy and ffmpeg. No samples or third party audio.
 - Authored in-repo: Web Audio procedural synthesis, Three.js architectural extrusions and Escapement mesh, instanced foliage cluster cards, and canvas-generated signage, Authority notices, and bronze plaque textures.
 
 ## Asset Compression
@@ -90,3 +91,5 @@ Shipped as 1K and 512 WebP pairs via `tools/textures/process.py`:
 ## Voice and music
 
 Cutscene and radio voices and the score (intro cue, explore and combat loops) were generated with ElevenLabs text to speech and music, then trimmed and filtered with ffmpeg. Files live in public/assets/audio/voice and public/assets/audio/music.
+
+Level 5, Recovery, has no recorded voices yet: its lines show as text. The script is in `src/mission/recoveryLines.js` and the `l5_outro` scene of `src/cinematics/scenes.js`. To add a recording, save it as `public/assets/audio/voice/<line id>.mp3` (mono, 44.1 kHz, 128 kbit/s, about -17.6 LUFS, peak near -2 dB) and build again. The build lists the files it finds (`vite.config.js`), so a new one plays without a code change and a missing one is never requested. The set piece samples (`public/assets/audio/sfx-*.mp3`, ids in `src/fx/stings.js`) work the same way.

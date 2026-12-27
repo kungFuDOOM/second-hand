@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { blackoutLevel } from './recoveryLights.js';
 
 /**
  * High tier only (unit C): analytic height-layered atmospheric fog + soft volumetric light/fire
@@ -184,9 +185,11 @@ export function createFogVolumes({
       u.uColor.value.setRGB(...l.color);
       u.uHorizonTint.value.setRGB(...l.horizon);
       u.uSunDir.value.set(...l.sunDir).normalize();
-      u.uSunTint.value.setRGB(...l.sunTint);
+      // With the lamps out (level 5) there is nothing left to light the haze: the pools and the scatter go too.
+      const lit = now ? 1 - 0.86 * blackoutLevel.value : 1;
+      u.uSunTint.value.setRGB(...l.sunTint).multiplyScalar(lit);
       for (let i = 0; i < active.length && i < MAX_VOLUMES; i++) {
-        u.uTint.value[i].w = now ? active[i].strength : 0;
+        u.uTint.value[i].w = now ? active[i].strength * lit : 0;
       }
     },
   };

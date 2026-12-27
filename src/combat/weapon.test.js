@@ -49,21 +49,21 @@ const equip = (s, id) => {
   assert.equal(s.weapon.getState().active, id);
 };
 
-test('slots 1 to 5 switch, and a weapon not found yet is refused', () => {
+test('slots 1 to 6 switch, and a weapon not found yet is refused', () => {
   const s = setup();
   assert.equal(s.weapon.getState().active, 'smg');
   s.run(0.7, { weapon3Pressed: true });
   assert.equal(s.weapon.getState().active, 'smg');
-  s.weapon.setUnlocked(['shotgun', 'carbine', 'rail']);
-  for (const [slot, id] of ['pistol', 'smg', 'shotgun', 'carbine', 'rail'].entries()) {
+  s.weapon.setUnlocked(['shotgun', 'carbine', 'rail', 'arc']);
+  for (const [slot, id] of ['pistol', 'smg', 'shotgun', 'carbine', 'rail', 'arc'].entries()) {
     s.run(0.7, { [`weapon${slot + 1}Pressed`]: true });
     assert.equal(s.weapon.getState().active, id);
     assert.equal(s.vm.shown, id);
   }
   s.run(0.7, { weaponLastPressed: true });
-  assert.equal(s.weapon.getState().active, 'carbine');
-  s.run(0.7, { weaponLastPressed: true });
   assert.equal(s.weapon.getState().active, 'rail');
+  s.run(0.7, { weaponLastPressed: true });
+  assert.equal(s.weapon.getState().active, 'arc');
   s.run(0.7, { weaponNextPressed: true });
   assert.equal(s.weapon.getState().active, 'pistol');
 });

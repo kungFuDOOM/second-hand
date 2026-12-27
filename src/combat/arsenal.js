@@ -3,8 +3,8 @@
  * Pure (no three.js, no DOM), so the unit tests run the same numbers the game does.
  */
 
-/** Slot order, keys 1 to 5: the two starters, then the found weapons. The SMG is in hand at the start. */
-export const WEAPON_ORDER = Object.freeze(['pistol', 'smg', 'shotgun', 'carbine', 'rail']);
+/** Slot order, keys 1 to 6: the two starters, then the found weapons. The SMG is in hand at the start. */
+export const WEAPON_ORDER = Object.freeze(['pistol', 'smg', 'shotgun', 'carbine', 'rail', 'arc']);
 
 export const WEAPON_LABELS = Object.freeze({
   smg: 'Sexton-45',
@@ -12,11 +12,12 @@ export const WEAPON_LABELS = Object.freeze({
   shotgun: 'Tollgate-12 Breacher',
   carbine: 'Meridian DMR',
   rail: 'Halden R-6',
+  arc: 'Kestrel-9',
 });
 
 export const STARTERS = Object.freeze(['pistol', 'smg']);
 /** The weapon each mission adds, in campaign order. A mission starts with everything the ones before it add. */
-export const FOUND_IN = Object.freeze({ sealing: null, scrubber: 'shotgun', spine: 'carbine', harbour: 'rail' });
+export const FOUND_IN = Object.freeze({ sealing: null, scrubber: 'shotgun', spine: 'carbine', harbour: 'rail', recovery: 'arc' });
 
 export const slotOf = (id) => WEAPON_ORDER.indexOf(id) + 1;
 

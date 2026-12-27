@@ -49,8 +49,11 @@ THREE.ShaderChunk.fog_fragment = /* glsl */ `
     float shDist = length(shRay);
     vec3 shDir = shRay / max(shDist, 1e-3);
     float shRun = max(shDist - 4.0, 0.0);
-    // Old Harbour (x > 1000) is open air: thinner, darker haze, so its lamps and shadows keep their contrast.
-    float shOpen = step(1000.0, cameraPosition.x);
+    // RECOVERY (x > 1560) is indoors under a real roof and brings its own thin haze (recoveryLights.js): dark in
+    // 2650, warm in 2411. There fogDensity is per metre, not squared.
+    float shIndoor = step(1560.0, cameraPosition.x);
+    // Old Harbour (x 1000 to 1560) is open air: thinner, darker haze, so its lamps and shadows keep their contrast.
+    float shOpen = step(1000.0, cameraPosition.x) * (1.0 - shIndoor);
     float shLow = exp(-0.55 * max(mix(cameraPosition.y, vFogWorld.y, 0.65), 0.0));
     if (fogColor.g < 0.2) {
       float shOut = smoothstep(-22.0, -17.0, vFogWorld.x);
@@ -70,6 +73,10 @@ THREE.ShaderChunk.fog_fragment = /* glsl */ `
       float shOd = max(shDist - mix(7.0, 16.0, shOpen), 0.0) * (0.0022 + 0.0062 * shLow) * mix(1.0, 0.5, shOpen);
       fogFactor = min(1.0 - (1.0 - fogFactor) * exp(-shOd), mix(0.62, 0.42, shOpen));
       shHaze = mix(mix(vec3(0.20, 0.42, 0.80), vec3(0.24, 0.31, 0.44), shOpen), mix(vec3(1.05, 0.70, 0.38), vec3(0.98, 0.56, 0.25), shOpen), smoothstep(0.08, 0.62, shSun));
+    }
+    if (shIndoor > 0.5) {
+      fogFactor = min(1.0 - exp(-shRun * fogDensity), 0.24);
+      shHaze = fogColor;
     }
   }
   gl_FragColor.rgb = mix( gl_FragColor.rgb, shHaze, fogFactor );

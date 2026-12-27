@@ -35,6 +35,12 @@ export function detectMobileUA() {
   return /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
 }
 
+/** Screen shake before the player has chosen: little for someone who asked the system for less motion. */
+export function defaultScreenShake() {
+  const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+  return reduced ? 0.25 : DEFAULTS.screenShake;
+}
+
 const AUTO_FRAME_BUDGET_MS = 20.0;
 const AUTO_WARM_SKIP_FRAMES = 8;
 const AUTO_INITIAL_SAMPLE_FRAMES = 24;
@@ -205,7 +211,7 @@ export function createSettings(search = window.location.search) {
       1.0
     ),
     screenShake: clamp(
-      Number(stored.screenShake ?? DEFAULTS.screenShake),
+      Number(stored.screenShake ?? defaultScreenShake()),
       0.0,
       1.0
     ),

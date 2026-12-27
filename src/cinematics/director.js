@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CUTSCENES } from './scenes.js';
+import { createPoser } from './actorPoses.js';
 
 /**
  * In-engine cutscene director (real-time game graphics, no video).
@@ -301,7 +302,7 @@ export function createCinematicDirector({
   function updateCameraPose(time, outPos, outQuat) {
     let idx = shots.length - 1;
     for (let i = 0; i < shots.length; i++) {
-      if (time < shots[i].start + shots[i].dur) {
+      if (time + 1e-6 < shots[i].start + shots[i].dur) { // the same tolerance as the cues, so both cut on one frame
         idx = i;
         break;
       }
@@ -361,13 +362,31 @@ export function createCinematicDirector({
       yaw,
       yawTarget: yaw,
       path: null,
+      poser: null,
     });
+    if (cue.pose) poseActor(actors.get(cue.id), cue.pose, 0);
     actor.root.updateMatrixWorld(true);
+  }
+
+  /** Holds the actor in a pose from actorPoses.js, blending over `seconds` from the one before. */
+  function poseActor(entry, name, seconds) {
+    if (!entry.poser) {
+      entry.actor.play('Idle_Gun', { fade: 0, timeScale: 0 });
+      entry.actor.update(0);
+      entry.poser = createPoser(entry.actor.root);
+    }
+    if (entry.poser?.set(name, seconds)) entry.poser.update(0);
+  }
+
+  function dropPose(entry) {
+    entry.poser?.release();
+    entry.poser = null;
   }
 
   function releaseActorEntry(id) {
     const entry = actors.get(id);
     if (!entry) return;
+    dropPose(entry);
     entry.actor.root.rotation.x = 0;
     enemiesApi()?.releaseActor?.(entry.actor);
     actors.delete(id);
@@ -432,6 +451,7 @@ export function createCinematicDirector({
       }
       entry.actor.setPose(entry.pos.x, entry.pos.y + lift, entry.pos.z, entry.yaw);
       entry.actor.update(dt);
+      entry.poser?.update(dt);
     }
   }
 
@@ -445,6 +465,7 @@ export function createCinematicDirector({
         break;
       case 'play': {
         const entry = actors.get(cue.id);
+        if (entry) dropPose(entry);
         entry?.actor.play(cue.clip, { fade: cue.fade ?? 0.2, timeScale: cue.timeScale ?? 1 });
         break;
       }
@@ -455,7 +476,15 @@ export function createCinematicDirector({
       }
       case 'move': {
         const entry = actors.get(cue.id);
-        if (entry) startMove(entry, cue);
+        if (entry) {
+          dropPose(entry);
+          startMove(entry, cue);
+        }
+        break;
+      }
+      case 'pose': {
+        const entry = actors.get(cue.id);
+        if (entry) poseActor(entry, cue.pose, cue.dur ?? 0.6);
         break;
       }
       case 'dive': {
@@ -502,8 +531,8 @@ export function createCinematicDirector({
         audio.playChargeBeep?.(cue.at ? resolvePoint(cue.at) : camPos, { urgent: Boolean(cue.urgent) });
         break;
       default:
-        // Set piece samples: cutterBlast, temporalBreach, bulkheadSlam, scrubberPurge.
-        audio.playSting?.(cue.name, { at: cue.at ? resolvePoint(cue.at) : null, volume: cue.volume ?? 1, offset: cue.offset ?? 0 });
+        // Set piece samples (fx/stings.js). `fallback` is a second cue for one that has no file yet.
+        if (!audio.playSting?.(cue.name, { at: cue.at ? resolvePoint(cue.at) : null, volume: cue.volume ?? 1, offset: cue.offset ?? 0 }) && cue.fallback) playSfx(cue.fallback);
         break;
     }
   }
@@ -511,6 +540,7 @@ export function createCinematicDirector({
   function runEvent(cue) {
     if (sceneFx?.run(cue, t)) return;
     if (cue.name === 'shake') shakeAmp = Math.max(shakeAmp, cue.trauma ?? 0.4);
+    if (cue.name === 'music') audio?.setMusicState?.(cue.state, { fade: cue.fade });
     if (cue.name === 'stage' && scene?.stage) stage?.show(cue.id);
     // Hooks hand a named beat back to whoever started the scene (the mission's set pieces).
     if (cue.name === 'hook') onHook?.(cue.id);

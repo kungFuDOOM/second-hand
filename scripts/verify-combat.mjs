@@ -250,7 +250,7 @@ async function menu(browser) {
     count: document.getElementById('campaign-count').textContent,
     s: window.__sh.getState().settings ?? null,
   }));
-  check(back.cards.join('|') === '12:34 / 31 kills / 62% acc|Cleared|Not cleared|Not cleared' && back.count === '2 / 4', 'campaign panel shows the saved record', back.cards.join('|'));
+  check(back.cards.join('|') === '12:34 / 31 kills / 62% acc|Cleared|Not cleared|Not cleared|Not cleared' && back.count === '2 / 5', 'campaign panel shows the saved record', back.cards.join('|'));
   for (const [width, height] of [[1280, 720], [844, 390], [667, 375]]) {
     await page.setViewportSize({ width, height });
     const title = await page.evaluate(() => __clashes(['.brand-kicker', '.mission-option', '#campaign-progress', '#play-cta', '#play-controls', '#settings-toggle']).concat([...document.querySelectorAll('.mission-option')].filter((b) => b.scrollWidth > b.clientWidth).map((b) => `${b.dataset.mission} text is cut`)));

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { LAYER_NOW, LAYER_THEN } from '../world/levelMerrow.js';
+import { createArcBolts } from './arcBolts.js';
 
 const TRACER_POOL_SIZE = 12;
 const SPARK_POOL_SIZE = 128;
@@ -13,8 +14,20 @@ const DECAL_POOL_SIZE = 44;
 const MUZZLE_FLASH_DURATION = 0.044;
 const RAIL_FLASH_DURATION = 0.085; // the plasma arc hangs a little longer than a powder flash
 const RAIL_LIGHT_DURATION = 0.17;
+// The rail rifle's discharge: colder, harder and further reaching than burning powder.
+const RAIL_FLASH_LIGHT = Object.freeze({ color: '#6fd6ff', intensity: 85, distance: 20 });
 const RAIL_BEAM_SECONDS = 0.62; // core and halo go in the first tenth, the ionised wisp drifts out the rest
 const GRAVITY = 14.5;
+
+// The Kestrel-9's discharge: hangs a little longer than burning powder, and lights the room.
+const ARC_FLASH_DURATION = 0.085;
+const ARC_FLASH_LIGHT = Object.freeze({ color: '#ffa060', intensity: 78, distance: 19 });
+// Then the same pooled light jumps to where the bolt lands: hot metal and arcs crawling over it.
+const ARC_STRIKE_SECONDS = 0.12;
+const ARC_STRIKE_LIGHT = Object.freeze({ color: '#ffb488', intensity: 46, distance: 13 });
+const ARC_JUMP_LIGHT = Object.freeze({ color: '#b3b8ff', intensity: 58, distance: 14 });
+const ARC_HOT = [2.9, 0.95, 0.2];
+const ARC_COLD = [0.75, 0.85, 2.6];
 
 // Scratch objects to avoid runtime allocations on fire frames.
 const _mat = new THREE.Matrix4();
@@ -622,6 +635,9 @@ const PLASMA_FLASH = new THREE.Color(2.1, 2.6, 2.9);
 export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, viewmodel }) {
   const root = new THREE.Group();
   root.name = 'combat-fx-root';
+  // None of this is a surface: drawn into the ambient occlusion pre-pass, tracers and flashes leave black
+  // cards behind and a rail beam, whose instance matrix is not a transform, a wedge across the screen.
+  root.userData.skipAO = true;
   scene.add(root);
 
   const muzzleTex = createMuzzleFlashTexture();
@@ -729,9 +745,22 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     root.add(bank.decalMesh);
   }
 
+  const bolts = createArcBolts([LAYER_THEN, LAYER_NOW]);
+  root.add(...bolts.meshes);
+  const _fork = new THREE.Vector3();
+
   let muzzleTimer = 0;
   let flashSeconds = MUZZLE_FLASH_DURATION;
+  let flashLight = null; // a weapon's own flash light, or null for burning powder
   let railLight = 0; // seconds left of the rail rifle's own light
+  let strikeLight = 0; // seconds left of the light where an arc landed
+  let strikeLook = ARC_STRIKE_LIGHT;
+  const strikePos = new THREE.Vector3();
+  function lightStrike(point, normal, look) {
+    strikePos.copy(point).addScaledVector(normal ?? _up, 0.35);
+    strikeLook = look;
+    strikeLight = ARC_STRIKE_SECONDS;
+  }
   let shotsSpawned = 0;
   let impactsSpawned = 0;
   let isWarmupActive = false;
@@ -739,13 +768,13 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
   /**
    * Computes an accurate world-space muzzle origin by projecting `viewmodel.muzzleAnchor`
    * from `vmCamera` local space into world `camera` space. The two passes use different FOVs, so
-   * the pistol's and rail rifle's point is widened or narrowed to land on the same screen pixel in the world pass.
+   * the pistol's, rail rifle's and arc carbine's point is widened or narrowed to land on the same screen pixel in the world pass.
    */
   function getWorldMuzzlePosition(out = _worldMuzzle) {
     if (viewmodel?.muzzleAnchor && camera) {
       viewmodel.muzzleAnchor.updateWorldMatrix(true, false);
       viewmodel.muzzleAnchor.getWorldPosition(_vmLocal);
-      if (vmCamera && (viewmodel.weaponId === 'pistol' || viewmodel.weaponId === 'rail')) {
+      if (vmCamera && (viewmodel.weaponId === 'pistol' || viewmodel.weaponId === 'rail' || viewmodel.weaponId === 'arc')) {
         const k = Math.tan((camera.fov * Math.PI) / 360) / Math.tan((vmCamera.fov * Math.PI) / 360);
         _vmLocal.x *= k;
         _vmLocal.y *= k;
@@ -844,7 +873,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     bank.sparksDirty = true;
   }
 
-  function spawnSparks(bank, point, normal, count, speedScale = 1.0) {
+  function spawnSparks(bank, point, normal, count, speedScale = 1.0, lifeScale = 1.0) {
     if (Math.abs(normal.y) < 0.92) {
       _tangent.crossVectors(_up, normal).normalize();
     } else {
@@ -864,7 +893,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
       slot.active = true;
       slot.age = 0;
       slot.plasma = false;
-      slot.duration = 0.20 + Math.random() * 0.24;
+      slot.duration = (0.20 + Math.random() * 0.24) * lifeScale;
       slot.pos.copy(point).addScaledVector(normal, 0.02);
       slot.vel
         .set(0, 0, 0)
@@ -882,12 +911,12 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     bank.sparksDirty = true;
   }
 
-  function spawnImpactFlash(bank, point, normal, scale = 0.34) {
+  function spawnImpactFlash(bank, point, normal, scale = 0.34, seconds = 0.052) {
     const slot = bank.impactFlashes[bank.impactFlashCursor];
     bank.impactFlashCursor = (bank.impactFlashCursor + 1) % IMPACT_FLASH_POOL_SIZE;
     slot.active = true;
     slot.age = 0;
-    slot.duration = 0.052 + Math.random() * 0.022;
+    slot.duration = seconds + Math.random() * 0.022;
     slot.pos.copy(point).addScaledVector(normal, 0.045);
     slot.maxScale = scale * (0.85 + Math.random() * 0.35);
     slot.roll = Math.random() * Math.PI * 2;
@@ -1013,28 +1042,33 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
 
     // 1. Viewmodel muzzle flash sprite + borrowed pooled world point light + rising barrel smoke wisp.
     const isRail = weapon === 'rail';
+    const isArc = weapon === 'arc';
     const muzzlePos = getWorldMuzzlePosition(_worldMuzzle);
     if (muzzle) {
-      flashSeconds = isRail ? RAIL_FLASH_DURATION : MUZZLE_FLASH_DURATION;
+      flashSeconds = isRail ? RAIL_FLASH_DURATION : isArc ? ARC_FLASH_DURATION : MUZZLE_FLASH_DURATION;
+      flashLight = isRail ? RAIL_FLASH_LIGHT : isArc ? ARC_FLASH_LIGHT : null;
       railLight = isRail ? RAIL_LIGHT_DURATION : 0;
+      strikeLight = 0;
       muzzleTimer = flashSeconds;
       muzzleSprite.visible = true;
-      const flashScale = isRail ? 25 + Math.random() * 7 : 20 + Math.random() * 9;
+      const flashScale = isRail ? 25 + Math.random() * 7 : (20 + Math.random() * 9) * (isArc ? 1.5 : 1);
       muzzleSprite.scale.set(flashScale, flashScale, 1);
       muzzleMat.map = isRail ? plasmaTex : muzzleTex;
       muzzleMat.color.copy(isRail ? PLASMA_FLASH : POWDER_FLASH);
       muzzleMat.rotation = Math.random() * Math.PI * 2;
       muzzleMat.opacity = 1.0;
-      lighting?.setMuzzleFlashLight?.(muzzlePos, 1.0, isRail);
+      lighting?.setMuzzleFlashLight?.(muzzlePos, 1.0, flashLight);
       spawnMuzzleSmoke(bank, muzzlePos);
     }
 
-    // 2. A rail burns one line down its whole path; the other guns send a tapered HDR tracer bolt.
+    // 2. A rail burns one line down its whole path, an arc forks down it; the other guns send a tapered HDR tracer bolt.
     if (hitPoint && isRail) {
       _shotDir.subVectors(hitPoint, muzzlePos).normalize();
       spawnBeam(bank, muzzlePos, hitPoint);
       spawnArcs(bank, muzzlePos, _shotDir, 6);
       spawnMuzzleSmoke(bank, muzzlePos);
+    } else if (hitPoint && isArc) {
+      spawnArcBeam(tl, muzzlePos, hitPoint);
     } else if (hitPoint) {
       spawnTracer(bank, muzzlePos, hitPoint);
     }
@@ -1050,6 +1084,9 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
           spawnDust(bank, hitPoint, hitNormal, 4);
           if (decal) spawnDecal(bank, hitPoint, hitNormal);
         }
+      } else if (isArc) {
+        spawnArcImpact(bank, tl, hitPoint, hitNormal, { isTarget, decal });
+        lightStrike(hitPoint, hitNormal, ARC_STRIKE_LIGHT);
       } else if (isTarget) {
         spawnImpactFlash(bank, hitPoint, hitNormal, dense ? 0.26 : 0.44);
         spawnSparks(bank, hitPoint, hitNormal, dense ? 3 : 12, 1.3);
@@ -1078,6 +1115,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     const bank = banks[tl];
     if (start && hitPoint) {
       spawnTracer(bank, start, hitPoint);
+      lighting?.flashShot?.(start);
     }
     if (didHit && hitPoint && hitNormal) {
       impactsSpawned += 1;
@@ -1086,6 +1124,44 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
       spawnDust(bank, hitPoint, hitNormal, 2);
       if (decal) spawnDecal(bank, hitPoint, hitNormal);
     }
+  }
+
+  /** The main bolt down the line of fire, with cold side arcs that wander off it and die in the air. */
+  function spawnArcBeam(tl, from, to) {
+    bolts.strike(tl, from, to, { width: 0.05, wander: 0.022, seconds: 0.15, tint: ARC_HOT });
+    for (let i = 0; i < 2; i++) bolts.strike(tl, from, to, { width: 0.02, wander: 0.13, seconds: 0.11 + i * 0.03, tint: ARC_COLD });
+    const reach = 0.18 + Math.random() * 0.3;
+    _fork.lerpVectors(from, to, reach);
+    const spread = Math.min(1.1, from.distanceTo(to) * 0.12);
+    _fork.x += (Math.random() - 0.5) * spread;
+    _fork.y += (Math.random() - 0.3) * spread;
+    _fork.z += (Math.random() - 0.5) * spread;
+    bolts.strike(tl, from, _fork, { width: 0.016, wander: 0.09, seconds: 0.09, tint: ARC_COLD });
+  }
+
+  /** Molten splash: a long shower, a white flash, a coal that glows on, and arcs crawling over the surface. */
+  function spawnArcImpact(bank, tl, point, normal, { isTarget, decal }) {
+    spawnImpactFlash(bank, point, normal, 0.78);
+    spawnImpactFlash(bank, point, normal, 0.3, 0.42);
+    spawnSparks(bank, point, normal, isTarget ? 14 : 18, 1.7, 1.9);
+    for (let i = 0; i < 3; i++) {
+      _fork.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(1.3);
+      _fork.addScaledVector(normal, 0.1 - Math.min(0, _fork.dot(normal))).add(point);
+      bolts.strike(tl, point, _fork, { width: 0.014, wander: 0.07, seconds: 0.13 + i * 0.05, tint: ARC_COLD });
+    }
+    if (isTarget) return;
+    spawnDust(bank, point, normal, 4);
+    if (decal) spawnDecal(bank, point, normal);
+  }
+
+  /** The second jump of an arc, from one soldier to the next. */
+  function spawnArcJump({ from, to, normal, timeline = 0 }) {
+    const tl = timeline === 1 || timeline === 'NOW' ? 1 : 0;
+    bolts.strike(tl, from, to, { width: 0.045, wander: 0.16, seconds: 0.2, tint: ARC_COLD });
+    bolts.strike(tl, from, to, { width: 0.02, wander: 0.26, seconds: 0.16, tint: ARC_HOT });
+    spawnImpactFlash(banks[tl], to, normal, 0.5);
+    spawnSparks(banks[tl], to, normal, 8, 1.2);
+    lightStrike(to, normal, ARC_JUMP_LIGHT);
   }
 
   /** Loose burst of sparks with a flash at its root: cutscene impacts, muzzle pops, broken wiring. */
@@ -1297,7 +1373,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
   }
 
   function tick(worldDt, realDt = worldDt) {
-    if (realDt > 0 && (muzzleTimer > 0 || railLight > 0)) {
+    if (realDt > 0 && (muzzleTimer > 0 || railLight > 0 || strikeLight > 0)) {
       muzzleTimer = Math.max(0, muzzleTimer - realDt);
       const wasRail = railLight > 0;
       railLight = Math.max(0, railLight - realDt);
@@ -1308,9 +1384,14 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
       // The rail's light outlives its flash, so wet concrete is still lit while the beam fades.
       const k = railLight / RAIL_LIGHT_DURATION;
       const glow = wasRail ? k * k : alpha;
-      if (glow > 0.01) lighting?.setMuzzleFlashLight?.(getWorldMuzzlePosition(_worldMuzzle), glow, wasRail);
+      // An arc's light is at the muzzle for the first half of the flash, then where it struck.
+      const struck = strikeLight > 0 && alpha < 0.5;
+      if (struck) strikeLight = Math.max(0, strikeLight - realDt);
+      const heat = strikeLight / ARC_STRIKE_SECONDS;
+      if (struck && heat > 0.01) lighting?.setMuzzleFlashLight?.(strikePos, heat, strikeLook);
+      else if (glow > 0.01) lighting?.setMuzzleFlashLight?.(getWorldMuzzlePosition(_worldMuzzle), glow, flashLight);
       else {
-        railLight = 0;
+        railLight = strikeLight = 0;
         lighting?.setMuzzleFlashLight?.(null, 0);
       }
     }
@@ -1319,6 +1400,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
       for (let i = 0; i < banks.length; i++) {
         updateBank(banks[i], worldDt);
       }
+      bolts.update(worldDt);
     }
   }
 
@@ -1340,6 +1422,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
         _pos.set(0, 1.6, -3.0);
       }
       _mat.compose(_pos, _quat.identity(), _scale.set(0.25, 0.25, 0.25));
+      for (let i = 0; i < banks.length; i++) bolts.strike(i, _pos, _worldMuzzle.copy(_pos).addScaledVector(_up, 0.5), { seconds: 1 });
       for (const bank of banks) {
         bank.tracerMesh.visible = true;
         bank.sparkMesh.visible = true;
@@ -1371,10 +1454,11 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
   /** Drops every tracer, spark, puff and bullet hole: another level, or a run starting over. */
   function clear() {
     muzzleTimer = 0;
-    railLight = 0;
+    railLight = strikeLight = 0;
     muzzleSprite.visible = false;
     muzzleMat.opacity = 0;
     lighting?.setMuzzleFlashLight?.(null, 0);
+    bolts.clear();
     for (const bank of banks) {
       for (const pool of [bank.tracers, bank.sparks, bank.impactFlashes, bank.plasma, bank.beams, bank.dust]) for (const slot of pool) slot.active = false;
       clearInstancedMesh(bank.tracerMesh);
@@ -1411,6 +1495,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
       muzzleSprite.parent.remove(muzzleSprite);
     }
     scene.remove(root);
+    bolts.dispose();
     muzzleMat.dispose();
     muzzleTex.dispose();
     plasmaTex.dispose();
@@ -1436,6 +1521,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     muzzleSprite,
     spawnShot,
     spawnEnemyShot,
+    spawnArcJump,
     spawnBurst,
     tick,
     clear,

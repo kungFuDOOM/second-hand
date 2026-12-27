@@ -40,6 +40,7 @@ export const ACTIONS = Object.freeze([
   'weapon3',
   'weapon4',
   'weapon5',
+  'weapon6',
   'weaponNext',
   'weaponPrev',
   'weaponLast',
@@ -63,6 +64,7 @@ const KEY_TO_ACTION = {
   Digit3: 'weapon3',
   Digit4: 'weapon4',
   Digit5: 'weapon5',
+  Digit6: 'weapon6',
   KeyX: 'weaponLast', // Q is SHIFT
   Escape: 'pause',
 };
@@ -125,7 +127,7 @@ const DEVICE_PROMPTS = Object.freeze({
     cta: 'CLICK TO PLAY',
     status: 'Pointer lock required for first-person look',
     controls:
-      'WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | 1-5 or Wheel Weapon | X Last Weapon | F Inspect | Space Jump | Shift Sprint | C Crouch | V Melee | E Use | Esc Pause',
+      'WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | 1-6 or Wheel Weapon | X Last Weapon | F Inspect | Space Jump | Shift Sprint | C Crouch | V Melee | E Use | Esc Pause',
     shiftPrompt: 'SHIFT: Q',
     hints: Object.freeze({
       move: 'WASD to move, mouse to look',

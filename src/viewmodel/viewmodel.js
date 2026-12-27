@@ -6,6 +6,8 @@ import { PLAYER_TUNING } from '../player/player.js';
 import { createEscapement } from './escapement.js';
 import { createArmSkin } from './armSkin.js';
 import { createViewmodelFeel, SecondOrderSpring } from './feel.js';
+import { blackoutLevel } from '../render/recoveryLights.js';
+import { ARC_EJECT, ARC_MUZZLE, ARC_RELOAD_SCALE, createArcCarbine } from './arcCarbine.js';
 import { createRailRifle, RAIL_EJECT, RAIL_MUZZLE, RAIL_RELOAD_SCALE } from './railRifle.js';
 import { createPistol } from './pistol.js';
 import { createLongGuns } from './longGun.js';
@@ -22,7 +24,10 @@ function assetUrl(relativePath) {
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const LEFT_ARM_LAG_S = 0.1; // 100 ms follow lag (gun leads, left arm follows 80 to 120 ms behind)
-const MUZZLE_FLASH_SCALE = Object.freeze({ smg: 1, pistol: 0.7, shotgun: 1.55, carbine: 1.15, rail: 1 });
+const MUZZLE_FLASH_SCALE = Object.freeze({ smg: 1, pistol: 0.7, shotgun: 1.55, carbine: 1.15, rail: 1, arc: 1 });
+/** Clip speeds of the guns that borrow the SMG's skeleton and clips. */
+const NODE_GUN_RELOAD_SCALE = Object.freeze({ rail: RAIL_RELOAD_SCALE, arc: ARC_RELOAD_SCALE });
+const NODE_GUN_FIRE_SCALE = Object.freeze({ rail: 2.4, arc: 1.25 });
 const RELOAD_CANCEL_BLEND_S = 0.12; // Smooth blend back on cancelled reload
 const INSPECT_CANCEL_BLEND_S = 0.08; // Cancels inspect cleanly within 0.1 s
 const INSPECT_DURATION_S = 7.2; // 6 to 8 s procedural handling loop matching reference beats
@@ -478,11 +483,49 @@ function createViewmodelLights(vmScene) {
 
   vmScene.add(group);
 
+  // The gun has lights of its own, so a dark room has to be told to it (level 5's blackout, render/recoveryLights.js),
+  // and so does the flash of a shot: in the dark for every gun, and always for the Kestrel's open arc.
+  let shown = VM_LIGHT_PRESETS[0];
+  let flare = 0;
+  let flareGain = 0;
+  let resting = true;
+  const flareColor = new THREE.Color('#ffbe86');
+  const _rimHome = new THREE.Color();
+
   return {
     group,
     keyLight,
     rimLight,
     fillLight,
+    flash(arc) {
+      flare = 1;
+      flareGain = arc ? 1 : 0;
+    },
+    /** Intensities and one colour only, and nothing at all while the lamps are on and no arc is burning. */
+    update(dt) {
+      const dark = blackoutLevel.value;
+      const gain = Math.max(flareGain, dark) * blackoutLevel.flash;
+      const f = flare * flare * gain;
+      flare = Math.max(0, flare - dt * 11);
+      if (dark === 0 && f < 1e-4) {
+        if (!resting) this.applyPreset();
+        return;
+      }
+      resting = false;
+      keyLight.intensity = shown.keyIntensity * (1 - 0.86 * dark) + 1.5 * f * dark;
+      fillLight.intensity = shown.fillIntensity * (1 - 0.62 * dark);
+      vmScene.environmentIntensity = shown.envIntensity * (1 - 0.7 * dark);
+      rimLight.color.copy(_rimHome.set(shown.rimColor)).lerp(flareColor, Math.min(1, f * 1.5));
+      rimLight.intensity = shown.rimIntensity * (1 - 0.62 * dark) + 3.2 * f;
+    },
+    applyPreset() {
+      resting = true;
+      keyLight.intensity = shown.keyIntensity;
+      fillLight.intensity = shown.fillIntensity;
+      vmScene.environmentIntensity = shown.envIntensity;
+      rimLight.color.set(shown.rimColor);
+      rimLight.intensity = shown.rimIntensity;
+    },
     applyTimeline(timeline) {
       const preset = VM_LIGHT_PRESETS[timeline === 1 || timeline === 'NOW' ? 1 : 0];
       keyLight.color.set(preset.keyColor);
@@ -498,6 +541,8 @@ function createViewmodelLights(vmScene) {
       fillLight.intensity = preset.fillIntensity;
 
       vmScene.environmentIntensity = preset.envIntensity;
+      shown = preset;
+      resting = true;
     },
   };
 }
@@ -642,27 +687,31 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     url: assetUrl,
   });
   const longGuns = createLongGuns({ parent: smgNode.parent, bones: armBones, bindPose });
-  // Guns posed by code rather than by the SMG's authored clips (the rail rifle borrows those, see below). They share one interface.
+  // Guns posed by code rather than by the SMG's authored clips (the rail rifle and the Kestrel-9 borrow those, see below). They share one interface.
   const rigs = { pistol, ...longGuns.rigs };
   let weaponId = 'smg';
-  let rig = null; // the drawn gun's entry in `rigs`, or null for the SMG and the rail rifle
+  let rig = null; // the drawn gun's entry in `rigs`, or null for the SMG, the rail rifle and the Kestrel-9
   let slideLocked = false;
   const rigClock = { name: 'idle', time: 0, timeScale: 1 };
 
-  // The rail rifle hangs on the SMG's nodes and uses its clips, so the hands need nothing of their own.
-  // It goes on before the magazine swap clones the clip node: the dropped cell is part of that clone.
+  // The rail rifle and the Kestrel-9 hang on the SMG's nodes and use its clips, so the hands need nothing of
+  // their own. They go on before the magazine swap clones the clip node: their dropped cells are part of that clone.
   const smgMeshes = [];
   smgNode.traverse((o) => o.isMesh && smgMeshes.push(o));
-  const rail = createRailRifle({ baseNode, clipNode: nodesByName.get('clip'), boltNode: nodesByName.get('bolt') });
+  const smgNodes = { baseNode, clipNode: nodesByName.get('clip'), boltNode: nodesByName.get('bolt') };
+  const rail = createRailRifle(smgNodes);
+  const arc = createArcCarbine(smgNodes);
+  const nodeGuns = { rail, arc };
   let droppedMag = null;
-  /** Swaps the metal round the SMG's skeleton: the SMG's own parts, or the rail rifle's. */
-  function dressSmgNode(isRail, both = false) {
+  /** Swaps the metal round the SMG's skeleton: the SMG's own parts, or those of the gun `id` that borrows it. */
+  function dressSmgNode(id, all = false) {
+    const own = nodeGuns[id] ? id : 'smg';
     droppedMag ??= vmAnchor.getObjectByName('vm-smg-mag-drop') ?? null;
-    for (const m of smgMeshes) m.visible = both || !isRail;
-    rail.setVisible(both || isRail);
+    for (const m of smgMeshes) m.visible = all || own === 'smg';
+    for (const [gunId, gun] of Object.entries(nodeGuns)) gun.setVisible(all || gunId === own);
     droppedMag?.traverse((o) => {
-      if (o.isMesh) o.visible = o.name.startsWith('vm-rail') === isRail;
-      else if (o.name === 'vm-rail-cell') o.visible = isRail;
+      const owner = /^vm-(rail|arc)-/.exec(o.name)?.[1] ?? 'smg';
+      if (o.isMesh || owner !== 'smg') o.visible = owner === own;
     });
   }
 
@@ -1120,7 +1169,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
 
   /** Shows the other gun. Call between `playHolster` and `playDraw`. */
   function setWeapon(id) {
-    const next = rigs[id] || id === 'rail' ? id : 'smg';
+    const next = rigs[id] || nodeGuns[id] ? id : 'smg';
     if (next === weaponId) return;
     if (weaponInspect.active) cancelInspect('switch');
     resetReloadState();
@@ -1145,8 +1194,8 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     }
     smgNode.visible = !rig;
     if (rig) rig.group.visible = true;
-    else dressSmgNode(next === 'rail');
-    rail.reset();
+    else dressSmgNode(next);
+    for (const gun of Object.values(nodeGuns)) gun.reset();
     // The FX sprite and ejected brass follow these anchors to whichever gun is out.
     for (const [node, home, onRig] of [
       [muzzleAnchor, muzzleHome, rig?.muzzleAnchor],
@@ -1159,6 +1208,10 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     if (next === 'rail') {
       muzzleAnchor.position.set(...RAIL_MUZZLE);
       ejectAnchor.position.set(...RAIL_EJECT);
+    }
+    if (next === 'arc') {
+      muzzleAnchor.position.set(...ARC_MUZZLE);
+      ejectAnchor.position.set(...ARC_EJECT);
     }
     muzzleAnchor.scale.setScalar(MUZZLE_FLASH_SCALE[next]);
   }
@@ -1203,7 +1256,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     }
     const clipName = kind === 'empty' || kind === 'reload_empty' ? 'reload_empty' : 'reload_tac';
     rig?.planReload?.(clipName, shells);
-    return play(clipName, { fade: 0.08, timeScale: weaponId === 'rail' ? RAIL_RELOAD_SCALE[clipName] : 1.0 });
+    return play(clipName, { fade: 0.08, timeScale: NODE_GUN_RELOAD_SCALE[weaponId]?.[clipName] ?? 1.0 });
   }
 
   function cancelReloadForSprint() {
@@ -1268,8 +1321,8 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     }
     if (reloadState.active) return;
     frozen = false;
-    if (weaponId === 'rail') rail.fire();
-    transitionTo('fire', 0.02, { timeScale: rig ? 1 : weaponId === 'rail' ? 2.4 : 1.6 });
+    nodeGuns[weaponId]?.fire();
+    transitionTo('fire', 0.02, { timeScale: rig ? 1 : NODE_GUN_FIRE_SCALE[weaponId] ?? 1.6 });
   }
 
   function playMelee() {
@@ -1298,6 +1351,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
 
   function triggerRecoil(shot) {
     feel.kick(shot, weaponId);
+    vmLights.flash(weaponId === 'arc');
   }
 
   /** Extra gun jolt when the magazine seats ('mag_in') or the bolt is pulled ('bolt_pull'). */
@@ -1508,6 +1562,18 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       sampleHandlingTrack(track, currentAction.time, handlingTarget);
       springOmega = 18;
       springZeta = 0.72;
+      if (weaponId === 'arc') {
+        // Too much gun to roll over like the SMG: it is hauled in, muzzle high, while the cell is changed.
+        const t = currentAction.time;
+        const k = clamp(t / 0.32, 0, 1) * clamp((currentAction.getClip().duration - t) / 0.4, 0, 1);
+        handlingTarget.px *= 0.66;
+        handlingTarget.py -= 0.026 * k;
+        handlingTarget.pz += 0.04 * k;
+        handlingTarget.rx += 0.14 * k;
+        handlingTarget.rz *= 0.55;
+        springOmega = 14;
+        springZeta = 0.68;
+      }
       if (weaponId === 'rail') {
         // Too heavy to roll over like the SMG: it is hugged in, muzzle up, while the cell is changed.
         const t = currentAction.time;
@@ -1832,11 +1898,13 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     }
 
     escapement.tick(dt);
+    vmLights.update(dt);
     applyRigTransforms();
     applyArmPose();
     updateHierarchyMatrices();
     updateMagSwap(dt);
     if (weaponId === 'rail') rail.update(dt, reloadState.active && currentAction ? currentAction.time : null);
+    if (weaponId === 'arc') arc.update(dt, reloadState.active && currentAction ? currentAction.time : null, feel.adsBlend);
   }
 
   /**
@@ -2028,6 +2096,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       weapon: weaponId,
       slideLocked,
       pistol: weaponId === 'pistol' ? pistol.getState() : null,
+      arc: weaponId === 'arc' ? arc.getState() : null,
       rail: weaponId === 'rail' ? rail.getState() : null,
       gun: rig && rig !== pistol ? rig.getState() : null,
       clip: currentClipName,
@@ -2084,6 +2153,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     reloadListeners.clear();
     mixer.stopAllAction();
     escapement.dispose();
+    arc.dispose();
     rail.dispose();
     vmScene.remove(vmAnchor);
     vmScene.remove(vmLights.group);
@@ -2145,7 +2215,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     /** Shows every gun while shaders compile so their programs exist before first use. */
     setWarmupVisible(visible) {
       for (const id in rigs) rigs[id].group.visible = Boolean(visible) || weaponId === id;
-      dressSmgNode(weaponId === 'rail', Boolean(visible));
+      dressSmgNode(weaponId, Boolean(visible));
     },
     /** 0..1: how far the rail rifle's capacitors are up. */
     setRailCharge: rail.setCharge,

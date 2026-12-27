@@ -10,9 +10,9 @@ const memory = (seed = {}) => {
 /** Repeatable stand-in for Math.random. */
 const seeded = (seed) => () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
 
-test('slots 1 to 5 are pistol, SMG, shotgun, carbine and rail rifle', () => {
-  assert.deepEqual(WEAPON_ORDER.map(slotOf), [1, 2, 3, 4, 5]);
-  assert.deepEqual([...WEAPON_ORDER], ['pistol', 'smg', 'shotgun', 'carbine', 'rail']);
+test('slots 1 to 6 are pistol, SMG, shotgun, carbine, rail rifle and arc carbine', () => {
+  assert.deepEqual(WEAPON_ORDER.map(slotOf), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual([...WEAPON_ORDER], ['pistol', 'smg', 'shotgun', 'carbine', 'rail', 'arc']);
 });
 
 test('each mission starts with the weapons of those before it, and its own once found', () => {
@@ -23,6 +23,8 @@ test('each mission starts with the weapons of those before it, and its own once 
   assert.deepEqual(loadoutFor('spine', ['carbine']), ['pistol', 'smg', 'shotgun', 'carbine']);
   assert.deepEqual(loadoutFor('harbour', []), ['pistol', 'smg', 'shotgun', 'carbine']);
   assert.deepEqual(loadoutFor('harbour', ['rail']), ['pistol', 'smg', 'shotgun', 'carbine', 'rail']);
+  assert.deepEqual(loadoutFor('recovery', []), ['pistol', 'smg', 'shotgun', 'carbine', 'rail']);
+  assert.deepEqual(loadoutFor('recovery', ['arc']), [...WEAPON_ORDER]);
   assert.deepEqual(loadoutFor('nowhere', ['rail']), ['pistol', 'smg']);
   assert.deepEqual(normalizeUnlocks(['carbine', 'railgun', 'carbine']), ['pistol', 'smg', 'carbine']);
 });
@@ -30,7 +32,7 @@ test('each mission starts with the weapons of those before it, and its own once 
 test('a weapon found later never shows up in an earlier mission', () => {
   const all = [...WEAPON_ORDER];
   const slots = Object.keys(FOUND_IN).map((id) => loadoutFor(id, all).length);
-  assert.deepEqual(slots, [2, 3, 4, 5]);
+  assert.deepEqual(slots, [2, 3, 4, 5, 6]);
 });
 
 test('cycling wraps and skips what is not carried', () => {

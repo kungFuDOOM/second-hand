@@ -260,6 +260,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let doorWarningSoundCount = 0;
   let weaponPickupSoundCount = 0;
   let bleedSoundCount = 0;
+  let tetherSoundCount = 0;
   let explosionSoundCount = 0;
   let chargeBeepSoundCount = 0;
   let reloadBeatSoundCount = 0;
@@ -1124,6 +1125,10 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   function playGunshot({ timeline = activeTimeline, weapon = 'smg', burstShot = 0 } = {}) {
     shotSoundCount += 1;
     if (!unlock() || !ctx) return;
+    if (weapon === 'arc') {
+      playArcShot(timeline === 1);
+      return;
+    }
     if (weapon === 'rail') {
       playRailShot(timeline === 1, burstShot);
       return;
@@ -1236,6 +1241,65 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       panner?.disconnect();
     }, 1500);
     return out;
+  }
+
+  // The Kestrel-9 is all synthesized: a tearing crack, a slug of low end, and the arc sizzling after it.
+  function playArcShot(indoor) {
+    const now = ctx.currentTime;
+    const up = 0.96 + Math.random() * 0.08;
+    duckForShot(0.45, 0.5);
+    gunNoise(gunBus, now, { type: 'highpass', f0: 3100 * up, peak: 1.5, dur: 0.03, attack: 0.0005 });
+    gunNoise(gunBus, now, { type: 'lowpass', f0: 1900, f1: 80, peak: 1.9, dur: 0.17 });
+    synthTone(gunBus, { type: 'sine', f0: 172 * up, f1: 40, dur: 0.2, gain: 1.15 });
+    synthTone(gunBus, { type: 'sawtooth', f0: 1250 * up, f1: 118, dur: 0.1, gain: 0.3 });
+    // Sizzle: a few ragged crackles, each fainter.
+    for (let i = 0; i < 4; i++) {
+      const at = now + 0.03 + i * 0.026 + Math.random() * 0.012;
+      gunNoise(gunBus, at, { type: 'bandpass', f0: 5200 - i * 700, f1: 2400, q: 3.5, peak: 0.55 - i * 0.11, dur: 0.028, attack: 0.001 });
+    }
+    playGunTail(gunBus, now + 0.02, indoor);
+  }
+
+  /** What the carbine adds to the reload foley: the coils dying, the cell seating, the coils waking. */
+  function playArcReloadBeat(eventName) {
+    if (!unlock() || !ctx) return;
+    const o = synthOut(0.55, null, sfxBus);
+    if (eventName === 'mag_out') {
+      synthTone(o, { type: 'sawtooth', f0: 540, f1: 48, dur: 0.38, gain: 0.17 });
+      synthBurst(o, { type: 'highpass', f0: 5600, f1: 2000, dur: 0.5, gain: 0.3 });
+    } else if (eventName === 'mag_in') {
+      synthTone(o, { type: 'sine', f0: 118, f1: 46, dur: 0.18, gain: 0.9 });
+      synthBurst(o, { type: 'bandpass', f0: 1500, f1: 600, dur: 0.06, gain: 0.8, q: 2 });
+      synthTone(o, { type: 'sawtooth', f0: 90, f1: 760, dur: 0.46, gain: 0.09, delay: 0.08 });
+    } else if (eventName === 'bolt_release') {
+      synthBurst(o, { type: 'bandpass', f0: 2100, f1: 800, dur: 0.07, gain: 0.95, q: 2 });
+      for (let i = 0; i < 3; i++) synthBurst(o, { type: 'bandpass', f0: 5400, f1: 3000, dur: 0.03, gain: 0.5, q: 4, delay: 0.05 + i * 0.035 });
+    }
+  }
+
+  /** Taking the carbine off its rack: a clamp letting go, then the cell coming up to voltage. */
+  function playArcPickup() {
+    if (!unlock() || !ctx) return;
+    const o = synthOut(0.8, null, sfxBus);
+    synthBurst(o, { type: 'bandpass', f0: 1300, f1: 500, dur: 0.09, gain: 1.1, q: 2.5 });
+    synthTone(o, { type: 'sine', f0: 140, f1: 52, dur: 0.2, gain: 0.9 });
+    synthTone(o, { type: 'sawtooth', f0: 70, f1: 920, dur: 0.7, gain: 0.1, delay: 0.12 });
+    synthTone(o, { type: 'triangle', f0: 880, f1: 1320, dur: 0.3, gain: 0.16, delay: 0.78 });
+  }
+
+  /** A mains breaker or a steam valve going over: clunk, throw, and the plant behind it answering. */
+  function playInterlock(worldPos, { valve = false } = {}) {
+    if (!unlock() || !ctx) return;
+    const near = synthOut(1.1, createPositionalPanner(worldPos));
+    synthTone(near, { type: 'sine', f0: 160, f1: 55, dur: 0.22, gain: 1.0 });
+    synthBurst(near, { type: 'bandpass', f0: 950, f1: 380, dur: 0.1, gain: 1.1, q: 3 });
+    if (valve) {
+      for (const [delay, f0] of [[0.24, 540], [0.46, 480], [0.66, 590]]) synthBurst(near, { type: 'bandpass', f0, f1: f0 * 0.7, dur: 0.12, gain: 0.55, q: 7, delay });
+      synthBurst(near, { type: 'highpass', f0: 3600, f1: 900, dur: 0.9, gain: 0.2, delay: 0.5 });
+    } else {
+      synthTone(synthOut(0.7), { type: 'sawtooth', f0: 210, f1: 46, dur: 1.0, gain: 0.24, delay: 0.16 });
+      synthBurst(near, { type: 'bandpass', f0: 4800, f1: 2600, dur: 0.05, gain: 0.7, q: 4, delay: 0.1 });
+    }
   }
 
   // Rail rifle: all synthesized. A rising whine, then a crack, a slug of low end and a steel ring per rail.
@@ -1469,6 +1533,94 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       const delay = duration * (1 - (1 - i / ticks) ** 1.7) * 0.94;
       synthBurst(o, { type: 'bandpass', f0: 2100 + i * 160, f1: 1700, dur: 0.018, gain: 0.45 + i * 0.09, q: 5, delay });
     }
+  }
+
+  /**
+   * Tether sounds carry further than other enemy sounds and go out on the dry bus: a crossing comes right after
+   * a shift, while the world bus is still muffled, and it is the warning that has to get through.
+   */
+  function tetherOut(level, worldPos) {
+    const panner = createPositionalPanner(worldPos);
+    if (panner) {
+      panner.refDistance = 8.0;
+      panner.rolloffFactor = 0.8;
+    }
+    return synthOut(level, panner, sfxBus);
+  }
+
+  /**
+   * A tether winding up at the arrival point: detuned saws sweeping up over `seconds`, and a cheap escapement
+   * that ticks faster and faster. Returns { stop } to cut it off, or null when nothing plays.
+   */
+  function playTetherWhine(worldPos, seconds = 0.4) {
+    tetherSoundCount += 1;
+    if (!unlock() || !ctx) return null;
+    const now = ctx.currentTime;
+    const end = now + clamp(Number(seconds) || 0.4, 0.15, 1.2);
+    const out = tetherOut(1.0, worldPos);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = 5;
+    filter.frequency.setValueAtTime(520, now);
+    filter.frequency.exponentialRampToValueAtTime(5200, end);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.05, now);
+    env.gain.exponentialRampToValueAtTime(0.3, end);
+    env.gain.exponentialRampToValueAtTime(0.001, end + 0.05);
+    filter.connect(env);
+    env.connect(out);
+    const voices = [[1, -14], [1, 11], [1.498, 5]].map(([ratio, cents]) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.detune.value = cents;
+      osc.frequency.setValueAtTime(150 * ratio, now);
+      osc.frequency.exponentialRampToValueAtTime(1180 * ratio, end);
+      osc.connect(filter);
+      osc.start(now);
+      osc.stop(end + 0.07);
+      return osc;
+    });
+    voices[0].onended = () => {
+      for (const osc of voices) osc.disconnect();
+      filter.disconnect();
+      env.disconnect();
+    };
+    const length = end - now;
+    const ticks = Math.max(4, Math.round(length / 0.07));
+    for (let i = 0; i < ticks; i++) {
+      const delay = length * (1 - (1 - i / ticks) ** 1.5);
+      synthBurst(out, { type: 'bandpass', f0: i % 2 ? 2500 : 3500, f1: 1900, dur: 0.016, gain: 0.8 + (0.5 * i) / ticks, q: 5, delay });
+    }
+    return {
+      stop() {
+        if (!ctx || disposed) return;
+        out.gain.setTargetAtTime(0, ctx.currentTime, 0.012);
+      },
+    };
+  }
+
+  /** He is through: the sweep slams shut, a knock of air, and the wheel stops. */
+  function playTetherArrive(worldPos) {
+    tetherSoundCount += 1;
+    if (!unlock() || !ctx) return;
+    const o = tetherOut(1.0, worldPos);
+    synthTone(o, { type: 'sine', f0: 150, f1: 42, dur: 0.26, gain: 1.1 });
+    synthTone(o, { type: 'sawtooth', f0: 1700, f1: 130, dur: 0.12, gain: 0.26 });
+    synthBurst(o, { type: 'bandpass', f0: 3600, f1: 420, dur: 0.16, gain: 1.0, q: 1.2 });
+    synthBurst(o, { type: 'bandpass', f0: 2300, f1: 1700, dur: 0.02, gain: 0.9, q: 5, delay: 0.13 });
+  }
+
+  /** The line parts: a steel cable letting go, whipping down in pitch, and loose teeth running out. */
+  function playTetherSnap(worldPos) {
+    tetherSoundCount += 1;
+    if (!unlock() || !ctx) return;
+    const o = tetherOut(1.15, worldPos);
+    synthBurst(o, { type: 'highpass', f0: 4200, f1: 1500, dur: 0.05, gain: 1.2 });
+    for (const [f0, dur, gain] of [[1960, 0.34, 0.26], [1890, 0.4, 0.22], [2930, 0.2, 0.14]]) {
+      synthTone(o, { type: 'sawtooth', f0, f1: 74, dur, gain });
+    }
+    synthTone(o, { type: 'triangle', f0: 118, f1: 48, dur: 0.3, gain: 0.9 });
+    for (let i = 0; i < 6; i++) synthBurst(o, { type: 'bandpass', f0: 3300 - i * 260, f1: 1500, dur: 0.018, gain: 0.8 - i * 0.1, q: 5, delay: 0.07 + 0.024 * i * (1 + i * 0.25) });
   }
 
   /** Short bright ricochet sizzle for rounds that hit the world (BVS ricochet). */
@@ -2038,6 +2190,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       doorWarningSoundCount,
       weaponPickupSoundCount,
       bleedSoundCount,
+      tetherSoundCount,
       explosionSoundCount,
       chargeBeepSoundCount,
       reloadBeatSoundCount,
@@ -2151,6 +2304,9 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     playBleed,
     playPushback,
     playMarksmanCharge,
+    playTetherWhine,
+    playTetherArrive,
+    playTetherSnap,
     playEnemyShot,
     playEnemyTelegraph,
     playDoorWarning,
@@ -2171,6 +2327,9 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     playSluiceWheel,
     /** Dips the music at once, then lets it back up (the sluice coming in). */
     duckMusic: (depth) => mixer.duckForShot(1 - depth),
+    playArcReloadBeat,
+    playArcPickup,
+    playInterlock,
     stopReloadFoley,
     setTimelineImmediate,
     duck,

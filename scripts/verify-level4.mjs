@@ -308,7 +308,7 @@ async function playThrough(browser) {
   check(b4.held === 0 && b4.shift && b4.mid > 0.1 && b4.mid < 0.9 && b4.drained, 'The Sluice: 2650 drains once Holt shifts back', { held: b4.held, mid: b4.mid, drained: b4.drained });
   check(b4.out && b4.squad === 7 && b4.heavies === 3 && b4.doors.pump && b4.doors.sluice && b4.pump.length === 2 && b4.pump.every((z) => z > -14) && b4.cleared === 'harbour_bulkhead' && b4.open, 'beat 4: the breach squad comes out of the pump house and the gate', { squad: b4.squad, heavies: b4.heavies, pump: b4.pump, cleared: b4.cleared });
   check(b4.legs.every((p) => near(p, p.want)) && b4.falls === 0, 'beat 4: down the dock stair and out over the drained floor', b4.legs);
-  check(b4.ending && b4.shown && b4.title === 'OLD HARBOUR' && /Mission 4/.test(b4.all) && /TO BE CONTINUED/.test(b4.all) && b4.buttons.length === 2 && b4.cp === null, 'beat 4: the Harbour Bulkhead ends the level on its own card', { buttons: b4.buttons, stats: b4.stats, all: b4.all });
+  check(b4.ending && b4.shown && b4.title === 'OLD HARBOUR' && /Mission 4/.test(b4.all) && /NEXT SHIFT/.test(b4.all) && b4.buttons.length === 3 && b4.buttons[0] === 'Next shift: Recovery' && b4.cp === null, 'beat 4: the Harbour Bulkhead ends the level on its own card', { buttons: b4.buttons, stats: b4.stats, all: b4.all });
   check(['l4_wren_intro', 'l4_wren_rail', 'l4_wren_docks', 'l4_voss_harbour', 'l4_wren_lock', 'l4_wren_sluice', 'l4_wren_drain', 'l4_garrick_breach', 'l4_wren_extract'].every((v) => b4.said.includes(v)), 'all nine radio lines were spoken, recorded or not', b4.said);
 
   const after = await page.evaluate(() => window.__sh.programCount);

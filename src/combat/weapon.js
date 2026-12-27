@@ -180,12 +180,42 @@ export const RAIL_TUNING = Object.freeze({
   postPatternYawHalfCone: 0.0045,
 });
 
+/**
+ * Kestrel-9 heavy arc carbine (level 5): slow automatic fire that hits like a rifle and jumps from the man it
+ * hits to the next one standing close. Locked until it is taken out of its rack.
+ */
+export const ARC_TUNING = Object.freeze({
+  ...WEAPON_TUNING,
+  name: 'Kestrel-9',
+  magSize: 24,
+  maxReserve: 120,
+  startReserve: 72,
+  dropAmount: 8, // rounds in every ammo drop once the carbine is owned
+  fireInterval: 0.172, // about 350 RPM
+  maxRange: 140,
+  damage: 46,
+  headDamage: 104,
+  fireBufferSeconds: 0.25,
+  reloadSoundRate: 0.86,
+  chain: Object.freeze({ radius: 3.4, share: 0.45 }), // the arc's second jump
+
+  hipSpreadBase: 0.0092,
+  bloomPerShotHip: 0.0052,
+  bloomPerShotAds: 0.0014,
+
+  adsRecoilScale: 0.56,
+  postPatternPitchMin: 0.0145,
+  postPatternPitchMax: 0.018,
+  postPatternYawHalfCone: 0.0052,
+});
+
 export const WEAPONS = Object.freeze({
   smg: WEAPON_TUNING,
   pistol: PISTOL_TUNING,
   shotgun: SHOTGUN_TUNING,
   carbine: CARBINE_TUNING,
   rail: RAIL_TUNING,
+  arc: ARC_TUNING,
 });
 
 /** Weapon switch: put one gun away, bring the other up (seconds). */
@@ -226,9 +256,12 @@ const _spreadUp = new THREE.Vector3();
 const _worldUp = new THREE.Vector3(0, 1, 0);
 const _fallbackUp = new THREE.Vector3(1, 0, 0);
 const _farPoint = new THREE.Vector3();
+const _chainFrom = new THREE.Vector3();
+const _chainTo = new THREE.Vector3();
+const _chainDir = new THREE.Vector3();
 
 /**
- * Creates the weapon state machine controller (up to five carried weapons, each with its own
+ * Creates the weapon state machine controller (up to six carried weapons, each with its own
  * ammo; `switchTo` holsters one and draws the other under EQUIP):
  * - Explicit states: IDLE, FIRING, RELOADING, SPRINT_LOCK, EQUIP
  * - Cancelable tactical reload (sprint or fire with ammo left cancels; before mag-in
@@ -305,6 +338,7 @@ export function createWeapon({
     unsubBeat = vm.onBeat((beat) => {
       audio?.playReloadBeat?.(beat.event, beat.clip, { rate: tuning.reloadSoundRate });
       if (active === 'rail') audio?.playRailReloadBeat?.(beat.event);
+      if (active === 'arc') audio?.playArcReloadBeat?.(beat.event);
       if (reloading || beat.clip === 'fire') feelReloadBeat(beat.event);
       if (reloading && beat.commit && (!reloadCommitted || tuning.shellReload)) {
         commitReloadAmmo();
@@ -401,12 +435,10 @@ export function createWeapon({
 
   /** Adds rounds to SMG and pistol reserves, and a few for each found weapon, up to every cap. */
   function addReserve({ smg = 0, pistol = 0 } = {}) {
-    const smgReserve = active === 'smg' ? reserve : (stowed.smg?.reserve ?? WEAPON_TUNING.maxReserve);
-    const pistolReserve = active === 'pistol' ? reserve : (stowed.pistol?.reserve ?? PISTOL_TUNING.maxReserve);
     const res = computeReserveAddition({
-      smgReserve,
+      smgReserve: active === 'smg' ? reserve : stowed.smg.reserve,
       smgMaxReserve: WEAPON_TUNING.maxReserve,
-      pistolReserve,
+      pistolReserve: active === 'pistol' ? reserve : stowed.pistol.reserve,
       pistolMaxReserve: PISTOL_TUNING.maxReserve,
       addSmg: smg,
       addPistol: pistol,
@@ -718,6 +750,81 @@ export function createWeapon({
     };
   }
 
+  /** One hit on a body: damage, counters, sound and the events the HUD and the mission listen to. */
+  function strike(body, isEnemy, point, normal, damage, isHead, timeline) {
+    const result = body.hit(point, normal, damage, isHead, _rayOrigin);
+    if (!result?.hit) return result;
+    const killed = isEnemy && Boolean(result.killed);
+    hits += 1;
+    if (killed) kills += 1;
+    if (isEnemy) {
+      audio?.playBodyHit?.(isHead);
+      if (killed) audio?.playKillConfirm?.();
+    } else {
+      audio?.playTargetHit?.(isHead);
+    }
+    const kind = isEnemy ? 'enemy' : 'steel-plate';
+    events?.emit('hit', {
+      target: body,
+      targetId: body.id,
+      kind,
+      point: point.clone(),
+      normal: normal.clone(),
+      isHead,
+      damage,
+      killed,
+      timeline,
+      weapon: active,
+    });
+    events?.emit('hitmarker', { isHead, killed, damage, targetId: body.id, kind });
+    if (killed) {
+      events?.emit('kill', {
+        target: body,
+        targetId: body.id,
+        isHead,
+        weapon: active,
+        timeline,
+        position: {
+          x: Number(body.pos.x.toFixed(3)),
+          y: Number(body.pos.y.toFixed(3)),
+          z: Number(body.pos.z.toFixed(3)),
+        },
+      });
+    }
+    return result;
+  }
+
+  /** The Kestrel's second jump: from the man it hit to the nearest one it can see close by. True when it jumped. */
+  function chainArc(first, point, damage, timeline) {
+    const { radius, share } = tuning.chain;
+    const enemies = getEnemies ? getEnemies() : null;
+    const collision = getCollision ? getCollision() : null;
+    const fx = getFx ? getFx() : null;
+    let next = null;
+    let best = radius;
+    for (const e of enemies?.enemies ?? []) {
+      if (e === first || !e.active || e.state === 'DEAD' || e.timeline !== timeline) continue;
+      const d = Math.hypot(e.pos.x - first.pos.x, e.pos.y - first.pos.y, e.pos.z - first.pos.z);
+      if (d < best) {
+        best = d;
+        next = e;
+      }
+    }
+    if (!next) return false;
+    _chainFrom.copy(point);
+    _chainTo.set(next.pos.x, next.pos.y + 1.2, next.pos.z);
+    _chainDir.subVectors(_chainTo, _chainFrom);
+    const reach = _chainDir.length();
+    if (reach < 0.05) return false;
+    _chainDir.divideScalar(reach);
+    const wall = collision?.raycast(_chainFrom, _chainDir, reach);
+    if (wall && wall.distance < reach - 0.3) return false;
+    _chainDir.negate();
+    strike(next, true, _chainTo, _chainDir, Math.max(1, Math.round(damage * share)), false, timeline);
+    fx?.spawnArcJump?.({ from: _chainFrom, to: _chainTo, normal: _chainDir, timeline });
+    return true;
+  }
+
   /**
    * What one ray hits first: the active timeline's world, a range target or an enemy.
    */
@@ -822,59 +929,23 @@ export function createWeapon({
     let hitResult = null;
     let damageDealt = 0;
     let killed = false;
+    let chained = false;
     let isHead = Boolean(chosenHit?.isHead);
 
-    // 3. Resolve each victim once.
+    // 3. Resolve each victim once. An arc jumps on from the man it hit.
     for (const v of victims) {
-      const enemyHit = v.category === 'enemy';
       const head = v.heads * 2 >= v.count;
       const damage = Math.max(1, Math.round(v.damage));
-      const result = v.body.hit(v.hit.point, v.hit.normal, damage, head, _rayOrigin);
+      const enemyHit = v.category === 'enemy';
+      const result = strike(v.body, enemyHit, v.hit.point, v.hit.normal, damage, head, timeline);
       if (v === victims[0]) {
         hitResult = result;
         damageDealt = damage;
         isHead = head;
       }
       if (!result?.hit) continue;
-      const down = enemyHit && Boolean(result.killed);
-      hits += 1;
-      if (down) kills += 1;
-      killed ||= down;
-      if (enemyHit) {
-        audio?.playBodyHit?.(head);
-        if (down) audio?.playKillConfirm?.();
-      } else {
-        audio?.playTargetHit?.(head);
-      }
-
-      const kind = enemyHit ? 'enemy' : 'steel-plate';
-      events?.emit('hit', {
-        target: v.body,
-        targetId: v.body.id,
-        kind,
-        point: v.hit.point.clone(),
-        normal: v.hit.normal.clone(),
-        isHead: head,
-        damage,
-        killed: down,
-        timeline,
-        weapon: active,
-      });
-      events?.emit('hitmarker', { isHead: head, killed: down, damage, targetId: v.body.id, kind });
-      if (down) {
-        events?.emit('kill', {
-          target: v.body,
-          targetId: v.body.id,
-          isHead: head,
-          weapon: active,
-          timeline,
-          position: {
-            x: Number(v.body.pos.x.toFixed(3)),
-            y: Number(v.body.pos.y.toFixed(3)),
-            z: Number(v.body.pos.z.toFixed(3)),
-          },
-        });
-      }
+      killed ||= enemyHit && Boolean(result.killed);
+      if (enemyHit && tuning.chain && chainArc(v.body, v.hit.point, damage, timeline)) chained = true;
     }
 
     if (hitCategory === 'world' && Math.random() < 0.35) {
@@ -886,6 +957,8 @@ export function createWeapon({
     if (input?.activeDevice === 'gamepad') {
       if (active === 'rail') {
         input.rumble(killed ? 0.95 : 0.75, 0.8, killed ? 130 : 80);
+      } else if (active === 'arc') {
+        input.rumble(killed ? 0.85 : 0.6, 0.75, killed ? 120 : 70);
       } else if (killed) {
         input.rumble(0.45, 0.72, 95);
       } else if (hitCategory === 'enemy' || hitCategory === 'target') {
@@ -915,6 +988,10 @@ export function createWeapon({
       _farPoint.copy(_rayOrigin).add(_aimDir);
       cameraRig.addShove?.(_farPoint, player, FEEL.shove.rail * (burstShot === 0 ? 1 : 0.55) * lerp(1, 0.6, adsBlend));
       events?.emit('railShot', { burstShot, hit: hitCategory === 'enemy', killed, isHead, timeline });
+    } else if (active === 'arc') {
+      _farPoint.copy(_rayOrigin).add(_aimDir);
+      cameraRig.addShove?.(_farPoint, player, FEEL.shove.arc * lerp(1, 0.6, adsBlend));
+      events?.emit('arcShot', { hit: hitCategory === 'enemy', killed, isHead, chained, timeline });
     }
 
     // 6. Add per-shot spread bloom up to maxBloom.
@@ -1005,13 +1082,14 @@ export function createWeapon({
       return;
     }
 
-    // Weapon select: 1 to 5 by slot, X for the last weapon, and the mouse wheel, LB, D-pad or touch
+    // Weapon select: 1 to 6 by slot, X for the last weapon, and the mouse wheel, LB, D-pad or touch
     // SWAP button to step through what is carried.
     if (c.weapon1Pressed) switchTo(WEAPON_ORDER[0]);
     else if (c.weapon2Pressed) switchTo(WEAPON_ORDER[1]);
     else if (c.weapon3Pressed) switchTo(WEAPON_ORDER[2]);
     else if (c.weapon4Pressed) switchTo(WEAPON_ORDER[3]);
     else if (c.weapon5Pressed) switchTo(WEAPON_ORDER[4]);
+    else if (c.weapon6Pressed) switchTo(WEAPON_ORDER[5]);
     else if (c.weaponLastPressed) switchTo(lastWeapon(switching?.to ?? active, switching ? active : previous, unlocked));
     else if (c.weaponNextPressed) switchTo(cycleWeapon(switching?.to ?? active, unlocked, 1));
     else if (c.weaponPrevPressed) switchTo(cycleWeapon(switching?.to ?? active, unlocked, -1));
@@ -1089,7 +1167,7 @@ export function createWeapon({
       return;
     }
 
-    // The SMG repeats while fire is held; the others need a press per shot. Both fire on the press frame.
+    // The SMG and the Kestrel repeat while fire is held; the others need a press per shot. Both fire on the press frame.
     const wantsFire = Boolean((tuning.auto && c.fire) || c.firePressed || fireBuffer > 0);
     if (wantsFire) {
       setState(WEAPON_STATES.FIRING);
@@ -1216,6 +1294,7 @@ export function createWeapon({
     unlock,
     lock,
     switchTo,
+    has: (id) => unlocked.includes(id),
     states: WEAPON_STATES,
     recoilPattern: RECOIL_PATTERN,
     attachViewmodel,

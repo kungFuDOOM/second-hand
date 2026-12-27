@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PROGRESS_STORAGE_KEY, accuracyOf, createCampaignProgress, describeEntry, formatRunTime } from './campaignProgress.js';
 
-const IDS = ['sealing', 'scrubber', 'spine'];
+const IDS = ['sealing', 'scrubber', 'spine', 'harbour', 'recovery'];
 const memory = (seed = {}) => {
   const map = new Map(Object.entries(seed));
   return { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => map.set(k, String(v)) };
@@ -44,4 +44,16 @@ test('the card line', () => {
   assert.equal(formatRunTime(3725), '1:02:05');
   assert.equal(accuracyOf(0, 0), null);
   assert.equal(accuracyOf(4, 6), 1); // a blast that hit two men
+});
+
+test('a save from before the last mission existed keeps its records and gains the new one', () => {
+  const old = Object.fromEntries(IDS.slice(0, 4).map((id, i) => [id, { completions: 1, bestSeconds: 300 + i, bestKills: 20, bestAccuracy: 0.5 }]));
+  const storage = memory({ [PROGRESS_STORAGE_KEY]: JSON.stringify({ ...old, recovery: null }) });
+  const c = createCampaignProgress(IDS, storage);
+  assert.deepEqual([c.completed, c.total, c.get('recovery')], [4, 5, null]);
+  c.record('recovery', { seconds: 420, kills: 36, shots: 200, hits: 90 });
+  const back = createCampaignProgress(IDS, storage);
+  assert.equal(back.completed, 5);
+  assert.deepEqual(back.get('harbour'), old.harbour);
+  assert.equal(back.get('recovery').bestSeconds, 420);
 });

@@ -112,6 +112,19 @@ export const FEEL = Object.freeze({
       shakeRoll: 0.0075,
       shakePos: 0.007,
     },
+    // The Kestrel-9: a deep shove into the shoulder with a hard twist, every shot.
+    arc: {
+      back: 0.044,
+      pitch: 0.066,
+      lift: 0.005,
+      yaw: 0.017,
+      roll: 0.036,
+      adsScale: 0.5,
+      camPunch: 0.0042,
+      camRoll: 0.0036,
+      shakeRoll: 0.0068,
+      shakePos: 0.006,
+    },
   },
 
   // Reload contacts: gun jolt plus a camera dip (negative pitch = view drops).
@@ -160,11 +173,35 @@ export const FEEL = Object.freeze({
   inputBufferSeconds: 0.12,
 
   // World-only hit stop on a kill, in seconds (core/time.js). Aim, movement and sound run on.
-  hitStop: { kill: 0.035, headshot: 0.06, shotgun: 0.055, carbineHead: 0.075, rail: 0.028 },
+  // `chain`: the Kestrel's arc jumped to a second man. `snap`: a tether trooper torn back to the era he left.
+  hitStop: { kill: 0.035, headshot: 0.06, shotgun: 0.055, carbineHead: 0.075, rail: 0.028, arc: 0.022, chain: 0.034, snap: 0.07 },
+
+  // Level 5's tethers: camera trauma at the spot, fading to nothing at `reach` metres.
+  tether: { arrive: 0.16, snap: 0.34, reach: 22 },
 
   // Directional shove of the view, away from a blast or a hit (metres at full strength).
-  shove: { spring: { omega: 20, zeta: 0.6 }, maxPos: 0.05, rail: 0.34 },
+  shove: { spring: { omega: 20, zeta: 0.6 }, maxPos: 0.05, rail: 0.34, arc: 0.26 },
 
   // Rendered frames held on a headshot kill (0 = never stall rendering on kills).
   headshotHitStopFrames: 0,
 });
+
+/** How long the world holds for a combat event (core/events.js), in seconds. 0 for one that does not land. */
+export function hitStopSeconds(name, ev = null) {
+  const h = FEEL.hitStop;
+  if (name === 'kill') {
+    const heavy = ev?.weapon === 'shotgun' ? h.shotgun : ev?.weapon === 'carbine' && ev.isHead ? h.carbineHead : 0;
+    return Math.max(ev?.isHead ? h.headshot : h.kill, heavy);
+  }
+  if (name === 'tetherSnap') return h.snap;
+  if (!ev?.hit || ev.killed) return 0; // a kill reports itself, and holds longer
+  if (name === 'railShot') return h.rail;
+  if (name === 'arcShot') return ev.chained ? h.chain : h.arc;
+  return 0;
+}
+
+/** Camera trauma for a tether trooper arriving (`tetherArrive`) or snapping (`tetherSnap`) `distance` metres away. */
+export function tetherTrauma(name, distance) {
+  const peak = name === 'tetherSnap' ? FEEL.tether.snap : name === 'tetherArrive' ? FEEL.tether.arrive : 0;
+  return peak * Math.max(0, 1 - Math.max(0, distance || 0) / FEEL.tether.reach);
+}

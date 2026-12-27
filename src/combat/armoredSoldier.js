@@ -97,6 +97,29 @@ export const HEAVY_LOOK_PROFILE = Object.freeze({
   }),
 });
 
+/** Coil light of the tether rigs, linear. The arrival ghost and the charge glow use it too (enemies.js). */
+export const TETHER_LIGHT = Object.freeze([0.62, 0.2, 1.0]);
+
+const recoveryLook = (surface) =>
+  Object.freeze({
+    ...SOLDIER_LOOK_PROFILES.asf,
+    emissiveTint: [3.6, 0.42, 2.0], // turns the pale blue emission map violet
+    rimColorTop: [0.6, 0.42, 0.86],
+    rimColorBottom: [0.36, 0.28, 0.44],
+    rimStrengthHigh: 0.42,
+    rimStrengthLow: 0.32,
+    surface: Object.freeze({
+      ...SOLDIER_LOOK_PROFILES.asf.surface,
+      wear: 0.8,
+      armored: 2,
+      bands: 0,
+      plateTint: [0.86, 0.84, 0.94],
+      accent: [0.62, 0.56, 0.74],
+      optic: [0.72, 0.12, 1.1],
+      ...surface,
+    }),
+  });
+
 /** Named characters in the trooper's armour: same mesh family, textures and shader program, own paint. */
 export const CHARACTER_LOOK_PROFILES = Object.freeze({
   // Colonel Garrick: midnight blue plate kept clean, brass rank and trim, a white hot visor.
@@ -134,6 +157,10 @@ export const CHARACTER_LOOK_PROFILES = Object.freeze({
       optic: [0.03, 0.42, 0.24],
     }),
   }),
+  // Recovery trooper (spec.tether) under his tether rig: cold grey plate, violet coil, dial and visor.
+  recovery: recoveryLook({}),
+  // Private Marsh: the same rig after a bad fall, dust to the collar.
+  marsh: recoveryLook({ wear: 1, dirt: 0.85 }),
 });
 
 /** Recovery Marksman (spec.role 'marksman'): ash green cowl and plates, bone markings, crimson optics. */
