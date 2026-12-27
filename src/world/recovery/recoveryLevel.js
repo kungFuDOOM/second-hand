@@ -1103,12 +1103,11 @@ export function buildRecoveryLevel({ scene, kit, quality = 'High' }) {
       const { x, z } = CONSOLE;
       solid(N, 'rivet', x + 0.1, 0, z - 1.4, x + 0.75, 1.0, z + 1.4, 'console', 'cover', { bevel: 0.05, boxUvScale: 0.8 });
       batcher.addBox(N, 'pipeDark', x + 0.32, 1.06, z, 0.75, 0.08, 2.9, { rot: [0, 0, 0.3] });
-      batcher.addBox(N, 'screenGlow', x + 0.29, 1.12, z, 0.5, 0.02, 2.4, { rot: [0, 0, 0.3], ...GHOST });
+      for (const dz of [-0.95, -0.35, 0.25, 0.85]) batcher.addBox(N, 'screenGlow', x + 0.2, 1.075, z + dz, 0.05, 0.02, 0.34, { rot: [0, 0, 0.3], ...GHOST });
       for (const s of [-1, 1]) {
         batcher.addBox(N, 'screenDead', x + 0.66, 1.75, z + s * 0.72, 0.06, 0.86, 1.36, { rot: [0, s * 0.16, 0] });
         vis(N, 'pipeDark', x + 0.6, 1.0, z + s * 0.72 - 0.05, x + 0.7, 1.4, z + s * 0.72 + 0.05);
       }
-      batcher.addBox(N, 'screenGlow', x + 0.62, 1.75, z - 0.72, 0.02, 0.62, 1.1, { rot: [0, -0.16, 0], ...GHOST });
       vis(N, 'safetyYellow', x + 0.08, 0.08, z - 1.36, x + 0.11, 0.34, z + 1.36, NO_SHADOW);
       sign(N, ['LONGCASE ARCHIVE', 'ANCHOR DATE   ########'], 1.5, x + 0.05, 0.63, z, WEST, STYLE.lab);
     }
@@ -1464,7 +1463,10 @@ export function buildRecoveryLevel({ scene, kit, quality = 'High' }) {
   const copyScreen = createCopyScreen(1.24, 0.72, N);
   copyScreen.mesh.position.set(CONSOLE.x + 0.615, 1.75, 0.72);
   copyScreen.mesh.rotation.y = WEST + 0.16;
-  sections[3].group.add(copyScreen.mesh);
+  const logScreen = createCopyScreen(1.24, 0.72, N, { log: true });
+  logScreen.mesh.position.set(CONSOLE.x + 0.615, 1.75, -0.72);
+  logScreen.mesh.rotation.y = WEST - 0.16;
+  sections[3].group.add(copyScreen.mesh, logScreen.mesh);
   root.add(lit.mesh, lampPools.mesh, wayPools.mesh);
 
   // Beacon sweeps: two opposite cones per lamp, turned in the vertex shader. One draw per room.
@@ -1553,7 +1555,7 @@ export function buildRecoveryLevel({ scene, kit, quality = 'High' }) {
     lit.uniforms.uEmergency.value = emergency;
     // The archive and Sato's deck fall back on their own cells, just enough to read.
     lit.uniforms.uBattery.value = 0.3 + 0.7 * mains;
-    copyScreen.uniforms.uPower.value = 0.3 + 0.7 * mains;
+    copyScreen.uniforms.uPower.value = logScreen.uniforms.uPower.value = 0.3 + 0.7 * mains;
     lampPools.update(time.value, mains);
     wayPools.update(time.value, emergency);
     // Lamps pulse with the point lights (the same 5.2 rad/s as render/lighting.js).
@@ -1773,7 +1775,7 @@ export function buildRecoveryLevel({ scene, kit, quality = 'High' }) {
       for (const m of plantMeshes) m.dispose();
       carbine.dispose();
       wear.dispose();
-      for (const o of [lit, lampPools, wayPools, copyScreen, written]) o.dispose();
+      for (const o of [lit, lampPools, wayPools, copyScreen, logScreen, written]) o.dispose();
       for (const s of [vents, curtainSteam, breachSteam]) s.dispose();
       palette.dispose();
     },

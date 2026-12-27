@@ -66,7 +66,7 @@ varying vec2 vUv;
 void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 const SCREEN_FRAG = `
 uniform sampler2D uText;
-uniform float uCopy, uPower, uTime;
+uniform float uCopy, uPower, uTime, uMeter;
 varying vec2 vUv;
 const int FIGURES[10] = int[10](${FIGURES.map((f) => parseInt(f, 2)).join(', ')});
 float figure(vec2 p, int n) {
@@ -80,18 +80,19 @@ void main() {
   vec4 ink = texture2D(uText, vUv);
   // Eight files in the list: each brightens as it comes across, the one in hand blinks.
   float row = floor((0.80 - vUv.y) / 0.0625);
-  float inList = step(0.0, row) * step(row, 7.5);
+  float inList = uMeter * step(0.0, row) * step(row, 7.5);
   float done = clamp(uCopy * 8.0 - row, 0.0, 1.0);
   float busy = step(0.001, done) * step(done, 0.999);
   float text = ink.r * mix(1.0, 0.16 + 0.84 * step(0.999, done) + busy * (0.35 + 0.35 * step(0.5, fract(uTime * 2.0))), inList);
   vec2 bar = (vUv - vec2(0.05, 0.08)) / vec2(0.66, 0.13);
-  float frame = step(0.0, bar.x) * step(bar.x, 1.0) * step(0.0, bar.y) * step(bar.y, 1.0);
+  float frame = uMeter * step(0.0, bar.x) * step(bar.x, 1.0) * step(0.0, bar.y) * step(bar.y, 1.0);
   vec2 rim = min(bar, 1.0 - bar) * vec2(5.0, 1.0);
   float edge = frame * step(min(rim.x, rim.y), 0.07);
   float fill = frame * step(bar.x, uCopy) * step(0.16, fract(bar.x * 26.0)) * step(0.16, min(rim.x, rim.y));
   int whole = int(floor(uCopy * 100.0 + 0.5));
   vec2 at = (vUv - vec2(0.745, 0.075)) / vec2(0.055, 0.15);
   float digits = (whole > 99 ? figure(at, 1) : 0.0) + (whole > 9 ? figure(at - vec2(1.25, 0.0), (whole / 10) % 10) : 0.0) + figure(at - vec2(2.5, 0.0), whole % 10);
+  digits *= uMeter;
   vec3 amber = vec3(1.0, 0.44, 0.07);
   vec3 teal = vec3(0.2, 0.95, 0.8);
   vec3 color = amber * 0.035 + mix(amber, teal, step(0.999, uCopy)) * (text + digits * 1.3 + edge * 0.6 + fill * 1.2);
@@ -100,8 +101,10 @@ void main() {
   gl_FragColor = vec4(color * 1.7 * uPower, 1.0);
 }`;
 
-/** The copy screen, a `w` by `h` plane facing +z of its mesh. */
-export function createCopyScreen(w, h, layer) {
+const LOG = ['ENTRY 0417   PILOT GARRICK', 'FULL TRANSIT REPORTED', 'ANCHOR HOLDS', 'THE WINDOW IS REAL', '', 'RECOMMENDATION', 'CLOSE THE PROGRAM', 'SEAL THE DEVICE', 'CLASSIFY ALL REPORTS AS', 'EQUIPMENT FAULT'];
+
+/** The copy screen, a `w` by `h` plane facing +z of its mesh. With `log` it shows the last program log instead. */
+export function createCopyScreen(w, h, layer, { log = false } = {}) {
   const canvas = document.createElement('canvas');
   [canvas.width, canvas.height] = [768, 448];
   const g = canvas.getContext('2d');
@@ -111,10 +114,13 @@ export function createCopyScreen(w, h, layer) {
   g.fillStyle = '#fff';
   g.textBaseline = 'middle';
   g.font = '800 42px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
-  g.fillText('LONGCASE ARCHIVE   COPY TO FIELD DECK', W * 0.05, H * 0.1);
+  g.fillText(log ? 'LONGCASE   PROGRAM LOG' : 'LONGCASE ARCHIVE   COPY TO FIELD DECK', W * 0.05, H * 0.1);
   g.fillRect(W * 0.05, H * 0.17, W * 0.9, 3);
   g.font = '600 23px "Courier New", Courier, monospace';
-  ['TRANSIT LOGS', 'PILOT ROLL', 'ANCHOR SURVEY', 'ESC 1 DRAWINGS', 'WINDOW FILM', 'MEDICAL', 'FINDINGS', 'CLOSING ORDER'].forEach((name, i) => {
+  if (log) {
+    g.font = '600 30px "Courier New", Courier, monospace';
+    LOG.forEach((text, i) => g.fillText(text, W * 0.05, H * (0.245 + 0.075 * i)));
+  } else ['TRANSIT LOGS', 'PILOT ROLL', 'ANCHOR SURVEY', 'ESC 1 DRAWINGS', 'WINDOW FILM', 'MEDICAL', 'FINDINGS', 'CLOSING ORDER'].forEach((name, i) => {
     const y = H * (0.2 + 0.0625 * (i + 0.5));
     g.fillText(name, W * 0.05, y);
     g.fillText('ANCHOR DATE', W * 0.47, y);
@@ -122,7 +128,7 @@ export function createCopyScreen(w, h, layer) {
   });
   const map = new THREE.CanvasTexture(canvas);
   map.anisotropy = 4;
-  const uniforms = { uText: { value: map }, uCopy: { value: 0 }, uPower: { value: 1 }, uTime: { value: 0 } };
+  const uniforms = { uText: { value: map }, uCopy: { value: 0 }, uPower: { value: 1 }, uTime: { value: 0 }, uMeter: { value: log ? 0 : 1 } };
   const geometry = new THREE.PlaneGeometry(w, h);
   const material = new THREE.ShaderMaterial({ name: 'RecoveryCopyScreen', uniforms, vertexShader: SCREEN_VERT, fragmentShader: SCREEN_FRAG });
   const mesh = new THREE.Mesh(geometry, material);

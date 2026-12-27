@@ -753,6 +753,24 @@ function createThenSkyDome(sunDir) {
   return { mesh, uniforms, geometry, material, texture: skyTex };
 }
 
+/** Brightest radiance level 5's reflections may hold. */
+const LAB_ENV_PEAK = 0.9;
+
+/** Scales every half float RGBA pixel brighter than `peak` down to it, keeping its hue. */
+function dimHighlights(data, peak) {
+  const { fromHalfFloat, toHalfFloat } = THREE.DataUtils;
+  for (let i = 0; i < data.length; i += 4) {
+    const r = fromHalfFloat(data[i]);
+    const g = fromHalfFloat(data[i + 1]);
+    const b = fromHalfFloat(data[i + 2]);
+    const top = Math.max(r, g, b);
+    if (top <= peak) continue;
+    data[i] = toHalfFloat((r * peak) / top);
+    data[i + 1] = toHalfFloat((g * peak) / top);
+    data[i + 2] = toHalfFloat((b * peak) / top);
+  }
+}
+
 /**
  * Creates the fixed light pool, pre-filters Poly Haven CC0 HDRIs via PMREMGenerator,
  * builds the stylized THEN sky dome, and exposes `setTimeline(t)` to swap lighting,
@@ -852,6 +870,10 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
 
   nowHdr.mapping = THREE.EquirectangularReflectionMapping;
   nowEnvRT = pmrem.fromEquirectangular(nowHdr);
+  // Level 5 is sealed underground: the same hall with its windows dimmed, so no daylight shines in a wet floor.
+  dimHighlights(nowHdr.image.data, LAB_ENV_PEAK);
+  nowHdr.needsUpdate = true;
+  const labEnvRT = pmrem.fromEquirectangular(nowHdr);
   nowHdr.dispose();
 
   pmrem.dispose();
@@ -933,6 +955,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     hemiLight.color.copy(l.sky);
     hemiLight.groundColor.copy(l.ground);
     scene.environmentIntensity = l.env;
+    if (currentTimeline === 1) scene.environment = inRecovery(currentZone) ? labEnvRT.texture : nowEnvRT.texture;
     fog.color.copy(l.fogColor);
     fog.density = l.fogDensity;
   }
@@ -1221,7 +1244,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     }
 
     // Swap PMREM environment, fallback sky background, and fog uniforms.
-    scene.environment = t === 0 ? thenEnvRT.texture : nowEnvRT.texture;
+    scene.environment = t === 0 ? thenEnvRT.texture : inRecovery(currentZone) ? labEnvRT.texture : nowEnvRT.texture;
     scene.environmentIntensity = preset.envIntensity;
     scene.environmentRotation.set(0, preset.envRotY || 0, 0);
 
@@ -1341,6 +1364,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   function dispose() {
     thenEnvRT?.dispose();
     nowEnvRT?.dispose();
+    labEnvRT.dispose();
     vmEnvRT?.dispose();
     skyDome.texture?.dispose();
     skyDome.geometry.dispose();

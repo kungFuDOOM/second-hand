@@ -147,29 +147,30 @@ export const RECOVERY_NOW_LIGHTS = Object.freeze({
   ], [lamp(137.4, 1.5, 0, '#ffd2a0', 92, 21, 0.03), strip(114, 0.8, -9.8, 62, 18), lamp(123, -0.6, 0, '#2a93a0', 60, 17, 0.08), strip(127.6, 0.8, 10.6, 54, 16)], TRENCH_Y),
 });
 
+// The pendants of 2411. Each light hangs about a metre under its shade: closer, it burns the enamel out.
 export const RECOVERY_THEN_LIGHTS = Object.freeze({
   'l5-intake': then(INTAKE, [
-    lamp(12.6, 2.4, -5.6, '#ffbe78', 11, 9),
-    lamp(23, 3.6, 3, '#ffbe78', 14, 12),
-    lamp(6, 3.6, 4, '#ffbe78', 12, 12),
-    lamp(30, 3.6, 0, '#ffbe78', 10, 12),
+    lamp(12.6, 1.7, -5.6, '#ffbe78', 11, 9),
+    lamp(23, 2.9, 3, '#ffbe78', 14, 12),
+    lamp(6, 2.9, 4, '#ffbe78', 12, 12),
+    lamp(30, 2.9, 0, '#ffbe78', 10, 12),
   ]),
   'l5-cells': then(CELLS, [
-    lamp(48.8, 2.6, 5, '#ffbe78', 18, 13),
-    lamp(62, 2.8, 0, '#ffbe78', 18, 13),
-    lamp(55, 6.6, 12.6, '#ffb468', 26, 16),
-    lamp(70, 6.6, -12.6, '#ffb468', 22, 16),
+    lamp(48.8, 1.9, 5, '#ffbe78', 18, 13),
+    lamp(62, 2.1, 0, '#ffbe78', 18, 13),
+    lamp(55, 5.9, 12.6, '#ffb468', 26, 16),
+    lamp(70, 5.9, -12.6, '#ffb468', 22, 16),
   ]),
   'l5-decon': then(DECON, [
-    lamp(80, 3.6, -5, '#ffc88c', 14, 12),
-    lamp(88, 3.2, 5.6, '#ffc88c', 18, 12),
-    lamp(90, 3.6, -5, '#ffc88c', 14, 12),
-    lamp(100, 3.6, 0, '#ffc88c', 12, 12),
+    lamp(80, 2.9, -5, '#ffc88c', 14, 12),
+    lamp(88, 2.5, 5.6, '#ffc88c', 12, 12),
+    lamp(90, 2.9, -5, '#ffc88c', 14, 12),
+    lamp(100, 2.9, 0, '#ffc88c', 12, 12),
   ]),
   'l5-core': then(CORE, [
-    lamp(123, 3.4, 0, '#ffbe78', 30, 15),
-    lamp(111, 2.6, 4, '#ffbe78', 16, 13),
-    lamp(133, 3.0, 5, '#ffbe78', 18, 14),
-    lamp(123, 7.0, 13, '#ffb468', 26, 17),
+    lamp(123, 2.7, 0, '#ffbe78', 30, 15),
+    lamp(111, 1.9, 4, '#ffbe78', 16, 13),
+    lamp(133, 2.3, 5, '#ffbe78', 18, 14),
+    lamp(123, 6.3, 13, '#ffb468', 26, 17),
   ]),
 });

@@ -69,7 +69,7 @@ export const RECOVERY_STEPS = Object.freeze([
   step('lab_arrive', 'get past the lockdown bulkhead', 'l5-lab', 'The Lab'),
   step('lab_arm', 'take the Kestrel', 'l5-lab', 'The Lab'),
   step('lab_guards', 'break the guard', 'l5-lab', 'The Lab'),
-  step('cells_fight', 'clear the cells', 'l5-cells', 'Holding Cells'),
+  step('cells_fight', 'clear the specimen hall', 'l5-cells', 'Specimen Hall'),
   step('decon_valve', 'shut the steam valve', 'l5-decon', 'Decontamination'),
   step('decon_interlock', 'throw the interlock', 'l5-decon', 'Decontamination'),
   step('decon_ambush', 'beat the ambush', 'l5-decon', 'Decontamination'),
@@ -107,8 +107,8 @@ const CALLOUTS = Object.freeze({
   lab_arrive: { banner: ['RECOVERY', 'TIER MINUS SIX, UNDER DIG NINE'], radio: ['l5_wren_intro', 0.7] },
   lab_arm: { banner: ['ARMS CAGE', 'THEY LEFT ONE ON THE RACK'] },
   lab_guards: { radio: ['l5_wren_kestrel', 0.5] },
-  cells_fight: { banner: ['GUARD DOWN', 'THE CELLS ARE OPEN'] },
-  decon_valve: { banner: ['CELLS CLEAR', 'DECONTAMINATION AHEAD'], radio: ['l5_brandt_steam', 0.6] },
+  cells_fight: { banner: ['GUARD DOWN', 'THE SPECIMEN HALL IS OPEN'] },
+  decon_valve: { banner: ['HALL CLEAR', 'DECONTAMINATION AHEAD'], radio: ['l5_brandt_steam', 0.6] },
   decon_interlock: { banner: ['STEAM IS OFF', 'THE SOUTH LANE IS OPEN IN 2650'] },
   decon_ambush: { banner: ['INTERLOCK THROWN', 'WATCH THE LOCK'], radio: ['l5_brandt_lock', 0.4] },
   core_fight: { banner: ['LOCK CLEAR', 'THE CORE IS OPEN'] },
@@ -293,8 +293,8 @@ export function createRecoveryMission({
       case 'lab_guards':
         return wave === 0 ? inEra([1, 'The arms door is cycling. Get ready.']) : clearLine('Break the guard.');
       case 'cells_fight':
-        if (entered) return clearLine('Clear the cells.');
-        return x < 26.9 ? inEra([1, 'Go through to the cells.']) : 'Go through to the cells.';
+        if (entered) return clearLine('Clear the specimen hall.');
+        return x < 26.9 ? inEra([1, 'Go through to the specimen hall.']) : 'Go through to the specimen hall.';
       case 'decon_valve':
         return legLine(deconLeg(true));
       case 'decon_interlock':
@@ -825,7 +825,7 @@ export function createRecoveryMission({
       entered = true;
       waveAt = stepTime;
       alertGroup(GROUPS.cellsA);
-      bark('Movement in the block. Hold the barricade.', 0.3);
+      bark('Movement in the hall. Hold the barricade.', 0.3);
       armFirst();
     }
     const age = stepTime - waveAt;
@@ -841,7 +841,7 @@ export function createRecoveryMission({
     if (wave === 0) {
       if (stepTime < P.lock) return;
       nextWave(GROUPS.ambush);
-      bark('Lock is open. Push him back to the cells.', 0.6);
+      bark('Lock is open. Push him back to the hall.', 0.6);
     } else if (countAlive([GROUPS.ambush]) === 0) advanceStep();
   }
 
@@ -926,6 +926,7 @@ export function createRecoveryMission({
   // --- The way out --------------------------------------------------------------------------------------------
   function startEnding() {
     ending = true;
+    wakeFade = dipFade = 0; // the mission clock stops for the scene, and a fade would stop with it
     nudge = null;
     setUsePrompt('', false);
     dropGroups(ALL_GROUPS); // nobody shoots at him through the closing door
