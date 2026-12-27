@@ -2,12 +2,13 @@
  * Level 5, RECOVERY: the plan. Pure data (no three.js), shared by the level builder, the lighting, the mission,
  * the debug hook and the unit tests.
  *
- * Runs east along +X from ORIGIN_X on one level, with galleries over the two big rooms. 2650 is the ASF's
- * Containment and Triage Wing, 2411 the Merrow Civic Archive and Clinic that was gutted to make it:
- *   intake  x   0..34   airlock, lockdown bulkhead, arms cage      | clinic reception, glass partition
- *   cells   x  34..74   holding cells and a riot barricade         | archive atrium, reading desks
- *   decon   x  74..104  two lanes, a bulkhead and a steam curtain  | treatment rooms, a crate stack, the vault
- *   core    x 104..140  containment vessel in its trench           | records rotunda
+ * Runs east along +X from ORIGIN_X on one level, with galleries over the two big rooms. 2650 is the sealed
+ * LONGCASE laboratory on Tier Minus 6, behind Dig 9, with ASF Recovery camped in it; 2411 is Merrow Central
+ * Library and Records Hall on the same footprint. The ids of the rooms are older than their names:
+ *   intake  x   0..34   lab intake: air wash, lockdown bulkhead    | entrance hall, front desk, glass partition
+ *   cells   x  34..74   specimen hall, bays and a barricade        | reading room under two galleries
+ *   decon   x  74..104  two lanes, a bulkhead and a steam curtain  | map room, stacks, boxed records, the vault
+ *   core    x 104..140  device hall: ESC 1 in its vessel           | records rotunda, the hall's regulator
  *   lift    x 140..146  the Transit Spine elevator
  * What is shut in one era is open in the other, so every lock on the way is passed by shifting.
  */
@@ -19,7 +20,7 @@ const NOW = 1;
 
 export const DOOR_HALF = 1.6;
 export const DOOR_H = 3.4;
-export const GALLERY_Y = 4.2; // archive galleries and cellblock catwalks
+export const GALLERY_Y = 4.2; // library galleries and specimen hall catwalks
 export const TRENCH_Y = -6; // the bottom of the core trench, never stood on
 
 const room = (minX, maxX, halfZ, height) => Object.freeze({ minX: X(minX), maxX: X(maxX), halfZ, floorY: 0, height });
@@ -40,12 +41,12 @@ export const VESSEL = Object.freeze({ x: X(123), z: 0, half: 2.4 });
 // ---------------------------------------------------------------------------------------------
 const wall = (id, timeline, x0, x1, z0, z1, h, kind) => Object.freeze({ id, timeline, minX: X(x0), maxX: X(x1), minZ: z0, maxZ: z1, h, kind });
 export const BLOCKS = Object.freeze([
-  // Intake: the lockdown bulkhead (2650), then the archive shutter (2411).
+  // Intake: the lockdown bulkhead (2650), then the library's shutter (2411).
   wall('intake-bulkhead', NOW, 17.0, 18.0, -8, 8, 8.5, 'bulkhead'),
   wall('intake-glass-n', THEN, 17.3, 17.5, -8, -1.5, 3.4, 'glass'),
   wall('intake-glass-s', THEN, 17.3, 17.5, 1.5, 8, 3.4, 'glass'),
   wall('intake-shutter', THEN, 26.4, 26.8, -8, 8, 8.5, 'shutter'),
-  // Cells: the riot barricade leaves the middle open; the archive's glass closes the middle and leaves the sides.
+  // Cells: the riot barricade leaves the middle open; the reading room's glass closes the middle and leaves the sides.
   wall('riot-n', NOW, 55.4, 56.2, -11.2, -2.6, 2.7, 'riot'),
   wall('riot-s', NOW, 55.4, 56.2, 2.6, 11.2, 2.7, 'riot'),
   wall('reading-glass', THEN, 55.7, 55.9, -5.0, 5.0, 3.0, 'glass'),

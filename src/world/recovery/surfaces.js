@@ -3,6 +3,7 @@
  * walnut, book spines and rugs for 2411, plus server fronts, stencils and dust. Canvas drawn once at boot; each
  * has colour, normal and roughness.
  */
+import { DUST, STENCILS, STENCIL_ROWS } from './atlas.js';
 import * as THREE from 'three';
 
 const canvasOf = (w, h) => {
@@ -533,7 +534,6 @@ function fileBox(rand) {
 }
 
 /** Dust, as an atlas of 2 by 2 cells: a drift against a wall, a loose film, boot prints through it, a drag mark. */
-export const DUST = Object.freeze({ drift: [0, 0], film: [1, 0], prints: [0, 1], drag: [1, 1] });
 function dustAtlas(rand) {
   const S = 512;
   const C = S / 2;
@@ -594,11 +594,6 @@ function dustAtlas(rand) {
 }
 
 /** Stencils for floors and walls, as an atlas of 2 by 6 cells. Alpha worn through like old paint. */
-export const STENCIL_ROWS = 6;
-export const STENCILS = Object.freeze({
-  hold: [0, 0], arrow: [1, 0], program: [0, 1], tier: [1, 1], keepclear: [0, 2], lanes: [1, 2], chevrons: [0, 3], core: [1, 3],
-  longcase: [0, 4], years: [1, 4], esc: [0, 5], recovery: [1, 5],
-});
 function stencilAtlas(rand) {
   const [CW, CH] = [512, 256];
   const [W, H] = [CW * 2, CH * STENCIL_ROWS];

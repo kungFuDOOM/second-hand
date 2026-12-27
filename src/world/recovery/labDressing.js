@@ -633,7 +633,7 @@ export function dressLab(k) {
 export function buildDevice({ N, vis, cyl, bar, movable, group }) {
   const { x, z } = VESSEL;
   const FACE = x - 0.35; // the wheel's plane: square to the way in
-  const HUB = 3.75;
+  const HUB = 3.85;
   // The frame that carries it.
   for (const dx of [-0.42, 0.42]) {
     for (const s of [-1, 1]) {
@@ -643,30 +643,30 @@ export function buildDevice({ N, vis, cyl, bar, movable, group }) {
     for (const y of [1.62, 6.62]) vis(N, 'labPaint', FACE + dx - 0.07, y - 0.09, z - 1.5 + (y > 5 ? 0.5 : 0), FACE + dx + 0.07, y + 0.09, z + 1.5 - (y > 5 ? 0.5 : 0), { bevel: 0.02 });
   }
   cyl(N, 'piston', FACE, HUB, z, 0.09, 0.09, 1.2, 16, { rot: [0, 0, Math.PI / 2] });
-  cyl(N, 'piston', FACE, 6.05, z, 0.06, 0.06, 1.1, 12, { rot: [0, 0, Math.PI / 2] });
+  cyl(N, 'piston', FACE, 6.35, z, 0.06, 0.06, 1.1, 12, { rot: [0, 0, Math.PI / 2] });
   // A segmented ring of light behind the wheel, and the coil that fed it.
   const SEG = 28;
   for (let i = 0; i < SEG; i++) {
     const [a, b] = [(i / SEG) * Math.PI * 2, ((i + 0.78) / SEG) * Math.PI * 2];
     const at = (t, r, dx) => [FACE + 0.62 + dx, HUB + Math.sin(t) * r, z + Math.cos(t) * r];
-    bar(N, 'vesselGlow', at(a, 1.52, 0), at(b, 1.52, 0), 0.075, { castShadow: false, receiveShadow: false });
-    bar(N, 'labCream', at(a, 1.66, 0.04), at(b, 1.66, 0.04), 0.17);
+    bar(N, 'vesselGlow', at(a, 1.66, 0), at(b, 1.66, 0), 0.085, { castShadow: false, receiveShadow: false });
+    bar(N, 'labCream', at(a, 1.81, 0.04), at(b, 1.81, 0.04), 0.17);
   }
-  cyl(N, 'vesselGlow', FACE + 0.95, HUB, z, 0.62, 0.62, 0.06, 28, { rot: [0, 0, Math.PI / 2], castShadow: false, receiveShadow: false });
+  cyl(N, 'vesselGlow', FACE + 0.95, HUB, z, 0.8, 0.8, 0.06, 28, { rot: [0, 0, Math.PI / 2], castShadow: false, receiveShadow: false });
   for (let i = 0; i < 3; i++) cyl(N, i === 1 ? 'oldBrass' : 'pipeDark', FACE + 1.05 + i * 0.12, HUB, z, 0.86 - i * 0.1, 0.86 - i * 0.1, 0.1, 28, { rot: [0, 0, Math.PI / 2] });
 
   const TEETH = 30;
   const wheel = movable(group, N, (p, b) => {
     for (let i = 0; i < TEETH; i++) {
       const a = (i / TEETH) * Math.PI * 2;
-      const ring = 1.14;
-      b.addBox(N, 'oldBrass', 0, Math.sin(a) * ring, Math.cos(a) * ring, 0.1, 0.25, 0.1, { rot: [-a, 0, 0] });
+      const ring = 1.3;
+      b.addBox(N, 'oldBrass', 0, Math.sin(a) * ring, Math.cos(a) * ring, 0.11, 0.285, 0.12, { rot: [-a, 0, 0] });
       // Raked teeth, all leaning the way it runs.
-      b.addBox(N, 'oldBrass', 0, Math.sin(a) * 1.3, Math.cos(a) * 1.3, 0.09, 0.055, 0.27, { rot: [-a - 0.42, 0, 0] });
+      b.addBox(N, 'oldBrass', 0, Math.sin(a) * 1.47, Math.cos(a) * 1.47, 0.1, 0.06, 0.3, { rot: [-a - 0.42, 0, 0] });
     }
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * Math.PI * 2;
-      b.addBox(N, 'oldBrass', 0, Math.sin(a) * 0.62, Math.cos(a) * 0.62, 0.07, 0.12, 0.92, { rot: [-a, 0, 0] });
+      b.addBox(N, 'oldBrass', 0, Math.sin(a) * 0.72, Math.cos(a) * 0.72, 0.08, 0.13, 1.08, { rot: [-a, 0, 0] });
     }
     b.addCylinder(N, 'oldBrass', 0, 0, 0, 0.24, 0.24, 0.16, 20, { rot: [0, 0, Math.PI / 2] });
     b.addCylinder(N, 'piston', -0.1, 0, 0, 0.13, 0.13, 0.08, 16, { rot: [0, 0, Math.PI / 2] });
@@ -678,11 +678,11 @@ export function buildDevice({ N, vis, cyl, bar, movable, group }) {
       b.addBox(N, 'piston', 0, -0.93, s * 0.76, 0.12, 0.36, 0.09, { rot: [s * 0.2, 0, 0] });
     }
     b.addCylinder(N, 'oldBrass', 0, 0, 0, 0.17, 0.17, 0.16, 18, { rot: [0, 0, Math.PI / 2] });
-    p('piston', 0.2, -3.7, -0.03, 0.25, 0, 0.03);
-    b.addCylinder(N, 'oldBrass', 0.24, -3.75, 0, 0.42, 0.42, 0.1, 28, { rot: [0, 0, Math.PI / 2] });
-    b.addCylinder(N, 'piston', 0.18, -3.75, 0, 0.25, 0.25, 0.04, 24, { rot: [0, 0, Math.PI / 2] });
+    p('piston', 0.2, -4.1, -0.03, 0.25, 0, 0.03);
+    b.addCylinder(N, 'oldBrass', 0.24, -4.15, 0, 0.42, 0.42, 0.1, 28, { rot: [0, 0, Math.PI / 2] });
+    b.addCylinder(N, 'piston', 0.18, -4.15, 0, 0.25, 0.25, 0.04, 24, { rot: [0, 0, Math.PI / 2] });
   });
-  anchor.position.set(FACE, 6.05, z);
+  anchor.position.set(FACE, 6.35, z);
 
   let beat = 0;
   return {

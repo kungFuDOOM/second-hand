@@ -98,7 +98,7 @@ export function dressLibrary(k) {
       // The front desk: the librarian's side is the wall side.
       chair(X(xc - 0.8), 0, c.minZ - 0.42, 0.3);
       note(T, 'openBook', 0.46, X(xc - 0.4), top, zc - 0.34, { flat: 0 });
-      note(T, 'hours', 0.2, X(x1) + 0.005, 0.62, zc, { rotY: EAST });
+      note(T, 'hours', 0.2, X(x1) - 0.07, 0.45, zc, { rotY: EAST });
       bookPile(X(x0 + 0.5), top, zc + 0.3, 5);
       mug(T, X(xc + 1.5), top, zc - 0.3, 'china');
       continue;
@@ -148,7 +148,7 @@ export function dressLibrary(k) {
   // The hall with the front desk.
   framed('barrierPlan', 1.5, 10.2, 1.7, -hall, 0, 0.62);
   framed('portrait', 0.7, 16.2, 1.7, -hall, 0, 1.3);
-  note(T, 'lostCat', 0.3, X(12.3), 1.0, -5.39, { rotY: 0 });
+  note(T, 'lostCat', 0.3, X(12.3), 0.42, -5.47, { rotY: 0 });
   wallClock(T, X(8.64), 4.5, 0, [1, 0], 0.5);
   trolley(9.6, -7.2);
   trolley(20.2, -7.2);
@@ -204,6 +204,7 @@ export function dressLibrary(k) {
   for (const s of [-1, 1]) bookcase(X(75.6), X(79.6), 0, 2.5, 6.9, s, 0.3, { real: true, solid: false });
   col(T, X(75.5), 0, 6.56, X(79.7), 2.5, 7.24, 'stack-range');
   trolley(78.6, 5.4);
+  framed('hours', 0.8, 78.9, 1.95, 0, WEST, 1.27);
   bookcase(X(83.6), X(93.6), 0, 2.4, -mid, -1, 0.42, { real: true });
   bookcase(X(83.6), X(93.4), 0, 3.4, -0.5, 1, 0.38, { real: true });
   bookcase(X(83.4), X(93.6), 0, 3.4, 0.5, -1, 0.38);
@@ -276,40 +277,45 @@ export function dressLibrary(k) {
  */
 export function buildRegulator({ T, vis, cyl, bar, movable, group, note }) {
   const { x } = VESSEL;
-  cyl(T, 'walnut', x, 1.3, 0, 0.92, 1.0, 0.42, 32, { boxUvScale: 0.9 });
-  cyl(T, 'brass', x, 1.53, 0, 0.96, 0.96, 0.05, 32, { castShadow: false });
-  for (const dx of [-0.3, 0.3]) {
+  const DIAL = 5.0;
+  cyl(T, 'walnut', x, 1.32, 0, 1.1, 1.25, 0.46, 32, { boxUvScale: 0.9 });
+  cyl(T, 'brass', x, 1.57, 0, 1.14, 1.14, 0.05, 32, { castShadow: false });
+  for (const dx of [-0.42, 0.42]) {
     for (const s of [-1, 1]) {
-      bar(T, 'brass', [x + dx, 1.55, s * 0.62], [x + dx, 4.0, s * 0.3], 0.07, {});
-      bar(T, 'brass', [x + dx, 4.0, s * 0.3], [x + dx, 4.55, 0], 0.06, {});
+      bar(T, 'brass', [x + dx, 1.58, s * 0.98], [x + dx, 4.4, s * 0.62], 0.11, {});
+      bar(T, 'brass', [x + dx, 4.4, s * 0.62], [x + dx, 6.05, 0], 0.09, {});
+      cyl(T, 'brass', x + dx, 1.66, s * 0.98, 0.09, 0.13, 0.16, 14);
     }
-    vis(T, 'brass', x + dx - 0.03, 2.5, -0.5, x + dx + 0.03, 2.57, 0.5);
+    vis(T, 'brass', x + dx - 0.04, 2.66, -0.84, x + dx + 0.04, 2.76, 0.84);
+    vis(T, 'brass', x + dx - 0.04, 4.1, -0.68, x + dx + 0.04, 4.2, 0.68);
   }
+  cyl(T, 'brass', x, 6.1, 0, 0.05, 0.12, 0.3, 14);
   for (const s of [-1, 1]) {
-    cyl(T, 'brass', x + s * 0.36, 3.72, 0, 0.56, 0.56, 0.06, 36, { rot: [0, 0, Math.PI / 2] });
-    note(T, 'hallClock', 1.0, x + s * 0.4, 3.72, 0, { rotY: s * (Math.PI / 2), glow: 0.12 });
+    cyl(T, 'walnut', x + s * 0.5, DIAL, 0, 0.9, 0.9, 0.1, 40, { rot: [0, 0, Math.PI / 2], boxUvScale: 1 });
+    cyl(T, 'brass', x + s * 0.54, DIAL, 0, 0.84, 0.84, 0.08, 40, { rot: [0, 0, Math.PI / 2] });
+    note(T, 'hallClock', 1.52, x + s * 0.585, DIAL, 0, { rotY: s * (Math.PI / 2), glow: 0.12 });
   }
   const gear = (r, teeth, width) => (p, b) => {
     for (let i = 0; i < teeth; i++) {
       const a = (i / teeth) * Math.PI * 2;
-      b.addBox(T, 'brass', 0, Math.sin(a) * r, Math.cos(a) * r, width, 0.09, ((Math.PI * 2 * r) / teeth) * 0.98, { rot: [-a + Math.PI / 2, 0, 0] });
-      b.addBox(T, 'brass', 0, Math.sin(a) * (r + 0.05), Math.cos(a) * (r + 0.05), width, 0.05, 0.05, { rot: [-a, 0, 0] });
+      b.addBox(T, 'brass', 0, Math.sin(a) * r, Math.cos(a) * r, width, 0.12, ((Math.PI * 2 * r) / teeth) * 0.98, { rot: [-a + Math.PI / 2, 0, 0] });
+      b.addBox(T, 'brass', 0, Math.sin(a) * (r + 0.08), Math.cos(a) * (r + 0.08), width, 0.07, 0.08, { rot: [-a, 0, 0] });
     }
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * Math.PI * 2;
-      b.addBox(T, 'brass', 0, (Math.sin(a) * r) / 2, (Math.cos(a) * r) / 2, width * 0.7, 0.05, r, { rot: [-a, 0, 0] });
+      b.addBox(T, 'brass', 0, (Math.sin(a) * r) / 2, (Math.cos(a) * r) / 2, width * 0.7, 0.07, r, { rot: [-a, 0, 0] });
     }
-    b.addCylinder(T, 'brass', 0, 0, 0, 0.07, 0.07, 0.3, 12, { rot: [0, 0, Math.PI / 2] });
+    b.addCylinder(T, 'brass', 0, 0, 0, 0.1, 0.1, 0.4, 12, { rot: [0, 0, Math.PI / 2] });
   };
-  const great = movable(group, T, gear(0.5, 26, 0.06));
-  great.position.set(x + 0.08, 2.5, 0.12);
-  const escape = movable(group, T, gear(0.24, 15, 0.05));
-  escape.position.set(x - 0.08, 3.1, -0.22);
+  const great = movable(group, T, gear(0.72, 30, 0.08));
+  great.position.set(x + 0.14, 2.72, 0.16);
+  const escape = movable(group, T, gear(0.4, 15, 0.07));
+  escape.position.set(x - 0.08, 3.72, -0.22);
   const pendulum = movable(group, T, (p, b) => {
-    p('brass', -0.012, -1.75, -0.014, 0.012, 0, 0.014);
-    b.addCylinder(T, 'brass', 0, -1.75, 0, 0.19, 0.19, 0.07, 24, { rot: [0, 0, Math.PI / 2] });
+    p('brass', -0.018, -2.5, -0.022, 0.018, 0, 0.022);
+    b.addCylinder(T, 'brass', 0, -2.5, 0, 0.27, 0.27, 0.09, 28, { rot: [0, 0, Math.PI / 2] });
   });
-  pendulum.position.set(x - 0.2, 3.9, 0);
+  pendulum.position.set(x - 0.28, 4.62, 0);
   let t = 0;
   return {
     step(dt) {
