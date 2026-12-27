@@ -8,6 +8,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { Pass } from 'three/addons/postprocessing/Pass.js';
 import { QUALITY_TIERS } from '../core/settings.js';
+import { blackoutLevel } from './recoveryLights.js';
 
 const THEN_ACCENT = new THREE.Color('#f4b942');
 const NOW_ACCENT = new THREE.Color('#46d8d2');
@@ -27,6 +28,13 @@ const EXIT_CA_SNAP = 0.0042;
 const LOCKOUT_CA_SNAP = 0.0028;
 
 const AO_DEFAULT = Object.freeze({ radius: 0.62, scale: 1.08, blend: 0.78 });
+
+/** Things the ambient occlusion pre-pass must not draw. */
+export function isNoSurface(object) {
+  if (object.isSprite || object.userData.skipAO) return true;
+  const m = object.material;
+  return Boolean(m && m.isShaderMaterial && m.transparent && !m.depthWrite);
+}
 
 /**
  * Half-resolution GTAOPass wrapper so world ambient occlusion stays fast
@@ -69,12 +77,15 @@ class HalfResGTAOPass extends GTAOPass {
   /**
    * The normal pre-pass draws everything as a solid surface. Glows are light, not surfaces: sprites and
    * anything marked userData.skipAO stay out, or they leave a dark occluded square around themselves.
+   * See-through effects with a vertex shader of their own stay out too: the override material does not run
+   * that shader, so it draws them somewhere else entirely (a rail beam packs its path into the instance
+   * matrix, and came out as a black wedge across the screen).
    */
   _overrideVisibility() {
     super._overrideVisibility();
     const cache = this._visibilityCache;
     this.scene.traverseVisible((object) => {
-      if (object.isSprite || object.userData.skipAO) cache.push(object);
+      if (isNoSurface(object)) cache.push(object);
     });
     for (const object of cache) object.visible = false;
   }
@@ -150,6 +161,7 @@ const GradeShader = {
     uSceneVignette: { value: 0.0 },
     uPushback: { value: 0.0 }, // glitch after hurried shifts, 0 to 1
     uPushSeed: { value: 0.0 },
+    uBlackout: { value: 0.0 }, // level 5 with the power out, 0 to 1 (render/recoveryLights.js)
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -185,6 +197,7 @@ const GradeShader = {
     uniform float uSceneVignette;
     uniform float uPushback;
     uniform float uPushSeed;
+    uniform float uBlackout;
 
     varying vec2 vUv;
 
@@ -299,6 +312,7 @@ const GradeShader = {
       // The boost fades out away from the pivot, so unlike a linear contrast it can never clip to zero.
       float lumaIn = max(dot(color, LUMA), 1e-5);
       float contrastAmt = mix(mix(0.42, 0.62, isHigh), mix(0.46, 0.78, isHigh), isNow) + uLook.x;
+      contrastAmt *= 1.0 - 0.42 * uBlackout; // the scene is dark enough by itself: leave its shadows open
       float stops = log2(lumaIn / 0.21);
       color *= exp2(stops * contrastAmt * mix(1.0, 0.55, step(0.0, stops)) * exp(-stops * stops * 0.08));
 
@@ -314,6 +328,15 @@ const GradeShader = {
       float lowHealthDesat = clamp(uLowHealth, 0.0, 1.0) * 0.30;
       targetSat = max(0.45, targetSat - lowHealthDesat);
       color = max(mix(vec3(gradedLuma), color, targetSat), 0.0);
+
+      // Power out: the eye goes to rods. What is dim and not lit warm loses its colour to a cold slate, so the
+      // emergency strips, muzzle flashes and the Escapement are the only colours left.
+      if (uBlackout > 0.001) {
+        float dimLuma = dot(color, LUMA);
+        float warmKeep = smoothstep(0.05, 0.6, (color.r - color.b) / (dimLuma + 0.02));
+        float keep = max(warmKeep, smoothstep(0.35, 1.1, dimLuma));
+        color = mix(color, mix(dimLuma * vec3(0.78, 1.0, 1.27), color, keep), 0.7 * uBlackout);
+      }
 
       // Crisp optical rim highlight along the expanding shockwave ring crest (never blinds center).
       if (ringRim > 0.001) {
@@ -405,7 +428,7 @@ const GradeShader = {
       float floorLuma = dot(color, LUMA);
       float toeW = 0.012 / (0.012 + floorLuma);
       vec3 toe = mix(vec3(0.0032, 0.0034, 0.0042), vec3(0.0025, 0.0039, 0.0054), isNow);
-      color += toe * toeW;
+      color += toe * (toeW * (1.0 + 1.3 * uBlackout));
 
       // Death camera drop fade to black (0 during alive gameplay).
       color *= (1.0 - clamp(uDeathFade, 0.0, 1.0));
@@ -714,6 +737,7 @@ export function createPostStack({
    * Preserves the full frame-0 arrival state on the exact shift frame itself.
    */
   function tickEffects(dt) {
+    warming = false;
     if (!shiftFxActive) {
       if (exitCaSnapFrames > 0 && dt > 0) {
         exitCaSnapFrames -= 1;
@@ -891,6 +915,11 @@ export function createPostStack({
     );
   }
 
+  // Until the game loop starts, the boot is warming shaders. On Low, frames are drawn straight to the canvas but
+  // a shift runs the full composer, and three builds another set of programs for that: draw both ways, or the
+  // first shift in each level compiles them.
+  let warming = true;
+
   function renderDirect() {
     const prevAutoClear = renderer.autoClear;
     const prevShadowAutoUpdate = renderer.shadowMap.autoUpdate;
@@ -913,6 +942,8 @@ export function createPostStack({
 
   function render(dt) {
     renderer.info.reset();
+    gradePass.uniforms.uBlackout.value = blackoutLevel.value;
+    if (warming && directRenderPreferred) composer.render(dt);
     if (directRenderPreferred && !needsPostEffects()) {
       lastFrameUsedDirect = true;
       renderDirect();

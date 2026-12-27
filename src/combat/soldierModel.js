@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SOLDIER_LOOK_PROFILES, HEAVY_LOOK_PROFILE, CHARACTER_LOOK_PROFILES, MARKSMAN_LOOK_PROFILE } from './armoredSoldier.js';
 import { buildHeavyGeometry, buildOfficerGeometry } from './heavyArmor.js';
 import { buildMarksmanGeometry, gunToRest } from './marksmanKit.js';
+import { buildTetherGeometry, buildMarshGeometry } from './tetherKit.js';
 import { SURFACE_VERTEX_PARS, SURFACE_VERTEX, SURFACE_FRAGMENT_PARS, surfaceFragment } from './soldierSurface.js';
 
 /**
@@ -34,8 +35,13 @@ export const SOLDIER_VARIANTS = Object.freeze(['asf', 'voss', 'watch', 'salvage'
 export const HEAVY_KEY = 'asf_heavy';
 /** Tier set key of the Recovery Marksman, made the same way (marksmanKit.js). */
 export const MARKSMAN_KEY = 'asf_marksman';
+/** Tier set key of the Recovery trooper with his tether rig (tetherKit.js); also a character variant. */
+export const TETHER_KEY = 'recovery';
 /** Named characters built from the trooper at load (no file of their own). */
 export const CHARACTER_VARIANTS = Object.freeze(Object.keys(CHARACTER_LOOK_PROFILES));
+
+/** The head variant that lends Marsh his face: the youngest of them. */
+const MARSH_FACE = 'watch';
 
 const variantPath = (variant, tier) => `assets/models/soldier_${variant}${tier === 'Low' ? '_low' : ''}.glb`;
 const CLIP_PREFIX = 'CharacterArmature|';
@@ -338,6 +344,10 @@ async function loadTier(loader, reference, boundingSphere, restScale, mount, tie
   derive('okafor', CHARACTER_LOOK_PROFILES.okafor, base.geometry);
   const place = gunToRest(reference.skeleton, reference.bindMatrix, mount, restScale);
   derive(MARKSMAN_KEY, MARKSMAN_LOOK_PROFILE, buildMarksmanGeometry(base.geometry, reference.skeleton, restScale, place, low));
+  derive(TETHER_KEY, CHARACTER_LOOK_PROFILES.recovery, buildTetherGeometry(base.geometry, bones, restScale, low));
+  // Marsh wears the rig under a bare head: suit, head and corneas are the three groups of his mesh.
+  derive('marsh', CHARACTER_LOOK_PROFILES.marsh, buildMarshGeometry(set[TETHER_KEY].geometry, set[MARSH_FACE].geometry, bones));
+  set.marsh.material = [set.marsh.material, ...[set[MARSH_FACE].material].flat()];
   return set;
 }
 

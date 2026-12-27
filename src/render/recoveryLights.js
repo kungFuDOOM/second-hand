@@ -4,91 +4,154 @@
  * (hard white pools, black between them), in 2411 it is a low October sun through the north clerestory. Fill is
  * kept low. Points 0 and 1 carry each room; 2 and 3 are borrowed by blasts and muzzle flashes.
  */
-import { ORIGIN_X } from '../world/recovery/layout.js';
+import { CELLS, CORE, DECON, INTAKE, ORIGIN_X, TRENCH_Y } from '../world/recovery/layout.js';
 
 const lamp = (x, y, z, color, intensity, distance, flicker = 0.03, beacon = 0) =>
   Object.freeze({ position: [ORIGIN_X + x, y, z], color, intensity, distance, decay: 2, flicker, beacon });
 const RED = '#ff2412';
 const AMBER = '#ff8a1e';
 const COLD = '#9ad8ff';
+/** A floor level emergency strip. */
+const strip = (x, y, z, intensity, distance) => lamp(x, y, z, '#ff6a2a', intensity, distance, 0.04);
+
+/**
+ * The shadow frustum that just holds a room, in the light's own axes: [left, right, top, bottom] for a light at
+ * `offset` from `target`. The light is parallel, so whatever throws a shadow into the room is inside it too.
+ * Fitting it per room instead of using one generous box halves the size of a shadow texel in the smaller rooms.
+ */
+export function fitShadowBounds(room, target, offset, { marginX = 4, wall = 0.6, floorY = 0, pad = 0.4 } = {}) {
+  const len = Math.hypot(...offset);
+  const f = offset.map((v) => v / len); // the shadow camera's +z
+  const flat = Math.hypot(f[0], f[2]);
+  const r = [f[2] / flat, 0, -f[0] / flat]; // up x f
+  const u = [f[1] * r[2] - f[2] * r[1], f[2] * r[0] - f[0] * r[2], f[0] * r[1] - f[1] * r[0]];
+  const b = [Infinity, -Infinity, -Infinity, Infinity];
+  for (const x of [room.minX - marginX, room.maxX + marginX]) {
+    for (const y of [floorY, room.height + wall]) {
+      for (const z of [-room.halfZ - wall, room.halfZ + wall]) {
+        const d = [x - target[0], y - target[1], z - target[2]];
+        const px = d[0] * r[0] + d[2] * r[2];
+        const py = d[0] * u[0] + d[1] * u[1] + d[2] * u[2];
+        b[0] = Math.min(b[0], px - pad);
+        b[1] = Math.max(b[1], px + pad);
+        b[2] = Math.max(b[2], py + pad);
+        b[3] = Math.min(b[3], py - pad);
+      }
+    }
+  }
+  return b;
+}
+
+/** `indoor`: outside the shadow map there is roof, not sky, so it counts as shadow (render/softShadows.js). */
+const zone = (room, keyPosition, floorY, fields) => {
+  const shadowTarget = Object.freeze([(room.minX + room.maxX) / 2, 0, 0]);
+  return Object.freeze({
+    keyPosition,
+    shadowTarget,
+    shadowBounds: Object.freeze(fitShadowBounds(room, shadowTarget, keyPosition, { floorY })),
+    indoor: true,
+    ...fields,
+  });
+};
 
 /** `keyPosition`: offset of the shadowed light from its target. Its azimuth keeps the shadow map square to the rooms. */
-const now = (centre, halfX, points, extra = {}) =>
-  Object.freeze({
+export const NOW_KEY = Object.freeze([0.8, 27, -5.4]);
+export const THEN_KEY = Object.freeze([-7, 18.4, -26]);
+
+const now = (room, points, emergency, floorY = 0) =>
+  zone(room, NOW_KEY, floorY, {
     keyColor: '#d6ecff',
     keyIntensity: 5.6,
-    keyPosition: Object.freeze([0.8, 27, -5.4]),
-    hemiIntensity: 0.15,
-    envIntensity: 0.24,
-    fogColor: '#0a0d10',
-    fogDensity: 0.011,
-    shadowTarget: Object.freeze([ORIGIN_X + centre, 0, 0]),
-    shadowBounds: Object.freeze([-halfX, halfX, 19, -19]),
+    hemiIntensity: 0.19,
+    envIntensity: 0.26,
+    fogColor: '#23272b',
+    fogDensity: 0.0052,
     points: Object.freeze(points),
-    ...extra,
+    // The grid is down: the wells are dead, two low strips show the way and the haze stands a little lighter
+    // than what is in it, so a soldier is a dark shape against it even where no lamp reaches him.
+    blackout: Object.freeze({
+      keyColor: '#86a8c4',
+      keyIntensity: 0.2,
+      hemiIntensity: 0.46,
+      envIntensity: 0.17,
+      fogColor: '#2b3740',
+      fogDensity: 0.0125,
+      points: Object.freeze(emergency),
+    }),
   });
-const then = (centre, halfX, points, extra = {}) =>
-  Object.freeze({
+const then = (room, points) =>
+  zone(room, THEN_KEY, 0, {
     keyColor: '#ffcf8e',
     keyIntensity: 5.4,
-    keyPosition: Object.freeze([-7, 18.4, -26]),
     hemiIntensity: 0.34,
     envIntensity: 0.3,
-    fogColor: '#8a7352',
-    fogDensity: 0.0024,
-    shadowTarget: Object.freeze([ORIGIN_X + centre, 0, 0]),
-    shadowBounds: Object.freeze([-halfX, halfX, 20, -20]),
+    fogColor: '#7a6347',
+    fogDensity: 0.0056,
     points: Object.freeze(points),
-    ...extra,
   });
 
+/** How dark 2650 is right now, 0..1, and 0 in 2411. Set by lighting.js, read by the fog and grade passes. */
+export const blackoutLevel = { value: 0 };
+
+/** What is left of the room's own lamps at blackout `k`: gone by the half way point. */
+export const lampGain = (k) => Math.max(0, 1 - 2 * k);
+/** The emergency strips: up from the half way point, full at 0.8. At 1, the moment of the cut, they only glow. */
+export function emergencyGain(k) {
+  if (k <= 0.5) return 0;
+  const up = Math.min(1, (k - 0.5) / 0.3);
+  const cut = Math.max(0, Math.min(1, (k - 0.85) / 0.15));
+  return up * up * (3 - 2 * up) * (1 - 0.38 * cut);
+}
+/** Key, fill and haze go faster than the count: by 0.6 the wells are dark. */
+export const blackoutBlend = (k) => Math.max(0, Math.min(1, k / 0.6));
+
 export const RECOVERY_NOW_LIGHTS = Object.freeze({
-  'l5-intake': now(17, 21, [
+  'l5-intake': now(INTAKE, [
     lamp(4.2, 3.6, 0, RED, 62, 13, 0.02, 0.8),
     lamp(15.6, 4.6, 0, AMBER, 80, 17, 0.05),
     lamp(22.2, 2.6, -5.0, '#ffb070', 26, 9, 0.02),
     lamp(31.4, 4.6, 0, RED, 58, 14, 0.02, 0.55),
-  ]),
-  'l5-cells': now(54.4, 25, [
+  ], [strip(30.8, 0.7, -3.4, 52, 15), strip(13.6, 0.6, 5.4, 44, 14), strip(22.4, 0.7, -6.2, 30, 11), strip(6, 0.6, 2.6, 30, 11)]),
+  'l5-cells': now(CELLS, [
     lamp(45, 5.4, -4, AMBER, 105, 21, 0.05),
     lamp(70.6, 5.0, 0, RED, 110, 20, 0.02, 0.7),
     lamp(56, 6.4, 7.5, COLD, 60, 18, 0.02),
     lamp(61, 6.6, -8, AMBER, 80, 19, 0.06),
-  ]),
-  'l5-decon': now(89.4, 20, [
+  ], [strip(70.4, 0.8, 0, 66, 18), strip(48.4, 0.7, -8.6, 58, 17), strip(58.2, 0.7, 8.8, 48, 15), strip(38, 0.7, 3.4, 40, 14)]),
+  'l5-decon': now(DECON, [
     lamp(80, 4.6, -5, AMBER, 74, 16, 0.05),
     lamp(94, 4.6, 0, RED, 90, 16, 0.02, 0.8),
     lamp(87.6, 2.4, 5.4, '#ff6a24', 52, 11, 0.12),
     lamp(100.4, 4.8, 0, COLD, 54, 14, 0.02),
-  ]),
-  'l5-core': now(122.4, 25, [
+  ], [strip(101, 0.7, 2.2, 56, 15), strip(86.6, 0.6, -7.8, 48, 14), strip(91.6, 0.6, 7.6, 44, 14), strip(77.4, 0.7, 0, 36, 12)]),
+  'l5-core': now(CORE, [
     lamp(123, 1.2, 0, '#48e0e8', 120, 19, 0.05),
     lamp(137.6, 6.2, 0, RED, 130, 24, 0.02, 0.6),
     lamp(110, 6.6, 8, AMBER, 100, 22, 0.05),
     lamp(123, 8.4, -11, AMBER, 90, 22, 0.05),
-  ]),
+  ], [lamp(137.4, 1.5, 0, '#ffd2a0', 92, 21, 0.03), strip(114, 0.8, -9.8, 62, 18), lamp(123, -0.6, 0, '#2a93a0', 60, 17, 0.08), strip(127.6, 0.8, 10.6, 54, 16)], TRENCH_Y),
 });
 
 export const RECOVERY_THEN_LIGHTS = Object.freeze({
-  'l5-intake': then(17, 23, [
+  'l5-intake': then(INTAKE, [
     lamp(12.6, 2.4, -5.6, '#ffbe78', 11, 9),
     lamp(23, 3.6, 3, '#ffbe78', 14, 12),
     lamp(6, 3.6, 4, '#ffbe78', 12, 12),
     lamp(30, 3.6, 0, '#ffbe78', 10, 12),
   ]),
-  'l5-cells': then(54.4, 27, [
+  'l5-cells': then(CELLS, [
     lamp(48.8, 2.6, 5, '#ffbe78', 18, 13),
     lamp(62, 2.8, 0, '#ffbe78', 18, 13),
     lamp(55, 6.6, 12.6, '#ffb468', 26, 16),
     lamp(70, 6.6, -12.6, '#ffb468', 22, 16),
   ]),
-  'l5-decon': then(89.4, 22, [
+  'l5-decon': then(DECON, [
     lamp(80, 3.6, -5, '#ffc88c', 14, 12),
     lamp(88, 3.2, 5.6, '#ffc88c', 18, 12),
     lamp(90, 3.6, -5, '#ffc88c', 14, 12),
     lamp(100, 3.6, 0, '#ffc88c', 12, 12),
   ]),
-  'l5-core': then(122.4, 27, [
+  'l5-core': then(CORE, [
     lamp(123, 3.4, 0, '#ffbe78', 30, 15),
     lamp(111, 2.6, 4, '#ffbe78', 16, 13),
     lamp(133, 3.0, 5, '#ffbe78', 18, 14),

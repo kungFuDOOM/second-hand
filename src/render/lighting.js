@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { HARBOUR_NOW_LIGHTS, HARBOUR_THEN_LIGHTS, hazardPulse } from './harbourLights.js';
-import { RECOVERY_NOW_LIGHTS, RECOVERY_THEN_LIGHTS } from './recoveryLights.js';
+import { blackoutBlend, blackoutLevel, emergencyGain, lampGain, RECOVERY_NOW_LIGHTS, RECOVERY_THEN_LIGHTS } from './recoveryLights.js';
+import { indoorShadowRadius, softShadowsReady } from './softShadows.js';
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
 const LAYER_THEN = 1;
@@ -877,15 +878,107 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     return TIMELINE_PRESETS[timeline === 1 ? 1 : 0].points;
   }
 
+  // Level 5's blackout: what 2650 has lost, 0..1. It waits while Holt is in 2411 and holds for the next shift.
+  const BLACKOUT_SECONDS = 0.8;
+  const blackout = { k: 0, target: 0, shown: 0 };
+  const inRecovery = (zone) => zone.startsWith('l5-');
+  /** The dark preset in force, or null. */
+  const darkPreset = () => (currentTimeline === 1 && blackout.shown > 0 ? (NOW_ZONE_OVERRIDES[currentZone]?.blackout ?? null) : null);
+
+  /** What lamp slot `index` is right now: the room's own, or the emergency strip that takes its place. */
+  function pointSource(index) {
+    const dark = darkPreset();
+    return dark && blackout.shown >= 0.5 ? dark.points[index] : getActivePoints(currentTimeline)[index];
+  }
+  const pointGain = () => (darkPreset() ? (blackout.shown < 0.5 ? lampGain(blackout.shown) : emergencyGain(blackout.shown)) : 1);
+
+  /** Key, fill and haze for the era, zone and blackout in force, written into one scratch object. */
+  const level = { key: 0, hemi: 0, env: 0, fogDensity: 0, keyColor: new THREE.Color(), fogColor: new THREE.Color() };
+  const _darkColor = new THREE.Color();
+  function resolveLevel() {
+    const preset = TIMELINE_PRESETS[currentTimeline];
+    const own = (currentTimeline === 1 ? NOW_ZONE_OVERRIDES : THEN_ZONE_OVERRIDES)[currentZone];
+    level.key = own?.keyIntensity ?? preset.key.intensity;
+    level.hemi = own?.hemiIntensity ?? preset.hemi.intensity;
+    level.env = own?.envIntensity ?? preset.envIntensity;
+    level.fogDensity = own?.fogDensity ?? preset.fogDensity;
+    level.keyColor.set(own?.keyColor ?? preset.key.color);
+    level.fogColor.set(own?.fogColor ?? preset.fogColor);
+    const dark = darkPreset();
+    blackoutLevel.value = dark ? blackout.shown : 0;
+    if (!dark) return level;
+    const k = blackoutBlend(blackout.shown);
+    const mix = THREE.MathUtils.lerp;
+    // Phones draw without the grade pass that lifts the dark for the others, and get looked at in daylight.
+    const lift = settings.quality === 'Low' ? 1.45 : 1;
+    level.key = mix(level.key, dark.keyIntensity, k);
+    level.hemi = mix(level.hemi, dark.hemiIntensity * lift, k);
+    level.env = mix(level.env, dark.envIntensity * lift, k);
+    level.fogDensity = mix(level.fogDensity, dark.fogDensity, k);
+    level.keyColor.lerp(_darkColor.set(dark.keyColor), k);
+    level.fogColor.lerp(_darkColor.set(dark.fogColor), k);
+    return level;
+  }
+
+  function applyLevel() {
+    const l = resolveLevel();
+    keyLight.color.copy(l.keyColor);
+    keyLight.intensity = l.key;
+    hemiLight.intensity = l.hemi;
+    scene.environmentIntensity = l.env;
+    fog.color.copy(l.fogColor);
+    fog.density = l.fogDensity;
+  }
+
   function restorePointLightSlot(index) {
-    const src = getActivePoints(currentTimeline)[index];
+    const src = pointSource(index);
     const dst = pointLights[index];
     if (!src || !dst) return;
     dst.position.set(src.position[0], src.position[1], src.position[2]);
     dst.color.set(src.color);
-    dst.intensity = src.intensity;
+    dst.intensity = src.intensity * pointGain();
     dst.distance = src.distance;
     dst.decay = src.decay;
+  }
+
+  /**
+   * The power going in 2650, 0..1: the lamp wells and room lamps die, then low emergency strips come up on the
+   * way to the lift. At 1 the strips only glow, 0.8 is the state to fight in. Lights are re-aimed, never added.
+   */
+  function setBlackout(k, { immediate = false } = {}) {
+    const next = inRecovery(currentZone) ? THREE.MathUtils.clamp(Number(k) || 0, 0, 1) : 0;
+    blackout.target = next;
+    if (immediate || !inRecovery(currentZone)) {
+      const changed = blackout.k !== next || blackout.shown !== next;
+      blackout.k = blackout.shown = next;
+      if (changed) {
+        fade.left = 0;
+        applyZoneLighting();
+      }
+    }
+  }
+
+  function stepBlackout(dt) {
+    if (blackout.k === blackout.target) return;
+    const step = dt / BLACKOUT_SECONDS;
+    const falling = blackout.target > blackout.k;
+    blackout.k = falling ? Math.min(blackout.target, blackout.k + step) : Math.max(blackout.target, blackout.k - step * 0.6);
+    // On the way down the lamps catch twice before they let go. Not with reduced flashing.
+    const p = blackout.target > 0 ? blackout.k / blackout.target : 1;
+    const caught = falling && !settings.state?.reducedFlash && ((p > 0.2 && p < 0.3) || (p > 0.42 && p < 0.48));
+    blackout.shown = caught ? blackout.k * 0.3 : blackout.k;
+    if (blackout.k === blackout.target) blackout.shown = blackout.k;
+    if (fade.left > 0) return; // the zone fade reads the same levels
+    applyLevel();
+    for (let i = 0; i < pointLights.length; i++) if (!isBorrowed(i)) restorePointLightSlot(i);
+  }
+
+  /** How much further a muzzle flash reaches with the lamps out. Follows the flash settings. */
+  function flashReach() {
+    const dark = darkPreset();
+    if (!dark) return 0;
+    const s = settings.state ?? {};
+    return blackoutBlend(blackout.shown) * (s.reducedFlash ? 0.25 : Math.max(0.25, Math.min(1, s.flashIntensity ?? 1)));
   }
 
   function applyShadowFrustum(preset, override) {
@@ -920,8 +1013,19 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
       sc.bottom = bounds[3];
       sc.updateProjectionMatrix();
     }
+    applyShadowFilter();
     keyLight.shadow.needsUpdate = true;
     renderer.shadowMap.needsUpdate = true;
+  }
+
+  /** Under a roof the map's edge is dark, and on High the penumbra follows the height of the caster. */
+  function applyShadowFilter() {
+    const own = (currentTimeline === 1 ? NOW_ZONE_OVERRIDES : THEN_ZONE_OVERRIDES)[currentZone];
+    const sc = keyLight.shadow.camera;
+    const size = keyLight.shadow.mapSize.x;
+    keyLight.shadow.radius = own?.indoor && softShadowsReady
+      ? indoorShadowRadius(sc.right - sc.left, sc.top - sc.bottom, size, size >= 2048 && settings.quality !== 'Low')
+      : (TIMELINE_PRESETS[currentTimeline].key.shadowRadius ?? 2.6);
   }
 
   function applyZoneLighting() {
@@ -929,13 +1033,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     const preset = TIMELINE_PRESETS[t];
     const override = t === 1 ? NOW_ZONE_OVERRIDES[currentZone] : THEN_ZONE_OVERRIDES[currentZone];
 
-    keyLight.color.set(override?.keyColor ?? preset.key.color);
-    keyLight.intensity = override?.keyIntensity ?? preset.key.intensity;
-    hemiLight.intensity = override?.hemiIntensity ?? preset.hemi.intensity;
-    scene.environmentIntensity = override?.envIntensity ?? preset.envIntensity;
-    fog.color.set(override?.fogColor ?? preset.fogColor);
-    fog.density = override?.fogDensity ?? preset.fogDensity;
-
+    applyLevel();
     applyShadowFrustum(preset, override);
 
     for (let i = 0; i < pointLights.length; i++) {
@@ -945,14 +1043,13 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     }
   }
 
-  // Old Harbour is one open space, so its zones melt into each other: the lamps of the old zone go down,
+  // Old Harbour is one open space and Recovery's rooms look into each other, so their zones melt together: the lamps of the old zone go down,
   // then the new ones come up, while key, fill and fog slide across. A jump (teleport, respawn) cuts.
   const FADE_SECONDS = 0.55;
   const fade = { left: 0, swapped: true, key: 0, hemi: 0, env: 0, fogDensity: 0, keyColor: new THREE.Color(), fogColor: new THREE.Color(), points: pointLights.map(() => 0) };
-  const _fadeColor = new THREE.Color();
   const lastCam = new THREE.Vector3(Infinity, 0, 0);
   let cutUntil = 0; // on flickerClock
-  const melts = (zone) => zone.startsWith('l4-');
+  const melts = (from, to) => (from.startsWith('l4-') && to.startsWith('l4-')) || (inRecovery(from) && inRecovery(to));
 
   function startFade() {
     fade.left = FADE_SECONDS;
@@ -969,27 +1066,29 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   function stepFade(dt) {
     fade.left = Math.max(0, fade.left - dt);
     const k = 1 - fade.left / FADE_SECONDS;
-    const preset = TIMELINE_PRESETS[currentTimeline];
-    const to = (currentTimeline === 1 ? NOW_ZONE_OVERRIDES : THEN_ZONE_OVERRIDES)[currentZone];
+    const to = resolveLevel();
     const mix = THREE.MathUtils.lerp;
-    keyLight.intensity = mix(fade.key, to?.keyIntensity ?? preset.key.intensity, k);
-    hemiLight.intensity = mix(fade.hemi, to?.hemiIntensity ?? preset.hemi.intensity, k);
-    scene.environmentIntensity = mix(fade.env, to?.envIntensity ?? preset.envIntensity, k);
-    fog.density = mix(fade.fogDensity, to?.fogDensity ?? preset.fogDensity, k);
-    keyLight.color.copy(fade.keyColor).lerp(_fadeColor.set(to?.keyColor ?? preset.key.color), k);
-    fog.color.copy(fade.fogColor).lerp(_fadeColor.set(to?.fogColor ?? preset.fogColor), k);
+    keyLight.intensity = mix(fade.key, to.key, k);
+    hemiLight.intensity = mix(fade.hemi, to.hemi, k);
+    scene.environmentIntensity = mix(fade.env, to.env, k);
+    fog.density = mix(fade.fogDensity, to.fogDensity, k);
+    keyLight.color.copy(fade.keyColor).lerp(to.keyColor, k);
+    fog.color.copy(fade.fogColor).lerp(to.fogColor, k);
     if (k >= 0.5 && !fade.swapped) {
       fade.swapped = true;
       for (let i = 0; i < pointLights.length; i++) if (!isBorrowed(i)) restorePointLightSlot(i);
     }
-    const pts = getActivePoints();
+    const gain = pointGain();
     for (let i = 0; i < pointLights.length; i++) {
       if (isBorrowed(i)) continue;
-      pointLights[i].intensity = k < 0.5 ? fade.points[i] * (1 - 2 * k) : pts[i].intensity * liveScale(pts[i], i) * (2 * k - 1);
+      const src = pointSource(i);
+      pointLights[i].intensity = k < 0.5 ? fade.points[i] * (1 - 2 * k) : src.intensity * gain * liveScale(src, i) * (2 * k - 1);
     }
+    // A blackout can have moved the lamps on while the zones melted.
+    if (fade.left === 0) for (let i = 0; i < pointLights.length; i++) if (!isBorrowed(i)) restorePointLightSlot(i);
   }
 
-  const isBorrowed = (i) => (i === MUZZLE_POOL_INDEX && muzzleLightActive) || (i === BLAST_POOL_INDEX && blastLightActive);
+  const isBorrowed = (i) => (i === MUZZLE_POOL_INDEX && muzzleLightActive) || (i === BLAST_POOL_INDEX && (blastLightActive || shotFlash.left > 0));
 
   /** Ballast hum, LED shimmer or a beacon's sweep, as a factor on the preset's intensity. */
   function liveScale(src, i) {
@@ -1013,9 +1112,10 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
         ? zoneName
         : 'merrow';
     if (nextZone === currentZone) return currentZone;
-    const melt = melts(currentZone) && melts(nextZone) && flickerClock > cutUntil;
+    const melt = melts(currentZone, nextZone) && flickerClock > cutUntil;
     if (melt) startFade();
     currentZone = nextZone;
+    if (!inRecovery(currentZone)) blackout.k = blackout.target = blackout.shown = 0;
     if (melt) {
       const to = (currentTimeline === 1 ? NOW_ZONE_OVERRIDES : THEN_ZONE_OVERRIDES)[currentZone];
       applyShadowFrustum(TIMELINE_PRESETS[currentTimeline], to);
@@ -1034,13 +1134,37 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
       muzzleLightActive = true;
       dst.position.set(worldPos.x, worldPos.y, worldPos.z);
       dst.color.set(look?.color ?? '#ffd48e');
-      dst.intensity = (look?.intensity ?? 28.0) * strength;
-      dst.distance = look?.distance ?? 12.5;
+      const reach = flashReach(); // in a blackout the flash is the room light
+      dst.intensity = (look?.intensity ?? 28.0) * strength * (1 + (look ? 0.7 : 1.9) * reach);
+      dst.distance = (look?.distance ?? 12.5) * (1 + 0.6 * reach);
       dst.decay = 2;
     } else if (muzzleLightActive) {
       muzzleLightActive = false;
       restorePointLightSlot(MUZZLE_POOL_INDEX);
     }
+  }
+
+  // In a blackout a soldier's own shot lights him for a moment. Same slot as the blasts, which go first.
+  const SHOT_FLASH_SECONDS = 0.075;
+  const shotFlash = { left: 0, peak: 0 };
+  function flashShot(worldPos) {
+    const reach = flashReach();
+    if (reach < 0.3 || blastLightActive || settings.state?.reducedFlash || !worldPos) return;
+    const dst = pointLights[BLAST_POOL_INDEX];
+    shotFlash.left = SHOT_FLASH_SECONDS;
+    shotFlash.peak = 46 * reach;
+    dst.position.set(worldPos.x, worldPos.y + 0.1, worldPos.z);
+    dst.color.set('#ffc27a');
+    dst.intensity = shotFlash.peak;
+    dst.distance = 15;
+    dst.decay = 2;
+  }
+  function stepShotFlash(dt) {
+    if (shotFlash.left <= 0) return;
+    shotFlash.left = Math.max(0, shotFlash.left - dt);
+    if (blastLightActive) shotFlash.left = 0;
+    else if (shotFlash.left > 0) pointLights[BLAST_POOL_INDEX].intensity = (shotFlash.peak * shotFlash.left) / SHOT_FLASH_SECONDS;
+    else restorePointLightSlot(BLAST_POOL_INDEX);
   }
 
   /** Borrows a pooled light for an explosion flash: hot orange, fading with `strength` (0 hands it back). */
@@ -1068,7 +1192,6 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     // Swap shadowed directional light.
     keyLight.color.set(preset.key.color);
     keyLight.intensity = preset.key.intensity;
-    keyLight.shadow.radius = preset.key.shadowRadius ?? 2.6;
 
     // Swap hemisphere light.
     hemiLight.color.set(preset.hemi.skyColor);
@@ -1078,6 +1201,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     // Swap the 4 pooled point lights in place (also cancels any transient muzzle flash borrow).
     muzzleLightActive = false;
     blastLightActive = false;
+    shotFlash.left = 0;
     fade.left = 0;
     for (let i = 0; i < pointLights.length; i++) {
       restorePointLightSlot(i);
@@ -1106,15 +1230,17 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     if (dt > 0) {
       skyDome.uniforms.uCloudOffset.value = (skyDome.uniforms.uCloudOffset.value + dt * 0.00075) % 1.0;
       flickerClock += dt;
+      stepBlackout(dt);
+      stepShotFlash(dt);
 
       if (fade.left > 0) stepFade(dt);
       // Subtle living sodium ballast hum, cold LED micro-shimmer and hazard beacons in NOW (zero allocations).
       else if (currentTimeline === 1) {
-        const pts = getActivePoints(1);
+        const gain = pointGain();
         for (let i = 0; i < pointLights.length; i++) {
-          const src = pts[i];
+          const src = pointSource(i);
           if (isBorrowed(i) || !(src?.flicker || src?.strobe)) continue;
-          pointLights[i].intensity = src.intensity * liveScale(src, i);
+          pointLights[i].intensity = src.intensity * gain * liveScale(src, i);
         }
       }
     }
@@ -1185,6 +1311,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
         keyLight.shadow.map = null;
       }
     }
+    applyShadowFilter();
     invalidateShadows();
   }
 
@@ -1215,6 +1342,12 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
         restorePointLightSlot(i);
       }
     },
+    setBlackout,
+    /** How dark 2650 is meant to be, 0..1 (it is not shown in 2411). */
+    get blackout() {
+      return blackout.target;
+    },
+    flashShot,
     skyDome: skyDome.mesh,
     fog,
     get timeline() {

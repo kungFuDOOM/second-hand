@@ -631,6 +631,9 @@ const PLASMA_FLASH = new THREE.Color(2.1, 2.6, 2.9);
 export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, viewmodel }) {
   const root = new THREE.Group();
   root.name = 'combat-fx-root';
+  // None of this is a surface: drawn into the ambient occlusion pre-pass, tracers and flashes leave black
+  // cards behind and a rail beam, whose instance matrix is not a transform, a wedge across the screen.
+  root.userData.skipAO = true;
   scene.add(root);
 
   const muzzleTex = createMuzzleFlashTexture();
@@ -1098,6 +1101,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     const bank = banks[tl];
     if (start && hitPoint) {
       spawnTracer(bank, start, hitPoint);
+      lighting?.flashShot?.(start);
     }
     if (didHit && hitPoint && hitNormal) {
       impactsSpawned += 1;

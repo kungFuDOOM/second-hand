@@ -24,6 +24,10 @@ import { buildSpineLevel } from './world/spine/spineLevel.js';
 import { createHarbourMission, HARBOUR_VOICE_IDS } from './mission/harbour.js';
 import { buildHarbourLevel } from './world/harbour/harbourLevel.js';
 import { HARBOUR_LIGHT_ZONES } from './world/harbour/layout.js';
+import { createRecoveryMission, RECOVERY_VOICE_IDS } from './mission/recovery.js';
+import { buildRecoveryLevel } from './world/recovery/recoveryLevel.js';
+import { RECOVERY_ZONES } from './world/recovery/layout.js';
+import { createRecoveryFx } from './fx/recoveryFx.js';
 import { S4_SPAWNS, S4_TRIGGERS } from './world/sealing/harbourWorks.js';
 import { createEndCard } from './ui/endCard.js';
 import { createShiftSystem } from './world/shift.js';
@@ -61,7 +65,7 @@ const isTestMode = params.get('test') === '1';
 const isProfileMode = params.get('profile') === '1';
 const isFpsMode = params.get('fps') === '1';
 const missionParam = params.get('mission');
-const MISSION_IDS = ['sealing', 'scrubber', 'spine', 'harbour'];
+const MISSION_IDS = ['sealing', 'scrubber', 'spine', 'harbour', 'recovery'];
 const MISSION_STORAGE_KEY = 'sh-mission'; // last mission played, so a reload comes back to it
 const isSandboxMode = params.get('sandbox') === '1';
 // Cutscenes: off in ?test=1 sandbox runs unless ?cutscenes=1, and off everywhere with ?nocutscenes=1.
@@ -139,8 +143,8 @@ const vmCamera = new THREE.PerspectiveCamera(
 );
 
 // Runtime world references populated during async boot().
-let level = null; // the world being played: levels.sealing (Merrow), levels.scrubber, levels.spine or levels.harbour
-const levels = { sealing: null, scrubber: null, spine: null, harbour: null };
+let level = null; // the world being played: levels.sealing (Merrow), levels.scrubber, levels.spine, levels.harbour or levels.recovery
+const levels = { sealing: null, scrubber: null, spine: null, harbour: null, recovery: null };
 let dressing = null;
 let lighting = null;
 let atmosphere = null;
@@ -152,8 +156,9 @@ let fx = null;
 let hud = null;
 let fpsOverlay = null;
 let mission = null; // the active one of `missions`
-const missions = { sealing: null, scrubber: null, spine: null, harbour: null };
+const missions = { sealing: null, scrubber: null, spine: null, harbour: null, recovery: null };
 let sceneFx = null;
+let recoveryFx = null; // level 5's own particles
 let cine = null;
 let activeCollision = null;
 
@@ -335,6 +340,8 @@ function enterLevel(id) {
   levels.scrubber.setVisible(id === 'scrubber');
   levels.spine.setVisible(id === 'spine');
   levels.harbour.setVisible(id === 'harbour');
+  levels.recovery.setVisible(id === 'recovery');
+  recoveryFx?.setVisible(id === 'recovery');
   dressing?.setAway(inMerrow ? null : next.fogVolumes, next.fogLook ?? null);
   post.setLook(next.postLook ?? null);
   if (atmosphere) atmosphere.group.visible = inMerrow;
@@ -381,13 +388,14 @@ function startMission(id, { fresh = false, useSavedCheckpoint = true, renderNow 
 }
 
 /** What the 2411 clock reads, where it is not the day of the Sealing. */
-const THEN_DATES = { spine: '1 OCT 2411', harbour: '19 OCT 2411' };
+const THEN_DATES = { spine: '1 OCT 2411', harbour: '19 OCT 2411', recovery: '4 OCT 2411' };
 
 const MISSION_VOICES = {
   sealing: [...sceneVoiceIds(CUTSCENES.sendoff), ...sceneVoiceIds(CUTSCENES.outro)],
   scrubber: [...SCRUBBER_VOICE_IDS, ...sceneVoiceIds(CUTSCENES.l2_outro)],
   spine: [...SPINE_VOICE_IDS, ...sceneVoiceIds(CUTSCENES.l3_outro)],
   harbour: HARBOUR_VOICE_IDS,
+  recovery: [...RECOVERY_VOICE_IDS, ...sceneVoiceIds(CUTSCENES.l5_outro)],
 };
 
 const END_CARDS = {
@@ -427,8 +435,19 @@ const END_CARDS = {
   harbour: {
     kicker: 'Merrow Arc / Mission 4',
     title: 'OLD HARBOUR',
+    nextTitle: 'NEXT SHIFT',
+    nextText: 'The Harbour Bulkhead has shut behind Holt. It leads under Dig Nine, to a laboratory that is on no drawing.',
+    actions: [
+      { id: 'next', label: 'Next shift: Recovery' },
+      { id: 'replay', label: 'Replay' },
+      { id: 'select', label: 'Mission select' },
+    ],
+  },
+  recovery: {
+    kicker: 'Merrow Arc / Mission 5',
+    title: 'RECOVERY',
     nextTitle: 'TO BE CONTINUED',
-    nextText: 'The Harbour Bulkhead has shut behind Holt. Nobody has gone through it and come back to say what is there.',
+    nextText: 'The LONGCASE files are out. So is the power, on every tier. The Transit Spine is the only thing still moving.',
     actions: [
       { id: 'replay', label: 'Replay' },
       { id: 'select', label: 'Mission select' },
@@ -652,6 +671,7 @@ function applyTimelineSwap(timeline) {
   if (viewmodel) {
     viewmodel.setTimeline(next);
   }
+  recoveryFx?.setTimeline(next);
 
   post.resetTemporalHistory();
   return next;
@@ -738,6 +758,8 @@ settings.onChange((state, changedKey) => {
     levels.scrubber?.setQuality(state.quality);
     levels.spine?.setQuality(state.quality);
     levels.harbour?.setQuality(state.quality);
+    levels.recovery?.setQuality(state.quality);
+    recoveryFx?.setQuality(state.quality);
     levels.sealing?.extensions?.['sealing-pod']?.setQuality(state.quality);
     enemies?.setQuality?.(state.quality);
     viewmodel?.setQuality(state.quality);
@@ -887,6 +909,7 @@ function tickPresentationStage(dt, cmd) {
   if (atmosphere) {
     atmosphere.tick(worldDt);
   }
+  if (level && level === levels.recovery) recoveryFx?.tick(worldDt, camera);
   dressing?.tick(worldDt, { timeline: appState.timeline });
   cine?.lateTick();
   post.tickEffects(dt);
@@ -1239,6 +1262,8 @@ createDebugHook({
     levels.scrubber?.setQuality(tier);
     levels.spine?.setQuality(tier);
     levels.harbour?.setQuality(tier);
+    levels.recovery?.setQuality(tier);
+    recoveryFx?.setQuality(tier);
     levels.sealing?.extensions?.['sealing-pod']?.setQuality(tier);
     enemies?.setQuality?.(tier);
     viewmodel?.setQuality(tier);
@@ -1307,7 +1332,7 @@ function touchedInside(button) {
 
 // Mission choice on the title and pause overlay. Mouse: click a mission to choose it, click it again (or
 // anywhere else) to play. Touch: tapping a mission only ever chooses it; PLAY or anywhere else plays.
-// Keys: arrows, or 1 to 4, then Enter. Pad: d-pad, then any button.
+// Keys: arrows, or 1 to 5, then Enter. Pad: d-pad, then any button.
 function stepMission(delta, { focus = false } = {}) {
   const i = Math.max(0, Math.min(MISSION_IDS.length - 1, MISSION_IDS.indexOf(missionPick.selected) + delta));
   selectMission(MISSION_IDS[i]);
@@ -1361,12 +1386,13 @@ window.addEventListener('keydown', (event) => {
 const LATER_ENDINGS = {
   'l2-outro': { mission: 'scrubber', step: 'relay_airlock', scene: 'l2_outro', at: [508, 0, 0] },
   'l3-outro': { mission: 'spine', step: 'crown_lift', scene: 'l3_outro', at: [933, 18.4, 0] },
+  'l5-outro': { mission: 'recovery', step: 'core_escape', scene: 'l5_outro', at: [1743, 0, 0] },
 };
 
 /**
  * Debug jump (window.__sh.jump, scripts): 'sendoff', 'outro' and 'l1-end' run level 1's ending through the
- * real mission flow, 'l2-outro' and 'l3-outro' the endings of levels 2 and 3, 'scrubber' or 'scrubber:<step>' loads level 2,
- * 'spine:<step>' level 3, 'harbour:<step>' level 4, 'sealing:<step>' level 1.
+ * real mission flow, 'l2-outro', 'l3-outro' and 'l5-outro' the endings of levels 2, 3 and 5, 'scrubber' or 'scrubber:<step>' loads level 2,
+ * 'spine:<step>' level 3, 'harbour:<step>' level 4, 'recovery:<step>' level 5, 'sealing:<step>' level 1.
  */
 function jumpTo(target) {
   const [id, stepId] = String(target).split(':');
@@ -1451,13 +1477,14 @@ function getBootMission() {
 }
 
 /**
- * Draws levels 2 to 4 once per era behind the loading card, so switching to them uploads and compiles
+ * Draws levels 2 to 5 once per era behind the loading card, so switching to them uploads and compiles
  * nothing. Each zone has its own shadow frustum, and which casters fall in it decides the depth programs.
  */
 const WARM_VIEWS = {
   scrubber: [[1, 'scrubber-core'], [0, 'scrubber-core'], [0, 'scrubber-gallery']],
   spine: ['spine-atrium', 'spine-shaft', 'spine-spillway', 'spine-crown'].flatMap((zone) => [[1, zone], [0, zone]]),
   harbour: HARBOUR_LIGHT_ZONES.flatMap((zone) => [[1, zone], [0, zone]]),
+  recovery: RECOVERY_ZONES.flatMap((zone) => [[1, zone], [0, zone]]),
 };
 function warmLaterLevels() {
   const era = appState.timeline;
@@ -1466,6 +1493,7 @@ function warmLaterLevels() {
     const { x, y, z } = levels[id].spawn;
     enterLevel(id);
     levels[id].setWarmupVisible(true);
+    if (id === 'recovery') recoveryFx.setWarmupVisible(true, camera);
     camera.position.set(x, y + 1.6, z);
     camera.rotation.set(0, -Math.PI / 2, 0);
     camera.updateMatrixWorld(true);
@@ -1477,6 +1505,7 @@ function warmLaterLevels() {
       post.render(1 / 60);
     }
     levels[id].setWarmupVisible(false);
+    if (id === 'recovery') recoveryFx.setWarmupVisible(false, camera);
   }
   enterLevel('sealing');
   lighting.setZone(zone);
@@ -1517,10 +1546,13 @@ async function boot() {
   level = loadedLevel;
   levels.sealing = loadedLevel;
   viewmodel = loadedViewmodel;
-  // Levels 2 to 4 borrow level 1's textures, materials and batcher; they stay hidden until played.
+  // Levels 2 to 5 borrow level 1's textures, materials and batcher; they stay hidden until played.
   levels.scrubber = buildScrubberLevel({ scene, kit: loadedLevel, quality: settings.quality });
   levels.spine = buildSpineLevel({ scene, kit: loadedLevel, quality: settings.quality });
   levels.harbour = buildHarbourLevel({ scene, kit: loadedLevel, quality: settings.quality, settings, audio, getTimeline: () => appState.timeline, getHazard: () => lighting?.hazard ?? 0 });
+  levels.recovery = buildRecoveryLevel({ scene, kit: loadedLevel, quality: settings.quality });
+  recoveryFx = createRecoveryFx({ scene, settings });
+  recoveryFx.setVisible(false);
   activeCollision = level.collision.then;
 
   // Blender prop dressing, storm, fire, fog and reflections (before warmup so shaders compile once).
@@ -1536,6 +1568,7 @@ async function boot() {
       enemies?.setDepthProxy?.(true);
       level?.extensions?.['sealing-pod']?.setDepthProxy?.(true);
       if (level !== levels.sealing) level.setDepthProxy(true);
+      recoveryFx?.setDepthProxy(true);
     },
     onAfterDepthExtra: () => {
       enemies?.setDepthProxy?.(false);
@@ -1543,6 +1576,8 @@ async function boot() {
       levels.scrubber?.setDepthProxy(false);
       levels.spine?.setDepthProxy(false);
       levels.harbour?.setDepthProxy(false);
+      levels.recovery?.setDepthProxy(false);
+      recoveryFx?.setDepthProxy(false);
     },
   });
 
@@ -1624,6 +1659,7 @@ async function boot() {
   missions.scrubber = createScrubberMission({ ...missionDeps, cutscenes: cine, level: levels.scrubber });
   missions.spine = createSpineMission({ ...missionDeps, cutscenes: cine, level: levels.spine });
   missions.harbour = createHarbourMission({ ...missionDeps, level: levels.harbour });
+  missions.recovery = createRecoveryMission({ ...missionDeps, cutscenes: cine, level: levels.recovery, recoveryFx });
   mission = missions.sealing;
 
   player.teleport(

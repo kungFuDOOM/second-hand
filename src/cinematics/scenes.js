@@ -5,13 +5,16 @@
  * - shots are consecutive: { dur, cam: { pos[], look[], fov[], ease, sway, roll (radians, or a list) } }. Camera curves take
  *   2 or more points spread evenly over the shot (2 = lerp, 3+ = Catmull-Rom). fov is vertical degrees.
  * - points are world [x, y, z], or rel(x, y, z) which is offset from the player position at scene start.
- * - actors spawn at t (default 0): { id, variant: 'asf' | 'voss' | 'garrick' | 'okafor' | 'salvage' | 'watch' | 'holt', at, yaw, clip }. Soldier yaw faces
+ * - actors spawn at t (default 0): { id, variant: 'asf' | 'voss' | 'garrick' | 'okafor' | 'marsh' | 'recovery' |
+ *   'salvage' | 'watch' | 'holt', at, yaw, clip, pose? }. Soldier yaw faces
  *   (sin yaw, cos yaw), so +X is PI / 2, -X is -PI / 2, +Z is 0, -Z is PI.
- * - cues (scene time t): spawn, despawn, play { clip }, face { yaw | lookAt }, move { path[], speed, clip, after }, dive { dur, height }.
+ * - cues (scene time t): spawn, despawn, play { clip }, face { yaw | lookAt }, move { path[], speed, clip, after }, dive { dur, height },
+ *   pose { pose, dur } (a held pose from actorPoses.js, until the next play, move or despawn).
  * - subtitles: { t, dur, speaker, text, voice? }. voices: { t, voice, volume?, overlap? } plays with no text.
  * - music: audio music state set when the scene starts. stageTime(t): scene time to staging set time.
  * - sfx: { t, name: enemyShot | telegraph | tick | deny | bodyHit | explosion | chargeBeep |
- *   cutterBlast | temporalBreach | bulkheadSlam | scrubberPurge, at?, size?, urgent?, offset? }.
+ *   cutterBlast | temporalBreach | bulkheadSlam | scrubberPurge | gridDown | copyDone, at?, size?, urgent?, offset?,
+ *   fallback? (a cue to play while that sample has no file) }.
  *   events: { t, name: 'shake', trauma }, { t, name: 'stage', id } (stage: true scenes only), or
  *   { t, name: 'hook', id }, which calls the onEvent(id) given to play().
  * - more events, run by sceneFx.js: flash { color, strength, dur, bloom, vignette }, surge, lamp { slot, at,
@@ -24,6 +27,7 @@
 
 import { RELAY_SHAFT } from '../world/scrubber/layout.js';
 import { CROWN_SHAFT } from '../world/spine/layout.js';
+import { ORIGIN_X as L5_X } from '../world/recovery/layout.js';
 import { BASE_Z, POD_X, SPACE_Z } from './introSet.js';
 
 const HALF_PI = Math.PI / 2;
@@ -987,7 +991,334 @@ const L3_OUTRO = {
   ],
 };
 
-export const CUTSCENES = Object.freeze({ intro: INTRO, spotted: SPOTTED, sendoff: SENDOFF, outro: OUTRO, l2_outro: L2_OUTRO, l3_outro: L3_OUTRO });
+// ---------------------------------------------------------------------------------------------
+// 7. LEVEL 5 OUTRO, MARSH. About 37 s.
+// The east end of the core (local x 128 to 140, floor y 0) and the elevator behind the door at local x 140.3.
+// The grid dies, and the light of the elevator is all that is left. Private Teo Marsh is down against the east
+// wall, north of the door. Holt gives him his rifle back and turns his back on it. Garrick stops at his man.
+// ---------------------------------------------------------------------------------------------
+const core = (x, y, z) => [L5_X + x, y, z];
+const L5_DARK = 2.9;
+const L5_FOUND = 3.6;
+const L5_STRIPS = 4.7;
+const L5_NAMED = 7.0;
+const L5_FACE = 10.6;
+const L5_KNEEL = 15.2;
+const L5_BACK = 17.2;
+const L5_NOTICE = 20.0;
+const L5_GARRICK = 23.7;
+const L5_CLOSE = 26.5;
+const L5_CAR = 29.9;
+const L5_SLAM = 31.4;
+const L5_LAST = 33.6;
+const L5_END = 37.2;
+const MARSH_MARK = core(139.45, 0, -4.3);
+const HOLT_MARK = core(137.55, 0, -2.75);
+const GARRICK_STOP = core(134.2, 0, -0.1);
+
+/** One pooled light through the whole scene: [from t, lamp or null for dark], each held until the next. */
+const lampTrack = (slot, end, steps) =>
+  steps.map(([t, lamp], i) => ({ t, name: 'lamp', slot, dur: (steps[i + 1]?.[0] ?? end) - t, ...(lamp ?? { at: core(134, 5, 0), color: '#000000', intensity: 0, distance: 1 }) }));
+const LIFT_LAMP = { at: core(141.9, 2.9, 0.1), color: '#ffc98e', intensity: 62, distance: 13 };
+const STRIP_LAMP = { at: core(138.3, 2.9, -6.6), color: '#ff3418', intensity: 34, distance: 11 };
+
+const L5_OUTRO = {
+  id: 'l5_outro',
+  handoff: 'fade',
+  music: 'rimQuiet',
+  fadeOut: 0.6,
+  shots: [
+    // 1. On the deck behind the last barrier: Holt runs past the lens at the one bright door in the room.
+    {
+      dur: L5_FOUND,
+      cam: {
+        pos: [core(130.9, 0.34, 1.75), core(131.3, 0.42, 1.6)],
+        look: [core(140.2, 1.5, -0.3), core(140.2, 1.35, -0.5)],
+        fov: [54, 38],
+        roll: [0.09, -0.02],
+        ease: 'out',
+        sway: 0.02,
+      },
+    },
+    // 2. Black. Holt's torch comes along the wall and finds a visor, and a gun coming up.
+    {
+      dur: L5_NAMED - L5_FOUND,
+      cam: {
+        pos: [core(137.15, 0.3, -5.35), core(137.35, 0.36, -5.2)],
+        look: [core(139.4, 0.72, -4.2), core(139.4, 0.76, -4.2)],
+        fov: [40, 31],
+        roll: [-0.06, 0],
+        sway: 0.02,
+      },
+    },
+    // 3. Down the wall past Marsh: Holt over him, Okafor coming out against the light. The hand goes to the seal.
+    {
+      dur: L5_FACE - L5_NAMED,
+      cam: {
+        pos: [core(138.55, 0.66, -6.35), core(138.45, 0.74, -6.15)],
+        look: [core(138.45, 1.12, -2.8), core(138.5, 1.0, -2.8)],
+        fov: [50, 44],
+        roll: [0.03, -0.01],
+        sway: 0.012,
+      },
+    },
+    // 4. The mask is off. He is twenty.
+    {
+      dur: L5_KNEEL - L5_FACE,
+      cam: {
+        pos: [core(138.05, 0.98, -3.65), core(138.35, 0.94, -3.75)],
+        look: [core(139.35, 0.84, -4.28), core(139.35, 0.86, -4.28)],
+        fov: [36, 26],
+        roll: [-0.03, 0.01],
+        sway: 0.006,
+      },
+    },
+    // 5. Nobody speaks. Holt puts the rifle back under the boy's hand.
+    {
+      dur: L5_BACK - L5_KNEEL,
+      cam: {
+        pos: [core(137.5, 0.62, -5.75), core(137.75, 0.6, -5.65)],
+        look: [core(139.0, 0.62, -3.9)],
+        fov: [40, 34],
+        sway: 0.008,
+      },
+    },
+    // 6. Over the rifle: Holt's back, going away into the light.
+    {
+      dur: L5_NOTICE - L5_BACK,
+      cam: {
+        pos: [core(139.25, 0.78, -5.55), core(139.2, 0.82, -5.45)],
+        look: [core(138.75, 0.98, -2.6), core(138.85, 0.96, -2.4)],
+        fov: [48, 42],
+        roll: [-0.02, 0.02],
+        sway: 0.01,
+      },
+    },
+    // 7. The whole dark end of the core. Two men in a doorway, one on the floor, and the voice of the Arc.
+    {
+      dur: L5_GARRICK - L5_NOTICE,
+      cam: {
+        pos: [core(130.4, 3.4, -7.4), core(130.0, 3.0, -6.6)],
+        look: [core(139.6, 1.0, -1.7), core(139.8, 1.1, -1.5)],
+        fov: [44, 48],
+        roll: [0.03, 0],
+        sway: 0.014,
+      },
+    },
+    // 8. From the back of the car, between the two of them: torches, and Garrick walking out of the dark.
+    {
+      dur: L5_CLOSE - L5_GARRICK,
+      cam: {
+        pos: [core(145.2, 1.62, 0.2), core(144.7, 1.6, 0.18)],
+        look: [core(134, 1.4, -0.1), core(134, 1.42, -0.1)],
+        fov: [34, 24],
+        roll: [0.02, -0.01],
+        sway: 0.012,
+      },
+    },
+    // 9. Close and a little below him. He has stopped.
+    {
+      dur: L5_CAR - L5_CLOSE,
+      cam: {
+        pos: [core(136.35, 1.42, 0.95), core(136.0, 1.46, 0.8)],
+        look: [core(134.15, 1.62, -0.1), core(134.15, 1.68, -0.1)],
+        fov: [36, 28],
+        roll: [0.03, 0],
+        sway: 0.007,
+      },
+    },
+    // 10. In the car. The last thing they see is the Colonel turning away, to his man.
+    {
+      dur: L5_LAST - L5_CAR,
+      cam: {
+        pos: [core(145.3, 1.34, -0.5), core(144.9, 1.42, -0.35)],
+        look: [core(139.4, 1.4, -0.2), core(140.4, 1.35, 0.1)],
+        fov: [54, 44],
+        roll: [-0.05, 0.02],
+        sway: 0.02,
+      },
+    },
+    // 11. The door is shut. Garrick is on one knee with Marsh, and the strips go out over them.
+    {
+      dur: L5_END - L5_LAST,
+      cam: {
+        pos: [core(135.9, 0.9, -5.9), core(133.6, 1.5, -6.6)],
+        look: [core(139.2, 0.9, -3.4), core(139.4, 1.4, -2.2)],
+        fov: [38, 50],
+        roll: [0, 0.02],
+        ease: 'inOut',
+        sway: 0.01,
+      },
+    },
+  ],
+  actors: [
+    { id: 'holt', variant: 'holt', at: core(129.0, 0, -0.15), yaw: HALF_PI, clip: 'Run' },
+    { id: 'okafor', variant: 'okafor', at: core(140.9, 0, 0.75), yaw: -HALF_PI, clip: 'Idle_Gun_Pointing' },
+    { id: 'marsh', variant: 'recovery', at: MARSH_MARK, yaw: -HALF_PI, pose: 'slumped' },
+  ],
+  cues: [
+    { t: 0, type: 'move', id: 'holt', path: [core(136.3, 0, -0.45)], speed: 3.3, clip: 'Run', after: 'Idle_Gun' },
+    // The dark: he turns to the sound.
+    { t: 3.2, type: 'face', id: 'holt', lookAt: MARSH_MARK },
+    { t: L5_FOUND, type: 'spawn', id: 'holt', variant: 'holt', at: core(136.5, 0, -1.6), yaw: 2.3, clip: 'Idle_Gun' },
+    { t: 4.35, type: 'pose', id: 'marsh', pose: 'wary', dur: 0.75 },
+    { t: L5_NAMED, type: 'spawn', id: 'holt', variant: 'holt', at: HOLT_MARK, yaw: 2.26, clip: 'Idle_Gun' },
+    { t: L5_NAMED, type: 'spawn', id: 'okafor', variant: 'okafor', at: core(139.9, 0, 0.3), yaw: -HALF_PI, clip: 'Walk' },
+    { t: L5_NAMED, type: 'move', id: 'okafor', path: [core(138.55, 0, -0.35)], speed: 1.3, clip: 'Walk', after: 'Idle_Gun' },
+    { t: 8.2, type: 'face', id: 'okafor', lookAt: MARSH_MARK },
+    { t: 8.5, type: 'pose', id: 'marsh', pose: 'unmask', dur: 1.1 },
+    // The helmet is off on the cut.
+    { t: L5_FACE, type: 'spawn', id: 'marsh', variant: 'marsh', at: MARSH_MARK, yaw: -HALF_PI, pose: 'unmask' },
+    { t: L5_FACE, type: 'pose', id: 'marsh', pose: 'spent', dur: 1.0 },
+    { t: L5_FACE, type: 'despawn', id: 'okafor' },
+    { t: L5_KNEEL, type: 'spawn', id: 'holt', variant: 'holt', at: core(138.55, 0, -3.3), yaw: 2.44, pose: 'kneel' },
+    // He walks. Behind him the gun stays where it is.
+    { t: L5_BACK, type: 'spawn', id: 'holt', variant: 'holt', at: core(138.35, 0, -2.75), yaw: 0, clip: 'Walk' },
+    { t: L5_BACK, type: 'move', id: 'holt', path: [core(138.2, 0, -0.5), core(140.4, 0, -0.1)], speed: 1.45, clip: 'Walk', after: 'Idle_Gun' },
+    { t: L5_BACK, type: 'spawn', id: 'okafor', variant: 'okafor', at: core(139.0, 0, 0.7), yaw: Math.PI + 0.3, clip: 'Idle_Gun' },
+    { t: L5_BACK + 0.2, type: 'pose', id: 'marsh', pose: 'watching', dur: 1.3 },
+    // Both into the car.
+    { t: L5_NOTICE, type: 'move', id: 'holt', path: [core(142.7, 0, -0.75)], speed: 1.3, clip: 'Walk', after: 'Idle_Gun' },
+    { t: L5_NOTICE + 0.7, type: 'move', id: 'okafor', path: [core(139.4, 0, 0.6), core(142.3, 0, 1.0)], speed: 1.5, clip: 'Walk', after: 'Idle_Gun' },
+    { t: L5_NOTICE + 1.6, type: 'pose', id: 'marsh', pose: 'spent', dur: 1.2 },
+    // Garrick, with two of his troopers holding the light.
+    { t: L5_GARRICK, type: 'spawn', id: 'holt', variant: 'holt', at: core(142.7, 0, -0.75), yaw: -HALF_PI, clip: 'Idle_Gun' },
+    { t: L5_GARRICK, type: 'spawn', id: 'okafor', variant: 'okafor', at: core(142.3, 0, 1.0), yaw: -HALF_PI, clip: 'Idle_Gun_Pointing' },
+    { t: L5_GARRICK, type: 'spawn', id: 'garrick', variant: 'garrick', at: core(130.8, 0, 0), yaw: HALF_PI, clip: 'Walk' },
+    { t: L5_GARRICK, type: 'move', id: 'garrick', path: [GARRICK_STOP], speed: 1.35, clip: 'Walk', after: 'Idle_Gun' },
+    { t: L5_GARRICK, type: 'spawn', id: 'g1', variant: 'recovery', at: core(131.2, 0, -1.7), yaw: HALF_PI, clip: 'Idle_Gun_Pointing' },
+    { t: L5_GARRICK, type: 'spawn', id: 'g2', variant: 'recovery', at: core(131.4, 0, 1.8), yaw: HALF_PI, clip: 'Idle_Gun_Pointing' },
+    { t: L5_CLOSE - 0.4, type: 'play', id: 'g1', clip: 'Idle_Gun', fade: 0.5 },
+    { t: L5_CLOSE - 0.2, type: 'play', id: 'g2', clip: 'Idle_Gun', fade: 0.5 },
+    { t: L5_CAR - 0.5, type: 'face', id: 'garrick', lookAt: MARSH_MARK },
+    // The door comes down on him walking to Marsh.
+    { t: L5_CAR, type: 'spawn', id: 'garrick', variant: 'garrick', at: core(135.9, 0, -0.5), yaw: HALF_PI, clip: 'Walk' },
+    { t: L5_CAR, type: 'move', id: 'garrick', path: [core(137.4, 0, -1.7), core(138.2, 0, -2.9)], speed: 1.3, clip: 'Walk', after: 'Idle_Gun' },
+    { t: L5_SLAM + 0.7, type: 'face', id: 'holt', lookAt: core(145.0, 0, -0.4) },
+    { t: L5_SLAM + 0.5, type: 'play', id: 'okafor', clip: 'Idle_Gun', fade: 0.4 },
+    ...['holt', 'okafor', 'g1', 'g2'].map((id) => ({ t: L5_LAST, type: 'despawn', id })),
+    { t: L5_LAST, type: 'spawn', id: 'garrick', variant: 'garrick', at: core(138.5, 0, -3.25), yaw: 2.44, pose: 'kneel' },
+    { t: L5_LAST, type: 'pose', id: 'marsh', pose: 'spent', dur: 0 },
+    { t: L5_LAST, type: 'spawn', id: 'g1', variant: 'recovery', at: core(136.7, 0, 0.9), yaw: 1.2, clip: 'Idle_Gun' },
+  ],
+  subtitles: [
+    { t: 0.4, dur: 2.5, speaker: 'CPL OKAFOR', voice: 'l5_outro_okafor_01', text: "Sarge! Lift's on backup power. Move, move!" },
+    { t: 4.5, dur: 2.4, speaker: 'PVT MARSH', voice: 'l5_outro_marsh_01', text: "Sarge. Don't. I'm still armed." },
+    { t: 7.1, dur: 3.3, speaker: 'CPL OKAFOR', voice: 'l5_outro_okafor_02', text: "That's Marsh. You taught him to shoot, Sarge." },
+    { t: 10.9, dur: 4.2, speaker: 'PVT MARSH', voice: 'l5_outro_marsh_02', text: "Colonel says bring you in, Sarge. Says it's for your own good." },
+    { t: 17.3, dur: 2.7, speaker: 'PVT MARSH', voice: 'l5_outro_marsh_03', text: 'You said never turn your back on a rifle.' },
+    { t: 20.1, dur: 3.5, speaker: 'CIVIL NOTICE', voice: 'l5_outro_notice_01', text: 'Total lockdown is in effect. Remain in your block.' },
+    { t: 23.8, dur: 2.7, speaker: 'ASF COL GARRICK', voice: 'l5_outro_garrick_01', text: 'You left him breathing, Vaughn. Thank you.' },
+    { t: 26.6, dur: 3.3, speaker: 'ASF COL GARRICK', voice: 'l5_outro_garrick_02', text: "I'm still coming. I won't let anyone else do it." },
+    { t: 30.0, dur: 4.2, speaker: 'CONTROL', voice: 'l5_outro_wren_01', text: "Trains are dead, tier to tier. Take the Transit Spine, and don't stop." },
+  ],
+  sfx: [
+    { t: L5_DARK, name: 'gridDown', fallback: { name: 'explosion', size: 0.9, at: core(134, 12, 0) } },
+    { t: 3.15, name: 'tick' },
+    { t: 4.4, name: 'telegraph', at: core(139.1, 0.6, -4.2) },
+    { t: L5_STRIPS, name: 'tick' },
+    { t: L5_FACE - 0.05, name: 'tick' },
+    { t: L5_GARRICK, name: 'scrubberPurge', volume: 0.35, offset: 5.5, at: core(128, 6, 0) },
+    { t: L5_SLAM - 2.0, name: 'bulkheadSlam', offset: 1.6, at: core(140.3, 1.7, 0) },
+    { t: 36.0, name: 'tick' },
+  ],
+  events: [
+    { t: 0, name: 'hook', id: 'lift_hold' },
+    { t: 0, name: 'steam', strength: 0.5, dur: 0.3 },
+    { t: 0.5, name: 'shake', trauma: 0.35 },
+    // The grid goes: one arc over the door, then nothing.
+    { t: L5_DARK, name: 'hook', id: 'lights_out' },
+    { t: L5_DARK, name: 'shake', trauma: 0.95 },
+    { t: L5_DARK, name: 'flash', color: '#cfe8ff', strength: 0.45, dur: 0.3, bloom: 0.9, vignette: 0.8 },
+    { t: L5_DARK, name: 'sparks', at: core(139.2, 3.7, 0.9), normal: [-1, -0.5, -0.2], count: 22, scale: 1.7 },
+    { t: L5_DARK + 0.32, name: 'sparks', at: core(139.2, 3.7, 0.7), normal: [-1, -0.7, 0.2], count: 14, scale: 1.4 },
+    { t: L5_DARK + 0.4, name: 'steam', strength: 1.0, dur: 0.6 },
+    { t: 5.7, name: 'sparks', at: core(139.7, 4.7, -5.6), normal: [-1, -0.6, 0.3], count: 12, scale: 1.2 },
+    // The strips come up, red.
+    { t: L5_STRIPS, name: 'hook', id: 'emergency' },
+    { t: L5_STRIPS, name: 'shake', trauma: 0.3 },
+    { t: L5_NAMED, name: 'steam', strength: 0.45, dur: 0.8 },
+    { t: L5_NOTICE, name: 'steam', strength: 0.9, dur: 0.8 },
+    { t: 21.6, name: 'sparks', at: core(139.2, 3.7, -0.9), normal: [-1, -0.8, 0], count: 12, scale: 1.4 },
+    { t: 21.6, name: 'shake', trauma: 0.3 },
+    // The door.
+    { t: L5_CAR, name: 'steam', strength: 0.7, dur: 0.2 },
+    { t: L5_SLAM - 0.16, name: 'hook', id: 'lift_slam' },
+    { t: L5_SLAM + 0.1, name: 'shake', trauma: 1.05 },
+    { t: L5_SLAM + 0.1, name: 'flash', color: '#ffb066', strength: 0.3, dur: 0.5, bloom: 0.8, vignette: 0.5 },
+    { t: L5_SLAM + 0.1, name: 'sparks', at: core(140.75, 0.12, -0.8), normal: [1, 0.8, 0.2], count: 18, scale: 1.6, dust: 4 },
+    { t: L5_SLAM + 0.1, name: 'sparks', at: core(140.75, 0.12, 0.8), normal: [1, 0.8, -0.2], count: 18, scale: 1.6, dust: 4 },
+    { t: L5_SLAM + 1.0, name: 'shake', trauma: 0.45 },
+    // The last strips go out over the two of them.
+    { t: 36.0, name: 'hook', id: 'lights_out' },
+    { t: 36.0, name: 'shake', trauma: 0.4 },
+    // The elevator, on its own supply: the one light that stays.
+    ...lampTrack(0, L5_END, [
+      [0, LIFT_LAMP],
+      [L5_DARK, null],
+      [L5_DARK + 0.35, { ...LIFT_LAMP, intensity: 40 }],
+      [L5_NAMED, { ...LIFT_LAMP, at: core(140.2, 2.5, 0.2), intensity: 44 }],
+      [L5_FACE, { at: core(138.0, 1.7, -2.3), color: '#ffc98e', intensity: 9, distance: 6 }],
+      [L5_BACK, { ...LIFT_LAMP, at: core(140.2, 2.5, 0.2), intensity: 52 }],
+      [L5_GARRICK, { at: core(143.6, 3.1, 0.3), color: '#ffc98e', intensity: 13, distance: 8 }],
+      [L5_CLOSE, { at: core(137.2, 2.1, -0.9), color: '#ffc98e', intensity: 18, distance: 8 }],
+      [L5_CAR, { at: core(143.4, 3.2, 0.2), color: '#ffc98e', intensity: 22, distance: 8 }],
+      [L5_LAST, null],
+    ]),
+    // Red: the alarm, then the emergency strips.
+    ...lampTrack(1, L5_END, [
+      [0, { at: core(136.6, 4.2, 4.4), color: '#ff4a1c', intensity: 60, distance: 14, shape: 'alarm' }],
+      [L5_DARK, null],
+      [L5_STRIPS, STRIP_LAMP],
+      [L5_NOTICE, { at: core(136.6, 3.4, -4.2), color: '#ff3418', intensity: 60, distance: 15, shape: 'alarm' }],
+      [L5_GARRICK, { at: core(133.0, 3.6, -3.4), color: '#ff3418', intensity: 48, distance: 12 }],
+      [L5_LAST, { at: core(137.2, 2.7, -5.4), color: '#ff3418', intensity: 34, distance: 11 }],
+      [36.0, null],
+    ]),
+    // Torches: Holt's, then those of Garrick's men behind him.
+    ...lampTrack(2, L5_END, [
+      [0, { at: core(130.2, 1.5, -0.4), to: core(137.4, 1.5, -0.6), color: '#dfeaff', intensity: 12, distance: 7 }],
+      [L5_DARK, null],
+      [L5_DARK + 0.6, { at: core(137.6, 1.5, -0.9), to: core(137.7, 1.4, -3.3), ease: 'in', color: '#dfeaff', intensity: 13, distance: 6 }],
+      [L5_FOUND + 1.0, { at: core(137.7, 1.4, -3.3), color: '#dfeaff', intensity: 13, distance: 6 }],
+      [L5_NAMED, { at: core(137.9, 1.35, -3.3), color: '#dfeaff', intensity: 10, distance: 5 }],
+      [L5_FACE, { at: core(137.5, 1.3, -4.9), color: '#dfeaff', intensity: 7, distance: 5 }],
+      [L5_KNEEL, { at: core(138.0, 1.1, -5.0), color: '#dfeaff', intensity: 6, distance: 5 }],
+      [L5_BACK, null],
+      [L5_GARRICK, { at: core(130.6, 1.7, 0.3), color: '#dfeaff', intensity: 70, distance: 13 }],
+      [L5_CLOSE, { at: core(132.2, 2.2, -1.3), color: '#dfeaff', intensity: 36, distance: 9 }],
+      [L5_CAR, { at: core(133.0, 1.9, 1.2), color: '#dfeaff', intensity: 44, distance: 11 }],
+      [L5_LAST, { at: core(136.9, 1.5, -1.2), color: '#dfeaff', intensity: 12, distance: 7 }],
+      [36.0, { at: core(136.9, 1.5, -1.2), color: '#dfeaff', intensity: 5, distance: 6 }],
+    ]),
+    // The vessel until it dies, then whatever edge light a shot needs.
+    ...lampTrack(3, L5_END, [
+      [0, { at: core(127.4, 2.6, 0), color: '#48e0e8', intensity: 90, distance: 18 }],
+      [L5_DARK, null],
+      [L5_NAMED, { at: core(138.0, 2.4, -7.4), color: '#ff3418', intensity: 14, distance: 7 }],
+      [L5_FACE, { at: core(139.2, 1.7, -5.6), color: '#ff3418', intensity: 6, distance: 4 }],
+      [L5_BACK, { at: core(138.6, 1.8, -6.4), color: '#ff3418', intensity: 8, distance: 6 }],
+      [L5_NOTICE, null],
+      [L5_CLOSE, { at: core(134.8, 2.6, 2.6), color: '#ff3418', intensity: 14, distance: 7 }],
+      [L5_CAR, null],
+    ]),
+  ],
+  titles: [
+    { t: 11.3, dur: 2.6, style: 'name', title: 'PVT. TEO MARSH', place: 'ASF 4TH CONTAINMENT COMPANY' },
+    { t: 34.7, dur: 2.2, style: 'sting', title: 'RECOVERY', place: 'THE TRANSIT SPINE' },
+  ],
+  // The door frame venting, a dead pipe over Marsh, and the haze on the deck.
+  steam: [
+    { x: L5_X + 139.1, y: 3.4, z: 2.9, dir: [-0.8, -0.6, -0.1], length: 2.8, size: 0.4, spread: 0.4, rate: 0.9, opacity: 0.2, color: '#ffd9b4' },
+    { x: L5_X + 139.1, y: 3.4, z: -2.9, dir: [-0.8, -0.6, -0.1], length: 2.6, size: 0.4, spread: 0.4, rate: 1.0, opacity: 0.16, color: '#ffd9b4' },
+    { x: L5_X + 139.4, y: 0.2, z: 1.2, dir: [-1, 0.06, 0.1], length: 5.0, size: 0.8, spread: 1.4, rate: 0.4, opacity: 0.16, color: '#ffc49a' },
+    { x: L5_X + 133.0, y: 0.2, z: 4.6, dir: [0.3, 0.05, -1], length: 6.0, size: 0.9, spread: 1.6, rate: 0.35, opacity: 0.14, color: '#b08a86' },
+    { x: L5_X + 139.6, y: 5.0, z: -7.2, dir: [-0.6, -0.9, 0.3], length: 3.6, size: 0.45, spread: 0.6, rate: 0.7, opacity: 0.14, color: '#c8d0d4' },
+    { x: L5_X + 140.9, y: 3.1, z: -1.8, dir: [1, -0.5, 0.4], length: 2.2, size: 0.32, spread: 0.3, rate: 1.1, opacity: 0.18, color: '#ffe6cc' },
+  ],
+};
+
+export const CUTSCENES = Object.freeze({ intro: INTRO, spotted: SPOTTED, sendoff: SENDOFF, outro: OUTRO, l2_outro: L2_OUTRO, l3_outro: L3_OUTRO, l5_outro: L5_OUTRO });
 /** Voice line ids a scene plays, for preloading. */
 export const sceneVoiceIds = ({ subtitles = [], voices = [] }) =>
   [...subtitles, ...voices].map((line) => line.voice).filter(Boolean);

@@ -49,7 +49,8 @@ THREE.ShaderChunk.fog_fragment = /* glsl */ `
     float shDist = length(shRay);
     vec3 shDir = shRay / max(shDist, 1e-3);
     float shRun = max(shDist - 4.0, 0.0);
-    // RECOVERY (x > 1560) is indoors under a real roof: thin dark haze, so its shadows stay black.
+    // RECOVERY (x > 1560) is indoors under a real roof and brings its own thin haze (recoveryLights.js): dark in
+    // 2650, warm in 2411. There fogDensity is per metre, not squared.
     float shIndoor = step(1560.0, cameraPosition.x);
     // Old Harbour (x 1000 to 1560) is open air: thinner, darker haze, so its lamps and shadows keep their contrast.
     float shOpen = step(1000.0, cameraPosition.x) * (1.0 - shIndoor);
@@ -66,16 +67,16 @@ THREE.ShaderChunk.fog_fragment = /* glsl */ `
       );
       shFire = max(shFire, 0.0) * exp(-0.22 * max(vFogWorld.y, 0.0)) * shOut * (1.0 - shOpen);
       shHaze = max(fogColor, mix(shCool, vec3(0.30, 0.115, 0.032), min(shFire * 1.25, 1.0)));
-      fogFactor = mix(fogFactor, min(1.0 - exp(-shRun * 0.0052), 0.24), shIndoor);
-      shHaze = mix(shHaze, vec3(0.017, 0.021, 0.025), shIndoor);
     } else {
       // Golden in-scatter toward the sun (matches the THEN key direction), cool blue depth away from it.
       float shSun = pow(max(dot(shDir, mix(vec3(-0.589, 0.700, -0.405), vec3(-0.714, 0.500, -0.491), shOpen)) * 0.5 + 0.5, 0.0), 3.0);
       float shOd = max(shDist - mix(7.0, 16.0, shOpen), 0.0) * (0.0022 + 0.0062 * shLow) * mix(1.0, 0.5, shOpen);
       fogFactor = min(1.0 - (1.0 - fogFactor) * exp(-shOd), mix(0.62, 0.42, shOpen));
       shHaze = mix(mix(vec3(0.20, 0.42, 0.80), vec3(0.24, 0.31, 0.44), shOpen), mix(vec3(1.05, 0.70, 0.38), vec3(0.98, 0.56, 0.25), shOpen), smoothstep(0.08, 0.62, shSun));
-      fogFactor = mix(fogFactor, min(1.0 - exp(-max(shDist - 6.0, 0.0) * 0.0056), 0.2), shIndoor);
-      shHaze = mix(shHaze, vec3(0.23, 0.145, 0.07), shIndoor);
+    }
+    if (shIndoor > 0.5) {
+      fogFactor = min(1.0 - exp(-shRun * fogDensity), 0.24);
+      shHaze = fogColor;
     }
   }
   gl_FragColor.rgb = mix( gl_FragColor.rgb, shHaze, fogFactor );
