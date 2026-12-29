@@ -557,7 +557,7 @@ async function blockade(browser) {
     sh.simulate({ weapon7: true }, 1.4);
     let shots = 0;
     for (; shots < 6 && list().find((v) => v.index === b.index)?.alive; shots++) {
-      sh.teleport(b.x - 12, 0, b.z, -Math.PI / 2, 0.06);
+      sh.teleport(b.x - 12, 0, b.z, -Math.PI / 2, Math.atan2(1 - 1.65, 12)); // the cross on the middle of the hull
       sh.simulate({ fire: true }, 1 / 60, 1 / 60, { renderNow: false });
       sh.simulate({}, 1.2);
     }
@@ -1008,7 +1008,7 @@ async function shots(browser) {
   await shoot('l6-2-spine-now.png', async () => {
     const sh = window.__sh;
     await sh.jump('transit:drive_a2');
-    const r = __drive((s) => s.jackal.x > 2700 && s.jackal.x < 2815 && s.jackal.speed > 18 && sh.timeline === 1, 20); // past the first missing span, back in 2650
+    const r = __drive((s) => s.jackal.x > 2800 && s.jackal.x < 2845 && s.jackal.speed > 18 && sh.timeline === 1, 20); // past the first missing span, back in 2650
     sh.simulate({ moveZ: 1 }, 0.05);
     return { ok: r.ok && sh.timeline === 1, ...__brief() };
   });
