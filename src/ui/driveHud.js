@@ -8,6 +8,8 @@ const STYLE = `
 #drive-hud { position: fixed; inset: 0; z-index: 12; pointer-events: none; user-select: none; -webkit-user-select: none; display: none;
   color: #eef2f5; font-family: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif; }
 #drive-hud.show { display: block; }
+/* The panels of the man on foot (health, armor, weapon) are away at the wheel. The crosshair stays: Okafor fires at it. */
+#hud.at-wheel .hud-vitals, #hud.at-wheel .hud-ammo { visibility: hidden; }
 #drive-hud .dh-dash { position: absolute; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%);
   width: 300px; display: grid; grid-template-columns: auto 1fr; column-gap: 16px; align-items: end; padding: 8px 16px 10px;
   background: linear-gradient(90deg, transparent, rgba(10, 12, 16, 0.62) 16%, rgba(10, 12, 16, 0.62) 84%, transparent); }
@@ -33,6 +35,10 @@ const STYLE = `
 #drive-hud .dh-call.now .dh-do, #drive-hud .dh-call.now .dh-what b { color: #ff6a50; }
 #drive-hud .dh-call.now .dh-left i { background: #ff6a50; }
 #drive-hud .dh-call.calm .dh-do { font-size: 38px; color: #eef2f5; }
+@media (min-width: 1200px) and (min-height: 521px) {
+  /* Beside the car, not over it, when there is room for that. */
+  #drive-hud .dh-dash { left: calc(50% + min(19vw, 330px)); }
+}
 @media (max-height: 520px) {
   #drive-hud .dh-dash { width: 238px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); padding: 5px 12px 7px; column-gap: 12px; }
   #drive-hud .dh-speed { min-width: 68px; }
@@ -103,6 +109,8 @@ export function createDriveHud({ container = document.body } = {}) {
     speed: q('.dh-speed b'), hull: q('.dh-hull'), hullBar: q('.dh-hull i'), boostBar: q('.dh-boost i'), gun: q('.dh-gun'),
   };
 
+  const onFoot = (on) => document.getElementById('hud')?.classList.toggle('at-wheel', !on);
+
   // The page is only touched where something changed.
   const last = {};
   const put = (key, value, write) => {
@@ -117,6 +125,7 @@ export function createDriveHud({ container = document.body } = {}) {
     root,
     setVisible(on) {
       root.classList.toggle('show', Boolean(on));
+      onFoot(!on);
     },
     /** `speed` in m/s, `integrity` 0..100, `boost` 0..1. */
     update({ speed = 0, integrity = 100, boost = 1, hazard = null, gunner = false } = {}) {
@@ -136,6 +145,7 @@ export function createDriveHud({ container = document.body } = {}) {
       put('calm', call.action !== 'SHIFT', (v) => el.call.classList.toggle('calm', v));
     },
     dispose() {
+      onFoot(true);
       root.remove();
       style.remove();
     },

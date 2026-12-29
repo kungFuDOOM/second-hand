@@ -1692,11 +1692,6 @@ export function createHud({
 
     unsubs.push(
       events.on('pickup', (ev) => {
-        if (ev?.kind === 'weapon') {
-          pushTimed(elPopups, `<b>${String(ev.name).toUpperCase()}</b>`, 'hud-popup is-ammo', POPUP_LIFE_MS * 1.6, 3);
-          syncDom();
-          return;
-        }
         if (ev?.kind === 'armor') {
           armorPickupTimer = ARMOR_PICKUP_FLASH;
           pushTimed(elPopups, `<b>+${Math.round(ev.amount)} ARMOR</b>`, 'hud-popup is-armor', POPUP_LIFE_MS, 3);
@@ -1717,6 +1712,7 @@ export function createHud({
           if (ev.carbine > 0) parts.push(`+${ev.carbine} DMR`);
           if (ev.rail > 0) parts.push(`+${ev.rail} RAIL`);
           if (ev.arc > 0) parts.push(`+${Math.round(ev.arc)} ARC`);
+          if (ev.launcher > 0) parts.push(`+${ev.launcher} 40MM`);
           const label = ev.restock
             ? 'AMMO RESTOCKED'
             : parts.length > 0
