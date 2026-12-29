@@ -234,9 +234,9 @@ export function createPoser(root) {
 
   let shown = null;
   return {
-    /** Goes to a pose over `seconds` (0: at once). False for a name it does not know. */
+    /** Goes to a pose, by name or as an object of the same shape, over `seconds` (0: at once). False for a name it does not know. */
     set(name, seconds = 0) {
-      const next = ACTOR_POSES[name];
+      const next = typeof name === 'string' ? ACTOR_POSES[name] : name;
       if (!next) return false;
       from = shown ?? next;
       to = next;
