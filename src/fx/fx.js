@@ -26,6 +26,9 @@ const ARC_FLASH_LIGHT = Object.freeze({ color: '#ffa060', intensity: 78, distanc
 const ARC_STRIKE_SECONDS = 0.12;
 const ARC_STRIKE_LIGHT = Object.freeze({ color: '#ffb488', intensity: 46, distance: 13 });
 const ARC_JUMP_LIGHT = Object.freeze({ color: '#b3b8ff', intensity: 58, distance: 14 });
+// The Breach-40: a big soft orange belch, more smoke than fire.
+const LAUNCHER_FLASH_DURATION = 0.07;
+const LAUNCHER_FLASH_LIGHT = Object.freeze({ color: '#ffa458', intensity: 52, distance: 15 });
 const ARC_HOT = [2.9, 0.95, 0.2];
 const ARC_COLD = [0.75, 0.85, 2.6];
 
@@ -768,13 +771,13 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
   /**
    * Computes an accurate world-space muzzle origin by projecting `viewmodel.muzzleAnchor`
    * from `vmCamera` local space into world `camera` space. The two passes use different FOVs, so
-   * the pistol's, rail rifle's and arc carbine's point is widened or narrowed to land on the same screen pixel in the world pass.
+   * the pistol's, rail rifle's, arc carbine's and launcher's point is widened or narrowed to land on the same screen pixel in the world pass.
    */
   function getWorldMuzzlePosition(out = _worldMuzzle) {
     if (viewmodel?.muzzleAnchor && camera) {
       viewmodel.muzzleAnchor.updateWorldMatrix(true, false);
       viewmodel.muzzleAnchor.getWorldPosition(_vmLocal);
-      if (vmCamera && (viewmodel.weaponId === 'pistol' || viewmodel.weaponId === 'rail' || viewmodel.weaponId === 'arc')) {
+      if (vmCamera && (viewmodel.weaponId === 'pistol' || viewmodel.weaponId === 'rail' || viewmodel.weaponId === 'arc' || viewmodel.weaponId === 'launcher')) {
         const k = Math.tan((camera.fov * Math.PI) / 360) / Math.tan((vmCamera.fov * Math.PI) / 360);
         _vmLocal.x *= k;
         _vmLocal.y *= k;
@@ -1043,10 +1046,11 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     // 1. Viewmodel muzzle flash sprite + borrowed pooled world point light + rising barrel smoke wisp.
     const isRail = weapon === 'rail';
     const isArc = weapon === 'arc';
+    const isLauncher = weapon === 'launcher';
     const muzzlePos = getWorldMuzzlePosition(_worldMuzzle);
     if (muzzle) {
-      flashSeconds = isRail ? RAIL_FLASH_DURATION : isArc ? ARC_FLASH_DURATION : MUZZLE_FLASH_DURATION;
-      flashLight = isRail ? RAIL_FLASH_LIGHT : isArc ? ARC_FLASH_LIGHT : null;
+      flashSeconds = isRail ? RAIL_FLASH_DURATION : isArc ? ARC_FLASH_DURATION : isLauncher ? LAUNCHER_FLASH_DURATION : MUZZLE_FLASH_DURATION;
+      flashLight = isRail ? RAIL_FLASH_LIGHT : isArc ? ARC_FLASH_LIGHT : isLauncher ? LAUNCHER_FLASH_LIGHT : null;
       railLight = isRail ? RAIL_LIGHT_DURATION : 0;
       strikeLight = 0;
       muzzleTimer = flashSeconds;
@@ -1059,6 +1063,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
       muzzleMat.opacity = 1.0;
       lighting?.setMuzzleFlashLight?.(muzzlePos, 1.0, flashLight);
       spawnMuzzleSmoke(bank, muzzlePos);
+      if (isLauncher) for (let i = 0; i < 3; i++) spawnMuzzleSmoke(bank, muzzlePos);
     }
 
     // 2. A rail burns one line down its whole path, an arc forks down it; the other guns send a tapered HDR tracer bolt.
