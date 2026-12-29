@@ -235,8 +235,8 @@ export const COVER = Object.freeze([
   cover('r7', THEN, 1730.0, 14.8, 1733.4, 15.8, 'bench', 0.95),
   cover('r8', THEN, 1723.0, 20.0, 1726.4, 21.0, 'bench', 0.95),
   cover('d1', NOW, 1731.0, -4.8, 1732.0, -2.2, 'barrier'),
-  cover('d2', NOW, 1738.0, 1.6, 1739.0, 4.2, 'barrier'),
-  cover('d3', NOW, 1746.0, -3.2, 1747.0, -0.6, 'barrier'),
+  cover('d2', NOW, 1738.0, 2.8, 1739.0, 5.4, 'barrier'),
+  cover('d3', NOW, 1746.0, -4.8, 1747.0, -2.2, 'barrier'),
   cover('d4', NOW, 1724.0, 3.6, 1725.0, 6.0, 'barrier'),
 ]);
 export const COVER_POINTS = Object.freeze(COVER.map((c) => Object.freeze({ id: `l6-cp-${c.id}`, timeline: c.timeline, x: c.maxX + 0.75, y: 0, z: (c.minZ + c.maxZ) / 2 })));

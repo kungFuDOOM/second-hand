@@ -3,6 +3,7 @@ import { isScrubberX, scrubberZoneFor } from '../world/scrubber/layout.js';
 import { isSpineX, spineZoneFor } from '../world/spine/layout.js';
 import { isOldHarbourX, oldHarbourZoneFor } from '../world/harbour/layout.js';
 import { isRecoveryX, recoveryZoneFor } from '../world/recovery/layout.js';
+import { isTransitX, transitZoneFor } from '../world/transit/layout.js';
 import { harbourZoneFor } from '../world/sealing/harbourWorks.js';
 import { PLAYER_TUNING } from '../player/player.js';
 
@@ -41,6 +42,7 @@ export function createDebugHook({
   onLoadMission = null,
   onJump = null,
   simulate,
+  getTransit = null,
   onTeleport = null,
   onFire,
   onReload,
@@ -221,7 +223,7 @@ export function createDebugHook({
     },
 
     /**
-     * Mission loader: jump('sendoff' | 'outro' | 'l1-end' | 'l2-outro' | 'l3-outro' | 'l5-outro' | 'scrubber' | 'scrubber:core_fight' | 'spine:shaft_climb' | 'harbour:sluice_gate' | 'recovery:core_hold').
+     * Mission loader: jump('sendoff' | 'outro' | 'l1-end' | 'l2-outro' | 'l3-outro' | 'l5-outro' | 'l6-outro' | 'scrubber' | 'scrubber:core_fight' | 'spine:shaft_climb' | 'harbour:sluice_gate' | 'recovery:core_hold' | 'transit:drive_a1').
      * mission.load(id, { fresh }) swaps missions the way the title and the end card do.
      */
     jump: (target) => (onJump ? onJump(target) : { ok: false, reason: 'Jump unavailable' }),
@@ -480,7 +482,9 @@ export function createDebugHook({
       const lightRig = getLighting ? getLighting() : null;
       if (lightRig?.setZone) {
         const zone =
-          isRecoveryX(player.pos.x)
+          isTransitX(player.pos.x)
+            ? transitZoneFor(player.pos.x)
+            : isRecoveryX(player.pos.x)
             ? recoveryZoneFor(player.pos.x)
             : isOldHarbourX(player.pos.x)
             ? oldHarbourZoneFor(player.pos.x)
@@ -512,6 +516,27 @@ export function createDebugHook({
         return { ok: false, reason: 'Simulation driver unavailable' };
       }
       return simulate(cmd, seconds, stepDt, options);
+    },
+
+    /**
+     * Level 6: drives the Jackal by itself for `seconds`, reading the road like a player would (vehicle/autodriver.js).
+     * Stops early once `until(missionState)` holds. `boost`: use it on the straights.
+     */
+    autodrive({ seconds = 5, stepDt = 1 / 60, boost = false, until = null, renderNow = true } = {}) {
+      const mission = getMission ? getMission() : null;
+      const systems = getTransit ? getTransit() : null;
+      if (!systems?.autodrive || !mission?.driving) return { ok: false, reason: 'Not at the wheel' };
+      const memory = {};
+      let left = seconds;
+      let done = false;
+      while (left > 0 && mission.driving && !done) {
+        const step = Math.min(0.25, left);
+        simulate(() => systems.autodrive(mission.driveView, memory, { boost }), step, stepDt, { renderNow: false });
+        left -= step;
+        done = Boolean(until?.(mission.getState()));
+      }
+      if (renderNow) post.render(1 / 60);
+      return { ok: true, done, seconds: seconds - left, state: mission.getState() };
     },
 
     /**

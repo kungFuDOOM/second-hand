@@ -41,6 +41,7 @@ export const ACTIONS = Object.freeze([
   'weapon4',
   'weapon5',
   'weapon6',
+  'weapon7',
   'weaponNext',
   'weaponPrev',
   'weaponLast',
@@ -65,6 +66,7 @@ const KEY_TO_ACTION = {
   Digit4: 'weapon4',
   Digit5: 'weapon5',
   Digit6: 'weapon6',
+  Digit7: 'weapon7',
   KeyX: 'weaponLast', // Q is SHIFT
   Escape: 'pause',
 };
@@ -127,7 +129,7 @@ const DEVICE_PROMPTS = Object.freeze({
     cta: 'CLICK TO PLAY',
     status: 'Pointer lock required for first-person look',
     controls:
-      'WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | 1-6 or Wheel Weapon | X Last Weapon | F Inspect | Space Jump | Shift Sprint | C Crouch | V Melee | E Use | Esc Pause',
+      'WASD Move | Mouse Look | LMB Fire | RMB Aim | Q Shift | R Reload | 1-7 or Wheel Weapon | X Last Weapon | F Inspect | Space Jump | Shift Sprint | C Crouch | V Melee | E Use | Esc Pause',
     shiftPrompt: 'SHIFT: Q',
     hints: Object.freeze({
       move: 'WASD to move, mouse to look',
@@ -828,6 +830,11 @@ export function createInput({
 
     get isTouchDevice() {
       return isTouchDevice;
+    },
+
+    /** At the wheel the phone's buttons change to the driving set: FIRE, SHIFT, USE and BRAKE. */
+    setDriving(on) {
+      touchControls.setDriving(on);
     },
 
     /** Shows the touch USE button while something in reach can be used. */

@@ -42,7 +42,7 @@ const isTestMode = params.get('test') === '1';
 const isProfileMode = params.get('profile') === '1';
 const isFpsMode = params.get('fps') === '1';
 const missionParam = params.get('mission');
-const MISSION_IDS = ['sealing', 'scrubber', 'spine', 'harbour', 'recovery'];
+const MISSION_IDS = ['sealing', 'scrubber', 'spine', 'harbour', 'recovery', 'transit'];
 const MISSION_STORAGE_KEY = 'sh-mission'; // last mission played, so a reload comes back to it
 const isSandboxMode = params.get('sandbox') === '1';
 // Cutscenes: off in ?test=1 sandbox runs unless ?cutscenes=1, and off everywhere with ?nocutscenes=1.
@@ -124,8 +124,8 @@ const vmCamera = new THREE.PerspectiveCamera(
 );
 
 // Runtime world references populated during async boot().
-let level = null; // the world being played: levels.sealing (Merrow), levels.scrubber, levels.spine, levels.harbour or levels.recovery
-const levels = { sealing: null, scrubber: null, spine: null, harbour: null, recovery: null };
+let level = null; // the world being played: levels.sealing (Merrow), levels.scrubber, levels.spine, levels.harbour, levels.recovery or levels.transit
+const levels = { sealing: null, scrubber: null, spine: null, harbour: null, recovery: null, transit: null };
 let dressing = null;
 let lighting = null;
 let atmosphere = null;
@@ -137,9 +137,10 @@ let fx = null;
 let hud = null;
 let fpsOverlay = null;
 let mission = null; // the active one of `missions`
-const missions = { sealing: null, scrubber: null, spine: null, harbour: null, recovery: null };
+const missions = { sealing: null, scrubber: null, spine: null, harbour: null, recovery: null, transit: null };
 let sceneFx = null;
 let recoveryFx = null; // level 5's own particles
+let transit = null; // level 6's own systems: { fx, audio, jackal, pursuit, driveHud, autodrive }
 let cine = null;
 let activeCollision = null;
 
@@ -324,6 +325,8 @@ function enterLevel(id) {
   levels.harbour?.setVisible(id === 'harbour');
   levels.recovery?.setVisible(id === 'recovery');
   recoveryFx?.setVisible(id === 'recovery');
+  levels.transit?.setVisible(id === 'transit');
+  transit?.fx.setVisible(id === 'transit');
   dressing?.setAway(inMerrow ? null : next.fogVolumes, next.fogLook ?? null);
   post.setLook(next.postLook ?? null);
   if (atmosphere) atmosphere.group.visible = inMerrow;
@@ -426,12 +429,74 @@ function disposeWorld(id) {
     recoveryFx?.dispose?.();
     recoveryFx = null;
   }
+  if (id === 'transit') disposeTransit();
+  missions[id]?.dispose?.();
   missions[id] = null;
   if (loadedWorldId === id) loadedWorldId = null;
   if (level && levels[id] == null) {
     level = null;
     activeCollision = null;
   }
+}
+
+/** Everything level 6 brought along besides its world: nothing of it stays behind in the other missions. */
+function disposeTransit() {
+  if (!transit) return;
+  const { fx: transitFx, audio: transitAudio, jackal, pursuit, driveHud } = transit;
+  transit = null;
+  weapon.setExtraTargets?.(null);
+  shift.setVehicleSolver(null);
+  shift.setSurge(null);
+  input.setDriving(false);
+  for (const part of [pursuit, jackal, transitFx, transitAudio, driveHud]) part?.dispose?.();
+  viewmodel?.unloadLauncher?.();
+  vmScene.visible = true;
+}
+
+/** Level 6: the world, the Jackal, the pursuit, the Breach-40 and the drive's own sound, particles and HUD. */
+async function buildTransit(kit) {
+  const [{ buildTransitLevel }, { createTransitMission }, { createTransitFx }, { createTransitAudio }, { createJackalModel }, { createInterceptorModel }, { createPursuit }, { createDriveHud }, { autodrive }] = await Promise.all([
+    import('./world/transit/transitLevel.js'),
+    import('./mission/transit.js'),
+    import('./fx/transitFx.js'),
+    import('./fx/transitAudio.js'),
+    import('./vehicle/jackalModel.js'),
+    import('./vehicle/interceptorModel.js'),
+    import('./combat/pursuit.js'),
+    import('./ui/driveHud.js'),
+    import('./vehicle/autodriver.js'),
+    viewmodel.loadLauncher(),
+  ]);
+  await yieldFrame();
+  loading.setProgress(0.5, 'Laying the Transit Spine...');
+  const { quality } = settings;
+  levels.transit = buildTransitLevel({ scene, kit, quality, settings });
+  await yieldFrame();
+  loading.setProgress(0.57, 'Fuelling the Jackal...');
+  const transitFx = createTransitFx({ scene, settings });
+  transitFx.setVisible(false);
+  const transitAudio = createTransitAudio({ audio, settings });
+  const jackal = createJackalModel({ quality, settings, acquireActor: enemies.acquireActor, releaseActor: enemies.releaseActor });
+  scene.add(jackal.group);
+  const pursuit = createPursuit({
+    scene, settings, fx, audio, transitAudio, transitFx, events, cameraRig,
+    createModel: () => createInterceptorModel({ quality, settings }),
+    getTimeline: () => appState.timeline,
+  });
+  weapon.setExtraTargets?.(pursuit);
+  const driveHud = createDriveHud({ container: hudContainer });
+  transit = { fx: transitFx, audio: transitAudio, jackal, pursuit, driveHud, autodrive };
+  missions.transit = createTransitMission({
+    ...missionDeps(), cutscenes: cine, level: levels.transit, transitFx, transitAudio, jackalModel: jackal, pursuit, driveHud, camera, settings,
+  });
+}
+
+/** Warmup: level 6's own systems on screen for a frame, so their programs compile behind the loading card. */
+function warmTransit(visible) {
+  if (!transit) return;
+  transit.fx.setWarmupVisible(visible, camera);
+  transit.jackal.setWarmupVisible(visible, camera);
+  transit.pursuit.setWarmupVisible(visible, camera);
 }
 
 async function buildMissionWorld(id) {
@@ -554,6 +619,9 @@ async function buildMissionWorld(id) {
     recoveryFx = createRecoveryFx({ scene, settings });
     recoveryFx.setVisible(false);
     missions.recovery = createRecoveryMission({ ...missionDeps(), cutscenes: cine, level: levels.recovery, recoveryFx });
+  } else if (id === 'transit') {
+    loading.setProgress(0.45, 'Building the Transit Spine...');
+    await buildTransit(kit);
   }
   loadedWorldId = id;
   return levels[id];
@@ -611,6 +679,7 @@ async function warmMission(id) {
       sceneFx?.setWarmupVisible(true);
       levels[id]?.setWarmupVisible?.(true);
       if (id === 'recovery') recoveryFx?.setWarmupVisible(true, camera);
+      warmTransit(true);
       post.uniforms.uFlash.value = 0.12;
       post.uniforms.uSweepIntensity.value = 0.5;
       post.uniforms.uSweepProgress.value = 0.5;
@@ -637,6 +706,7 @@ async function warmMission(id) {
       sceneFx?.setWarmupVisible(false);
       levels[id]?.setWarmupVisible?.(false);
       if (id === 'recovery') recoveryFx?.setWarmupVisible(false, camera);
+      warmTransit(false);
       post.uniforms.uFlash.value = 0.0;
       post.uniforms.uSweepIntensity.value = 0.0;
       post.uniforms.uSweepProgress.value = 0.0;
@@ -664,6 +734,10 @@ async function warmMission(id) {
       const { RECOVERY_ZONES } = await import('./world/recovery/layout.js');
       views = RECOVERY_ZONES.flatMap((zone) => [[1, zone], [0, zone]]);
     }
+    if (id === 'transit') {
+      const { TRANSIT_ZONES } = await import('./world/transit/layout.js');
+      views = TRANSIT_ZONES.flatMap((zone) => [[1, zone], [0, zone]]);
+    }
     const { x, y, z } = levels[id].spawn;
     enterLevel(id);
     levels[id].setWarmupVisible?.(true);
@@ -671,6 +745,7 @@ async function warmMission(id) {
     camera.position.set(x, y + 1.6, z);
     camera.rotation.set(0, -Math.PI / 2, 0);
     camera.updateMatrixWorld(true);
+    warmTransit(true);
     const zones = views.length ? views : [[1, lighting.zone], [0, lighting.zone]];
     for (const [t, shadowZone] of zones) {
       if (shadowZone) lighting.setZone(shadowZone);
@@ -682,6 +757,7 @@ async function warmMission(id) {
     }
     levels[id].setWarmupVisible?.(false);
     if (id === 'recovery') recoveryFx?.setWarmupVisible(false, camera);
+    warmTransit(false);
   }
 
   post.resetTemporalHistory();
@@ -748,7 +824,7 @@ async function startMission(id, { fresh = false, useSavedCheckpoint = true, rend
 }
 
 /** What the 2411 clock reads, where it is not the day of the Sealing. */
-const THEN_DATES = { spine: '1 OCT 2411', harbour: '19 OCT 2411', recovery: '4 OCT 2411' };
+const THEN_DATES = { spine: '1 OCT 2411', harbour: '19 OCT 2411', recovery: '4 OCT 2411', transit: '6 OCT 2411' };
 
 const MISSION_VOICES = {
   sealing: [...sceneVoiceIds(CUTSCENES.sendoff), ...sceneVoiceIds(CUTSCENES.outro)],
@@ -756,6 +832,7 @@ const MISSION_VOICES = {
   spine: ['l3_wren_intro', 'l3_wren_shaft', 'l3_voss_spine', 'l3_wren_spillway', 'l3_wren_crown', 'l3_wren_extract', ...sceneVoiceIds(CUTSCENES.l3_outro)],
   harbour: ['l4_wren_intro', 'l4_wren_rail', 'l4_wren_docks', 'l4_voss_harbour', 'l4_wren_lock', 'l4_wren_sluice', 'l4_wren_drain', 'l4_garrick_breach', 'l4_wren_extract'],
   recovery: ['l5_wren_intro', 'l5_sato_lab', 'l5_wren_kestrel', 'l5_garrick_tethers', 'l5_okafor_followed', 'l5_okafor_snap', 'l5_brandt_steam', 'l5_brandt_lock', 'l5_sato_core', 'l5_log_transit', 'l5_sato_redacted', 'l5_garrick_hold', 'l5_wren_blackout', 'l5_sato_copied', 'l5_okafor_lift', ...sceneVoiceIds(CUTSCENES.l5_outro)],
+  transit: sceneVoiceIds(CUTSCENES.l6_outro), // the mission preloads its own radio lines (transitLines.js)
 };
 
 const END_CARDS = {
@@ -806,8 +883,19 @@ const END_CARDS = {
   recovery: {
     kicker: 'Merrow Arc / Mission 5',
     title: 'RECOVERY',
+    nextTitle: 'NEXT SHIFT',
+    nextText: 'The LONGCASE files are out. So is the power, on every tier. The Transit Spine is the only way still open.',
+    actions: [
+      { id: 'next', label: 'Next shift: Transit Spine' },
+      { id: 'replay', label: 'Replay' },
+      { id: 'select', label: 'Mission select' },
+    ],
+  },
+  transit: {
+    kicker: 'Merrow Arc / Mission 6',
+    title: 'TRANSIT SPINE',
     nextTitle: 'TO BE CONTINUED',
-    nextText: 'The LONGCASE files are out. So is the power, on every tier. The Transit Spine is the only thing still moving.',
+    nextText: 'Nell Pryce has the door open at Block 17. Okafor came through with Holt, and neither of them can say why.',
     actions: [
       { id: 'replay', label: 'Replay' },
       { id: 'select', label: 'Mission select' },
@@ -1034,6 +1122,7 @@ function applyTimelineSwap(timeline) {
     viewmodel.setTimeline(next);
   }
   recoveryFx?.setTimeline(next);
+  transit?.fx.setTimeline(next);
 
   post.resetTemporalHistory();
   return next;
@@ -1111,6 +1200,11 @@ hud = createHud({
   },
 });
 
+function setTransitQuality(tier) {
+  levels.transit?.setQuality(tier);
+  for (const part of [transit?.fx, transit?.jackal, transit?.pursuit]) part?.setQuality?.(tier);
+}
+
 // Sync shadow map size, atmosphere, and texture tier whenever quality changes via HUD settings, Auto governor, or debug API.
 settings.onChange((state, changedKey) => {
   if (changedKey === 'quality') {
@@ -1122,6 +1216,7 @@ settings.onChange((state, changedKey) => {
     levels.harbour?.setQuality(state.quality);
     levels.recovery?.setQuality(state.quality);
     recoveryFx?.setQuality(state.quality);
+    setTransitQuality(state.quality);
     levels.sealing?.extensions?.['sealing-pod']?.setQuality(state.quality);
     enemies?.setQuality?.(state.quality);
     viewmodel?.setQuality(state.quality);
@@ -1196,7 +1291,10 @@ function resolveShiftStage(dt, cmd) {
 
 function tickPlayerStage(dt, cmd) {
   if (!activeCollision) return;
-  player.tick(dt, player.dead || cine?.isActive ? null : cmd, activeCollision, playerTickHelpers);
+  const playerCmd = player.dead || cine?.isActive ? null : cmd;
+  // Level 6: at the wheel the Jackal moves Holt, and holds still behind the pause overlay and in cutscenes.
+  if (mission?.driving) mission.tickDriving(!cine?.isActive && (appState.playing || appState.testMode) ? dt : 0, playerCmd, playerTickHelpers);
+  else player.tick(dt, playerCmd, activeCollision, playerTickHelpers);
   if (player.readyToRespawn) {
     respawnPlayer();
   }
@@ -1205,7 +1303,7 @@ function tickPlayerStage(dt, cmd) {
 function tickCombatStage(dt, cmd) {
   // Player weapon responsiveness stays on real dt; world actors/targets use global timeScale.
   const cineActive = Boolean(cine?.isActive);
-  weapon.tick(dt, player.dead || cineActive ? null : cmd);
+  weapon.tick(dt, player.dead || cineActive || mission?.driving ? null : cmd);
   // The world holds still behind the title and pause overlay, so nobody is shot before pressing play.
   // Cutscenes freeze enemies, AI and mission timers the same way.
   const worldDt = !cineActive && (appState.playing || appState.testMode) ? time.scaleDt(dt) : 0;
@@ -1226,6 +1324,11 @@ function tickCombatStage(dt, cmd) {
 function tickPresentationStage(dt, cmd) {
   const worldDt = time.scaleDt(dt);
   cameraRig.tick(dt, player);
+  if (transit) {
+    // The chase camera; it blends out by itself when Holt gets off. Hands and gun wait until he is on foot.
+    if (!cine?.isActive) vmScene.visible = !mission?.driving;
+    mission?.applyCamera?.(dt, camera);
+  }
   // Cutscene director owns the camera while a scene plays (and blends it back afterwards).
   if (cine) {
     cine.tick(dt);
@@ -1246,11 +1349,11 @@ function tickPresentationStage(dt, cmd) {
 
   if (viewmodel) {
     const cineActive = Boolean(cine?.isActive);
-    if (!player.dead && !cineActive && cmd?.meleePressed) {
+    if (!player.dead && !cineActive && !mission?.driving && cmd?.meleePressed) {
       viewmodel.playMelee();
     }
     if (cineActive) viewmodel.cancelInspect('cinematic');
-    viewmodel.tick(dt, player, player.dead || cineActive ? null : cmd, {
+    viewmodel.tick(dt, player, player.dead || cineActive || mission?.driving ? null : cmd, {
       hitstopFrozen: time.isHitstop,
       bobPhase: cameraRig.bobPhase,
     });
@@ -1272,6 +1375,10 @@ function tickPresentationStage(dt, cmd) {
     atmosphere.tick(worldDt);
   }
   if (level && level === levels.recovery) recoveryFx?.tick(worldDt, camera);
+  if (transit) {
+    transit.fx.tick(worldDt, camera);
+    transit.audio.tick(dt);
+  }
   dressing?.tick(worldDt, { timeline: appState.timeline });
   cine?.lateTick();
   post.tickEffects(dt);
@@ -1387,6 +1494,7 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60, options = {}) {
         if (raw.weapon4 && raw.weapon4Pressed !== false) scratchCmd.weapon4Pressed = true;
         if (raw.weapon5 && raw.weapon5Pressed !== false) scratchCmd.weapon5Pressed = true;
         if (raw.weapon6 && raw.weapon6Pressed !== false) scratchCmd.weapon6Pressed = true;
+        if (raw.weapon7 && raw.weapon7Pressed !== false) scratchCmd.weapon7Pressed = true;
         if (raw.weaponNext && raw.weaponNextPressed !== false) scratchCmd.weaponNextPressed = true;
         if (raw.weaponPrev && raw.weaponPrevPressed !== false) scratchCmd.weaponPrevPressed = true;
         if (raw.weaponLast && raw.weaponLastPressed !== false) scratchCmd.weaponLastPressed = true;
@@ -1397,6 +1505,7 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60, options = {}) {
         scratchCmd.weapon4Pressed = false;
         scratchCmd.weapon5Pressed = false;
         scratchCmd.weapon6Pressed = false;
+        scratchCmd.weapon7Pressed = false;
         scratchCmd.weaponNextPressed = false;
         scratchCmd.weaponPrevPressed = false;
         scratchCmd.weaponLastPressed = false;
@@ -1539,6 +1648,7 @@ createDebugHook({
   onLoadMission: startMission,
   onJump: jumpTo,
   simulate,
+  getTransit: () => transit,
   onTeleport() {
     syncSealedView();
     lighting?.invalidateShadows?.();
@@ -1626,6 +1736,7 @@ createDebugHook({
     levels.harbour?.setQuality(tier);
     levels.recovery?.setQuality(tier);
     recoveryFx?.setQuality(tier);
+    setTransitQuality(tier);
     levels.sealing?.extensions?.['sealing-pod']?.setQuality(tier);
     enemies?.setQuality?.(tier);
     viewmodel?.setQuality(tier);
@@ -1697,7 +1808,7 @@ function touchedInside(button) {
 
 // Mission choice on the title and pause overlay. Mouse: click a mission to choose it, click it again (or
 // anywhere else) to play. Touch: tapping a mission only ever chooses it; PLAY or anywhere else plays.
-// Keys: arrows, or 1 to 5, then Enter. Pad: d-pad, then any button.
+// Keys: arrows, or 1 to 6, then Enter. Pad: d-pad, then any button.
 function stepMission(delta, { focus = false } = {}) {
   const i = Math.max(0, Math.min(MISSION_IDS.length - 1, MISSION_IDS.indexOf(missionPick.selected) + delta));
   selectMission(MISSION_IDS[i]);
@@ -1752,12 +1863,14 @@ const LATER_ENDINGS = {
   'l2-outro': { mission: 'scrubber', step: 'relay_airlock', scene: 'l2_outro', at: [508, 0, 0] },
   'l3-outro': { mission: 'spine', step: 'crown_lift', scene: 'l3_outro', at: [933, 18.4, 0] },
   'l5-outro': { mission: 'recovery', step: 'core_escape', scene: 'l5_outro', at: [1743, 0, 0] },
+  'l6-outro': { mission: 'transit', step: 'overlook', scene: 'l6_outro', drive: true },
 };
 
 /**
  * Debug jump (window.__sh.jump, scripts): 'sendoff', 'outro' and 'l1-end' run level 1's ending through the
- * real mission flow, 'l2-outro', 'l3-outro' and 'l5-outro' the endings of levels 2, 3 and 5, 'scrubber' or 'scrubber:<step>' loads level 2,
- * 'spine:<step>' level 3, 'harbour:<step>' level 4, 'recovery:<step>' level 5, 'sealing:<step>' level 1.
+ * real mission flow, 'l2-outro', 'l3-outro', 'l5-outro' and 'l6-outro' the endings of levels 2, 3, 5 and 6, 'scrubber' or 'scrubber:<step>' loads level 2,
+ * 'spine:<step>' level 3, 'harbour:<step>' level 4, 'recovery:<step>' level 5, 'transit:<step>' level 6,
+ * 'sealing:<step>' level 1.
  */
 function jumpMissionId(target) {
   const [id] = String(target).split(':');
@@ -1788,8 +1901,12 @@ function jumpNow(target) {
     run.full = false;
     cine.setEnabled(true);
     mission.skipTo(ending.step, { renderNow: false });
-    player.teleport(...ending.at, -Math.PI / 2, 0, activeCollision);
-    cameraRig.snap(player);
+    if (ending.drive) {
+      mission.completeStep({ renderNow: false }); // rolls the Jackal onto the overlook
+    } else {
+      player.teleport(...ending.at, -Math.PI / 2, 0, activeCollision);
+      cameraRig.snap(player);
+    }
     simulate({}, 1 / 60, 1 / 60, { renderNow: false }); // standing in the lift: the mission starts the scene
     return { ok: cine.getState().current === ending.scene, state: mission.getState(), cinematics: cine.getState() };
   }

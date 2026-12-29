@@ -275,4 +275,4 @@ export const mistFloorFor = () => 0;
 /** Below this Holt has gone into the trench. */
 export const FALL_LIMIT = -3.2;
 
-export const isRecoveryX = (x) => x > ORIGIN_X - 40;
+export const isRecoveryX = (x) => x > ORIGIN_X - 40 && x < ORIGIN_X + 260;

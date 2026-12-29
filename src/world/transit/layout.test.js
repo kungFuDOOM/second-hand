@@ -82,6 +82,10 @@ test('the ramp leads to the broken span and the next hazard is found from anywhe
   assert.equal(nextHazard(NOW, ORIGIN_X + 1750, new Set(['main'])).id, 'g3');
 });
 
+test('the middle lane past the gate barriers is wide enough for the Jackal', () => {
+  for (const c of COVER.filter((k) => k.kind === 'barrier' && k.minZ < DECK_HALF)) assert.ok(c.minZ >= CAR.half + 0.8 || c.maxZ <= -CAR.half - 0.8, c.id);
+});
+
 test('ids are unique, everything is on the deck and every zone is used', () => {
   const ids = [...SOLIDS, ...GAPS, ...COVER, ...TRAFFIC].map((s) => s.id);
   assert.equal(new Set(ids).size, ids.length);

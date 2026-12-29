@@ -32,6 +32,7 @@ const RELOAD_SECONDS = Object.freeze({
   rail: { tac: 2.0, empty: 2.86 },
   carbine: { tac: 1.85, empty: 2.35 },
   arc: { tac: 1.86, empty: 2.78 },
+  launcher: { tac: 2.6, empty: 3.1 },
 });
 /** How long the reload in progress takes. The shotgun's depends on how many shells go in. */
 function reloadSeconds(id, wasEmpty, shells) {
@@ -46,6 +47,7 @@ const UNLOCK_NOTES = Object.freeze({
   carbine: 'Marksman carbine. One round to the head drops a trooper.',
   rail: 'Rail rifle. One press charges it, then it sends three.',
   arc: 'Arc carbine. Slow and heavy, and each hit jumps to the next man close by.',
+  launcher: 'Grenade launcher. Six shells, wide blast. Made for armor and vehicles.',
 });
 const RIFLE_ICON =
   '<svg class="feed-gun" viewBox="0 0 40 14" aria-hidden="true"><path d="M0 5h9l2-2h8V1h5v2h7v2h9v2h-9v1h-6l1 5h-4l-2-5h-3l-2 4h-4l1-4H9L2 11H0z"/></svg>';

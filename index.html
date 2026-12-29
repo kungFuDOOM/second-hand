@@ -1981,7 +1981,7 @@
         flex-direction: column;
         align-items: flex-start;
         gap: 3px;
-        width: clamp(118px, 17.6vw, 224px);
+        width: clamp(96px, 14.6vw, 224px);
         min-height: 56px;
         padding: 9px 14px 10px;
         border: 1px solid rgba(199, 207, 214, 0.28);
@@ -2312,6 +2312,31 @@
         display: flex;
       }
 
+      /* At the wheel (level 6): only what a driver needs, with SHIFT under the thumb. */
+      .touch-controls.driving .touch-btn-aim,
+      .touch-controls.driving .touch-btn-crouch,
+      .touch-controls.driving .touch-btn-reload,
+      .touch-controls.driving .touch-btn-swap,
+      .touch-controls.driving .touch-btn-lfire {
+        display: none;
+      }
+
+      .touch-controls.driving .touch-btn-shift {
+        width: 84px;
+        height: 84px;
+        right: calc(env(safe-area-inset-right, 0px) + 216px);
+        bottom: calc(env(safe-area-inset-bottom, 0px) + 78px);
+      }
+
+      .touch-controls.driving .touch-btn-jump {
+        width: 62px;
+        height: 62px;
+        right: calc(env(safe-area-inset-right, 0px) + 14px);
+        bottom: calc(env(safe-area-inset-bottom, 0px) + 86px);
+        font: 800 13px "Barlow Condensed", "Arial Narrow", Arial, sans-serif;
+        letter-spacing: 0.08em;
+      }
+
       .touch-btn-small {
         width: 40px;
         height: 40px;
@@ -2382,9 +2407,12 @@
         <button type="button" class="mission-option" role="radio" data-mission="recovery" aria-checked="false">
           <span>Mission 5</span><b>Recovery</b><small data-progress>Not cleared</small>
         </button>
+        <button type="button" class="mission-option" role="radio" data-mission="transit" aria-checked="false">
+          <span>Mission 6</span><b>Transit Spine</b><small data-progress>Not cleared</small>
+        </button>
       </div>
       <div id="campaign-progress" class="campaign-progress" aria-label="Campaign progress">
-        <span>Campaign</span><span class="campaign-pips"><i></i><i></i><i></i><i></i><i></i></span><b id="campaign-count">0 / 5</b>
+        <span>Campaign</span><span class="campaign-pips"><i></i><i></i><i></i><i></i><i></i><i></i></span><b id="campaign-count">0 / 6</b>
       </div>
       <div id="play-cta" class="play-cta">CLICK TO PLAY</div>
       <div id="play-status" class="overlay-status">Pointer lock required for first-person look</div>
