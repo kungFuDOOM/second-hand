@@ -330,6 +330,8 @@ function enterLevel(id) {
   dressing?.setAway(inMerrow ? null : next.fogVolumes, next.fogLook ?? null);
   post.setLook(next.postLook ?? null);
   if (atmosphere) atmosphere.group.visible = inMerrow;
+  // The spine has its own sky, farther out: the shared dome would stand in front of its water and boats.
+  if (lighting) lighting.skyDome.visible = id !== 'transit';
   activeCollision = appState.timeline === 0 ? level.collision.then : level.collision.now;
   lighting?.invalidateShadows?.();
 }

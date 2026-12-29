@@ -37,8 +37,8 @@ const END = `
   #include <colorspace_fragment>`;
 
 const THEN_FRAG = `
-uniform float uTime, uHigh;
-uniform vec3 uFog, uSun;
+uniform float uTime, uHigh, uDensity;
+uniform vec3 uFog, uSun, uEye, uSeaLow, uSeaHigh; // uEye: from the shore line, the sea and the middle of the road
 varying vec3 vDir;
 ${NOISE}
 ${HAZE}
@@ -65,12 +65,22 @@ void main() {
   float a = atan(d.z, d.x);
   float far = 0.035 + 0.075 * ridge(a, 2.0, 0.05);
   float near = 0.012 + 0.05 * ridge(a + 4.0, 9.0, 0.12);
-  c = mix(c, mix(haze, vec3(0.34, 0.33, 0.38), 0.30), smoothstep(far + 0.003, far - 0.003, d.y));
+  c = mix(c, mix(haze, vec3(0.30, 0.31, 0.38), 0.42), smoothstep(far + 0.003, far - 0.003, d.y));
   float hill = smoothstep(near + 0.0025, near - 0.0025, d.y);
-  c = mix(c, mix(haze, vec3(0.22, 0.19, 0.18), 0.42), hill);
+  c = mix(c, mix(haze, vec3(0.17, 0.165, 0.17), 0.58), hill);
   vec2 cell = vec2(floor(a * 420.0), floor(d.y * 480.0));
-  c += vec3(1.0, 0.66, 0.3) * step(0.93, h21(cell)) * hill * step(0.004, d.y) * 0.32;
+  c += vec3(1.0, 0.66, 0.3) * step(0.965, h21(cell)) * hill * step(0.004, d.y) * 0.2;
   c = mix(haze, c, smoothstep(-0.004, 0.012, d.y));
+  // The harbour goes on past the edge of the water mesh, out to the foot of the hills.
+  if (d.y < -0.0005) {
+    float t = uEye.y / -d.y;
+    vec2 at = uEye.xz + d.xz * t;
+    float sea = max(smoothstep(0.0, 3.0, at.x), smoothstep(-46.0, -49.0, at.y));
+    float wind = vn(vec2(a * 34.0, log(t) * 9.0 - uTime * 0.05)) * 0.65 + vn(vec2(a * 150.0, log(t) * 46.0 - uTime * 0.2)) * 0.35;
+    vec3 w = mix(uSeaLow, uSeaHigh, 0.18) * (0.62 + 0.62 * wind);
+    float f = min(1.0 - exp(-uDensity * uDensity * t * t), 0.74);
+    c = mix(c, mix(w, haze, f), sea * smoothstep(-0.0005, -0.004, d.y));
+  }
   gl_FragColor = vec4(c, 1.0);
   ${END}
 }`;
@@ -105,10 +115,14 @@ export function createSkies({ scene, timeUniform }) {
   const fog = { value: new THREE.Color(TRANSIT_FOG.then) };
   const fogNow = { value: new THREE.Color(TRANSIT_FOG.now) };
   const high = { value: 1 };
+  const eye = { value: new THREE.Vector3(0, 20, 0) };
+  const density = { value: 0.0076 };
+  const seaLow = { value: new THREE.Vector3(0.44, 0.39, 0.34) };
+  const seaHigh = { value: new THREE.Vector3(0.14, 0.24, 0.36) };
   const dome = (name, fragmentShader, uFog, layer) => {
     const material = new THREE.ShaderMaterial({
       name, vertexShader: VERT, fragmentShader, side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { uTime: timeUniform, uHigh: high, uFog, uSun: { value: new THREE.Vector3(...TRANSIT_SUN).normalize() } },
+      uniforms: { uTime: timeUniform, uHigh: high, uFog, uSun: { value: new THREE.Vector3(...TRANSIT_SUN).normalize() }, uEye: eye, uDensity: density, uSeaLow: seaLow, uSeaHigh: seaHigh },
     });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = name;
@@ -139,8 +153,8 @@ export function createSkies({ scene, timeUniform }) {
     u.uSunDir.value.set(...TRANSIT_SUN).normalize();
     u.uDeep.value.set(0.012, 0.05, 0.066);
     u.uShallow.value.set(0.035, 0.12, 0.13);
-    u.uSkyLow.value.set(0.66, 0.47, 0.3);
-    u.uSkyHigh.value.set(0.16, 0.25, 0.38);
+    u.uSkyLow.value.copy(seaLow.value);
+    u.uSkyHigh.value.copy(seaHigh.value);
     u.uSunColor.value.set(2.6, 1.7, 0.86);
     u.uChop.value = 0.42;
     water.mesh.userData.skipAO = true;
@@ -154,11 +168,12 @@ export function createSkies({ scene, timeUniform }) {
     },
     update(cameraPos) {
       for (const s of skies) s.position.copy(cameraPos);
+      eye.value.set(cameraPos.x - SHORE_X, Math.max(1, cameraPos.y - SEA_Y), cameraPos.z);
       if (!scene.fog) return;
       if (scene.fog.color.g > 0.2) { // the way atmosphere.js tells the eras apart
         fog.value.copy(scene.fog.color);
         water.uniforms.uFogColor.value.copy(scene.fog.color);
-        water.uniforms.uFogDensity.value = scene.fog.density;
+        density.value = water.uniforms.uFogDensity.value = scene.fog.density;
       } else fogNow.value.copy(scene.fog.color);
     },
     dispose() {
