@@ -767,8 +767,8 @@ async function save(browser) {
 const LOOK = () => {
   const small = new OffscreenCanvas(160, 90);
   const g = small.getContext('2d', { willReadFrequently: true });
-  window.__look = () => {
-    g.drawImage(document.getElementById('viewport'), 0, 0, 160, 90);
+  window.__look = (from = document.getElementById('viewport')) => {
+    g.drawImage(from, 0, 0, 160, 90);
     const { data } = g.getImageData(0, 0, 160, 90);
     let [sum, sq, hot] = [0, 0, 0];
     for (let i = 0; i < data.length; i += 4) {
@@ -835,7 +835,9 @@ async function leave(browser) {
     const go = async (id) => (await sh.jump(id), count());
     // Twice round: the first visit may fill caches that belong to the game, the second must not add anything.
     await go('bulwark:legs');
+    await go('bulwark:deck');
     const before = await go('scrubber');
+    await go('bulwark:legs');
     const in7 = await go('bulwark:deck');
     __run(1);
     const after = await go('scrubber');
@@ -847,7 +849,81 @@ async function leave(browser) {
   await close();
 }
 
-const SECTIONS = { play, lazy, drive, hazard, weapon, keys, touch, pad, nextshift, ending, save, steps, leave };
+async function shots(browser) {
+  mkdirSync(SHOTS_DIR, { recursive: true });
+  const { page, close } = await bulwarkPage(browser, '?test=1&mission=bulwark&quality=high', { viewport: { width: 1600, height: 900 } });
+  await page.evaluate(() => window.__sh.setQuality('High'));
+  await page.evaluate(LOOK);
+  const shoot = async (name, fn) => {
+    const info = await page.evaluate(fn);
+    await page.waitForTimeout(700); // DOM transitions
+    const file = path.join(SHOTS_DIR, name);
+    await page.screenshot({ path: file, timeout: 90000 });
+    // Decode it again and look at the spread of brightness: a blank or broken image fails here.
+    const px = await page.evaluate(async (b64) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await img.decode();
+      return { w: img.width, h: img.height, ...window.__look(img) };
+    }, readFileSync(file).toString('base64'));
+    check(info.ok && px.w === 1600 && px.h === 900 && px.dev > 8 && px.mean > 16 && px.mean < 190 && px.hot < 0.08, `shot ${name}`, { ...px, ...info });
+  };
+  /** Jumps, lets the banner go, stands somewhere and looks at a point. */
+  await page.evaluate(() => {
+    window.__stage = async (step, era, at, wait = 6) => {
+      const sh = window.__sh;
+      await sh.jump(`bulwark:${step}`);
+      if (sh.cinematics.current) (sh.cinematics.skip(), sh.cinematics.advance(1.6, { renderNow: false }));
+      if (sh.timeline !== era) sh.setTimeline(era);
+      const stand = () => {
+        const { from, to } = at();
+        const [x, y, z] = from;
+        sh.teleport(x, y, z, Math.atan2(-(to[0] - x), -(to[2] - z)), Math.atan2(to[1] - y - 1.65, Math.hypot(to[0] - x, to[2] - z)));
+        sh.healPlayer();
+      };
+      stand();
+      sh.simulate({}, wait, 1 / 60, { renderNow: false });
+      stand();
+    };
+    window.__place = (from, to) => () => ({ from: [6000 + from[0], from[1], from[2]], to: [6000 + to[0], to[1], to[2]] });
+    /** On the deck, measured from the middle of it: the Bulwark walks, so this is asked again each time. */
+    window.__aboard = (from, to) => () => {
+      const b = __st().bulwark;
+      return { from: [b.x + from[0], b.y, from[1]], to: [b.x + to[0], b.y + to[1], to[2]] };
+    };
+  });
+  await shoot('l7-1-lantern-festival.png', async () => {
+    const sh = window.__sh;
+    await __stage('climb', 0, __place([33.4, 6, -21.6], [58, 6.5, 0]));
+    sh.simulate({}, 0.6);
+    return { ok: sh.timeline === 0 };
+  });
+  await shoot('l7-2-bulwark-commons.png', async () => {
+    const sh = window.__sh;
+    await __stage('legs', 1, __place([66, 0, -23], [84, 9, -2]), 3);
+    sh.simulate({ weapon8: true }, 1.3, 1 / 60, { renderNow: false });
+    sh.healPlayer();
+    sh.simulate({}, 0.1);
+    return { ok: sh.timeline === 1 && __st().bulwark.present, bx: __st().bulwark.x - 6000 };
+  });
+  await shoot('l7-3-deck-boarding.png', async () => {
+    const sh = window.__sh;
+    await __stage('deck', 1, __aboard([9.6, 4.6], [0, 1.45, 0.3]), 3);
+    sh.simulate({}, 0.35);
+    return { ok: __st().bulwark.riding, foes: sh.enemies.filter((e) => e.active && e.state !== 'DEAD').length };
+  });
+  await shoot('l7-4-weapon-or-outro.png', async () => {
+    const sh = window.__sh;
+    await __stage('core', 1, __aboard([6.2, 2.2], [0, 1.45, 0.1]), 6);
+    sh.simulate({ weapon8: true }, 1.4, 1 / 60, { renderNow: false });
+    sh.healPlayer();
+    sh.simulate({ fire: true }, 0.9);
+    return { ok: sh.weapon.active === 'lance' && __st().bulwark.core < 3600, core: __st().bulwark.core };
+  });
+  await close();
+}
+
+const SECTIONS = { play, lazy, drive, hazard, weapon, nextshift, ending, save, steps, leave, shots, keys, touch, pad };
 /** `--name value` or `--name=value`, or null. */
 const option = (name) => {
   const at = process.argv.findIndex((a) => a === `--${name}` || a.startsWith(`--${name}=`));

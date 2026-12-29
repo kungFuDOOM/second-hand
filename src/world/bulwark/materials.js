@@ -56,7 +56,7 @@ export function createBulwarkMaterials(shared, timeUniform, { low = false } = {}
   const sheet = coreSheet();
   const mine = {
     foam: borrow('paintedPlaster', 'l7-plaster', '#b3a67e', 1.7, PLASTER),
-    jointGlow: new THREE.MeshStandardMaterial({ color: '#3a0f02', emissive: '#ff3300', emissiveIntensity: 1.2, roughness: 0.4 }),
+    jointGlow: new THREE.MeshStandardMaterial({ color: '#3a0f02', emissive: '#ff7d08', emissiveIntensity: 1, roughness: 0.4 }),
     coreGlow: new THREE.MeshStandardMaterial({ color: '#1c0a03', emissive: '#ff9a4a', emissiveMap: sheet, emissiveIntensity: 2, roughness: 0.3 }),
     edgeLight: new THREE.MeshStandardMaterial({ color: '#2a1606', emissive: '#ff9a3c', emissiveIntensity: 1.5, roughness: 0.4 }), // its outline in the dark
     stucco: borrow('paintedPlaster', 'l7-plaster', '#d3bd98', 1.1, PLASTER),

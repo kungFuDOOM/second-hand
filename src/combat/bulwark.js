@@ -235,7 +235,7 @@ export function createBulwarkFight({
     walker.breakLeg(i);
     if (quiet) return;
     jointAt(i, _p);
-    transitFx?.burst?.('explosion', _p, { timeline: NOW, scale: 1.7 });
+    transitFx?.burst?.('explosion', _p, { timeline: NOW, scale: 1.35 });
     transitFx?.burst?.('debris', _p, { timeline: NOW, scale: 1.8 });
     if (here()) {
       audio?.playExplosion?.(_p, { size: 1.2 });
@@ -250,7 +250,7 @@ export function createBulwarkFight({
     core.health = 0;
     model.setDead(true);
     _p.set(walker.pos.x, walker.pos.y + CORE.y, walker.pos.z);
-    transitFx?.burst?.('explosion', _p, { timeline: NOW, scale: 2.6 });
+    transitFx?.burst?.('explosion', _p, { timeline: NOW, scale: 1.5 });
     transitFx?.burst?.('debris', _p, { timeline: NOW, scale: 2.4 });
     if (here()) {
       audio?.playExplosion?.(_p, { size: 1.8 });

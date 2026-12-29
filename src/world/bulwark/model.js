@@ -216,6 +216,22 @@ export function createBulwarkModel({ kit, mats }) {
     b.cyl(N, 'coreGlow', 0, 0, 0, 0.95, 0.95, 2.5, 24, GHOST);
     for (const y of [-0.9, -0.3, 0.3, 0.9]) b.cyl(N, 'legSteel', 0, y, 0, 1.12, 1.12, 0.12, 24);
   }, 0, CORE.y, 0);
+  // The kit lays its sheets on from the sides, which leaves steps in the threads: wind this one round the drum.
+  core.traverse((o) => {
+    if (o.material !== mats.coreGlow) return;
+    const { position, uv } = o.geometry.attributes;
+    const index = o.geometry.index;
+    const turn = (i) => Math.atan2(position.getZ(i), position.getX(i)) / (Math.PI * 2);
+    for (let t = 0; t < (index ? index.count : position.count); t += 3) {
+      const tri = [0, 1, 2].map((k) => (index ? index.getX(t + k) : t + k));
+      const first = turn(tri[0]);
+      for (const i of tri) {
+        const u = turn(i);
+        uv.setXY(i, 2 * (u - Math.round(u - first)), position.getY(i) / 2.5);
+      }
+    }
+    uv.needsUpdate = true;
+  });
   // Four plates over the core. They drop into the deck when the last joint goes.
   const shutters = sub((b) => {
     const k = CORE.half - 0.16;
@@ -321,7 +337,7 @@ export function createBulwarkModel({ kit, mats }) {
     lamp.rotation.y += dt * 4.2;
     mats.coreGlow.emissiveIntensity = state.dead ? 0.2 : 1.6 + 1.2 * k + (0.4 + 0.8 * k) * Math.sin(state.time * (3 + 6 * k));
     mats.edgeLight.emissiveIntensity = state.dead ? 0.05 : 1.5;
-    mats.jointGlow.emissiveIntensity = 1.15 + 0.35 * Math.sin(state.time * 5.2) + 5 * state.charge * state.charge;
+    mats.jointGlow.emissiveIntensity = 0.85 + 0.25 * Math.sin(state.time * 5.2) + 5 * state.charge * state.charge;
     maw.scale.setScalar(state.charge > 0.02 ? 0.5 + 1.1 * state.charge : 0.0001);
     // The cannon looks where it is going to fire.
     if (state.aiming) body.worldToLocal(local.copy(state.aim)).sub(cannon.position);

@@ -31,14 +31,15 @@ float person(vec2 p, float tall) {
   return min(min(head, neck), body);
 }
 void main() {
+  float wall = floor(vWall + 0.5); // the hashes would turn its rounding errors into speckles
   vec2 cell = floor(vAt / vec2(${CELL.w.toFixed(2)}, ${CELL.h.toFixed(2)}));
   vec2 p = vAt - (cell + 0.5) * vec2(${CELL.w.toFixed(2)}, ${CELL.h.toFixed(2)});
   float far = distance(vWorld, cameraPosition);
   float px = max(fwidth(vAt.x), fwidth(vAt.y));
   float pane = box(p, vec2(0.86, 1.16), 0.06);
   if (pane > 0.12) discard;
-  float id = h21(cell + vWall * 17.3);
-  float id2 = h21(cell * 1.7 + vWall * 5.1 + 3.0);
+  float id = h21(cell + wall * 17.3);
+  float id2 = h21(cell * 1.7 + wall * 5.1 + 3.0);
   float frame = smoothstep(-0.02 - px, 0.0, pane);
   // Lit or not: the later it gets, the more of them are.
   float lit = smoothstep(id - 0.06, id + 0.02, mix(0.34, 1.05, uUp));
@@ -52,7 +53,7 @@ void main() {
   room *= 1.0 - 0.5 * step(0.6, id2) * step(p.y, -0.42 + 0.3 * id) * step(0.1, p.x * (id > 0.5 ? 1.0 : -1.0));
   room += tone * 1.6 * smoothstep(0.16, 0.04, length(p - vec2((id - 0.5) * 0.8, 0.86)));
   if (uHigh > 0.5 || far < 60.0) {
-    float n = h21(cell + 9.0 + vWall);
+    float n = h21(cell + 9.0 + wall);
     float come = smoothstep(n * 0.8, n * 0.8 + 0.12, 0.42 + 0.7 * uUp);
     float sway = 0.03 * sin(uTime * (0.7 + n) + n * 40.0);
     float a = person(p - vec2((n - 0.5) * 0.8 + sway, -1.25), 1.36 + 0.22 * id2);
@@ -77,7 +78,7 @@ void main() {
 
 /** walls: [{ from: [x, z], to: [x, z], top }]: the pane side is on the left when you walk from `from` to `to`. */
 export function createWindows({ walls, timeUniform }) {
-  const [pos, uv, wall] = [[], [], []];
+  const [pos, uv, wall, normal] = [[], [], [], []];
   walls.forEach((w, n) => {
     const len = Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]);
     for (const [i, k] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) {
@@ -85,10 +86,12 @@ export function createWindows({ walls, timeUniform }) {
       pos.push(w.from[0] + (w.to[0] - w.from[0]) * i, y, w.from[1] + (w.to[1] - w.from[1]) * i);
       uv.push(len * i, y - CELL.from);
       wall.push(n + 1, 0);
+      normal.push((w.from[1] - w.to[1]) / len, 0, (w.to[0] - w.from[0]) / len); // for the ambient occlusion pass
     }
   });
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geometry.setAttribute('aWall', new THREE.Float32BufferAttribute(wall, 2));
   const uniforms = { uTime: timeUniform, uUp: { value: 0 }, uHigh: { value: 1 }, uDensity: { value: BULWARK_FOG.density }, uFog: { value: new THREE.Color(BULWARK_FOG.now) } };

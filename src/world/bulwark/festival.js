@@ -61,11 +61,12 @@ void main() {
     p.x += sin(a) * -y;
     p.z += 0.6 * sin(a * 0.8 + 0.4 * sin(uTime + ph)) * -y * 0.5;
   }
+  p *= smoothstep(0.9, 2.4, distance(cameraPosition, at)); // never inside the lens
   vec4 world = modelMatrix * vec4(at + p, 1.0);
   vWorld = world.xyz;
   vUv = uv;
   float pulse = 0.88 + 0.12 * sin(uTime * (3.1 + ph * 0.3) + ph * 5.0) * sin(uTime * 1.7 + ph);
-  vColor = aLook.rgb * pulse;
+  vColor = aLook.rgb * pulse * mix(1.0, 0.42, smoothstep(1.2, 2.6, aAt.w)); // the big ones glow, they do not glare
   vRim = abs(dot(normalize(normal), normalize(cameraPosition - world.xyz)));
   gl_Position = projectionMatrix * viewMatrix * world;
 }`;

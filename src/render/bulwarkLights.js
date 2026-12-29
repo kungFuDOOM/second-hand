@@ -108,5 +108,5 @@ export const BULWARK_FOG_LOOK = freeze({
 export const BULWARK_POST_LOOK = freeze({
   ao: freeze({ radius: 1.1, scale: 1.25, blend: 0.95 }),
   now: freeze({ contrast: 0.1, split: 0.26, vignette: 0.1, gain: 0.1, bloom: 0.34, bloomThreshold: 1.08 }),
-  then: freeze({ contrast: 0.08, split: 0.2, vignette: 0.1, gain: 0.06, bloom: 0.42, bloomThreshold: 1.0 }),
+  then: freeze({ contrast: 0.08, split: 0.2, vignette: 0.1, gain: 0.06, bloom: 0.26, bloomThreshold: 1.3 }),
 });

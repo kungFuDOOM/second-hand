@@ -1048,7 +1048,7 @@ export function createBulwarkMission({
     fight.tick(dt);
     jackalModel?.update?.(dt, car);
     tickFestival(dt);
-    level.setCrowdPlayer?.(scene === OUTRO_ID ? { x: SPAWNS.stand.x + 1.6, y: 0, z: 0.6 } : { x: 0, y: -100, z: 0 }, 3.0);
+    level.setCrowdPlayer?.(scene === OUTRO_ID ? { x: SPAWNS.stand.x + 2.6, y: 0, z: 0.9 } : { x: 0, y: -100, z: 0 }, 4.6); // room for him and the camera
     sound?.tick?.(dt);
   }
   function tickFestival(dt) {
