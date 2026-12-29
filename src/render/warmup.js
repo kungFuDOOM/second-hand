@@ -84,10 +84,24 @@ async function compileScene(renderer, scene, camera) {
 }
 
 /**
+ * A program depends on where it draws: the screen is sRGB, the composer's target linear. Compiling with no target set only
+ * makes the first kind, so whatever the warm frames do not show (the flash sprite in a hidden gun) would compile its second
+ * kind in play. This makes the second kind for everything in the scene, shown or not.
+ */
+async function compileForComposer(renderer, scene, camera, post) {
+  const target = renderer.getRenderTarget();
+  renderer.setRenderTarget(post.composer.readBuffer);
+  renderer.compile(scene, camera);
+  renderer.setRenderTarget(target);
+  await yieldFrame();
+}
+
+/**
  * Pre-compiles shaders for both the world scene (across all timeline layers)
  * and the viewmodel scene, then renders two warm frames through the full
  * EffectComposer stack before the loading screen is dismissed.
  * Compilation is spread across frames so the main thread can paint the loading bar.
+ * `hiddenToo`: also compile what the warm frames do not show, the way the composer will draw it.
  */
 export async function warmupRenderer({
   renderer,
@@ -100,6 +114,7 @@ export async function warmupRenderer({
   beforeWarmup = null,
   afterWarmup = null,
   warmFrames = 2,
+  hiddenToo = false,
   onProgress = null,
 }) {
   const startMs = performance.now();
@@ -138,6 +153,10 @@ export async function warmupRenderer({
     report(0.4, 'Compiling weapon shaders...');
     await compileScene(renderer, vmScene, vmCamera);
     await yieldFrame();
+  }
+  if (hiddenToo) {
+    await compileForComposer(renderer, scene, camera, post);
+    if (vmScene && vmCamera) await compileForComposer(renderer, vmScene, vmCamera, post);
   }
   compileInstancedNormalPass({ renderer, scene, camera, post });
   await yieldFrame();

@@ -722,6 +722,7 @@ async function warmMission(id) {
       post.uniforms.uTickStepDecay.value = 0.0;
     },
     warmFrames: 2,
+    hiddenToo: id === 'transit',
   });
 
   if (id !== 'sealing' && levels[id]) {
