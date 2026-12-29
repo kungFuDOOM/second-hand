@@ -12,6 +12,7 @@ import { ORIGIN_X } from './layout.js';
 const RADIUS = 176;
 export const SEA_Y = -17;
 export const STREET_Y = -14;
+const SEA_HAZE = 0.48; // the haze lies thinner on open water, so it stays blue against the hills
 /** Where the town ends and the bridge crosses the harbour mouth. */
 export const SHORE_X = ORIGIN_X + 2748;
 
@@ -77,8 +78,8 @@ void main() {
     vec2 at = uEye.xz + d.xz * t;
     float sea = max(smoothstep(0.0, 3.0, at.x), smoothstep(-46.0, -49.0, at.y));
     float wind = vn(vec2(a * 34.0, log(t) * 9.0 - uTime * 0.05)) * 0.65 + vn(vec2(a * 150.0, log(t) * 46.0 - uTime * 0.2)) * 0.35;
-    vec3 w = mix(uSeaLow, uSeaHigh, 0.18) * (0.62 + 0.62 * wind);
-    float f = min(1.0 - exp(-uDensity * uDensity * t * t), 0.74);
+    vec3 w = mix(uSeaLow, uSeaHigh, 0.18) * (0.5 + 0.9 * wind);
+    float f = min(1.0 - exp(-uDensity * uDensity * t * t), 0.46);
     c = mix(c, mix(w, haze, f), sea * smoothstep(-0.0005, -0.004, d.y));
   }
   gl_FragColor = vec4(c, 1.0);
@@ -117,8 +118,8 @@ export function createSkies({ scene, timeUniform }) {
   const high = { value: 1 };
   const eye = { value: new THREE.Vector3(0, 20, 0) };
   const density = { value: 0.0076 };
-  const seaLow = { value: new THREE.Vector3(0.44, 0.39, 0.34) };
-  const seaHigh = { value: new THREE.Vector3(0.14, 0.24, 0.36) };
+  const seaLow = { value: new THREE.Vector3(0.13, 0.21, 0.28) };
+  const seaHigh = { value: new THREE.Vector3(0.05, 0.13, 0.25) };
   const dome = (name, fragmentShader, uFog, layer) => {
     const material = new THREE.ShaderMaterial({
       name, vertexShader: VERT, fragmentShader, side: THREE.BackSide, depthWrite: false, fog: false,
@@ -173,7 +174,7 @@ export function createSkies({ scene, timeUniform }) {
       if (scene.fog.color.g > 0.2) { // the way atmosphere.js tells the eras apart
         fog.value.copy(scene.fog.color);
         water.uniforms.uFogColor.value.copy(scene.fog.color);
-        density.value = water.uniforms.uFogDensity.value = scene.fog.density;
+        density.value = water.uniforms.uFogDensity.value = scene.fog.density * SEA_HAZE;
       } else fogNow.value.copy(scene.fog.color);
     },
     dispose() {
