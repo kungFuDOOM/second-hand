@@ -546,11 +546,13 @@ async function blockade(browser) {
   const car = await page.evaluate(async () => {
     const sh = window.__sh;
     await sh.jump('transit:gate_board');
-    __run(1);
     const list = () => __st().pursuit ?? null;
-    const before = list();
-    const b = before?.find((v) => v.alive && v.timeline !== 0);
-    if (!b) return { before };
+    const parked = () => list()?.find((v) => v.alive && v.timeline !== 0);
+    // It comes with the deck squad, a moment after the step begins (TRANSIT_PACING.deck). Late is a failure.
+    let wait = 0;
+    while (!parked() && wait < 2.5) (__run(0.25), (wait += 0.25));
+    const b = parked();
+    if (!b) return { wait, before: list() };
     __clear();
     sh.simulate({ weapon7: true }, 1.4);
     let shots = 0;
@@ -669,7 +671,7 @@ async function touch(browser) {
   const s = { ...mid(layout.shift ?? { l: 0, r: 0, t: 0, b: 0 }), id: 1 };
   await send('touchStart', [up, s]);
   const shifted = await until(page, () => window.__sh.timeline === 0);
-  await send('touchEnd', [up]);
+  await send('touchEnd', [s]); // the points named here are the ones that lift: the second thumb, the stick stays down
   const z0 = (await j()).z;
   await send('touchMove', [{ ...thumb, x: 215, y: 260 }]);
   const steered = await until(page, (z) => window.__sh.mission.state.jackal.z > z + 0.8, z0);
@@ -996,7 +998,7 @@ async function shots(browser) {
   await shoot('l6-1-jackal-bay.png', async () => {
     const sh = window.__sh;
     await sh.jump('transit:bay_board');
-    sh.simulate({}, 1.5, 1 / 60, { renderNow: false });
+    sh.simulate({}, 6, 1 / 60, { renderNow: false }); // the title of the level has gone
     const { x, z } = __st().jackal;
     const [px, pz] = [x - 6.4, z + 4.4];
     sh.teleport(px, 0, pz, Math.atan2(-(x + 0.6 - px), -(z - 0.4 - pz)), 0.0);
@@ -1006,31 +1008,30 @@ async function shots(browser) {
   await shoot('l6-2-spine-now.png', async () => {
     const sh = window.__sh;
     await sh.jump('transit:drive_a2');
-    const r = __drive((s) => s.jackal.x > 2560 && s.jackal.x < 2600 && s.jackal.speed > 18 && sh.timeline === 1, 12);
+    const r = __drive((s) => s.jackal.x > 2700 && s.jackal.x < 2815 && s.jackal.speed > 18 && sh.timeline === 1, 20); // past the first missing span, back in 2650
     sh.simulate({ moveZ: 1 }, 0.05);
     return { ok: r.ok && sh.timeline === 1, ...__brief() };
   });
   await shoot('l6-3-bridge-then.png', async () => {
     const sh = window.__sh;
-    await sh.jump('transit:run_b3');
-    const r = __drive((s) => s.jackal.x > 4916 && sh.timeline === 0, 25);
-    sh.simulate({ moveZ: 1 }, 0.05);
+    await sh.jump('transit:overlook'); // where the jump lands
+    sh.simulate({ jump: true }, 6, 1 / 60, { renderNow: false }); // held on the brake until the banner has gone
+    const r = __drive((s) => s.jackal.x > 4962 && sh.timeline === 0, 12);
+    sh.simulate({ moveZ: 1, moveX: 0.5 }, 0.25);
     return { ok: r.ok && sh.timeline === 0 && sh.cinematics.current == null, ...__brief() };
   });
   await shoot('l6-4-control-weapon.png', async () => {
     const sh = window.__sh;
     await sh.jump('transit:gate_fight');
-    sh.simulate({ weapon7: true }, 1.4);
-    const foe = sh.enemies.filter((e) => e.active !== false && e.state !== 'DEAD' && e.timeline === sh.timeline).map((e) => e.pos ?? e.position ?? e)[0];
-    const x = 3714.4;
-    const z = 20.2;
-    const aim = foe ?? { x: 3724, z: 16 };
+    sh.simulate({ weapon7: true }, 6, 1 / 60, { renderNow: false }); // the banner has gone
     sh.healPlayer();
-    sh.teleport(x, 0, z, Math.atan2(-(aim.x - x), -(aim.z - z)), 0.0);
-    sh.simulate({}, 0.3);
+    // In the east half, with the guards of the console in front of him.
+    sh.teleport(3730.6, 0, 20.6, -Math.PI / 2 + 0.16, 0.0);
+    sh.simulate({}, 0.5);
+    const foes = sh.enemies.filter((e) => e.active !== false && e.state !== 'DEAD' && e.timeline === sh.timeline).length;
     sh.simulate({ fire: true }, 1 / 60);
     sh.simulate({}, 1 / 30);
-    return { ok: Boolean(foe) && sh.weapon.active === 'launcher', step: __st().stepId };
+    return { ok: foes > 0 && sh.weapon.active === 'launcher', step: __st().stepId, foes };
   });
   await close();
 }
