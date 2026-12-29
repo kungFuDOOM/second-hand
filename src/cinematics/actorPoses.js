@@ -18,6 +18,13 @@ const SIT = {
   footR: { at: [-0.15, 0.03, 0.56], toe: [-0.12, 0.05, 1], knee: [-0.12, 1, 0.1] },
 };
 
+const STAND = {
+  hip: [0, 0.92, 0],
+  pelvis: [0, 0, 0],
+  footL: { at: [0.13, 0.04, 0.06], toe: [0.25, 0, 1], knee: [0.15, 0, 1] },
+  footR: { at: [-0.13, 0.04, -0.05], toe: [-0.28, 0, 1], knee: [-0.15, 0, 1] },
+};
+
 export const ACTOR_POSES = Object.freeze({
   // Down against a wall behind him, chin on his chest, the gun across his lap.
   slumped: pose({
@@ -56,6 +63,36 @@ export const ACTOR_POSES = Object.freeze({
     footR: { at: [-0.13, 0.1, -0.52], toe: [0, -0.9, 0.35], knee: [-0.2, -0.6, 1] },
     handR: { at: [-0.24, 0.55, 0.26], gun: [-0.25, 0.95, 0], elbow: [-1, 0.1, -0.4] },
     handL: { at: [0.1, 0.66, 0.56], dir: [-0.1, -0.35, 1], elbow: [0.9, -0.6, -0.2] },
+  }),
+  // On his feet, at ease, the gun hanging from his right hand.
+  standing: pose({
+    ...STAND, chest: [0.04, 0, 0], head: [0.02, 0, 0],
+    handR: { at: [-0.3, 0.84, 0.12], gun: [0.15, 1.05, 0], elbow: [-0.6, 0.1, -1] },
+    handL: { at: [0.3, 0.8, 0.08], dir: [0, -1, 0.1], elbow: [0.6, 0.1, -1] },
+  }),
+  // One hand on a parapet in front of him, looking out over it.
+  atRail: pose({
+    ...STAND, chest: [0.1, 0.08, 0], head: [-0.02, 0.06, 0.02],
+    handR: { at: [-0.3, 0.84, 0.12], gun: [0.15, 1.05, 0], elbow: [-0.6, 0.1, -1] },
+    handL: { at: [0.24, 1.24, 0.46], dir: [-0.05, -0.12, 1], elbow: [0.9, -0.6, -0.4] },
+  }),
+  // The same, head back: there is no roof.
+  gazeUp: pose({
+    ...STAND, chest: [-0.05, 0.06, 0], head: [-0.42, 0.14, 0.05],
+    handR: { at: [-0.31, 0.84, 0.08], gun: [0.15, 1.1, 0], elbow: [-0.6, 0.1, -1] },
+    handL: { at: [0.27, 1.02, 0.3], dir: [-0.05, -0.5, 0.85], elbow: [0.9, -0.4, -0.5] },
+  }),
+  // At ease, his head turned to the man on his left.
+  aside: pose({
+    ...STAND, chest: [0.04, 0.16, 0], head: [0, 0.7, 0.02],
+    handR: { at: [-0.3, 0.84, 0.12], gun: [0.15, 1.05, 0], elbow: [-0.6, 0.1, -1] },
+    handL: { at: [0.3, 0.8, 0.08], dir: [0, -1, 0.1], elbow: [0.6, 0.1, -1] },
+  }),
+  // The left wrist up in front of his chest, the right hand on its way to it, eyes on the cuff.
+  cuff: pose({
+    ...STAND, chest: [0.1, -0.06, 0], head: [0.42, 0.12, 0],
+    handR: { at: [-0.08, 1.14, 0.3], gun: [0.9, 0.2, 0.4], elbow: [-1, -0.5, -0.2] },
+    handL: { at: [0.06, 1.24, 0.32], dir: [-0.95, 0.1, 0.2], elbow: [0.9, -0.6, 0] },
   }),
 });
 

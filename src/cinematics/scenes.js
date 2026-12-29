@@ -30,6 +30,7 @@ import { RELAY_SHAFT } from '../world/scrubber/layout.js';
 import { CROWN_SHAFT } from '../world/spine/layout.js';
 import { ORIGIN_X as L5_X } from '../world/recovery/layout.js';
 import { BASE_Z, POD_X, SPACE_Z } from './introSet.js';
+import { L6_OUTRO } from './transitOutro.js';
 
 const HALF_PI = Math.PI / 2;
 const rel = (x, y, z) => ({ p: [x, y, z], rel: 'player' });
@@ -1323,7 +1324,7 @@ const L5_OUTRO = {
   ],
 };
 
-export const CUTSCENES = Object.freeze({ intro: INTRO, spotted: SPOTTED, sendoff: SENDOFF, outro: OUTRO, l2_outro: L2_OUTRO, l3_outro: L3_OUTRO, l5_outro: L5_OUTRO });
+export const CUTSCENES = Object.freeze({ intro: INTRO, spotted: SPOTTED, sendoff: SENDOFF, outro: OUTRO, l2_outro: L2_OUTRO, l3_outro: L3_OUTRO, l5_outro: L5_OUTRO, l6_outro: L6_OUTRO });
 /** Voice line ids a scene plays, for preloading. */
 export const sceneVoiceIds = ({ subtitles = [], voices = [] }) =>
   [...subtitles, ...voices].map((line) => line.voice).filter(Boolean);
