@@ -24,10 +24,10 @@ function assetUrl(relativePath) {
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const LEFT_ARM_LAG_S = 0.1; // 100 ms follow lag (gun leads, left arm follows 80 to 120 ms behind)
-const MUZZLE_FLASH_SCALE = Object.freeze({ smg: 1, pistol: 0.7, shotgun: 1.55, carbine: 1.15, rail: 1, arc: 1 });
+const MUZZLE_FLASH_SCALE = Object.freeze({ smg: 1, pistol: 0.7, shotgun: 1.55, carbine: 1.15, rail: 1, arc: 1, launcher: 1.6 });
 /** Clip speeds of the guns that borrow the SMG's skeleton and clips. */
-const NODE_GUN_RELOAD_SCALE = Object.freeze({ rail: RAIL_RELOAD_SCALE, arc: ARC_RELOAD_SCALE });
-const NODE_GUN_FIRE_SCALE = Object.freeze({ rail: 2.4, arc: 1.25 });
+const NODE_GUN_RELOAD_SCALE = { rail: RAIL_RELOAD_SCALE, arc: ARC_RELOAD_SCALE }; // and the launcher's, once it is loaded
+const NODE_GUN_FIRE_SCALE = Object.freeze({ rail: 2.4, arc: 1.25, launcher: 0.9 });
 const RELOAD_CANCEL_BLEND_S = 0.12; // Smooth blend back on cancelled reload
 const INSPECT_CANCEL_BLEND_S = 0.08; // Cancels inspect cleanly within 0.1 s
 const INSPECT_DURATION_S = 7.2; // 6 to 8 s procedural handling loop matching reference beats
@@ -701,7 +701,9 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   const smgNodes = { baseNode, clipNode: nodesByName.get('clip'), boltNode: nodesByName.get('bolt') };
   const rail = createRailRifle(smgNodes);
   const arc = createArcCarbine(smgNodes);
-  const nodeGuns = { rail, arc };
+  const nodeGuns = { rail, arc }; // and the Breach-40, while level 6 is loaded
+  let launcherLoading = null;
+  let launcherAnchors = null;
   let droppedMag = null;
   /** Swaps the metal round the SMG's skeleton: the SMG's own parts, or those of the gun `id` that borrows it. */
   function dressSmgNode(id, all = false) {
@@ -710,7 +712,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     for (const m of smgMeshes) m.visible = all || own === 'smg';
     for (const [gunId, gun] of Object.entries(nodeGuns)) gun.setVisible(all || gunId === own);
     droppedMag?.traverse((o) => {
-      const owner = /^vm-(rail|arc)-/.exec(o.name)?.[1] ?? 'smg';
+      const owner = /^vm-(rail|arc|launcher)-/.exec(o.name)?.[1] ?? 'smg';
       if (o.isMesh || owner !== 'smg') o.visible = owner === own;
     });
   }
@@ -1213,7 +1215,38 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       muzzleAnchor.position.set(...ARC_MUZZLE);
       ejectAnchor.position.set(...ARC_EJECT);
     }
+    if (next === 'launcher') {
+      muzzleAnchor.position.set(...launcherAnchors.muzzle);
+      ejectAnchor.position.set(...launcherAnchors.eject);
+    }
     muzzleAnchor.scale.setScalar(MUZZLE_FLASH_SCALE[next]);
+  }
+
+  /**
+   * Brings the Breach-40 in (its own chunk) and hangs it on the SMG's nodes, hidden. Call it before shaders are warmed up.
+   * Nothing of it exists before that, or after `unloadLauncher`.
+   */
+  function loadLauncher() {
+    launcherLoading ??= import('./launcher.js').then(({ createLauncher, LAUNCHER_EJECT, LAUNCHER_MUZZLE, LAUNCHER_RELOAD_SECONDS }) => {
+      if (!launcherLoading) return; // unloaded again while it was on its way
+      droppedMag ??= vmAnchor.getObjectByName('vm-smg-mag-drop') ?? null;
+      nodeGuns.launcher = createLauncher({ ...smgNodes, droppedMag });
+      launcherAnchors = { muzzle: LAUNCHER_MUZZLE, eject: LAUNCHER_EJECT };
+      NODE_GUN_RELOAD_SCALE.launcher = Object.fromEntries(Object.entries(LAUNCHER_RELOAD_SECONDS).map(([clip, s]) => [clip, clips[clip].duration / s]));
+      nodeGuns.launcher.reset();
+      if (!rig) dressSmgNode(weaponId);
+    });
+    return launcherLoading;
+  }
+
+  function unloadLauncher() {
+    launcherLoading = null;
+    if (!nodeGuns.launcher) return;
+    if (weaponId === 'launcher') setWeapon('smg');
+    nodeGuns.launcher.dispose();
+    delete nodeGuns.launcher;
+    delete NODE_GUN_RELOAD_SCALE.launcher;
+    launcherAnchors = null;
   }
 
   function playHolster(duration = 0.2) {
@@ -1562,7 +1595,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       sampleHandlingTrack(track, currentAction.time, handlingTarget);
       springOmega = 18;
       springZeta = 0.72;
-      if (weaponId === 'arc') {
+      if (weaponId === 'arc' || weaponId === 'launcher') {
         // Too much gun to roll over like the SMG: it is hauled in, muzzle high, while the cell is changed.
         const t = currentAction.time;
         const k = clamp(t / 0.32, 0, 1) * clamp((currentAction.getClip().duration - t) / 0.4, 0, 1);
@@ -1905,6 +1938,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     updateMagSwap(dt);
     if (weaponId === 'rail') rail.update(dt, reloadState.active && currentAction ? currentAction.time : null);
     if (weaponId === 'arc') arc.update(dt, reloadState.active && currentAction ? currentAction.time : null, feel.adsBlend);
+    if (weaponId === 'launcher') nodeGuns.launcher.update(dt, reloadState.active && currentAction ? currentAction.time : null, feel.adsBlend);
   }
 
   /**
@@ -2098,6 +2132,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       pistol: weaponId === 'pistol' ? pistol.getState() : null,
       arc: weaponId === 'arc' ? arc.getState() : null,
       rail: weaponId === 'rail' ? rail.getState() : null,
+      launcher: weaponId === 'launcher' ? nodeGuns.launcher.getState() : null,
       gun: rig && rig !== pistol ? rig.getState() : null,
       clip: currentClipName,
       time: Number((currentAction ? currentAction.time : rigClock.time).toFixed(4)),
@@ -2153,6 +2188,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     reloadListeners.clear();
     mixer.stopAllAction();
     escapement.dispose();
+    unloadLauncher();
     arc.dispose();
     rail.dispose();
     vmScene.remove(vmAnchor);
@@ -2207,6 +2243,11 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     playDraw,
     playHolster,
     setWeapon,
+    loadLauncher,
+    unloadLauncher,
+    get launcherReady() {
+      return Boolean(nodeGuns.launcher);
+    },
     setSlideLocked(locked) {
       slideLocked = Boolean(locked);
     },

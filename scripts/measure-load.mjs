@@ -1,4 +1,4 @@
-// Load-time meter for title, Level 1 and Level 5 on a phone-sized profile and a desktop profile.
+// Load-time meter for title, Level 1, Level 5 and Level 6 on a phone-sized profile and a desktop profile.
 // Usage: npm run build && node scripts/measure-load.mjs
 import { spawn } from 'node:child_process';
 import net from 'node:net';
@@ -99,8 +99,9 @@ async function measureProfile(browser, url, name, contextOptions, cpuRate) {
 
   const l1 = await startMission('sealing');
   const l5 = await startMission('recovery');
+  const l6 = await startMission('transit');
   await ctx.close();
-  return { name, titleMs, overlay, title, l1, l5 };
+  return { name, titleMs, overlay, title, l1, l5, l6 };
 }
 
 const { url, child } = await startPreview();

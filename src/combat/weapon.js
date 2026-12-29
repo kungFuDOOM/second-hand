@@ -4,6 +4,7 @@ import { PLAYER_TUNING } from '../player/player.js';
 import { FEEL } from '../viewmodel/feelConfig.js';
 import { computeReserveAddition } from './ammoMath.js';
 import { STARTERS, WEAPON_ORDER, normalizeUnlocks, cycleWeapon, lastWeapon, damageFalloff, pelletPattern } from './arsenal.js';
+import { createShells, splashShare } from './grenades.js';
 
 /**
  * Explicit weapon state machine states (modeled after GASShooter state separation).
@@ -209,6 +210,39 @@ export const ARC_TUNING = Object.freeze({
   postPatternYawHalfCone: 0.0052,
 });
 
+/**
+ * Breach-40 drum grenade launcher (level 6): six shells that arc and burst. One is plenty for a man in plate and
+ * most of what an interceptor can take; the blast goes round low cover, not through walls.
+ */
+export const LAUNCHER_TUNING = Object.freeze({
+  ...WEAPON_TUNING,
+  name: 'Breach-40',
+  auto: false,
+  magSize: 6,
+  maxReserve: 30,
+  startReserve: 18,
+  dropAmount: 2,
+  fireInterval: 0.62,
+  maxRange: 150,
+  damage: 170, // the shell itself, on top of the blast
+  headDamage: 170,
+  damageVariance: 0.04,
+  shell: Object.freeze({ damage: 130, radius: 4.8, core: 1.4, min: 0.26 }),
+  fireBufferSeconds: 0.3,
+  reloadSoundRate: 0.66,
+
+  hipSpreadBase: 0.012,
+  adsSpreadModifier: 0.12,
+  moveSpreadBonus: 0.006,
+  bloomPerShotHip: 0.004,
+  bloomPerShotAds: 0.001,
+
+  adsRecoilScale: 0.66,
+  postPatternPitchMin: 0.044,
+  postPatternPitchMax: 0.052,
+  postPatternYawHalfCone: 0.009,
+});
+
 export const WEAPONS = Object.freeze({
   smg: WEAPON_TUNING,
   pistol: PISTOL_TUNING,
@@ -216,6 +250,7 @@ export const WEAPONS = Object.freeze({
   carbine: CARBINE_TUNING,
   rail: RAIL_TUNING,
   arc: ARC_TUNING,
+  launcher: LAUNCHER_TUNING,
 });
 
 /** Weapon switch: put one gun away, bring the other up (seconds). */
@@ -259,9 +294,15 @@ const _farPoint = new THREE.Vector3();
 const _chainFrom = new THREE.Vector3();
 const _chainTo = new THREE.Vector3();
 const _chainDir = new THREE.Vector3();
+const _shellFrom = new THREE.Vector3();
+const _shellDir = new THREE.Vector3();
+const _shellUp = new THREE.Vector3(0, 1, 0);
+const _blastTo = new THREE.Vector3();
+const _blastDir = new THREE.Vector3();
+const _blastAt = new THREE.Vector3();
 
 /**
- * Creates the weapon state machine controller (up to six carried weapons, each with its own
+ * Creates the weapon state machine controller (up to seven carried weapons, each with its own
  * ammo; `switchTo` holsters one and draws the other under EQUIP):
  * - Explicit states: IDLE, FIRING, RELOADING, SPRINT_LOCK, EQUIP
  * - Cancelable tactical reload (sprint or fire with ammo left cancels; before mag-in
@@ -321,6 +362,11 @@ export function createWeapon({
   let reloadCount = 0;
   let lastShot = null;
 
+  const shells = createShells(); // the Breach-40's, in flight
+  // Things to hit besides soldiers and targets, set by a level that has some: { raycast, applySplash, launcher? }.
+  // `launcher` is what the Breach-40 looks and sounds like, which only exists where it can be carried.
+  let extra = null;
+
   let unsubBeat = null;
   let unsubReload = null;
 
@@ -339,6 +385,7 @@ export function createWeapon({
       audio?.playReloadBeat?.(beat.event, beat.clip, { rate: tuning.reloadSoundRate });
       if (active === 'rail') audio?.playRailReloadBeat?.(beat.event);
       if (active === 'arc') audio?.playArcReloadBeat?.(beat.event);
+      if (active === 'launcher') extra?.launcher?.reloadBeat?.(beat.event);
       if (reloading || beat.clip === 'fire') feelReloadBeat(beat.event);
       if (reloading && beat.commit && (!reloadCommitted || tuning.shellReload)) {
         commitReloadAmmo();
@@ -751,8 +798,8 @@ export function createWeapon({
   }
 
   /** One hit on a body: damage, counters, sound and the events the HUD and the mission listen to. */
-  function strike(body, isEnemy, point, normal, damage, isHead, timeline) {
-    const result = body.hit(point, normal, damage, isHead, _rayOrigin);
+  function strike(body, isEnemy, point, normal, damage, isHead, timeline, { weapon = active, from = _rayOrigin } = {}) {
+    const result = body.hit(point, normal, damage, isHead, from);
     if (!result?.hit) return result;
     const killed = isEnemy && Boolean(result.killed);
     hits += 1;
@@ -774,7 +821,7 @@ export function createWeapon({
       damage,
       killed,
       timeline,
-      weapon: active,
+      weapon,
     });
     events?.emit('hitmarker', { isHead, killed, damage, targetId: body.id, kind });
     if (killed) {
@@ -782,7 +829,7 @@ export function createWeapon({
         target: body,
         targetId: body.id,
         isHead,
-        weapon: active,
+        weapon,
         timeline,
         position: {
           x: Number(body.pos.x.toFixed(3)),
@@ -828,13 +875,13 @@ export function createWeapon({
   /**
    * What one ray hits first: the active timeline's world, a range target or an enemy.
    */
-  function castRay(dir, timeline) {
-    const collision = getCollision ? getCollision() : null;
+  function castRay(dir, timeline, origin = _rayOrigin, range = tuning.maxRange, collision = getCollision ? getCollision() : null) {
     const targets = getTargets ? getTargets() : null;
     const enemies = getEnemies ? getEnemies() : null;
-    const worldHit = collision ? collision.raycast(_rayOrigin, dir, tuning.maxRange) : null;
-    const targetHit = targets ? targets.raycast(_rayOrigin, dir, tuning.maxRange, timeline) : null;
-    const enemyHit = enemies ? enemies.raycast(_rayOrigin, dir, tuning.maxRange, timeline) : null;
+    const worldHit = collision ? collision.raycast(origin, dir, range) : null;
+    const targetHit = targets ? targets.raycast(origin, dir, range, timeline) : null;
+    const enemyHit = enemies ? enemies.raycast(origin, dir, range, timeline) : null;
+    const extraHit = extra?.raycast ? extra.raycast(origin, dir, range, timeline) : null;
     let hit = worldHit;
     let category = worldHit ? 'world' : 'none';
     if (targetHit && (!hit || targetHit.distance <= hit.distance)) {
@@ -845,7 +892,94 @@ export function createWeapon({
       hit = enemyHit;
       category = 'enemy';
     }
+    if (extraHit && (!hit || extraHit.distance <= hit.distance)) {
+      hit = extraHit;
+      category = 'vehicle';
+    }
     return { hit, category, door: worldHit?.box?.tag === 'door' };
+  }
+
+  /** A shell on its way: what it flies into, in the era it was fired in. */
+  function traceShell(pos, dir, distance, timeline, collision) {
+    _shellDir.set(dir.x, dir.y, dir.z);
+    return castRay(_shellDir, timeline, _shellFrom.set(pos.x, pos.y, pos.z), distance, collision);
+  }
+
+  /** A shell going off: the man or machine it struck takes the shell, everyone in sight of the blast takes the rest. */
+  function burstShell(shell, ray, collision) {
+    const { timeline } = shell;
+    const { damage, radius } = LAUNCHER_TUNING.shell;
+    const hit = ray?.hit ?? null;
+    _blastDir.copy(hit?.normal ?? _shellUp);
+    _blastAt.set(shell.pos.x, shell.pos.y, shell.pos.z).addScaledVector(_blastDir, 0.12);
+    const at = _blastAt.clone();
+    const normal = _blastDir.clone();
+    const seen = timeline === getTimeline();
+    const struck = ray?.category === 'enemy' ? hit.enemy : null;
+    const by = { weapon: 'launcher', from: at };
+    let victims = 0;
+    let killed = 0;
+    const take = (body, point, amount) => {
+      const res = strike(body, true, point, normal, amount, false, timeline, by);
+      if (!res?.hit) return;
+      victims += 1;
+      if (res.killed) killed += 1;
+    };
+    for (const e of [...(getEnemies?.()?.enemies ?? [])]) {
+      if (!e.active || e.state === 'DEAD' || e.timeline !== timeline) continue;
+      _blastTo.set(e.pos.x, e.pos.y + 1.05, e.pos.z);
+      const direct = e === struck;
+      const d = direct ? 0 : Math.max(0, _blastTo.distanceTo(at) - 0.35);
+      const share = splashShare(d, LAUNCHER_TUNING.shell);
+      if (share <= 0) continue;
+      if (!direct && d > 0.4 && collision) {
+        // Low cover lets the blast over the top; a wall does not.
+        let open = false;
+        for (const y of [1.05, 1.62]) {
+          _blastTo.set(e.pos.x, e.pos.y + y, e.pos.z);
+          _shellDir.subVectors(_blastTo, at);
+          const reach = _shellDir.length();
+          const wall = collision.raycast(at, _shellDir.divideScalar(reach), reach);
+          if (!wall || wall.distance > reach - 0.35) open = true;
+        }
+        if (!open) continue;
+      }
+      take(e, direct ? hit.point : _blastTo.clone(), Math.round(damage * share + (direct ? rollDamage(false, LAUNCHER_TUNING) : 0)));
+    }
+    if (ray?.category === 'target') strike(hit.target, false, hit.point, hit.normal, damage, false, timeline, by);
+    if (ray?.category === 'vehicle') {
+      strike(hit.enemy, true, hit.point, hit.normal, rollDamage(false, LAUNCHER_TUNING), false, timeline, by);
+      victims += 1;
+    }
+    victims += extra?.applySplash?.(at, radius, damage, timeline, LAUNCHER_TUNING.shell) ?? 0;
+    extra?.launcher?.explode?.(at, normal, timeline, { seen, solid: ray?.category === 'world' });
+    if (seen && player?.pos) {
+      const away = Math.hypot(player.pos.x - at.x, player.pos.y + 1 - at.y, player.pos.z - at.z);
+      const near = Math.max(0, 1 - away / 26);
+      cameraRig.addShakeTrauma?.(FEEL.launcher.blastTrauma * near);
+      if (away < 9) cameraRig.addShove?.(at, player, (1 - away / 9) * FEEL.launcher.blastShove);
+      if (input?.activeDevice === 'gamepad') input.rumble?.(0.8 * near, 0.5 * near, 150);
+      else if (input?.activeDevice === 'touch' && near > 0.4) input.vibrate?.(30);
+    }
+    events?.emit('grenadeBurst', { pos: at, normal, timeline, hit: victims > 0, victims, killed: killed > 0, kills: killed, seen });
+  }
+
+  /** The Breach-40's trigger: a shell out of the barrel instead of a ray. */
+  function launchShell(timeline) {
+    const collision = getCollision ? getCollision() : null;
+    const { launcher } = extra ?? {};
+    launcher?.muzzle?.(_shellFrom) ?? _shellFrom.copy(_rayOrigin).addScaledVector(_rayDir, 0.4);
+    return shells.launch({
+      origin: _rayOrigin,
+      dir: _rayDir,
+      from: _shellFrom,
+      timeline,
+      trace: (pos, dir, distance, era) => {
+        const ray = traceShell(pos, dir, distance, era, collision);
+        return ray.hit ? { distance: ray.hit.distance, hit: ray.hit, category: ray.category } : null;
+      },
+      burst: (shell, ray) => burstShell(shell, ray, collision),
+    });
   }
 
   /**
@@ -893,11 +1027,17 @@ export function createWeapon({
     // 2. Trace every pellet, spawn its FX, and add up the damage per victim.
     const victims = [];
     let primary = null;
-    for (let p = 0; p < pellets; p++) {
+    if (tuning.shell) {
+      applySpread(_rayDir, spreadRad);
+      launchShell(timeline);
+      fx?.spawnShot({ timeline, weapon: active, muzzle: true });
+      primary = { hit: null, category: 'shell' };
+    }
+    for (let p = 0; p < (tuning.shell ? 0 : pellets); p++) {
       if (pattern) applyOffset(_rayDir.copy(_aimDir), pattern[p]);
       else applySpread(_rayDir, spreadRad);
       const ray = castRay(_rayDir, timeline);
-      const body = ray.category === 'enemy' ? ray.hit.enemy : ray.category === 'target' ? ray.hit.target : null;
+      const body = ray.category === 'enemy' || ray.category === 'vehicle' ? ray.hit.enemy : ray.category === 'target' ? ray.hit.target : null;
       if (body) {
         let v = victims.find((entry) => entry.body === body);
         if (!v) {
@@ -908,7 +1048,7 @@ export function createWeapon({
         v.count += 1;
         if (ray.hit.isHead) v.heads += 1;
       }
-      if (!primary || (body && primary.category !== 'enemy' && primary.category !== 'target')) primary = ray;
+      if (!primary || (body && (primary.category === 'world' || primary.category === 'none'))) primary = ray;
 
       // Pooled FX: one muzzle flash per shot, a tracer and an impact per pellet.
       fx?.spawnShot({
@@ -936,7 +1076,7 @@ export function createWeapon({
     for (const v of victims) {
       const head = v.heads * 2 >= v.count;
       const damage = Math.max(1, Math.round(v.damage));
-      const enemyHit = v.category === 'enemy';
+      const enemyHit = v.category === 'enemy' || v.category === 'vehicle';
       const result = strike(v.body, enemyHit, v.hit.point, v.hit.normal, damage, head, timeline);
       if (v === victims[0]) {
         hitResult = result;
@@ -945,7 +1085,7 @@ export function createWeapon({
       }
       if (!result?.hit) continue;
       killed ||= enemyHit && Boolean(result.killed);
-      if (enemyHit && tuning.chain && chainArc(v.body, v.hit.point, damage, timeline)) chained = true;
+      if (v.category === 'enemy' && tuning.chain && chainArc(v.body, v.hit.point, damage, timeline)) chained = true;
     }
 
     if (hitCategory === 'world' && Math.random() < 0.35) {
@@ -953,10 +1093,13 @@ export function createWeapon({
     }
 
     // 4. Sample-based gunshot audio + crisp gamepad haptic pulse (stronger on hits/kills).
-    audio?.playGunshot?.({ timeline, weapon: active, burstShot });
+    if (tuning.shell && extra?.launcher?.fireSound) extra.launcher.fireSound(timeline);
+    else audio?.playGunshot?.({ timeline, weapon: tuning.shell ? 'shotgun' : active, burstShot });
     if (input?.activeDevice === 'gamepad') {
       if (active === 'rail') {
         input.rumble(killed ? 0.95 : 0.75, 0.8, killed ? 130 : 80);
+      } else if (active === 'launcher') {
+        input.rumble(0.9, 0.55, 120);
       } else if (active === 'arc') {
         input.rumble(killed ? 0.85 : 0.6, 0.75, killed ? 120 : 70);
       } else if (killed) {
@@ -992,6 +1135,9 @@ export function createWeapon({
       _farPoint.copy(_rayOrigin).add(_aimDir);
       cameraRig.addShove?.(_farPoint, player, FEEL.shove.arc * lerp(1, 0.6, adsBlend));
       events?.emit('arcShot', { hit: hitCategory === 'enemy', killed, isHead, chained, timeline });
+    } else if (active === 'launcher') {
+      _farPoint.copy(_rayOrigin).add(_aimDir);
+      cameraRig.addShove?.(_farPoint, player, FEEL.shove.launcher * lerp(1, 0.65, adsBlend));
     }
 
     // 6. Add per-shot spread bloom up to maxBloom.
@@ -1007,7 +1153,7 @@ export function createWeapon({
       didHit: Boolean(chosenHit),
       hitCategory,
       isTargetHit: hitCategory === 'target',
-      isEnemyHit: hitCategory === 'enemy',
+      isEnemyHit: hitCategory === 'enemy' || hitCategory === 'vehicle',
       targetId: hitResult?.targetId || null,
       isHead,
       damage: damageDealt,
@@ -1033,6 +1179,8 @@ export function createWeapon({
     const vm = getViewmodel ? getViewmodel() : null;
     const vmReloading = vm ? Boolean(vm.isReloading) : false;
     const vmClip = vm ? vm.currentClip : null;
+    shells.tick(dt); // they fly on whatever else happens
+    extra?.launcher?.drawShells?.(shells.shells, dt);
 
     // Keep weapon reload flag synced if viewmodel finished or was interrupted externally.
     if (reloading && vm && !vmReloading) {
@@ -1082,7 +1230,7 @@ export function createWeapon({
       return;
     }
 
-    // Weapon select: 1 to 6 by slot, X for the last weapon, and the mouse wheel, LB, D-pad or touch
+    // Weapon select: 1 to 7 by slot, X for the last weapon, and the mouse wheel, LB, D-pad or touch
     // SWAP button to step through what is carried.
     if (c.weapon1Pressed) switchTo(WEAPON_ORDER[0]);
     else if (c.weapon2Pressed) switchTo(WEAPON_ORDER[1]);
@@ -1090,6 +1238,7 @@ export function createWeapon({
     else if (c.weapon4Pressed) switchTo(WEAPON_ORDER[3]);
     else if (c.weapon5Pressed) switchTo(WEAPON_ORDER[4]);
     else if (c.weapon6Pressed) switchTo(WEAPON_ORDER[5]);
+    else if (c.weapon7Pressed) switchTo(WEAPON_ORDER[6]);
     else if (c.weaponLastPressed) switchTo(lastWeapon(switching?.to ?? active, switching ? active : previous, unlocked));
     else if (c.weaponNextPressed) switchTo(cycleWeapon(switching?.to ?? active, unlocked, 1));
     else if (c.weaponPrevPressed) switchTo(cycleWeapon(switching?.to ?? active, unlocked, -1));
@@ -1193,6 +1342,7 @@ export function createWeapon({
   function reset({ nextAmmo = WEAPON_TUNING.magSize, nextReserve = WEAPON_TUNING.maxReserve } = {}) {
     state = WEAPON_STATES.IDLE;
     switching = null;
+    shells.clear();
     cancelBurst();
     activate('smg');
     previous = null;
@@ -1226,6 +1376,7 @@ export function createWeapon({
       charging: chargeLeft > 0,
       burstLeft: burst?.left ?? 0,
       switchingTo: switching?.to ?? null,
+      shellsFlying: shells.flying,
       state,
       ammo,
       reserve,
@@ -1305,6 +1456,12 @@ export function createWeapon({
     setAmmo,
     restock,
     addReserve,
+    /** A level's own things to hit: `raycast` and `applySplash`, and the Breach-40's look and sound. Null takes them away. */
+    setExtraTargets(provider) {
+      extra = provider ?? null;
+      shells.clear();
+    },
+    shells,
     tick,
     reset,
     getState,

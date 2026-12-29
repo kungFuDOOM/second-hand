@@ -2284,6 +2284,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     /** Ambience bus for extra synthesized beds (storm). Null until the context exists. */
     setAmbienceFight,
     getAmbienceBus: () => (ctx && ambienceBus ? { ctx, bus: ambienceBus } : null),
+    /** The graph for a level's own synthesized sounds: buses that follow the SFX setting. Null until a gesture. */
+    getSynth: () => (ctx && whiteNoiseBuffer ? { ctx, sfx: sfxBus, world: worldSfxBus, sting: stingBus, noise: whiteNoiseBuffer } : null),
     setMuted,
     isMuted: () => muted,
     updateListener,

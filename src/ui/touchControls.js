@@ -480,6 +480,17 @@ export function createTouchControls({
     },
 
     setVisible,
+    setDriving(on) {
+      const driving = Boolean(on);
+      if (!root || root.classList.contains('driving') === driving) return;
+      root.classList.toggle('driving', driving);
+      for (const action of TOGGLE_ACTIONS) setToggleState(action, false); // nobody drives crouched
+      for (const el of buttonEls.jump || []) {
+        el.innerHTML = driving ? 'BRAKE' : ICONS.jump;
+        el.setAttribute('aria-label', driving ? 'Handbrake' : 'Jump');
+      }
+      if (hintEl) hintEl.innerHTML = driving ? 'DRAG TO DRIVE<small>push fully forward to boost</small>' : 'DRAG TO MOVE<small>push fully forward to sprint</small>';
+    },
     setUseAvailable(available) {
       for (const el of buttonEls.use || []) el.classList.toggle('available', Boolean(available));
     },

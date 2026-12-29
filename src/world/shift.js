@@ -205,9 +205,24 @@ export function createShiftSystem({
   let lastShiftLatencyFrames = 0;
   let lastDenyFrame = -1;
   let gateFn = null;
+  let vehicleSolver = null; // a vehicle Holt sits in finds its own room in the other era
+  let surgeFn = null; // overrides for the camera's part of the surge
 
   function setGate(fn) {
     gateFn = typeof fn === 'function' ? fn : null;
+  }
+
+  /**
+   * While set, a shift asks `fn({ from, to })` for room instead of testing Holt's own capsule. It moves the vehicle
+   * itself and answers { ok, pushed, pushDist, blockingBox }. Not ok is the usual loud denial.
+   */
+  function setVehicleSolver(fn) {
+    vehicleSolver = typeof fn === 'function' ? fn : null;
+  }
+
+  /** `fn()` gives { fovDeg, trauma } for the next shift's punch: it grows with speed. Null puts the defaults back. */
+  function setSurge(fn) {
+    surgeFn = typeof fn === 'function' ? fn : null;
   }
 
   function isLocked() {
@@ -268,10 +283,11 @@ export function createShiftSystem({
       audio?.setTimeScale?.(time.scale);
     }
     post?.triggerShiftEffects(to);
+    const surge = surgeFn?.() ?? null;
     if (cameraRig?.triggerShiftSurge) {
       cameraRig.triggerShiftSurge({
-        fovDeg: SHIFT_TUNING.fovPunchDeg,
-        trauma: SHIFT_TUNING.shiftShakeTrauma,
+        fovDeg: surge?.fovDeg ?? SHIFT_TUNING.fovPunchDeg,
+        trauma: surge?.trauma ?? SHIFT_TUNING.shiftShakeTrauma,
         downPitchRad: SHIFT_TUNING.shiftDownPitchRad,
         downDipM: SHIFT_TUNING.shiftDownDipM,
       });
@@ -425,8 +441,9 @@ export function createShiftSystem({
     let pushed = false;
     let pushDist = 0;
 
-    if (destCollision && player) {
-      const clearance = destCollision.findClearance(
+    if (vehicleSolver || (destCollision && player)) {
+      const room = vehicleSolver ? vehicleSolver({ from, to }) : null;
+      const clearance = room ?? destCollision.findClearance(
         player.pos.x,
         player.pos.y,
         player.pos.z,
@@ -437,7 +454,7 @@ export function createShiftSystem({
 
       // Final safe landing check so a shift can never place the player inside destination geometry.
       const landingCheck =
-        clearance.ok && typeof destCollision.isSafeLanding === 'function'
+        !room && clearance.ok && typeof destCollision.isSafeLanding === 'function'
           ? destCollision.isSafeLanding(
               clearance.x,
               clearance.y,
@@ -501,14 +518,19 @@ export function createShiftSystem({
         };
       }
 
-      // Apply minimal clearance push-out to position only; preserve all player motion/state.
-      const dx = clearance.x - player.pos.x;
-      const dy = clearance.y - player.pos.y;
-      const dz = clearance.z - player.pos.z;
-      pushDist = Math.hypot(dx, dy, dz);
-      if (pushDist > 1e-6) {
-        player.pos.set(clearance.x, clearance.y, clearance.z);
-        pushed = true;
+      if (room) {
+        pushed = Boolean(room.pushed);
+        pushDist = room.pushDist ?? 0;
+      } else {
+        // Apply minimal clearance push-out to position only; preserve all player motion/state.
+        const dx = clearance.x - player.pos.x;
+        const dy = clearance.y - player.pos.y;
+        const dz = clearance.z - player.pos.z;
+        pushDist = Math.hypot(dx, dy, dz);
+        if (pushDist > 1e-6) {
+          player.pos.set(clearance.x, clearance.y, clearance.z);
+          pushed = true;
+        }
       }
     }
 
@@ -724,6 +746,8 @@ export function createShiftSystem({
     },
     on,
     setGate,
+    setVehicleSolver,
+    setSurge,
     isLocked,
     tick,
     tickEffects,

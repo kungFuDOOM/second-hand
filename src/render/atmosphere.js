@@ -49,10 +49,10 @@ THREE.ShaderChunk.fog_fragment = /* glsl */ `
     float shDist = length(shRay);
     vec3 shDir = shRay / max(shDist, 1e-3);
     float shRun = max(shDist - 4.0, 0.0);
-    // RECOVERY (x > 1560) is indoors under a real roof and brings its own thin haze (recoveryLights.js): dark in
+    // RECOVERY (x 1560 to 1860) is indoors under a real roof and brings its own thin haze (recoveryLights.js): dark in
     // 2650, warm in 2411. There fogDensity is per metre, not squared.
-    float shIndoor = step(1560.0, cameraPosition.x);
-    // Old Harbour (x 1000 to 1560) is open air: thinner, darker haze, so its lamps and shadows keep their contrast.
+    float shIndoor = step(1560.0, cameraPosition.x) * (1.0 - step(1860.0, cameraPosition.x));
+    // Old Harbour (x 1000 to 1560) and the Transit Spine (x > 1960) are open air: thinner, darker haze, so its lamps and shadows keep their contrast.
     float shOpen = step(1000.0, cameraPosition.x) * (1.0 - shIndoor);
     float shLow = exp(-0.55 * max(mix(cameraPosition.y, vFogWorld.y, 0.65), 0.0));
     if (fogColor.g < 0.2) {
@@ -77,6 +77,13 @@ THREE.ShaderChunk.fog_fragment = /* glsl */ `
     if (shIndoor > 0.5) {
       fogFactor = min(1.0 - exp(-shRun * fogDensity), 0.24);
       shHaze = fogColor;
+    }
+    // The Transit Spine (x > 1960) is drawn 180 m deep: its haze has to close before that. transitLevel.js paints its sky the same way.
+    if (cameraPosition.x > 1960.0) {
+      float shD = fogDensity * shDist;
+      fogFactor = 1.0 - exp(-shD * shD);
+      if (fogColor.g < 0.2) shHaze = fogColor * mix(1.0, 0.7, smoothstep(2.0, 18.0, vFogWorld.y));
+      else shHaze = fogColor * mix(vec3(0.86, 0.95, 1.12), vec3(1.12, 1.0, 0.84), smoothstep(0.1, 0.9, dot(shDir, normalize(vec3(-23.0, 14.5, -15.0))) * 0.5 + 0.5));
     }
   }
   gl_FragColor.rgb = mix( gl_FragColor.rgb, shHaze, fogFactor );

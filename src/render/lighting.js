@@ -3,6 +3,8 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { HARBOUR_NOW_LIGHTS, HARBOUR_THEN_LIGHTS, hazardPulse } from './harbourLights.js';
 import { blackoutBlend, blackoutLevel, cutFill, emergencyGain, lampGain, RECOVERY_NOW_LIGHTS, RECOVERY_THEN_LIGHTS } from './recoveryLights.js';
+import { TRANSIT_NOW_LIGHTS, TRANSIT_THEN_LIGHTS } from './transitLights.js';
+import { ORIGIN_X as SPINE_X } from '../world/transit/layout.js';
 import { indoorShadowRadius, softShadowsReady } from './softShadows.js';
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
@@ -299,6 +301,8 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
   ...HARBOUR_NOW_LIGHTS,
   // Level 5, RECOVERY.
   ...RECOVERY_NOW_LIGHTS,
+  // Level 6, Transit Spine.
+  ...TRANSIT_NOW_LIGHTS,
 });
 
 const THEN_ARCADE_POINTS = Object.freeze([
@@ -476,6 +480,8 @@ const THEN_ZONE_OVERRIDES = Object.freeze({
   ...HARBOUR_THEN_LIGHTS,
   // Level 5, RECOVERY.
   ...RECOVERY_THEN_LIGHTS,
+  // Level 6, Transit Spine.
+  ...TRANSIT_THEN_LIGHTS,
 });
 
 /**
@@ -904,6 +910,9 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   const BLACKOUT_SECONDS = 0.8;
   const blackout = { k: 0, target: 0, shown: 0 };
   const inRecovery = (zone) => zone.startsWith('l5-');
+  const inTransit = (zone) => zone.startsWith('l6-');
+  /** Rooms with a real roof reflect the dimmed hall instead of the open canyon. */
+  const nowEnv = () => (inRecovery(currentZone) || inTransit(currentZone) ? labEnvRT.texture : nowEnvRT.texture);
   /** The dark preset in force, or null. */
   const darkPreset = () => (currentTimeline === 1 && blackout.shown > 0 ? (NOW_ZONE_OVERRIDES[currentZone]?.blackout ?? null) : null);
 
@@ -955,16 +964,40 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     hemiLight.color.copy(l.sky);
     hemiLight.groundColor.copy(l.ground);
     scene.environmentIntensity = l.env;
-    if (currentTimeline === 1) scene.environment = inRecovery(currentZone) ? labEnvRT.texture : nowEnvRT.texture;
+    if (currentTimeline === 1) scene.environment = nowEnv();
     fog.color.copy(l.fogColor);
     fog.density = l.fogDensity;
+  }
+
+  /**
+   * Level 6 is 3 km long: its lamps repeat every `pitch` metres (`follow` in transitLights.js), and the four lights
+   * leapfrog along the row so the ones nearest the camera are always the ones that are lit.
+   */
+  const follow = { x: SPINE_X, at: 0 };
+  const ownZone = () => (currentTimeline === 1 ? NOW_ZONE_OVERRIDES : THEN_ZONE_OVERRIDES)[currentZone];
+  const lampX = (src, f) => SPINE_X + src.position[0] + Math.round((follow.x + f.lead - SPINE_X - src.position[0]) / f.pitch) * f.pitch;
+  const shadowStep = (f) => (settings.quality === 'Low' ? f.step * 2 : f.step);
+
+  function stepFollow(cameraX) {
+    follow.x = cameraX;
+    const own = ownZone();
+    const f = own?.follow;
+    if (!f) return;
+    for (let i = 0; i < pointLights.length; i++) {
+      if (isBorrowed(i)) continue;
+      const src = own.points[i];
+      if (src) pointLights[i].position.x = lampX(src, f);
+    }
+    const step = shadowStep(f);
+    if (Math.round(cameraX / step) * step !== follow.at) applyShadowFrustum(TIMELINE_PRESETS[currentTimeline], own);
   }
 
   function restorePointLightSlot(index) {
     const src = pointSource(index);
     const dst = pointLights[index];
     if (!src || !dst) return;
-    dst.position.set(src.position[0], src.position[1], src.position[2]);
+    const f = ownZone()?.follow;
+    dst.position.set(f ? lampX(src, f) : src.position[0], src.position[1], src.position[2]);
     dst.color.set(src.color);
     dst.intensity = src.intensity * pointGain();
     dst.distance = src.distance;
@@ -1014,6 +1047,12 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
 
   function applyShadowFrustum(preset, override) {
     const target = override?.shadowTarget ?? preset.key.target;
+    let targetX = target[0];
+    if (override?.follow) {
+      const step = shadowStep(override.follow);
+      follow.at = Math.round(follow.x / step) * step;
+      targetX += follow.at;
+    }
     const bounds = override?.shadowBounds ?? preset.key.shadowBounds;
     // Keep directional light direction identical while snapping anchor to shadow texel grid.
     const sun = override?.keyPosition; // an offset from the target, for a level with its own sun
@@ -1023,7 +1062,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     if (currentTimeline === 0) skyDome.uniforms.uSunDir.value.set(dx, dy, dz).normalize();
     const texelX = (bounds[1] - bounds[0]) / Math.max(1, keyLight.shadow.mapSize.x);
     const texelZ = (bounds[2] - bounds[3]) / Math.max(1, keyLight.shadow.mapSize.y);
-    const tx = Math.round(target[0] / texelX) * texelX;
+    const tx = Math.round(targetX / texelX) * texelX;
     const ty = target[1];
     const tz = Math.round(target[2] / texelZ) * texelZ;
 
@@ -1074,14 +1113,14 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     }
   }
 
-  // Old Harbour is one open space and Recovery's rooms look into each other, so their zones melt together: the
+  // Old Harbour and the Transit Spine are open and Recovery's rooms look into each other, so their zones melt together: the
   // lamps of the old zone go down, then the new ones come up, while key, fill and fog slide across. A jump
   // (teleport, respawn) cuts.
   const FADE_SECONDS = 0.55;
   const fade = { left: 0, swapped: true, key: 0, hemi: 0, env: 0, fogDensity: 0, keyColor: new THREE.Color(), fogColor: new THREE.Color(), sky: new THREE.Color(), ground: new THREE.Color(), points: pointLights.map(() => 0) };
   const lastCam = new THREE.Vector3(Infinity, 0, 0);
   let cutUntil = 0; // on flickerClock
-  const melts = (from, to) => (from.startsWith('l4-') && to.startsWith('l4-')) || (inRecovery(from) && inRecovery(to));
+  const melts = (from, to) => (from.startsWith('l4-') && to.startsWith('l4-')) || (inRecovery(from) && inRecovery(to)) || (inTransit(from) && inTransit(to));
 
   function startFade() {
     fade.left = FADE_SECONDS;
@@ -1244,7 +1283,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
     }
 
     // Swap PMREM environment, fallback sky background, and fog uniforms.
-    scene.environment = t === 0 ? thenEnvRT.texture : inRecovery(currentZone) ? labEnvRT.texture : nowEnvRT.texture;
+    scene.environment = t === 0 ? thenEnvRT.texture : nowEnv();
     scene.environmentIntensity = preset.envIntensity;
     scene.environmentRotation.set(0, preset.envRotY || 0, 0);
 
@@ -1282,7 +1321,9 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
       }
     }
     if (camera) {
-      if (lastCam.distanceToSquared(camera.position) > 9) {
+      if (inTransit(currentZone)) stepFollow(camera.position.x);
+      // The Jackal does 32 m/s: a slow frame of driving is not a jump.
+      if (lastCam.distanceToSquared(camera.position) > (inTransit(currentZone) ? 100 : 9)) {
         cutUntil = flickerClock + 0.4;
         if (fade.left > 0) {
           fade.left = 0;

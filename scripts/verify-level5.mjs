@@ -337,7 +337,7 @@ async function playThrough(browser) {
     return { legs, foes, dark: s0.blackout, ending: s1.ending, falls: s1.falls, said: s1.spokenLines, shown: card?.classList.contains('show'), title: text('title'), all: card?.textContent.replace(/\s+/g, ' '), buttons: [...(card?.querySelectorAll('button') ?? [])].map((b) => b.textContent), stats: sh.mission.state.runStats, cp: localStorage.getItem('sh-recovery-checkpoint') };
   }, X);
   check(b5.foes > 0 && b5.dark > 0.5 && b5.legs.every(near) && b5.falls === 0, 'beat 5: round the trench to the lift in the blackout', { foes: b5.foes, dark: b5.dark, legs: b5.legs });
-  check(b5.ending && b5.shown && b5.title === 'RECOVERY' && /Mission 5/.test(b5.all) && /TO BE CONTINUED/.test(b5.all) && b5.buttons.length === 2 && b5.cp === null, 'beat 5: the lift ends the level on its own card', { buttons: b5.buttons, stats: b5.stats, all: b5.all });
+  check(b5.ending && b5.shown && b5.title === 'RECOVERY' && /Mission 5/.test(b5.all) && /NEXT SHIFT/.test(b5.all) && b5.buttons.length === 3 && b5.buttons[0] === 'Next shift: Transit Spine' && b5.cp === null, 'beat 5: the lift ends the level on its own card', { buttons: b5.buttons, stats: b5.stats, all: b5.all });
   const LINES = Object.keys((await import('../src/mission/recoveryLines.js')).RECOVERY_LINES);
   const unsaid = LINES.filter((v) => !b5.said.includes(v));
   check(unsaid.length === 0, `all ${LINES.length} radio lines were spoken, recorded or not`, unsaid);
