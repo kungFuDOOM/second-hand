@@ -565,10 +565,14 @@ async function buildMissionWorld(id) {
       onBeforeDepthExtra: () => {
         enemies?.setDepthProxy?.(true);
         level?.extensions?.['sealing-pod']?.setDepthProxy?.(true);
+        levels.transit?.setDepthProxy(true);
+        transit?.fx.setDepthProxy?.(true);
       },
       onAfterDepthExtra: () => {
         enemies?.setDepthProxy?.(false);
         level?.extensions?.['sealing-pod']?.setDepthProxy?.(false);
+        levels.transit?.setDepthProxy(false);
+        transit?.fx.setDepthProxy?.(false);
       },
     });
     loadedLevel.extensions['sealing-pod']?.setQuality(settings.quality);
