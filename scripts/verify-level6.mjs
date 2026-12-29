@@ -147,11 +147,29 @@ async function transitPage(browser, query = '?test=1&mission=transit', options) 
   await o.page.evaluate(() => window.__sh.setPaused(true));
   await o.page.evaluate(HELPERS);
   await o.page.evaluate(DRIVE_HELPERS);
-  return { ...o, programs: await o.page.evaluate(() => window.__sh.programCount) };
+  return { ...o, programs: await o.page.evaluate(() => ((window.__programs = window.__sh.getPrograms()), window.__sh.programCount)) };
 }
+/** No new shader program since the page was ready. A failure names the new ones, with where their keys part from the nearest old one. */
 async function samePrograms(page, before, label) {
-  const after = await page.evaluate(() => (window.__sh.simulate({}, 0.1), window.__sh.programCount));
-  check(before > 0 && after === before, label, `${before}->${after}`);
+  const { count, fresh } = await page.evaluate(() => {
+    const sh = window.__sh;
+    sh.simulate({}, 0.1);
+    const old = window.__programs ?? [];
+    const keys = new Set(old.map((p) => p.key));
+    const added = sh.getPrograms().filter((p) => !keys.has(p.key)).map((p) => {
+      const parts = p.key.split(',');
+      let best = null;
+      for (const o of old) {
+        const q = o.key.split(',');
+        if (o.type !== p.type || q.length !== parts.length) continue;
+        const diff = parts.map((v, i) => (v === q[i] ? null : `${i}: ${q[i].slice(0, 40)} > ${v.slice(0, 40)}`)).filter(Boolean);
+        if (!best || diff.length < best.length) best = diff;
+      }
+      return { type: p.type, name: p.name, diff: best?.slice(0, 4) ?? 'nothing like it' };
+    });
+    return { count: sh.programCount, fresh: added };
+  });
+  check(before > 0 && count === before && fresh.length === 0, label, fresh.length ? { before, count, fresh } : `${before}->${count}`);
 }
 
 const X = 2000;
@@ -190,7 +208,7 @@ async function lazy(browser) {
 
 async function play(browser) {
   const { page, programs, close } = await transitPage(browser);
-  const boot = await page.evaluate(() => ({ ...__brief(), id: window.__sh.mission.id, px: window.__sh.player.x - 2000, date: document.body.innerText.includes('6 OCT 2411'), carried: window.__sh.weapon.unlocked.join() }));
+  const boot = await page.evaluate(() => ({ ...__brief(), id: window.__sh.mission.id, px: window.__sh.player.x - 2000, carried: window.__sh.weapon.unlocked.join() }));
   check(boot.id === 'transit' && boot.step === 'bay_walk' && boot.era === 1 && Math.abs(boot.px - 5) < 1.5 && !boot.driving && boot.carried === SIX, '?mission=transit starts level 6 in the staging bay with six weapons', boot);
 
   // 7a. The bay, the notice, the Jackal.
@@ -202,12 +220,15 @@ async function play(browser) {
     legs.push(__walk(X + 38, 3.2));
     for (let t = 0; t < 45 && __st().stepId === 'bay_walk'; t++) __run(1);
     const step = __st().stepId;
+    for (let t = 0; t < 30 && !__st().spokenLines.includes('l6_notice_deserter'); t++) __run(1); // he listens to it
     __walk(X + 41.6, 2.4, 3);
     __run(0.3);
     const prompt = __st().usePrompt;
     __use();
     let wait = 0;
     while (!__st().driving && wait < 8) (__run(0.5), (wait += 0.5));
+    // Okafor's line comes next on the air. The Jackal stands until the first command.
+    for (let t = 0; t < 12 && !__st().spokenLines.includes('l6_okafor_drive'); t++) __run(1);
     return { legs, step, prompt, after: __brief(), said: __st().spokenLines };
   }, X);
   check(bay.legs.every(near) && bay.step === 'bay_board' && /Press E/.test(bay.prompt ?? ''), '7a: Holt walks to the Jackal and is offered the wheel', { legs: bay.legs, step: bay.step, prompt: bay.prompt });
@@ -236,21 +257,19 @@ async function play(browser) {
     __use();
     __run(1.2);
     const out = { ...__brief(), px: sh.player.x - X, pz: sh.player.z };
-    const legs = [__walk(X + 1713, 7.8), __walk(X + 1713, 12), __walk(X + 1713.5, 20), __walk(X + 1721.6, 22.4)];
-    __run(0.3);
-    const prompt2 = __st().usePrompt;
-    __use();
-    __run(1.5);
-    return { stop: stop.ok, prompt, out, legs, prompt2, w: sh.weapon, step: __st().stepId, unlocked: __st().launcherUnlocked };
+    const legs = [__walk(X + 1713, 7.8), __walk(X + 1713, 12), __walk(X + 1713.5, 20)];
+    const before = sh.weapon.unlocked.length;
+    legs.push(__walk(X + 1721.6, 22.4)); // taken by walking up to it, as on every rack
+    __run(1.8);
+    return { stop: stop.ok, prompt, out, legs, before, w: sh.weapon, step: __st().stepId, unlocked: __st().launcherUnlocked };
   }, X);
   check(rack.stop && /Press E/.test(rack.prompt ?? '') && !rack.out.driving && rack.out.step === 'gate_arm', 'gate: the Jackal stops, USE gets Holt out', { stop: rack.stop, prompt: rack.prompt, out: rack.out });
-  check(rack.legs.every(near) && /Press E/.test(rack.prompt2 ?? '') && rack.w.active === 'launcher' && rack.w.name === 'Breach-40' && rack.w.unlocked.length === 7 && rack.unlocked === true && rack.step === 'gate_fight', 'gate: the rack in the control room hands over the Breach-40', { legs: rack.legs, prompt: rack.prompt2, active: rack.w.active, step: rack.step });
+  check(rack.legs.every(near) && rack.before === 6 && rack.w.active === 'launcher' && rack.w.name === 'Breach-40' && rack.w.unlocked.length === 7 && rack.unlocked === true && rack.step === 'gate_fight', 'gate: the rack in the control room hands over the Breach-40', { legs: rack.legs, before: rack.before, active: rack.w.active, step: rack.step });
 
   // The shutter holds in 2650; the waiting hall of 2411 goes round it.
   const room = await page.evaluate((X) => {
     const sh = window.__sh;
     const alive = () => sh.enemies.filter((e) => e.active !== false && e.state !== 'DEAD');
-    for (let n = 0; n < 12 && alive().some((e) => (e.pos ?? e.position ?? e).x < X + 1727); n++) __clear();
     const start = __walk(X + 1724.5, 18);
     const stop = __walk(X + 1731, 18, 3);
     const out = sh.shift({ renderNow: false }).ok;
@@ -286,10 +305,25 @@ async function play(browser) {
     const legs = [leg, __walk(X + 1713.5, 19), __walk(X + 1713, 12), __walk(X + 1713, 7.8)];
     const squad = sh.enemies.filter((e) => e.active !== false && e.state !== 'DEAD').length;
     for (let n = 0; n < 6; n++) (__clear(), __run(0.75));
-    return { shut, at, prompt, open: __st().doors?.main, step, s1, s2, legs, squad, remaining: __st().remaining };
+    // On foot, from where he stands: the gun has to reach the blockade.
+    const parked = () => __st().pursuit.find((v) => v.alive && v.timeline === 1);
+    const target = parked() ?? null;
+    let shells = 0;
+    if (target) {
+      __walk(X + 1752, 0);
+      sh.simulate({ weapon7: true }, 1.4, 1 / 60, { renderNow: false });
+      for (; shells < 5 && parked(); shells++) {
+        const p = sh.player;
+        sh.teleport(p.x, p.y, p.z, Math.atan2(-(target.x - p.x), -(target.z - p.z)), 0.05); // turns, does not move
+        sh.simulate({ fire: true }, 1 / 60, 1 / 60, { renderNow: false });
+        sh.simulate({}, 1.3);
+      }
+    }
+    return { shut, at, prompt, open: __st().doors?.main, step, s1, s2, legs, squad, remaining: __st().remaining, target, shells, broken: Boolean(target) && !parked() };
   }, X);
   check(over.shut === false && near(over.at) && /Press E/.test(over.prompt ?? '') && over.open === true && over.step === 'gate_board', 'override: the console opens the main gate', { shut: over.shut, prompt: over.prompt, open: over.open, step: over.step });
   check(over.s1 && over.s2 && over.legs.every(near) && over.squad > 0, 'override: back through 2411 to the deck, where a squad waits', { legs: over.legs, squad: over.squad });
+  check(over.broken, 'gate: the Breach-40 breaks the interceptor that blocks the road', { target: over.target, shells: over.shells });
 
   // The blockade across the road is a vehicle: the Breach-40 is for that. Then back to the wheel.
   const board = await page.evaluate((X) => {
@@ -763,7 +797,7 @@ async function nextshift(browser) {
   const next = await page.evaluate(() => {
     const sh = window.__sh;
     sh.simulate({}, 0.3);
-    return { step: __st().stepId, card: document.querySelector('#end-card').classList.contains('show'), groups: [...new Set(sh.enemies.filter((e) => e.active).map((e) => e.groupId))], programs: sh.programCount };
+    return { step: __st().stepId, card: document.querySelector('#end-card').classList.contains('show'), groups: [...new Set(sh.enemies.filter((e) => e.active).map((e) => e.groupId))], programs: ((window.__programs = sh.getPrograms()), sh.programCount) };
   });
   check(next.step === 'bay_walk' && !next.card && next.groups.every((g) => String(g).startsWith('l6-')), 'Next shift starts level 6 in place', next);
 
