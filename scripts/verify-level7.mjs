@@ -4,7 +4,7 @@
 // and pad, both scenes, the way out of the level, no new shader programs, no errors, four review images (l7-*.png, 1600x900).
 //
 // `node scripts/verify-level7.mjs` runs everything, `--only play,ending` some of it: every section stands alone, in its own
-// page (SECTIONS at the end of the file; a wrong name lists them). Requires `npm run build` first (serves dist, or
+// page (SECTIONS at the end of the file; a wrong name lists them), three at a time in one browser (`--jobs 1`: one by one). Requires `npm run build` first (serves dist, or
 // DIST=<dir>). One build and one `vite preview` serve them all: BASE_URL=http://127.0.0.1:<port>/second-hand/.
 // Only `play` goes through the level without a jump; the others may jump to where they begin.
 import { spawn } from 'node:child_process';
@@ -189,6 +189,7 @@ async function samePrograms(page, before, label) {
 const X = ORIGIN_X;
 const KEY = 'sh-bulwark-checkpoint';
 const SEVEN = 'pistol,smg,shotgun,carbine,rail,arc,launcher';
+const LOGIC = '?test=1&mission=bulwark&quality=low'; // for what is about rules and not about pictures
 const near = (p) => p.short < 0.6;
 
 async function play(browser) {
@@ -348,32 +349,539 @@ async function play(browser) {
   await close();
 }
 
-const SECTIONS = { play };
-const flag = process.argv.findIndex((a) => a === '--only' || a.startsWith('--only='));
-const asked = flag < 0 ? process.argv.slice(2) : (process.argv[flag].split('=')[1] ?? process.argv[flag + 1] ?? '').split(',').filter(Boolean);
-const unknown = asked.filter((a) => !(a in SECTIONS));
-if (unknown.length || (flag >= 0 && asked.length === 0)) {
+async function lazy(browser) {
+  const { page, requests, close } = await open(browser, '?nocutscenes=1&quality=low', { viewport: { width: 1280, height: 720 } });
+  const title = await page.evaluate(() => ({ overlay: !document.getElementById('play-overlay').classList.contains('hidden'), id: window.__sh.mission.id, options: [...document.querySelectorAll('[data-mission]')].map((b) => b.dataset.mission), pips: document.querySelectorAll('#campaign-progress i').length, count: document.getElementById('campaign-count').textContent }));
+  const mine = () => requests.filter((r) => L7_CHUNK.test(r) || /\/l7_[a-z_0-9]+\.mp3/.test(r));
+  check(title.overlay && title.id == null && title.options.join() === 'sealing,scrubber,spine,harbour,recovery,transit,bulwark' && title.pips === 7 && title.count === '0 / 7', 'title: seven missions, nothing loaded yet', title);
+  check(requests.length > 0 && mine().length === 0, 'title loads nothing of level 7', mine());
+  await page.evaluate(() => window.__sh.mission.load('transit', { fresh: true }));
+  await page.waitForFunction(() => window.__sh.mission.id === 'transit', null, { timeout: 180000 });
+  check(mine().length === 0, 'level 6 loads nothing of level 7', mine());
+  const seen = await page.evaluate(async () => {
+    const texts = new Set();
+    const watch = new MutationObserver(() => {
+      const m = document.body.innerText.match(/(Commons|lanterns|Bulwark)[^\n]*\.\.\./i);
+      if (m) texts.add(m[0]);
+    });
+    watch.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    await window.__sh.mission.load('bulwark', { fresh: true });
+    watch.disconnect();
+    return [...texts];
+  });
+  await page.waitForFunction(() => window.__sh.mission.id === 'bulwark', null, { timeout: 180000 });
+  const now = new Set(requests.filter((r) => L7_CHUNK.test(r)).map((r) => r.match(L7_CHUNK)[1]));
+  check(['bulwarkLevel', 'lance'].every((c) => now.has(c)), 'level 7 comes in its own chunks when it is asked for', [...now]);
+  check(seen.length > 0, 'the loading card says what it is doing', seen);
+  await close();
+}
+
+async function drive(browser) {
+  const { page, programs, close } = await bulwarkPage(browser, LOGIC);
+  // Starts by a jump to the fight in the Commons.
+  const r = await page.evaluate(async () => {
+    const sh = window.__sh;
+    await sh.jump('bulwark:legs');
+    const j = __st().jackal;
+    const at = __walk(j.x, j.z + 1.9, 8);
+    __run(0.2);
+    const prompt = __st().usePrompt;
+    __use();
+    const on = __st().driving;
+    // Round the north side, his gun on the joints.
+    let top = 0;
+    let t = 0;
+    const n0 = __st().bulwark.jointsLeft;
+    while (t < 45 && __st().bulwark.jointsLeft === n0 && __st().driving) {
+      const c = __st().jackal;
+      const b = __st().bulwark;
+      const goal = { x: b.x + 4, z: -19 };
+      const want = Math.atan2(-(goal.x - c.x), -(goal.z - c.z));
+      const off = Math.atan2(Math.sin(want - c.yaw), Math.cos(want - c.yaw));
+      const far = Math.hypot(goal.x - c.x, goal.z - c.z);
+      const near = [0, 2, 4].map((i) => ({ i, ...sh.bulwarkJoint(i) })).filter((q) => b.joints[q.i] > 0).sort((u, v) => Math.abs(u.x - c.x) - Math.abs(v.x - c.x))[0];
+      sh.look(Math.atan2(-(near.x - c.x), -(near.z - c.z)), Math.atan2(near.y - c.y - 3, Math.hypot(near.x - c.x, near.z - c.z)));
+      sh.healPlayer();
+      sh.simulate({ moveZ: far > 7 ? 0.8 : 0, moveX: far > 7 ? Math.max(-1, Math.min(1, -off * 2)) : 0, jump: far <= 7, fire: true }, 0.25, 1 / 60, { renderNow: Math.round(t * 4) % 8 === 0 });
+      top = Math.max(top, c.speed);
+      t += 0.25;
+    }
+    const s = __st();
+    const broke = s.bulwark.jointsLeft < n0;
+    const shift = sh.shift({ renderNow: false });
+    const era = sh.timeline;
+    sh.simulate({}, 0.3);
+    if (shift.ok) sh.shift({ renderNow: false });
+    for (let i = 0; i < 20 && __st().driving && __st().jackal.speed > 0.5; i++) sh.simulate({ jump: true }, 0.25, 1 / 60, { renderNow: false });
+    __use();
+    __run(0.2);
+    return { at, prompt, on, top: +top.toFixed(1), t, broke, shots: s.gunnerShots, shift: shift.ok, era, off: !__st().driving, y: sh.player.y };
+  });
+  check(/Press E/.test(r.prompt ?? '') && r.on && r.top > 6, 'the Jackal: USE takes the wheel, and it drives on the square', r);
+  check(r.broke && r.shots > 20, "Okafor's gun breaks a joint while Holt drives", { t: r.t, shots: r.shots });
+  check(r.off && Math.abs(r.y) < 0.1, 'USE gets him out again', { off: r.off, y: r.y, shift: r.shift });
+  await samePrograms(page, programs, 'driving compiles no new shader programs');
+  await close();
+}
+
+async function hazard(browser) {
+  const { page, programs, close } = await bulwarkPage(browser, LOGIC);
+  // Starts by jumps: the cannon on open ground, then the deck.
+  const c = await page.evaluate(async () => {
+    const sh = window.__sh;
+    await sh.jump('bulwark:legs');
+    __clear();
+    sh.teleport(6070, 0, -3, -Math.PI / 2, 0);
+    const wait = (until, s) => { let t = 0; while (t < s && !until()) (sh.simulate({}, 1 / 30, 1 / 60, { renderNow: false }), (t += 1 / 30)); return +t.toFixed(2); };
+    wait(() => __st().bulwark.charging, 14);
+    sh.killAllEnemies({ renderNow: false });
+    sh.healPlayer();
+    const armor0 = sh.player.armor ?? 0;
+    const told = wait(() => !__st().bulwark.charging, 3);
+    sh.simulate({}, 0.1);
+    wait(() => !__st().bulwark.ring, 2);
+    const stood = sh.player.health + (sh.player.armor ?? 0) - 100 - armor0;
+    wait(() => __st().bulwark.charging, 14);
+    sh.killAllEnemies({ renderNow: false });
+    sh.healPlayer();
+    const a1 = sh.player.armor ?? 0;
+    // The ring leads who runs. Once it stops it stays where it is: he turns round and is out of it.
+    let t = 0;
+    let way = 1;
+    let was = null;
+    while (__st().bulwark.ring && t < 4) {
+      const { ring } = __st().bulwark;
+      if (t > 0.5 && was && ring.x === was.x && ring.z === was.z) way = -1;
+      was = ring;
+      sh.simulate({ moveX: way }, 1 / 30, 1 / 60, { renderNow: false });
+      t += 1 / 30;
+    }
+    return { told, stood, ran: sh.player.health + (sh.player.armor ?? 0) - 100 - a1, shots: __st().bulwark.shots };
+  });
+  check(c.told > 1.2 && c.stood < -15, 'the sealant cannon warns for more than a second, and hurts who stands still', c);
+  check(c.ran === 0, 'who leaves the ring is not hit', c);
+  const f = await page.evaluate(async () => {
+    const sh = window.__sh;
+    await sh.jump('bulwark:deck');
+    __clear();
+    __run(0.3);
+    const h0 = sh.player.health;
+    const s = sh.shift({ renderNow: false });
+    let t = 0;
+    while (t < 5 && !__st().falls) (sh.simulate({}, 0.05, 1 / 60, { renderNow: false }), (t += 0.05));
+    sh.simulate({}, 0.3);
+    return { ok: s.ok, falls: __st().falls, era: sh.timeline, riding: __st().bulwark.riding, dead: sh.player.dead, hurt: h0 - sh.player.health, t };
+  });
+  check(f.ok && f.falls === 1 && f.era === 1 && f.riding && !f.dead, 'a shift off the deck into the air of 2411 ends back on deck, not in a restart', f);
+  await samePrograms(page, programs, 'sealant and falls compile no new shader programs');
+  await close();
+}
+
+async function weapon(browser) {
+  const { page, programs, close } = await bulwarkPage(browser, LOGIC);
+  const gun = await page.evaluate(async () => {
+    const sh = window.__sh;
+    await sh.jump('bulwark:legs');
+    const swap = [];
+    for (const cmd of [...'12345678'].map((n) => ({ [`weapon${n}`]: true })).concat([{ weaponNext: true }, { weaponPrev: true }])) {
+      sh.simulate(cmd, 1.2);
+      sh.healPlayer();
+      swap.push(sh.weapon.active);
+    }
+    const drawn = { ...sh.weapon };
+    const foe = sh.enemies.find((e) => e.active && e.state !== 'DEAD');
+    const pos = (e) => e.pos ?? e.position ?? e;
+    const p = pos(foe);
+    sh.teleport(p.x - 7, 0, p.z, -Math.PI / 2, 0);
+    const h0 = foe.health;
+    const get = () => sh.enemies.find((e) => e.id === foe.id);
+    const hit = __burn(() => { const q = pos(get()); return { x: q.x, y: q.y + 1.1, z: q.z }; }, () => get().state === 'DEAD' || get().health <= 0, 8);
+    __clear();
+    for (let i = 0; i < 60 && sh.weapon.ammo > 0; i++) (sh.simulate({ fire: true }, 0.25, 1 / 60, { renderNow: false }), sh.healPlayer());
+    const empty = sh.weapon.ammo;
+    sh.simulate({ reload: true }, 5, 1 / 60, { renderNow: false });
+    return { swap: swap.join(), drawn, h0, hit, empty, loaded: sh.weapon.ammo, hud: document.getElementById('hud').innerText };
+  });
+  check(gun.swap === `${SEVEN},lance,pistol,lance`, 'all eight slots: 1 to 8, next and previous', gun.swap);
+  check(gun.drawn.name === 'Cinder-8' && /CINDER/i.test(gun.hud) && gun.hit.ok, 'the Cinder-8 burns a trooper down, and the HUD names it', { hit: gun.hit, health: gun.h0 });
+  check(gun.drawn.ammo === 100 && gun.empty === 0 && gun.loaded === 100, 'a canister of a hundred, emptied and changed', { drawn: gun.drawn.ammo, empty: gun.empty, loaded: gun.loaded });
+  await samePrograms(page, programs, 'drawing and firing all eight weapons compiles no new shader programs');
+  await close();
+}
+
+const inPlay = (page) => page.waitForFunction(() => window.__sh.mission.id === 'bulwark' && window.__sh.getState().playing, null, { timeout: 180000 });
+/** Waits on the page's own loop. False, not an exception, when it does not happen: the check says what was there. */
+const until = (page, fn, arg = null, timeout = 45000) => page.waitForFunction(fn, arg, { timeout }).then(() => true, () => false);
+const drawn = async (page, want) => {
+  await until(page, (w) => window.__sh.weapon.active === w && window.__sh.weapon.state === 'IDLE', want, 30000);
+  return page.evaluate(() => window.__sh.weapon.active);
+};
+/** The last beat with nobody shooting, so that slow frames do not kill him: the fight without its soldiers. */
+const calm = (page, step) => page.evaluate(async (id) => {
+  await window.__sh.jump(`bulwark:${id}`);
+  window.__sh.killAllEnemies();
+}, step);
+
+async function keys(browser) {
+  // Real key and wheel events, and the game's own loop.
+  const { page, close } = await open(browser, '?nocutscenes=1&quality=low', { viewport: { width: 640, height: 360 } });
+  await page.mouse.click(320, 350);
+  await page.keyboard.press('7');
+  const sel = await page.evaluate(() => document.querySelector('#mission-select [aria-checked=true]').dataset.mission);
+  await page.keyboard.press('Enter');
+  await inPlay(page);
+  check(sel === 'bulwark', 'title: 7 and Enter start mission 7', sel);
+  await calm(page, 'door');
+  const got = [];
+  for (const [key, want] of [['8', 'lance'], ['1', 'pistol'], ['8', 'lance']]) {
+    await page.keyboard.press(`Digit${key}`);
+    got.push(await drawn(page, want));
+  }
+  for (const [dy, want] of [[120, 'pistol'], [-120, 'lance'], [-120, 'launcher']]) {
+    await page.mouse.wheel(0, dy);
+    got.push(await drawn(page, want));
+  }
+  check(got.join() === 'lance,pistol,lance,pistol,lance,launcher', 'keyboard and wheel: 8 draws the lance, the wheel passes it both ways', got);
+  // The last beat: hands empty, and Q is the answer.
+  await page.evaluate(() => window.__sh.jump('bulwark:kneel'));
+  await page.waitForTimeout(400);
+  await page.keyboard.press('KeyQ');
+  const answered = await until(page, () => window.__sh.mission.state.answered && window.__sh.timeline === 0);
+  check(answered, 'keyboard: Q answers Garrick');
+  await close();
+}
+
+async function touch(browser) {
+  // iPhone 17 Pro Max on its side.
+  const [width, height] = [956, 440];
+  const { page, close } = await open(browser, '?nocutscenes=1&quality=low', { viewport: { width, height }, hasTouch: true, isMobile: true });
+  const boxes = await page.evaluate(() => ['sealing', 'scrubber', 'spine', 'harbour', 'recovery', 'transit', 'bulwark'].map((m) => `[data-mission=${m}]`).concat('#play-cta', '#settings-toggle').map((s) => {
+    const r = document.querySelector(`#play-overlay ${s}`).getBoundingClientRect();
+    return [s, Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)];
+  }));
+  check(boxes.every(([, l, t, r, b]) => r > l && b > t && l >= 0 && t >= 0 && r <= width && b <= height) && new Set(boxes.slice(0, 7).map((q) => q[2])).size === 1, `title: seven missions in one row at ${width}x${height}`, boxes);
+  await page.tap('#play-overlay');
+  await page.tap('[data-mission=bulwark]');
+  await page.tap('#play-cta');
+  await inPlay(page);
+  await calm(page, 'door');
+  const mid = (selector) => page.evaluate((q) => { const el = [...document.querySelectorAll(q)].find((n) => n.getBoundingClientRect().width > 0); const r = el.getBoundingClientRect(); return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 }; }, selector);
+  const tap = async (selector) => { const p = await mid(selector); await page.touchscreen.tap(p.x, p.y); };
+  const cycle = [];
+  for (let n = 0; n < 9 && cycle.at(-1) !== 'lance'; n++) {
+    const was = await page.evaluate(() => window.__sh.weapon.active);
+    await tap('.touch-btn-swap');
+    await until(page, (w) => window.__sh.weapon.active !== w && window.__sh.weapon.state === 'IDLE', was, 30000);
+    cycle.push(await page.evaluate(() => window.__sh.weapon.active));
+  }
+  const cdp = await page.context().newCDPSession(page);
+  const fire = await mid('.touch-btn-fire');
+  const ammo = await page.evaluate(() => window.__sh.weapon.ammo);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...fire, id: 0 }] });
+  const burns = await until(page, (n) => window.__sh.weapon.ammo < n - 5, ammo, 30000);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  check(cycle.at(-1) === 'lance' && burns, 'phone: SWAP reaches the Cinder-8 and holding FIRE keeps it burning', { cycle, burns });
+  // USE at the Jackal, then the last beat.
+  await calm(page, 'legs');
+  await page.evaluate(() => { const { jackal: j } = window.__sh.mission.state; window.__sh.teleport(j.x, 0, j.z + 1.9, 0, 0); });
+  const offered = await until(page, () => /Jackal/.test(window.__sh.mission.state.usePrompt ?? ''), null, 15000);
+  await page.waitForTimeout(300);
+  await tap('.touch-btn-use');
+  const drives = await until(page, () => window.__sh.mission.state.driving && document.getElementById('touch-controls').classList.contains('driving'), null, 15000);
+  check(offered && drives, 'phone: USE takes the wheel of the Jackal', { offered, drives });
+  await page.evaluate(() => window.__sh.jump('bulwark:kneel'));
+  await page.waitForTimeout(500);
+  await tap('.touch-btn-shift');
+  check(await until(page, () => window.__sh.mission.state.answered), 'phone: SHIFT answers Garrick');
+  await close();
+}
+
+/** A stand in for a real pad, read by the game through navigator.getGamepads. */
+function padOf(page) {
+  const set = (buttons = {}, axes = [0, 0, 0, 0]) => page.evaluate(([b, a]) => {
+    window.__pad ??= { index: 0, id: 'pad', connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
+    navigator.getGamepads = () => [window.__pad];
+    window.__pad.axes = a;
+    window.__pad.buttons = window.__pad.buttons.map((_, i) => ({ pressed: Boolean(b[i]), value: b[i] ? 1 : 0 }));
+  }, [buttons, axes]);
+  const frames = async (n) => {
+    const f0 = await page.evaluate(() => window.__sh.getState().telemetry.frameCount);
+    await page.waitForFunction((f) => window.__sh.getState().telemetry.frameCount > f, f0 + n, { timeout: 60000 });
+  };
+  const press = async (i, axes) => {
+    await set({ [i]: 1 }, axes);
+    await frames(2);
+    await set({}, axes);
+    await frames(4);
+  };
+  return { set, press };
+}
+
+async function pad(browser) {
+  const { page, close } = await open(browser, '?nocutscenes=1&quality=low', { viewport: { width: 640, height: 360 } });
+  const { set, press } = padOf(page);
+  for (let i = 0; i < 6; i++) await press(15);
+  const sel = await page.evaluate(() => document.querySelector('#mission-select [aria-checked=true]').dataset.mission);
+  await press(0);
+  await inPlay(page);
+  check(sel === 'bulwark', 'title: d-pad chooses mission 7, A plays', sel);
+  await calm(page, 'door');
+  await page.evaluate(() => window.__sh.simulate({ weapon2: true }, 1.4));
+  const got = [];
+  for (const want of ['pistol', 'lance']) {
+    await press(14);
+    got.push(await drawn(page, want));
+  }
+  const ammo = await page.evaluate(() => window.__sh.weapon.ammo);
+  await set({ 7: 1 });
+  const burns = await until(page, (n) => window.__sh.weapon.ammo < n - 5, ammo, 30000);
+  await set({});
+  check(got.join() === 'pistol,lance' && burns, 'pad: d-pad left goes round to the lance and RT keeps it burning', { got, burns });
+  await page.evaluate(() => window.__sh.jump('bulwark:kneel'));
+  await page.waitForTimeout(400);
+  await press(3);
+  check(await until(page, () => window.__sh.mission.state.answered), 'pad: Y answers Garrick');
+  await close();
+}
+
+const cine = (page) => page.evaluate(() => { const c = window.__sh.cinematics.getState?.() ?? window.__sh.cinematics.state; return { current: c.current, elapsed: c.elapsed, duration: c.duration, subtitle: c.subtitle, era: window.__sh.timeline }; });
+/** Plays the running scene to just before its end: who spoke, when the era changed, and whether anything was black or blown out. */
+async function watch(page, id) {
+  await page.evaluate(LOOK);
+  const first = await cine(page);
+  const board = process.env.STORYBOARD_DIR;
+  if (board) mkdirSync(board, { recursive: true });
+  const speakers = new Set();
+  const eras = [];
+  const dull = [];
+  let early = false;
+  for (let t = 0.8; t < (first.duration ?? 0) - 0.1; t += 0.8) {
+    const from = await cine(page);
+    await page.evaluate((d) => window.__sh.cinematics.advance(d, { renderNow: true }), Math.max(0.01, t - from.elapsed));
+    const c = await cine(page);
+    if (c.subtitle) speakers.add(c.subtitle.speaker);
+    if (eras.at(-1)?.era !== c.era) eras.push({ era: c.era, t: +c.elapsed.toFixed(1) });
+    early ||= c.current !== id;
+    const look = await page.evaluate(() => window.__look());
+    if (look.mean < 5 || look.hot > 0.12) dull.push({ t: +t.toFixed(1), ...look });
+    if (board) await page.screenshot({ path: path.join(board, `${id}-${t.toFixed(1).padStart(4, '0')}.jpg`), type: 'jpeg', quality: 80 });
+  }
+  return { duration: first.duration, speakers: [...speakers], eras, early, dull };
+}
+
+async function nextshift(browser) {
+  const { page, close } = await open(browser, '?test=1&mission=transit&cutscenes=1');
+  await page.evaluate(() => window.__sh.setPaused(true));
+  await page.evaluate(HELPERS);
+  await page.evaluate(FIGHT_HELPERS);
+  // Level 6's ending, skipped, its card, the button into level 7, and the scene it opens with.
+  const l6 = await page.evaluate(async () => {
+    const sh = window.__sh;
+    await sh.jump('l6-outro');
+    sh.cinematics.advance(1, { renderNow: false });
+    sh.cinematics.skip();
+    sh.cinematics.advance(1.6, { renderNow: false });
+    const card = document.querySelector('#end-card');
+    return { shown: card?.classList.contains('show'), title: card?.querySelector('[data-k=title]')?.textContent, primary: card?.querySelector('.ec-primary')?.textContent };
+  });
+  check(l6.shown && l6.title === 'TRANSIT SPINE' && l6.primary === 'Next shift: Bulwark', 'level 6 end card offers Bulwark', l6);
+  await page.waitForTimeout(900);
+  await page.click('#end-card .ec-primary');
+  await page.waitForFunction(() => window.__sh.mission.id === 'bulwark', null, { timeout: 180000 });
+  const programs = await page.evaluate(() => ((window.__programs = window.__sh.getPrograms()), window.__sh.programCount));
+  const s = await cine(page);
+  check(s.current === 'l7_intro' && s.duration >= 30 && s.duration <= 45 && s.era === 0, 'Next shift opens level 7 with Lantern Night, in 2411', s);
+  const w = await watch(page, 'l7_intro');
+  check(!w.early && w.speakers.length >= 2 && w.dull.length === 0, 'Lantern Night runs to its end, spoken and lit', w);
+  check(w.eras.length === 2 && w.eras[0].era === 0 && w.eras[1].era === 1, 'it starts in 2411 and ends in 2650', w.eras);
+  const after = await page.evaluate(() => {
+    window.__sh.cinematics.advance(1.6, { renderNow: true });
+    __run(0.5);
+    return { current: window.__sh.cinematics.current, ...__brief(), present: __st().bulwark.present, groups: [...new Set(window.__sh.enemies.filter((e) => e.active).map((e) => e.groupId))] };
+  });
+  check(after.current === null && after.step === 'lance' && after.era === 1 && after.y === 6 && after.present && after.groups.every((g) => String(g).startsWith('l7-')), 'and hands over on the terrace, with the Bulwark in the square', after);
+  await samePrograms(page, programs, 'the opening compiles no new shader programs');
+  await close();
+}
+
+async function ending(browser) {
+  const { page, programs, close } = await bulwarkPage(browser, '?test=1&mission=bulwark&cutscenes=1');
+  // Starts by a jump to the stand. The shift press is a real one, and the scene takes over from there.
+  const into = await page.evaluate(async () => {
+    const sh = window.__sh;
+    await sh.jump('bulwark:kneel');
+    __run(3);
+    sh.simulate({ shift: true }, 0.2);
+    const era = sh.timeline;
+    for (let t = 0; t < 6 && !sh.cinematics.current; t += 0.25) sh.simulate({}, 0.25);
+    return { era, scene: sh.cinematics.current };
+  });
+  check(into.era === 0 && into.scene === 'l7_outro', 'the shift in front of everyone plays the ending', into);
+  const w = await watch(page, 'l7_outro');
+  check(!w.early && w.duration >= 30 && w.duration <= 45 && ['GARRICK', 'OKAFOR'].every((n) => w.speakers.some((s) => s.includes(n))) && w.dull.length === 0, 'In Front of Everyone runs to its end, spoken and lit', w);
+  check(w.eras.length === 2 && w.eras[0].era === 0 && w.eras[1].era === 1, 'he is gone in 2411, and comes back in 2650', w.eras);
+  const done = await page.evaluate(() => {
+    window.__sh.cinematics.advance(2, { renderNow: true });
+    const card = document.querySelector('#end-card');
+    return { current: window.__sh.cinematics.current, card: card.classList.contains('show'), title: card.querySelector('[data-k=title]').textContent, era: window.__sh.timeline, saved: JSON.parse(localStorage.getItem('sh-progress') ?? '{}').bulwark?.completions };
+  });
+  check(done.current === null && done.card && done.title === 'BULWARK' && done.era === 1 && done.saved === 1, 'the ending hands over to the level 7 card, and the progress is saved', done);
+  const skip = await page.evaluate(async () => {
+    const sh = window.__sh;
+    const j = await sh.jump('l7-outro');
+    sh.cinematics.advance(2, { renderNow: false });
+    const mid = { current: sh.cinematics.current, era: sh.timeline };
+    sh.cinematics.skip();
+    sh.cinematics.advance(1.6, { renderNow: false });
+    const card = document.querySelector('#end-card').classList.contains('show');
+    const era = sh.timeline;
+    await sh.jump('l7-outro');
+    sh.cinematics.advance(2, { renderNow: false });
+    await sh.jump('bulwark:legs');
+    sh.cinematics.advance(2, { renderNow: false });
+    return { ok: j.ok, mid, card, era, current: sh.cinematics.current, again: document.querySelector('#end-card').classList.contains('show'), step: __st().stepId };
+  });
+  check(skip.ok && skip.mid.era === 0 && skip.card && skip.era === 1 && skip.current === null && !skip.again && skip.step === 'legs', 'a skip in 2411 ends in 2650 on the card, a restart drops the scene', skip);
+  await samePrograms(page, programs, 'the ending compiles no new shader programs');
+  await close();
+}
+
+async function save(browser) {
+  const { page, close } = await bulwarkPage(browser, '?test=1&mission=bulwark&quality=low');
+  const kept = [];
+  for (const step of ['board', 'core']) {
+    await page.evaluate((s) => window.__sh.jump(`bulwark:${s}`), step);
+    const saved = await page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? 'null')?.stepId ?? null, KEY);
+    await page.evaluate(() => (window.__old = true));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => !window.__old && window.__sh?.ready === true, null, { timeout: 180000 });
+    kept.push(await page.evaluate((v) => ({ saved: v, step: window.__sh.mission.state.stepId, y: +window.__sh.player.y.toFixed(1), era: window.__sh.timeline, joints: window.__sh.mission.state.bulwark.jointsLeft, open: window.__sh.mission.state.bulwark.coreOpen, lance: window.__sh.weapon.unlocked.includes('lance') }), saved));
+  }
+  const [a, b] = kept;
+  check(a.saved === 'board' && a.step === 'board' && a.era === 0 && a.y > 14 && a.joints === 4 && a.lance, 'a reload goes on at the top of the tower, in 2411, with the lance', a);
+  check(b.saved === 'core' && b.step === 'core' && b.era === 1 && b.y > 11 && b.joints === 0 && b.open, 'a reload on deck goes on there, the core open', b);
+  await close();
+}
+
+/** Every pixel's brightness, small: { mean, dev, hot }. Runs in the page. */
+const LOOK = () => {
+  const small = new OffscreenCanvas(160, 90);
+  const g = small.getContext('2d', { willReadFrequently: true });
+  window.__look = () => {
+    g.drawImage(document.getElementById('viewport'), 0, 0, 160, 90);
+    const { data } = g.getImageData(0, 0, 160, 90);
+    let [sum, sq, hot] = [0, 0, 0];
+    for (let i = 0; i < data.length; i += 4) {
+      const l = data[i] * 0.3 + data[i + 1] * 0.59 + data[i + 2] * 0.11;
+      sum += l;
+      sq += l * l;
+      if (l > 246) hot += 1;
+    }
+    const n = data.length / 4;
+    return { mean: Math.round(sum / n), dev: Math.round(Math.sqrt(sq / n - (sum / n) ** 2)), hot: +(hot / n).toFixed(3) };
+  };
+};
+
+async function steps(browser) {
+  // By jumping, on purpose: every step has to be loadable on its own, in both eras, and on the Low tier.
+  const { page, programs, close } = await bulwarkPage(browser);
+  await page.evaluate(LOOK);
+  const all = () => page.evaluate(async () => {
+    const sh = window.__sh;
+    const list = __st().steps;
+    const bad = [];
+    const views = [];
+    let most = { calls: 0 };
+    for (const id of list) {
+      const r = await sh.jump(`bulwark:${id}`);
+      if (!r.ok || __st().stepId !== id) bad.push([id, r.reason ?? __st().stepId]);
+      sh.simulate({}, 0.3);
+      const era = sh.timeline;
+      for (const e of [era, 1 - era]) {
+        sh.setTimeline(e);
+        sh.simulate({}, 1 / 60);
+        views.push({ at: `${id}/${e}`, ...__look() });
+        const i = sh.getRenderInfo();
+        if ((i.calls ?? i.drawCalls) > most.calls) most = { at: `${id}/${e}`, calls: i.calls ?? i.drawCalls, tris: i.triangles };
+      }
+      sh.setTimeline(era);
+    }
+    return { list, bad, views, most };
+  });
+  const seen = await all();
+  const want = ['lance', 'door', 'commons', 'legs', 'climb', 'board', 'deck', 'core', 'ride', 'kneel'];
+  check(seen.list.join() === want.join() && seen.bad.length === 0, 'by jump: all 10 steps load', seen.bad.length ? seen.bad : seen.list.length);
+  const dull = (s) => s.views.filter((v) => !(v.mean > 12 && v.mean < 190 && v.dev > 10 && v.hot < 0.08));
+  check(seen.views.length === 20 && dull(seen).length === 0, 'by jump: both eras are exposed at every step, no black and no washout', dull(seen).length ? dull(seen) : seen.most);
+  await samePrograms(page, programs, 'by jump: no step compiles a new shader program');
+  await page.evaluate(() => window.__sh.setQuality('Low'));
+  const low = await all();
+  check(low.bad.length === 0 && dull(low).length === 0, 'Low: every step loads and is exposed too', dull(low).length ? dull(low) : low.most);
+  await close();
+}
+
+async function leave(browser) {
+  const { page, close } = await open(browser, '?test=1&mission=scrubber');
+  await page.evaluate(() => window.__sh.setPaused(true));
+  await page.evaluate(HELPERS);
+  await page.evaluate(FIGHT_HELPERS);
+  const r = await page.evaluate(async () => {
+    const sh = window.__sh;
+    const count = () => {
+      sh.simulate({}, 0.2);
+      const i = sh.getRenderInfo();
+      return { id: sh.mission.id, geometries: i.geometries, textures: i.textures, styles: document.querySelectorAll('style').length, nodes: document.querySelectorAll('body *').length, lance: sh.weapon.unlocked.includes('lance'), l7: sh.enemies.filter((e) => String(e.groupId).startsWith('l7-')).length, driving: document.getElementById('touch-controls').classList.contains('driving') };
+    };
+    const go = async (id) => (await sh.jump(id), count());
+    // Twice round: the first visit may fill caches that belong to the game, the second must not add anything.
+    await go('bulwark:legs');
+    const before = await go('scrubber');
+    const in7 = await go('bulwark:deck');
+    __run(1);
+    const after = await go('scrubber');
+    return { before, in7, after };
+  });
+  check(r.in7.id === 'bulwark' && r.in7.lance && r.in7.geometries > r.before.geometries, 'level 7 can be left and loaded again', r.in7);
+  check(r.after.id === 'scrubber' && !r.after.lance && r.after.l7 === 0 && !r.after.driving, 'the level after it has no lance and none of its soldiers', r.after);
+  check(r.after.geometries <= r.before.geometries && r.after.textures <= r.before.textures && r.after.styles <= r.before.styles && r.after.nodes <= r.before.nodes, 'leaving frees its geometry, textures and HUD', { before: r.before, after: r.after });
+  await close();
+}
+
+const SECTIONS = { play, lazy, drive, hazard, weapon, keys, touch, pad, nextshift, ending, save, steps, leave };
+/** `--name value` or `--name=value`, or null. */
+const option = (name) => {
+  const at = process.argv.findIndex((a) => a === `--${name}` || a.startsWith(`--${name}=`));
+  return at < 0 ? null : (process.argv[at].split('=')[1] ?? process.argv[at + 1] ?? '');
+};
+const only = option('only');
+const names = only === null ? Object.keys(SECTIONS) : only.split(',').filter(Boolean);
+const unknown = names.filter((a) => !(a in SECTIONS));
+if (unknown.length || names.length === 0) {
   console.error(`No such section: ${unknown.join(', ') || '(none given)'}. There are: ${Object.keys(SECTIONS).join(', ')}`);
   process.exit(2);
 }
-const names = asked.length ? asked : Object.keys(SECTIONS);
+// Sections share nothing but the browser, so a few can run at a time in it. The ones on real time go alone, at the end.
+const REAL_TIME = ['keys', 'touch', 'pad'];
+const jobs = Math.max(1, Number(option('jobs') ?? process.env.JOBS ?? 3) || 1);
 if (!url) ({ url, server } = await startPreview());
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, args: CHROME_ARGS });
-try {
-  for (const name of names) {
-    const before = checks;
-    const t0 = performance.now();
-    console.log(`-- ${name}`);
-    try {
-      await SECTIONS[name](browser);
-      if (checks === before) check(false, `${name}: checked nothing`);
-    } catch (error) {
-      // One broken section does not hide the others, but it is a failure, with whatever it did not get to.
-      check(false, `${name}: broke off after ${checks - before} checks`, String(error.message).split('\n').slice(0, 4).join(' / '));
-      for (const ctx of browser.contexts()) await ctx.close().catch(() => {});
-    }
-    console.log(`-- ${name}: ${checks - before} checks in ${((performance.now() - t0) / 1000).toFixed(0)} s`);
+async function section(name) {
+  const t0 = performance.now();
+  console.log(`-- ${name}`);
+  try {
+    await SECTIONS[name](browser);
+  } catch (error) {
+    // One broken section does not hide the others, but it is a failure, with whatever it did not get to.
+    check(false, `${name}: broke off`, String(error.message).split('\n').slice(0, 4).join(' / '));
   }
+  console.log(`-- ${name}: done in ${((performance.now() - t0) / 1000).toFixed(0)} s`);
+}
+try {
+  const queue = names.filter((n) => !REAL_TIME.includes(n));
+  await Promise.all(Array.from({ length: jobs }, async () => {
+    while (queue.length) await section(queue.shift());
+  }));
+  for (const name of names) if (REAL_TIME.includes(name)) await section(name);
 } finally {
   await browser.close();
   server?.kill();

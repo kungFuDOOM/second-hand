@@ -15,11 +15,11 @@ import { createWalker } from '../world/bulwark/walker.js';
 import { footfallShare } from '../fx/bulwarkAudio.js';
 
 export const BULWARK_TUNING = Object.freeze({
-  joint: 900,
-  core: 2800,
+  joint: 1200,
+  core: 3600,
   plug: 620,
   hitRadius: 1.8, // the drum on the shoulder and the hub under it, and a little more
-  gunnerDamage: 11,
+  gunnerDamage: 16, // to steel; twice that to a man
   cannon: Object.freeze({
     charge: 1.5, // the tone and the ring
     lock: 0.5, // the last part of it, when the ring stays where it is
@@ -322,6 +322,7 @@ export function createBulwarkFight({
   /** Puts a crew aboard where the deck is now. `bounds` are the live objects of its specs. */
   function boardCrew(groupId, specs) {
     for (const s of specs) if (!crewBounds.includes(s.bounds)) crewBounds.push(s.bounds);
+    syncCrewWorld(); // new ones still are where the plan has the deck
     enemies?.activateGroup(groupId, { alertPlayer: false, resetBeforeActivate: true });
     // A reset puts them back where the plan has them: bring those to the deck, the rest is there already.
     for (const e of enemies?.enemies ?? []) if (e.groupId === groupId) e.carry(crewOffset.x, crewOffset.y, crewOffset.z);

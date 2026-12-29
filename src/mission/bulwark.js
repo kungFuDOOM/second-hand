@@ -102,9 +102,9 @@ const MACHINE = Object.freeze({
   kneel: { wreck: true },
 });
 
-/** On entering a step: a banner, and radio lines as [id, delay]. */
+/** On entering a step: a banner, and radio lines as [id, delay]. The notice comes first, before anyone answers it. */
 const CALLOUTS = Object.freeze({
-  lance: { banner: ['BULWARK', 'RATION BLOCKS 15 TO 19'], radio: [['l7_wren_bulwark', 1.2], ['l7_nell_cutter', 2], ['l7_notice_shelter', 3]] },
+  lance: { banner: ['BULWARK', 'RATION BLOCKS 15 TO 19'], radio: [['l7_notice_shelter', 0.4], ['l7_wren_bulwark', 1.5], ['l7_nell_cutter', 2]] },
   door: { banner: ['CINDER-8', 'HOLD THE BEAM ON IT'] },
   commons: { radio: [['l7_okafor_jackal', 1.2]] },
   legs: { banner: ['TIER 3 COMMONS', 'BREAK TWO OF ITS SIX JOINTS'], radio: [['l7_okafor_legs', 5]] },
@@ -813,7 +813,8 @@ export function createBulwarkMission({
     const say = [['l7_kneel_garrick_01', { x: ORIGIN_X + 95.4, y: 6, z: 0.7 }], ['l7_kneel_nell_01', { x: ORIGIN_X + 74, y: 14, z: -33 }], ['l7_kneel_garrick_02', { x: ORIGIN_X + 95.4, y: 6, z: 0.7 }]];
     const due = kneelLines < 3 ? at[kneelLines] : at[2] + (kneelLines - 2) * 9;
     if (stepTime < due) return;
-    radio.say(say[Math.min(2, kneelLines)][0]);
+    const [line, at3] = say[Math.min(2, kneelLines)];
+    radio.say(line, { at: at3 });
     kneelLines += 1;
     if (kneelLines === 2) hud?.hint?.(`${hints().shift}. In front of everyone.`, Infinity);
   }
