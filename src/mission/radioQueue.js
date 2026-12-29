@@ -1,9 +1,10 @@
 /**
  * One voice on the air at a time. Lines wait their turn, the higher `priority` first, then in the order they were
  * said; nothing ever starts over a line that is still running. A line may `expires` seconds after it was due: a call
- * about a gate that is behind us is dropped, not said late.
+ * about a gate that is behind us is dropped, not said late. Only a line that `cuts` does not wait for a bark: that is
+ * text without a voice, and the call would be too late after it.
  *
- * lines: id -> { speaker, text, priority?, seconds?, expires?, repeat? }. The recording plays once a run, a second
+ * lines: id -> { speaker, text, priority?, seconds?, expires?, repeat?, cuts? }. The recording plays once a run, a second
  * time the line is text only, unless it has `repeat`. Clock is the mission's: nothing moves without tick(dt).
  */
 const PAUSE = 0.15; // a breath between two lines
@@ -52,9 +53,10 @@ export function createRadioQueue({ lines, hud = null, audio = null }) {
     let stale = false;
     for (const q of queue) if (clock > q.until) stale = true;
     if (stale) queue = queue.filter((q) => clock <= q.until);
-    if (clock < freeAt) return;
+    const busy = clock < freeAt;
+    if (busy && onAir !== '') return;
     let next = null;
-    for (const q of queue) if (clock >= q.at && (!next || before(q, next))) next = q;
+    for (const q of queue) if (clock >= q.at && (!busy || q.line.cuts) && (!next || before(q, next))) next = q;
     if (!next) return;
     queue.splice(queue.indexOf(next), 1);
     const { id, line } = next;

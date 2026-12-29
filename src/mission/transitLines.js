@@ -1,5 +1,5 @@
 /**
- * Radio script of level 6, TRANSIT SPINE: id -> { speaker, text, priority, expires?, repeat? }. The id is also the
+ * Radio script of level 6, TRANSIT SPINE: id -> { speaker, text, priority, expires?, repeat?, cuts? }. The id is also the
  * recording's file name (public/assets/audio/voice/<id>.mp3). A line with no recording yet shows as text only
  * (fx/music.js). Said through radioQueue.js. Lines of the ending are in cinematics/transitOutro.js.
  * Plain commas and periods, no dashes.
@@ -10,7 +10,7 @@ export const RADIO = Object.freeze({ traffic: 1, story: 2, urgent: 3, call: 4 })
 
 const line = (speaker, text, priority = RADIO.story, more = {}) => Object.freeze({ speaker, text, priority, ...more });
 /** Only good while the thing it is about is still ahead. */
-const call = (text) => line('CPL OKAFOR', text, RADIO.call, { expires: 1.6, repeat: true });
+const call = (text) => line('CPL OKAFOR', text, RADIO.call, { expires: 1.6, repeat: true, cuts: true });
 const traffic = (text) => line('INES MOREAU', text, RADIO.traffic, { expires: 3 });
 
 export const TRANSIT_LINES = Object.freeze({
@@ -23,12 +23,12 @@ export const TRANSIT_LINES = Object.freeze({
   l6_okafor_crossed: line('CPL OKAFOR', "Sarge? Where's the roof? Why is there so much up?", RADIO.urgent),
   l6_ines_tram_01: traffic('One coming in, one going out. The middle line is clear. Why am I saying this out loud?'),
   l6_ines_tram_02: traffic("That makes eleven trams. Stay on the middle line. Stay... who am I talking to?"),
-  l6_okafor_pursuit: line('CPL OKAFOR', "Interceptors, right behind us! Keep it straight, I've got them.", RADIO.urgent, { expires: 6 }),
+  l6_okafor_pursuit: line('CPL OKAFOR', "Interceptors, right behind us! Keep it straight, I've got them.", RADIO.urgent, { expires: 9 }), // long enough to follow a tram call
   l6_garrick_order: line('COL GARRICK', 'All units, that is my sergeant in that Jackal. Stop the vehicle. Bring him back breathing.'),
   l6_okafor_gate_stop: line('CPL OKAFOR', "Main gate, and it won't open for us. The override's in the control room. Go, I'll watch the road."),
   l6_okafor_breach: line('CPL OKAFOR', "That's a Breach-40 on the rack. Take it, Sarge. It doesn't care about armor."),
   l6_okafor_go: line('CPL OKAFOR', "Gate's moving! Back in the Jackal, Sarge. Block 17's at the far end of this.", RADIO.urgent),
-  l6_okafor_jump: line('CPL OKAFOR', "The span's gone! The ramp isn't. Don't you dare brake!", RADIO.call, { expires: 3 }),
+  l6_okafor_jump: line('CPL OKAFOR', "The span's gone! The ramp isn't. Don't you dare brake!", RADIO.call, { expires: 3, cuts: true }),
 });
 export const TRANSIT_VOICE_IDS = Object.freeze(Object.keys(TRANSIT_LINES));
 

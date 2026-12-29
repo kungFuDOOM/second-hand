@@ -8,6 +8,7 @@ const LINES = {
   story2: { speaker: 'A', text: 'More of the story.', priority: 2, seconds: 3 },
   gate: { speaker: 'O', text: 'Gate!', priority: 4, seconds: 1, expires: 5, repeat: true },
   tram: { speaker: 'I', text: 'Tram.', priority: 1, seconds: 2, expires: 3 },
+  cut: { speaker: 'O', text: 'Hole!', priority: 4, seconds: 1, expires: 5, cuts: true },
 };
 function setup(lines = LINES) {
   const shown = [];
@@ -56,6 +57,25 @@ test('a gate call cuts the queue and never talks over a line', () => {
   assert.equal(texts(g)[1], 'Gate!');
   g.run(2);
   assert.equal(texts(g)[2], LINES.story2.text);
+});
+
+test('a call that cuts does not wait for a bark, but does for a voice', () => {
+  const g = setup();
+  g.radio.bark('Got one!');
+  g.run(0.1);
+  g.radio.say('story');
+  g.run(0.1);
+  assert.deepEqual(texts(g), ['Got one!'], 'a story line waits for the bark');
+  g.radio.say('cut');
+  g.run(0.1);
+  assert.deepEqual(texts(g), ['Got one!', LINES.cut.text]);
+  g.run(20);
+  assert.equal(texts(g).at(-1), LINES.story.text);
+  g.radio.say('story2');
+  g.run(0.1);
+  g.radio.say('cut');
+  g.run(0.1);
+  assert.equal(texts(g).at(-1), LINES.story2.text, 'never over a voice');
 });
 
 test('first goes ahead of a higher priority', () => {
