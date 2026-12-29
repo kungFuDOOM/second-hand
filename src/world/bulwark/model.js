@@ -32,6 +32,8 @@ function hull(b) {
       push(N, 'hullPlate', new THREE.BoxGeometry(w * 1.7, 1.7, 0.3), { pos: [x, -3.15, s * 5.9], rot: [-s * 0.78, 0, 0], ...PLATE });
       vis(N, 'hazardOrange', x - w, -0.12, s * (hz + 0.36) - 0.24, x + w, 0.02, s * (hz + 0.36) + 0.24, { bevel: 0.02 });
     }
+    // Running lights along the shoulder: they draw its outline when the hull is black against black.
+    for (const [x0, x1] of [[-12.4, -11.2], [-7.6, -6.4], [-3.4, 3.4], [6.4, 7.6], [11.2, 12.4]]) vis(N, 'edgeLight', x0, -0.2, s * (hz + 0.62) - 0.05, x1, -0.1, s * (hz + 0.62) + 0.05, GHOST);
     // Sealant tanks slung under the shoulders, with a lit level glass.
     for (const x of [-4.8, 4.8]) {
       pipeX(N, 'trayPaint', x - 2.5, x + 2.5, -4.0, s * 5.2, 0.95, { seg: 18 });
@@ -119,6 +121,7 @@ const femur = (b) => {
     b.pipeX(N, 'pipeDark', 1.0, L * 0.55, -0.95, s * 0.34, 0.26, { seg: 12 });
   }
   b.vis(N, 'hullPlate', 0.9, 0.72, -0.86, L - 1.1, 1.06, 0.86, { bevel: 0.1, ...PLATE });
+  for (const s of [-1, 1]) b.vis(N, 'edgeLight', 1.8, 0.3, s * 0.97 - 0.03, L - 2.0, 0.38, s * 0.97 + 0.03, GHOST);
   b.vis(N, 'safetyYellow', L * 0.62, 1.05, -0.8, L * 0.76, 1.075, 0.8, NO_SHADOW);
   for (let x = 1.6; x < L - 1; x += 1.5) b.vis(N, 'hullDark', x, -0.5, -0.5, x + 0.3, 0.4, 0.5, NO_SHADOW);
   b.cyl(N, 'legSteel', L, 0, 0, 1.18, 1.18, 1.5, 22, { rot: [Math.PI / 2, 0, 0] });
@@ -147,6 +150,7 @@ const tibia = (b) => {
     b.pipeX(N, 'chrome', L * 0.4, L * 0.7, -0.72, s * 0.28, 0.1, { seg: 8 });
   }
   b.pipeX(N, 'chrome', L - 1.9, L - 0.1, 0, 0, 0.3, { seg: 14 });
+  for (const s of [-1, 1]) b.vis(N, 'edgeLight', L * 0.5, 0.2, s * 0.47 - 0.03, L * 0.78, 0.28, s * 0.47 + 0.03, GHOST);
   b.vis(N, 'coldTube', L * 0.3, -0.98, -0.18, L * 0.34, -0.92, 0.18, GHOST);
 };
 const foot = (b) => {
@@ -160,15 +164,23 @@ const foot = (b) => {
   }
 };
 const joint = (b) => {
-  b.cyl(N, 'hazardOrange', 0, 0, 0, 0.98, 0.98, 1.5, 22, { rot: [0, 0, Math.PI / 2] });
+  b.cyl(N, 'hullDark', 0, 0, 0, 0.98, 0.98, 1.5, 22, { rot: [0, 0, Math.PI / 2] });
   for (const s of [-1, 1]) b.cyl(N, 'legSteel', s * 0.86, 0, 0, 0.7, 0.8, 0.26, 18, { rot: [0, 0, (s * Math.PI) / 2] });
+  const hub = HIPS[0].y - ACTUATORS[0].y;
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2;
+    b.bar(N, 'legSteel', [Math.cos(a) * 1.36, hub + Math.sin(a) * 1.36, -0.84], [Math.cos(a) * 1.36, hub + Math.sin(a) * 1.36, 0.84], [0.2, 0.2]);
+    for (const s of [-1, 1]) b.bar(N, 'legSteel', [Math.cos(a) * 0.8, hub + Math.sin(a) * 0.8, s * 0.79], [Math.cos(a) * 1.4, hub + Math.sin(a) * 1.4, s * 0.79], [0.16, 0.12]);
+  }
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
     b.vis(N, 'legSteel', -0.7, Math.sin(a) * 0.98 - 0.1, Math.cos(a) * 0.98 - 0.1, 0.7, Math.sin(a) * 0.98 + 0.1, Math.cos(a) * 0.98 + 0.1, NO_SHADOW);
   }
 };
 const jointLight = (b) => {
-  for (const x of [-0.42, 0.42]) b.cyl(N, 'jointGlow', x, 0, 0, 1.06, 1.06, 0.26, 24, { rot: [0, 0, Math.PI / 2], ...GHOST });
+  for (const x of [-0.42, 0.42]) b.cyl(N, 'jointGlow', x, 0, 0, 1.08, 1.08, 0.4, 24, { rot: [0, 0, Math.PI / 2], ...GHOST });
+  // And round the hub under it, which is what the people on the ground see of it.
+  b.cyl(N, 'jointGlow', 0, HIPS[0].y - ACTUATORS[0].y, 0, 1.34, 1.34, 1.5, 28, { rot: [Math.PI / 2, 0, 0], ...GHOST });
 };
 
 export function createBulwarkModel({ kit, mats }) {
@@ -307,8 +319,9 @@ export function createBulwarkModel({ kit, mats }) {
     shutters.position.y = CORE.y - 2.55 * k;
     core.rotation.y += dt * (0.4 + 2.6 * k);
     lamp.rotation.y += dt * 4.2;
-    mats.coreGlow.emissiveIntensity = state.dead ? 0.25 : 2.4 + 3.4 * k + (0.6 + 1.6 * k) * Math.sin(state.time * (3 + 6 * k));
-    mats.jointGlow.emissiveIntensity = 4.2 + 1.6 * Math.sin(state.time * 5.2) + 9 * state.charge * state.charge;
+    mats.coreGlow.emissiveIntensity = state.dead ? 0.2 : 1.6 + 1.2 * k + (0.4 + 0.8 * k) * Math.sin(state.time * (3 + 6 * k));
+    mats.edgeLight.emissiveIntensity = state.dead ? 0.05 : 1.5;
+    mats.jointGlow.emissiveIntensity = 1.15 + 0.35 * Math.sin(state.time * 5.2) + 5 * state.charge * state.charge;
     maw.scale.setScalar(state.charge > 0.02 ? 0.5 + 1.1 * state.charge : 0.0001);
     // The cannon looks where it is going to fire.
     if (state.aiming) body.worldToLocal(local.copy(state.aim)).sub(cannon.position);

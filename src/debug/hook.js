@@ -522,6 +522,11 @@ export function createDebugHook({
       return simulate(cmd, seconds, stepDt, options);
     },
 
+    /** Turns the player's eyes without moving him or drawing a frame. */
+    look(yaw, pitch = 0) {
+      player?.setLook?.(yaw, pitch);
+    },
+
     /** Level 7: breaks joint `i` of the Bulwark, or its core with 'core'. The state is in `mission.state.bulwark`. */
     breakBulwark(part) {
       const fight = getBulwark?.()?.fight;

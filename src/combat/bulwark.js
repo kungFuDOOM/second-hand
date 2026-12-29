@@ -18,7 +18,7 @@ export const BULWARK_TUNING = Object.freeze({
   joint: 900,
   core: 2800,
   plug: 620,
-  hitRadius: 1.3, // a joint is a little easier to hit than it looks
+  hitRadius: 1.8, // the drum on the shoulder and the hub under it, and a little more
   gunnerDamage: 11,
   cannon: Object.freeze({
     charge: 1.5, // the tone and the ring
@@ -110,7 +110,7 @@ export function createBulwarkFight({
   }
 
   // --- Where its parts are ------------------------------------------------------------------------------------------
-  const jointAt = (i, out) => model.toWorld(out.set(ACTUATORS[i].x, ACTUATORS[i].y, ACTUATORS[i].z));
+  const jointAt = (i, out) => model.toWorld(out.set(ACTUATORS[i].x, ACTUATORS[i].y - 0.6, ACTUATORS[i].z));
   const canHit = (body) => {
     if (!body.alive) return false;
     if (body.kind === 'plug') return getWeapon() === 'lance';
@@ -190,7 +190,7 @@ export function createBulwarkFight({
     let n = 0;
     for (const body of [...joints, core]) {
       if (!canHit(body)) continue;
-      const d = body === core ? Math.max(0, _p.set(walker.pos.x, walker.pos.y + CORE.y, walker.pos.z).distanceTo(pos) - CORE.half) : Math.max(0, jointAt(body.index, _p).distanceTo(pos) - 1.1);
+      const d = body === core ? Math.max(0, _p.set(walker.pos.x, walker.pos.y + CORE.y, walker.pos.z).distanceTo(pos) - CORE.half) : Math.max(0, jointAt(body.index, _p).distanceTo(pos) - 1.4);
       const share = splashShare(d, shell);
       if (share <= 0) continue;
       n += 1;

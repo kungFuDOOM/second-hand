@@ -26,7 +26,7 @@ const beacon = freeze({ flicker: 0.02, beacon: 0.55 });
 /** Offsets of the shadowed key from its target. */
 export const BULWARK_KEY = freeze([13, 34, -15]);
 export const BULWARK_MOON = freeze([-15, 28, 21]);
-export const BULWARK_FOG = freeze({ now: '#1d242c', then: '#1b1728' });
+export const BULWARK_FOG = freeze({ now: '#27323e', then: '#1b1728', density: 0.0094 });
 
 const TARGET = freeze([0, 0, 0]);
 const around = (offset) => freeze(fitShadowBounds({ minX: -34, maxX: 34, halfZ: 27, height: 18 }, [0, 0, 0], offset, { marginX: 0, wall: 0.4 }));
@@ -34,8 +34,8 @@ const around = (offset) => freeze(fitShadowBounds({ minX: -34, maxX: 34, halfZ: 
 const now = (fields) =>
   freeze({
     keyColor: '#c4dcf6', keyIntensity: 3.6, keyPosition: BULWARK_KEY,
-    hemiSky: '#6f8fae', hemiGround: '#4d3a2c', hemiIntensity: 0.95, envIntensity: 0.75,
-    fogColor: BULWARK_FOG.now, fogDensity: 0.0068, follow: FOLLOW, shadowTarget: TARGET, shadowBounds: around(BULWARK_KEY),
+    hemiSky: '#6f8fae', hemiGround: '#6b5a4a', hemiIntensity: 1.25, envIntensity: 0.75,
+    fogColor: BULWARK_FOG.now, fogDensity: BULWARK_FOG.density, follow: FOLLOW, shadowTarget: TARGET, shadowBounds: around(BULWARK_KEY),
     ...fields, points: freeze(fields.points),
   });
 export const BULWARK_NOW_LIGHTS = freeze({
@@ -56,7 +56,7 @@ export const BULWARK_NOW_LIGHTS = freeze({
     ],
   }),
   'l7-high': now({
-    keyIntensity: 4.1, fogDensity: 0.0062,
+    keyIntensity: 4.1, fogDensity: 0.0084,
     points: [
       lamp(50, 20, -9, COLD, 260, 30, led),
       lamp(66, 19, 10, AMBER, 240, 30, hum),

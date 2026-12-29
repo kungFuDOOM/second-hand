@@ -224,6 +224,13 @@ export function createHarbourside({ kit, mats, b, group, boards, col, rand }) {
     if (x > 53) vis(T, 'paleStone', X(x) - 2.2, 0, -20.05, X(x) - 1.8, 10.2, -19.72, WALL);
   }
   vis(T, 'paleStone', X(50), 4.6, -20.05, X(72), 5.0, -19.66, WALL);
+  // Its side over the loft roof: a sign painted on the plaster, one window, quoins.
+  for (let i = 0; i < 7; i++) for (const z of [-20.4, -28.2]) if (7.3 + i * 0.5 < 10.3) vis(T, 'paleStone', X(49.9), 7.3 + i * 0.5, z - (i % 2 ? 0.5 : 0.34), X(50.04), 7.72 + i * 0.5, z + (i % 2 ? 0.5 : 0.34), NO_SHADOW);
+  boards.add(group, ['LANTERN NIGHT', 'EVERY FAMILY LIGHTS ONE'], 4.2, X(49.93), 9.0, -25.6, -Math.PI / 2, { bg: '#4a2f3c', fg: '#ffe2a8', accent: '#f0a850', serif: true });
+  vis(T, 'timberDark', X(49.9), 7.9, -22.9, X(50.02), 9.9, -21.5, NO_SHADOW);
+  vis(T, 'windowLit', X(49.86), 8.05, -22.75, X(49.92), 9.75, -21.65, GHOST);
+  vis(T, 'timberDark', X(49.82), 8.05, -22.24, X(49.9), 9.75, -22.16, NO_SHADOW);
+  hung.push([X(49.4), 9.4, -23.8, 1.1]);
   boards.add(group, ['HARBOUR CUSTOMS', ''], 6.4, X(66), 9.7, -19.7, 0, { bg: '#2b2f3a', fg: '#f0e2ba', accent: '#c9a45c', serif: true });
   // On its roof: a cupola with a clock, and crates of lanterns.
   vis(T, 'paleStone', X(65.6), 10.8, -30.6, X(69.6), 14.2, -26.6, { ...WALL, bevel: 0.06 });

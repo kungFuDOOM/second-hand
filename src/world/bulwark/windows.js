@@ -91,7 +91,7 @@ export function createWindows({ walls, timeUniform }) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geometry.setAttribute('aWall', new THREE.Float32BufferAttribute(wall, 2));
-  const uniforms = { uTime: timeUniform, uUp: { value: 0 }, uHigh: { value: 1 }, uDensity: { value: 0.0068 }, uFog: { value: new THREE.Color(BULWARK_FOG.now) } };
+  const uniforms = { uTime: timeUniform, uUp: { value: 0 }, uHigh: { value: 1 }, uDensity: { value: BULWARK_FOG.density }, uFog: { value: new THREE.Color(BULWARK_FOG.now) } };
   const material = new THREE.ShaderMaterial({ name: 'BlockWindows', uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'l7-windows';
