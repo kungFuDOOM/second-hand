@@ -74,11 +74,12 @@ export const TRANSIT_NOW_LIGHTS = freeze({
   'l6-spine': spine(),
   'l6-gate': now({
     shadowTarget: GATE_TARGET, shadowBounds: box({ minX: GATE.minX, maxX: GATE.maxX, halfZ: GATE.halfZ, height: 11 }, GATE_FLAT, TRANSIT_KEY), fogDensity: 0.0078,
+    hemiIntensity: 1.9, envIntensity: 1.3, // wide and high: four lamps alone leave the walls black
     points: [
-      at(1716, 4.6, 17, AMBER, 92, 20, hum), // west half of the control room
-      at(1738, 4.4, 14.5, '#7fd4ff', 88, 20, led), // consoles, east half
-      at(1757, 6.6, -3.4, RED, 190, 26, beacon), // the main gate
-      at(1718, 6.0, -5.2, COLD, 170, 26, led), // the deck by the apron
+      at(1716, 4.6, 17, AMBER, 330, 28, hum), // west half of the control room
+      at(1738, 4.4, 14.5, '#7fd4ff', 150, 24, led), // consoles, east half
+      at(1757, 6.6, -3.4, RED, 270, 32, beacon), // the main gate
+      at(1718, 6.0, -5.2, COLD, 460, 38, led), // the deck by the apron
     ],
   }),
   'l6-run': spine({ hemiIntensity: 0.58 }),
