@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { HARBOUR_NOW_LIGHTS, HARBOUR_THEN_LIGHTS, hazardPulse } from './harbourLights.js';
 import { blackoutBlend, blackoutLevel, cutFill, emergencyGain, lampGain, RECOVERY_NOW_LIGHTS, RECOVERY_THEN_LIGHTS } from './recoveryLights.js';
 import { TRANSIT_NOW_LIGHTS, TRANSIT_THEN_LIGHTS } from './transitLights.js';
+import { BULWARK_NOW_LIGHTS, BULWARK_THEN_LIGHTS } from './bulwarkLights.js';
 import { ORIGIN_X as SPINE_X } from '../world/transit/layout.js';
 import { indoorShadowRadius, softShadowsReady } from './softShadows.js';
 
@@ -303,6 +304,8 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
   ...RECOVERY_NOW_LIGHTS,
   // Level 6, Transit Spine.
   ...TRANSIT_NOW_LIGHTS,
+  // Level 7, Bulwark.
+  ...BULWARK_NOW_LIGHTS,
 });
 
 const THEN_ARCADE_POINTS = Object.freeze([
@@ -482,6 +485,8 @@ const THEN_ZONE_OVERRIDES = Object.freeze({
   ...RECOVERY_THEN_LIGHTS,
   // Level 6, Transit Spine.
   ...TRANSIT_THEN_LIGHTS,
+  // Level 7, Bulwark.
+  ...BULWARK_THEN_LIGHTS,
 });
 
 /**
@@ -910,7 +915,7 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   const BLACKOUT_SECONDS = 0.8;
   const blackout = { k: 0, target: 0, shown: 0 };
   const inRecovery = (zone) => zone.startsWith('l5-');
-  const inTransit = (zone) => zone.startsWith('l6-');
+  const inTransit = (zone) => zone.startsWith('l6-') || zone.startsWith('l7-'); // level 7 keeps the same air and the same following key
   /** Rooms with a real roof reflect the dimmed hall instead of the open canyon. */
   const nowEnv = () => (inRecovery(currentZone) || inTransit(currentZone) ? labEnvRT.texture : nowEnvRT.texture);
   /** The dark preset in force, or null. */

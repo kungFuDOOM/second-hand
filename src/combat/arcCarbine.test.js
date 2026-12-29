@@ -103,7 +103,7 @@ test('all seven slots: by number, by stepping either way (wheel, LB, D-pad, touc
   const { weapon, run } = setup();
   for (const id of WEAPON_ORDER) weapon.unlock(id, { equip: false });
   const press = (name) => (run(SWITCH_TIMES.holster + SWITCH_TIMES.draw + 0.1, { [name]: true }), weapon.active);
-  assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map((n) => press(`weapon${n}Pressed`)), WEAPON_ORDER);
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => press(`weapon${n}Pressed`)), WEAPON_ORDER);
   assert.deepEqual(WEAPON_ORDER.map(() => press('weaponNextPressed')), WEAPON_ORDER); // from the last slot round to it again
   assert.deepEqual(WEAPON_ORDER.map(() => press('weaponPrevPressed')), ['arc', 'rail', 'carbine', 'shotgun', 'smg', 'pistol', 'launcher']);
   press('weapon3Pressed');

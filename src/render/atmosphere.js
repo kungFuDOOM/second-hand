@@ -44,7 +44,7 @@ THREE.ShaderChunk.fog_fragment = /* glsl */ `
     float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
   #endif
   vec3 shHaze = fogColor;
-  if (abs(cameraPosition.z) < 28.0) {
+  if (abs(cameraPosition.z) < 28.0 || cameraPosition.x > 5900.0) { // the Commons is wider than that
     vec3 shRay = vFogWorld - cameraPosition;
     float shDist = length(shRay);
     vec3 shDir = shRay / max(shDist, 1e-3);
