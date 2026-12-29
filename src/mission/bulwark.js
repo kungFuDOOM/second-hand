@@ -41,10 +41,12 @@ export const BULWARK_PACING = Object.freeze({
   thirdLine: 58,
   secondCrew: 24,
   fallDamage: 20, // over the edge of the deck
-  hullShare: 0.4, // of what the ASF would have done to Holt, to the Jackal
+  hullShare: 0.3, // of what the ASF would have done to Holt, to the Jackal
+  machineShare: 0.55, // of what a foot or a load of sealant would have done to him: it takes three or four to stop her
+  crash: Object.freeze({ from: 9, per: 0.9, most: 16 }), // hull for a wall, by the speed of it
   repair: 15, // Okafor gets it going again
   ejectDamage: 25,
-  regenDelay: 5,
+  regenDelay: 4,
   regenRate: 6,
   black: 1.5, // the dust, after the impact
   after: 2.6, // in 2411 before the scene takes over
@@ -366,7 +368,7 @@ export function createBulwarkMission({
       car.vel.x *= 0.35;
       car.vel.z *= 0.35;
     }
-    hurtCar(amount);
+    hurtCar(amount * P.machineShare);
   });
 
   function openDoor(id, { immediate = false } = {}) {
@@ -474,7 +476,7 @@ export function createBulwarkMission({
       transitFx?.burst?.('sparks', _at.set(car.pos.x - Math.sin(car.yaw) * 2.2, 0.8, car.pos.z - Math.cos(car.yaw) * 2.2), { timeline: tl, scale: 0.5 + k });
       cameraRig?.addShakeTrauma?.(0.15 + 0.5 * k);
       buzz(k);
-      hurtCar(Math.min(30, (car.hitWall - 8) * 1.6));
+      hurtCar(Math.min(P.crash.most, (car.hitWall - P.crash.from) * P.crash.per));
     }
     sinceHit += dt;
     if (sinceHit > P.regenDelay && carDown <= 0 && car.integrity < 100) car.integrity = Math.min(100, car.integrity + P.regenRate * dt);

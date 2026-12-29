@@ -4,11 +4,9 @@
 // progress, the way out of the level, no new shader programs, no errors, and four review images (l6-*.png, 1600x900).
 //
 // `node scripts/verify-level6.mjs` runs everything, `--only play,ending` some of it: every section stands alone, in its own
-// page (SECTIONS at the end of the file; a wrong name lists them), three at a time in one browser (`--jobs 1`: one by one).
-// Requires `npm run build` first (serves dist, or
+// page (SECTIONS at the end of the file; a wrong name lists them). Requires `npm run build` first (serves dist, or
 // DIST=<dir>). One build and one `vite preview` serve them all: BASE_URL=http://127.0.0.1:<port>/second-hand/.
 // Only the section `steps` goes from beat to beat by jumping; the others may jump to where they begin, and say so.
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import net from 'node:net';
@@ -68,11 +66,8 @@ const began = performance.now();
 const failures = [];
 const errors = [];
 let checks = 0;
-const running = new AsyncLocalStorage(); // the section a check belongs to, while several run
 function check(ok, label, detail = '') {
   checks += 1;
-  const mine = running.getStore();
-  if (mine) mine.checks += 1;
   if (!ok) failures.push(label);
   console.log(`${((performance.now() - began) / 1000).toFixed(0).padStart(4)}s`, ok ? 'PASS' : 'FAIL', label, detail === '' ? '' : `(${typeof detail === 'string' ? detail : JSON.stringify(detail)})`);
 }
@@ -1042,11 +1037,6 @@ async function shots(browser) {
 }
 
 const SECTIONS = { lazy, play, shift, crash, wreck, weapon, slots, blockade, keys, keyguns, touch, touchguns, pad, padguns, nextshift, ending, skipend, save, steps, leave, shots };
-// Sections share nothing but the browser, so a few can run at a time in it. The ones on real time go alone, at the end.
-const REAL_TIME = ['keys', 'keyguns', 'touch', 'touchguns', 'pad', 'padguns'];
-const at = process.argv.findIndex((a) => a === '--jobs' || a.startsWith('--jobs='));
-const jobs = Math.max(1, Number(at < 0 ? 3 : (process.argv[at].split('=')[1] ?? process.argv[at + 1])) || 1);
-if (at >= 0) process.argv.splice(at, process.argv[at].includes('=') ? 1 : 2);
 const flag = process.argv.findIndex((a) => a === '--only' || a.startsWith('--only='));
 const asked = flag < 0 ? process.argv.slice(2) : (process.argv[flag].split('=')[1] ?? process.argv[flag + 1] ?? '').split(',').filter(Boolean);
 const unknown = asked.filter((a) => !(a in SECTIONS));
@@ -1057,27 +1047,21 @@ if (unknown.length || (flag >= 0 && asked.length === 0)) {
 const names = asked.length ? asked : Object.keys(SECTIONS);
 if (!url) ({ url, server } = await startPreview());
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, args: CHROME_ARGS });
-async function section(name) {
-  const mine = { checks: 0 };
-  const t0 = performance.now();
-  console.log(`-- ${name}`);
-  await running.run(mine, async () => {
+try {
+  for (const name of names) {
+    const before = checks;
+    const t0 = performance.now();
+    console.log(`-- ${name}`);
     try {
       await SECTIONS[name](browser);
-      if (mine.checks === 0) check(false, `${name}: checked nothing`);
+      if (checks === before) check(false, `${name}: checked nothing`);
     } catch (error) {
       // One broken section does not hide the others, but it is a failure, with whatever it did not get to.
-      check(false, `${name}: broke off after ${mine.checks} checks`, String(error.message).split('\n').slice(0, 4).join(' / '));
+      check(false, `${name}: broke off after ${checks - before} checks`, String(error.message).split('\n').slice(0, 4).join(' / '));
+      for (const ctx of browser.contexts()) await ctx.close().catch(() => {});
     }
-  });
-  console.log(`-- ${name}: ${mine.checks} checks in ${((performance.now() - t0) / 1000).toFixed(0)} s`);
-}
-try {
-  const queue = names.filter((n) => !REAL_TIME.includes(n));
-  await Promise.all(Array.from({ length: jobs }, async () => {
-    while (queue.length) await section(queue.shift());
-  }));
-  for (const name of names) if (REAL_TIME.includes(name)) await section(name);
+    console.log(`-- ${name}: ${checks - before} checks in ${((performance.now() - t0) / 1000).toFixed(0)} s`);
+  }
 } finally {
   await browser.close();
   server?.kill();
