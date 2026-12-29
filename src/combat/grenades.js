@@ -5,8 +5,8 @@
  * goes on there when Holt shifts away.
  */
 export const SHELL_TUNING = Object.freeze({
-  speed: 48,
-  gravity: 13,
+  speed: 56,
+  gravity: 11, // flat enough to learn in three shots: 5 degrees of hold over at 45 m
   life: 3.2, // seconds before it goes off by itself
   pool: 8,
   step: 1 / 120,

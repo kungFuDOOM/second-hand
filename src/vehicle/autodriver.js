@@ -11,7 +11,8 @@ const HALF_LEN = 2.4;
 const HALF_WIDTH = 1.15;
 const ROOM_AHEAD = 5; // extra metres kept free in front of and behind a shift
 const MIN_BETWEEN_SHIFTS = 32;
-const COST = { lane: 5, shift: 9, crowded: 0.4 };
+const COST = { lane: 5, shift: 9, crowded: 0.4, early: 0.03, late: 6 };
+const REACTION = 1.3; // seconds before a hazard it wants to have shifted: after the warning, not on the last metre
 const BRAKING = 9; // m/s2 it counts on
 
 /** Where it stops: in front of the main gate while that is shut, and on the overlook. */
@@ -63,6 +64,7 @@ export function plan(view, memory = {}) {
   LANES.forEach((z, i) => {
     if (Math.abs(jackal.pos.z - z) < Math.abs(jackal.pos.z - LANES[here])) here = i;
   });
+  const margin = Math.ceil((speed * REACTION) / STEP);
   const cache = new Map();
   const free = (era, i, lane, pad = 0) => {
     const key = ((i * 3 + lane) * 2 + era) * 2 + (pad ? 1 : 0);
@@ -85,7 +87,7 @@ export function plan(view, memory = {}) {
       const add = (o) => put({ i: i + 1, lane: n.lane, era: n.era, since: n.since + STEP, cost: n.cost, from: n, act: null, ...o });
       if (free(n.era, i + 1, n.lane)) add({ cost: n.cost + (n.lane === 1 ? 0 : COST.crowded) });
       const other = 1 - n.era;
-      if (n.since >= MIN_BETWEEN_SHIFTS && free(other, i, n.lane, ROOM_AHEAD) && free(other, i + 1, n.lane)) add({ era: other, since: 0, cost: n.cost + COST.shift, act: 'shift' });
+      if (n.since >= MIN_BETWEEN_SHIFTS && free(other, i, n.lane, ROOM_AHEAD) && free(other, i + 1, n.lane)) add({ era: other, since: 0, cost: n.cost + COST.shift + (steps - i) * COST.early + (free(n.era, i + margin, n.lane) ? 0 : COST.late), act: 'shift' });
       for (const lane of [n.lane - 1, n.lane + 1]) {
         if (lane < 0 || lane > 2) continue;
         let clear = true;

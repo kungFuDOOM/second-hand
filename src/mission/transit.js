@@ -510,7 +510,8 @@ export function createTransitMission({
   /** What shuts the road ahead, once it is near enough to matter. */
   function updateHazard(tl) {
     const front = car.pos.x + 2.4;
-    const next = nextHazard(tl, front, open);
+    // Over the lift span in 2411 there is nothing left to do but land.
+    const next = tl === THEN && jumped && car.pos.x < LANDING_X ? null : nextHazard(tl, front, open);
     const pace = Math.max(6, car.speed);
     const range = Math.max(WARN_MIN, pace * WARN_SECONDS);
     hazard.on = Boolean(next) && next.distance < range && car.speed > -0.5;

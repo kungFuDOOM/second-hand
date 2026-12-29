@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import '../combat/testHarness.js';
 import { ALL_GROUPS, ENEMY_SPECS, GROUPS } from '../world/transit/encounters.js';
-import { CONSOLE, DOORS, EAST, NOW, ORIGIN_X, RACK, THEN, TRIGGERS } from '../world/transit/layout.js';
+import { CONSOLE, DOORS, EAST, NOW, OBSTACLES, ORIGIN_X, RACK, THEN, TRIGGERS } from '../world/transit/layout.js';
 import { TRANSIT_LINES } from './transitLines.js';
 const { STEP_START, TRANSIT_CHECKPOINT_KEY, TRANSIT_PACING, TRANSIT_STEPS, TRANSIT_VOICE_IDS, WAVES, createTransitMission } = await import('./transit.js');
 const { createPursuit } = await import('../combat/pursuit.js');
@@ -372,4 +372,50 @@ test('voices are known lines and no text has a dash in it', () => {
   for (const text of [...g.log.objectives, ...g.log.hints, ...g.log.banners]) assert.doesNotMatch(text, /[\u2013\u2014]/);
   assert.ok(g.log.voices.every((id) => TRANSIT_LINES[id]));
   assert.ok(ALL_GROUPS.length === 3 && EAST < 0);
+});
+
+/**
+ * A new player, more or less: does what the HUD calls out, late and by a different amount each time, steers round
+ * what is right in front of him (a tram too), never looks at the other era before he shifts, never boosts.
+ */
+function novice(g, random) {
+  const m = { late: 0.9, id: '', lane: 0, wait: 0 };
+  return (dt) => {
+    const { jackal: car, trams, timeline } = g.mission.driveView;
+    const h = g.s.hazard;
+    m.wait -= dt;
+    const cmd = { moveX: 0, moveZ: 1, shiftPressed: false };
+    if (h && h.id !== m.id) { m.id = h.id; m.late = 0.35 + random() * 1.5; }
+    if (h?.shift && m.wait <= 0 && h.seconds < m.late) { cmd.shiftPressed = true; m.wait = 0.45; }
+    if (h && !h.shift && h.kind === 'mainGate') cmd.moveZ = h.distance < 38 ? -1 : 0.6;
+    const inWay = (minX, maxX, z, half) => maxX > car.pos.x && minX - car.pos.x < 30 && Math.abs(z - car.pos.z) < half + 1.3;
+    let box = OBSTACLES.find((o) => o.timeline === timeline && inWay(o.minX, o.maxX, (o.minZ + o.maxZ) / 2, 1.5));
+    if (!box && timeline === THEN) { const t = trams.find((c) => inWay(c.x - c.len / 2, c.x + c.len / 2, c.z, c.half)); if (t) box = { lane: Math.sign(t.z) }; }
+    if (box) m.lane = box.lane === 0 ? (car.pos.z > 0 ? 1 : -1) : 0;
+    const heading = Math.atan2(-Math.cos(car.yaw), -Math.sin(car.yaw));
+    cmd.moveX = Math.max(-1, Math.min(1, ((m.lane * 4.2 - car.pos.z) * 0.09 - heading) * 3));
+    return cmd;
+  };
+}
+test('a new player who reacts late still finishes both runs, with a wreck or two at most', () => {
+  let wrecks = 0;
+  const report = [];
+  for (const seed of [5, 23, 91, 140]) {
+    for (const from of ['drive_a1', 'run_b1']) {
+      const g = setup({ seed });
+      let n = seed * 7919;
+      const drive = novice(g, () => (n = (n * 16807) % 2147483647) / 2147483647);
+      g.mission.start({ fresh: true });
+      g.load(from);
+      const done = () => (from === 'drive_a1' ? g.s.stepId === 'gate_stop' : g.s.ending);
+      let t = 0;
+      let low = 100;
+      for (; t < 300 && !done(); t += DT) { g.frame(drive(DT)); low = Math.min(low, g.s.jackal.integrity); }
+      report.push(`${from}/${seed}: ${t.toFixed(0)} s, ${g.s.wrecks} wrecks, hull down to ${low}, ${g.s.stepId}, ${g.shift.denied} denied`);
+      assert.ok(done(), report.at(-1));
+      wrecks += g.s.wrecks;
+    }
+  }
+  if (process.env.REPORT) console.log(report.join('\n'));
+  assert.ok(wrecks <= 4, `${wrecks} wrecks in 8 runs\n${report.join('\n')}`);
 });
