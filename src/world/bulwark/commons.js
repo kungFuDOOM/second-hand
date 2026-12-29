@@ -287,11 +287,12 @@ export function createCommons({ kit, mats, b, group, boards, col, rand, screens 
 
   return {
     walls, pools, cones, cacheLamps,
+    // 6 cm off the wall: at 1 cm the depth buffer lost whole walls of windows from across the square.
     windowWalls: [
-      { from: [X(0), -33.99], to: [X(130), -33.99], top: BLOCK_H - 1 },
-      { from: [X(130), 33.99], to: [X(0), 33.99], top: BLOCK_H - 1 },
-      { from: [X(0.01), 35], to: [X(0.01), -35], top: BLOCK_H - 1 },
-      { from: [X(129.99), -35], to: [X(129.99), 35], top: BLOCK_H - 1 },
+      { from: [X(0), -33.94], to: [X(130), -33.94], top: BLOCK_H - 1 },
+      { from: [X(130), 33.94], to: [X(0), 33.94], top: BLOCK_H - 1 },
+      { from: [X(0.06), 35], to: [X(0.06), -35], top: BLOCK_H - 1 },
+      { from: [X(129.94), -35], to: [X(129.94), 35], top: BLOCK_H - 1 },
     ],
     smears: [
       { x: X(74), y: 5.2, z: -33.4, out: [0, 1], w: 9, h: 5, n: 16 }, { x: X(104), y: 5.2, z: -33.4, out: [0, 1], w: 10, h: 6, n: 18 },
