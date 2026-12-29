@@ -2321,6 +2321,16 @@
         display: none;
       }
 
+      /* Always in its place at the wheel, bright once there is something to use. */
+      .touch-controls.driving .touch-btn-use {
+        display: flex;
+        opacity: 0.45;
+      }
+
+      .touch-controls.driving .touch-btn-use.available {
+        opacity: 1;
+      }
+
       .touch-controls.driving .touch-btn-shift {
         width: 84px;
         height: 84px;
