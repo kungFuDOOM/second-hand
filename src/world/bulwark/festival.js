@@ -8,6 +8,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BULWARK_FOG } from '../../render/bulwarkLights.js';
 import { seededRandom } from '../scrubber/scrubberLevel.js';
 import { N, T } from '../transit/build.js';
+import { SHELL_CYCLE } from './festivalClock.js';
 import { ORIGIN_X, QUAY_Z, STALLS, STAIRS, TOWER_POSTS } from './layout.js';
 
 const X = (x) => ORIGIN_X + x;
@@ -310,7 +311,7 @@ export function crowdPlaces() {
 // ---------------------------------------------------------------------------------------------
 const SHELLS = 9;
 const SPARKS = 130;
-export const SHELL_CYCLE = 13; // seconds between two shells of one mortar
+
 
 export function createFireworks({ timeUniform }) {
   const rand = seededRandom(99);

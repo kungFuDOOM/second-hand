@@ -3,6 +3,7 @@ import { isScrubberX, scrubberZoneFor } from '../world/scrubber/layout.js';
 import { isSpineX, spineZoneFor } from '../world/spine/layout.js';
 import { isOldHarbourX, oldHarbourZoneFor } from '../world/harbour/layout.js';
 import { isRecoveryX, recoveryZoneFor } from '../world/recovery/layout.js';
+import { bulwarkZoneFor, isBulwarkX } from '../world/bulwark/layout.js';
 import { isTransitX, transitZoneFor } from '../world/transit/layout.js';
 import { harbourZoneFor } from '../world/sealing/harbourWorks.js';
 import { PLAYER_TUNING } from '../player/player.js';
@@ -43,6 +44,7 @@ export function createDebugHook({
   onJump = null,
   simulate,
   getTransit = null,
+  getBulwark = null,
   onTeleport = null,
   onFire,
   onReload,
@@ -223,7 +225,7 @@ export function createDebugHook({
     },
 
     /**
-     * Mission loader: jump('sendoff' | 'outro' | 'l1-end' | 'l2-outro' | 'l3-outro' | 'l5-outro' | 'l6-outro' | 'scrubber' | 'scrubber:core_fight' | 'spine:shaft_climb' | 'harbour:sluice_gate' | 'recovery:core_hold' | 'transit:drive_a1').
+     * Mission loader: jump('sendoff' | 'outro' | 'l1-end' | 'l2-outro' | 'l3-outro' | 'l5-outro' | 'l6-outro' | 'l7-outro' | 'scrubber' | 'scrubber:core_fight' | 'spine:shaft_climb' | 'harbour:sluice_gate' | 'recovery:core_hold' | 'transit:drive_a1' | 'bulwark:legs').
      * mission.load(id, { fresh }) swaps missions the way the title and the end card do.
      */
     jump: (target) => (onJump ? onJump(target) : { ok: false, reason: 'Jump unavailable' }),
@@ -482,7 +484,9 @@ export function createDebugHook({
       const lightRig = getLighting ? getLighting() : null;
       if (lightRig?.setZone) {
         const zone =
-          isTransitX(player.pos.x)
+          isBulwarkX(player.pos.x)
+            ? bulwarkZoneFor(player.pos.x, player.pos.y)
+            : isTransitX(player.pos.x)
             ? transitZoneFor(player.pos.x)
             : isRecoveryX(player.pos.x)
             ? recoveryZoneFor(player.pos.x)
@@ -516,6 +520,19 @@ export function createDebugHook({
         return { ok: false, reason: 'Simulation driver unavailable' };
       }
       return simulate(cmd, seconds, stepDt, options);
+    },
+
+    /** Level 7: breaks joint `i` of the Bulwark, or its core with 'core'. The state is in `mission.state.bulwark`. */
+    breakBulwark(part) {
+      const fight = getBulwark?.()?.fight;
+      return fight ? Boolean(part === 'core' ? fight.breakCore() : fight.breakJoint(part)) : false;
+    },
+    /** Level 7: where joint `i` is now, for a script that aims at it. */
+    bulwarkJoint(i) {
+      const fight = getBulwark?.()?.fight;
+      if (!fight) return null;
+      const { x, y, z } = fight.jointAt(i, player.pos.clone());
+      return { x, y, z };
     },
 
     /**

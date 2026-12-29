@@ -304,6 +304,17 @@ export function createPickups({ scene, player, weapon = null, audio = null, even
     return slot;
   }
 
+  /** What was dropped on something that moves goes with it. `test(drop)` says which. */
+  function carryAmmoDrops(dx, dy, dz, test) {
+    for (const d of ammoDrops) {
+      if (!d.active || !test(d)) continue;
+      d.x += dx;
+      d.y += dy;
+      d.z += dz;
+      syncAmmoMesh(d);
+    }
+  }
+
   function clearAmmoDrops() {
     for (let i = 0; i < ammoDrops.length; i++) {
       const drop = ammoDrops[i];
@@ -582,6 +593,7 @@ export function createPickups({ scene, player, weapon = null, audio = null, even
     resetAll,
     spawnAmmoDrop,
     clearAmmoDrops,
+    carryAmmoDrops,
     getAmmoDrops,
     tick,
     setWarmupVisible,

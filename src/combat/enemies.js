@@ -1133,6 +1133,8 @@ export function createEnemies({
         gait.ready = false;
         legRig?.reset();
       },
+      /** The floor he stands on moved by this much. */
+      carry: (dx, dy, dz) => legRig?.carry(gait, dx, dy, dz),
       /** 0 to 1: how brightly the tether coil burns. */
       setCharge(k) {
         if (!coil) return;
@@ -1260,6 +1262,7 @@ export function createEnemies({
       onShot() {},
       onHit() {},
       relocate() {},
+      carry() {},
       setCharge() {},
       reset,
       getAnimState() {
@@ -2806,6 +2809,10 @@ export function createEnemies({
       sightDuration = 0;
       alertTimer = 0;
 
+      patrolPoints.forEach((p, i) => {
+        p.x = spec.patrol?.[i]?.x ?? spec.x; // a ride may have carried them off
+        p.z = spec.patrol?.[i]?.z ?? spec.z;
+      });
       patrolIndex = 0;
       patrolWaitTimer = 1.6;
       wallAvoidTimer = 0;
@@ -2868,6 +2875,27 @@ export function createEnemies({
         glintMat.opacity = 0;
       }
       return active;
+    }
+
+    /**
+     * He rides on something: everything he knows as a place in the world moves with it. The floor boxes, his `bounds`
+     * and his cover points are the caller's to move.
+     */
+    function carry(dx, dy, dz) {
+      pos.x += dx;
+      pos.y += dy;
+      pos.z += dz;
+      drawnY += dy;
+      tickX += dx;
+      tickZ += dz;
+      lastKnownPos.x += dx;
+      lastKnownPos.y += dy;
+      lastKnownPos.z += dz;
+      for (const p of patrolPoints) {
+        p.x += dx;
+        p.z += dz;
+      }
+      visual.carry(dx, dy, dz);
     }
 
     function orderRetreat(points) {
@@ -2993,6 +3021,7 @@ export function createEnemies({
       setActive,
       alertToward,
       orderRetreat,
+      carry,
       getWorldAimPoint,
       raycast,
       hit,
