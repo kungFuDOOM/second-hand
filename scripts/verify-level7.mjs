@@ -490,7 +490,7 @@ async function stuck(browser) {
     const drain = () => {
       sh.simulate({ weapon8: true }, 1.2, 1 / 60, { renderNow: false });
       sh.look(Math.PI, 0.9); // away from the door
-      for (let t = 0; t < 60 && (sh.weapon.ammo > 0 || sh.weapon.reserve > 0); t += 0.5) sh.simulate({ fire: sh.weapon.ammo > 0 }, 0.5, 1 / 60, { renderNow: false });
+      for (let t = 0; t < 60 && (sh.weapon.ammo > 0 || sh.weapon.reserve > 0); t += 0.5) sh.simulate({ fire: sh.weapon.ammo > 0, reload: sh.weapon.ammo === 0 }, 0.5, 1 / 60, { renderNow: false });
       return sh.weapon.ammo + sh.weapon.reserve;
     };
     const locker = () => (sh.teleport(6028, 6, -31.4, 0, 0), sh.simulate({}, 0.1, 1 / 60, { renderNow: false }), __st().cachesUsed.terrace);
@@ -737,7 +737,10 @@ async function radioClear(page) {
         document.getElementById('hud-radio').replaceChildren();
         window.__sh.hudShow({ banner: ['TIER 3 COMMONS', 'BREAK TWO OF ITS SIX JOINTS', 60], radio: lines, hint: 'Tap USE to drive the Jackal' });
         document.getElementById('hud').classList.toggle('has-unlock', unlock);
-        await new Promise((done) => setTimeout(done, 600)); // the fades
+        // The lines slide in and the banner moves: measure where they come to rest.
+        await new Promise((done) => setTimeout(done, 100));
+        const moving = document.getElementById('hud').getAnimations({ subtree: true }).filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime));
+        await Promise.all(moving.map((a) => a.finished.catch(() => {})));
         const box = (el, inner = false) => {
           const range = document.createRange();
           range.selectNodeContents(el);
