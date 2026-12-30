@@ -243,6 +243,49 @@ export const LAUNCHER_TUNING = Object.freeze({
   postPatternYawHalfCone: 0.009,
 });
 
+/**
+ * Cinder-8 thermal lance (level 7): a door cutter's torch. The beam is on for as long as the trigger is held and burns
+ * hotter the longer it stays on one body; a machine takes it worst. Every number here is per tick of `fireInterval`.
+ */
+export const LANCE_TUNING = Object.freeze({
+  ...WEAPON_TUNING,
+  name: 'Cinder-8',
+  auto: true,
+  magSize: 100,
+  maxReserve: 300,
+  startReserve: 200,
+  dropAmount: 20,
+  fireInterval: 0.08,
+  maxRange: 26,
+  damage: 9,
+  headDamage: 10.5,
+  damageVariance: 0,
+  // `peak` times the damage after `rise` seconds on the same body, gone `fall` seconds after it leaves it.
+  beam: Object.freeze({ rise: 1.1, fall: 0.35, peak: 2.6, vehicle: 1.8, creep: 1.5, showEvery: 0.15, eventEvery: 0.2 }),
+  fireBufferSeconds: 0.2,
+  reloadSoundRate: 0.72,
+
+  hipSpreadBase: 0.0032,
+  adsSpreadBase: 0.0011,
+  adsSpreadModifier: 0.34,
+  moveSpreadBonus: 0.004,
+  airSpreadBonus: 0.008,
+  bloomPerShotHip: 0,
+  bloomPerShotAds: 0,
+
+  adsRecoilScale: 0.5,
+  postPatternPitchMin: 0.0002,
+  postPatternPitchMax: 0.0006,
+  postPatternYawHalfCone: 0.0006,
+});
+
+/** What one tick of the lance does to a body it has been on for a while: `heat` 0..1, eased in, so it starts gently. */
+export function lanceDamage(heat, { isHead = false, vehicle = false } = {}) {
+  const { damage, headDamage, beam } = LANCE_TUNING;
+  const h = clamp(heat, 0, 1);
+  return Math.round((isHead ? headDamage : damage) * (1 + (beam.peak - 1) * h * h) * (vehicle ? beam.vehicle : 1));
+}
+
 export const WEAPONS = Object.freeze({
   smg: WEAPON_TUNING,
   pistol: PISTOL_TUNING,
@@ -251,6 +294,7 @@ export const WEAPONS = Object.freeze({
   rail: RAIL_TUNING,
   arc: ARC_TUNING,
   launcher: LAUNCHER_TUNING,
+  lance: LANCE_TUNING,
 });
 
 /** Weapon switch: put one gun away, bring the other up (seconds). */
@@ -300,9 +344,10 @@ const _shellUp = new THREE.Vector3(0, 1, 0);
 const _blastTo = new THREE.Vector3();
 const _blastDir = new THREE.Vector3();
 const _blastAt = new THREE.Vector3();
+const _scorchAt = new THREE.Vector3();
 
 /**
- * Creates the weapon state machine controller (up to seven carried weapons, each with its own
+ * Creates the weapon state machine controller (up to eight carried weapons, each with its own
  * ammo; `switchTo` holsters one and draws the other under EQUIP):
  * - Explicit states: IDLE, FIRING, RELOADING, SPRINT_LOCK, EQUIP
  * - Cancelable tactical reload (sprint or fire with ammo left cancels; before mag-in
@@ -363,9 +408,11 @@ export function createWeapon({
   let lastShot = null;
 
   const shells = createShells(); // the Breach-40's, in flight
-  // Things to hit besides soldiers and targets, set by a level that has some: { raycast, applySplash, launcher? }.
-  // `launcher` is what the Breach-40 looks and sounds like, which only exists where it can be carried.
+  // Things to hit besides soldiers and targets, set by a level that has some: { raycast, applySplash, launcher?, lance? }.
+  // `launcher` and `lance` are what those two look and sound like, which only exists where they can be carried.
   let extra = null;
+  // The Cinder-8's beam. `heat` belongs to `body`, the last one it was on; `scorch` is the same for a wall it lingers on.
+  const beam = { on: false, lit: false, ray: null, body: null, heat: 0, scorch: 0, clock: 0, unshown: 0, showIn: 0, eventIn: 0 };
 
   let unsubBeat = null;
   let unsubReload = null;
@@ -386,6 +433,7 @@ export function createWeapon({
       if (active === 'rail') audio?.playRailReloadBeat?.(beat.event);
       if (active === 'arc') audio?.playArcReloadBeat?.(beat.event);
       if (active === 'launcher') extra?.launcher?.reloadBeat?.(beat.event);
+      if (active === 'lance') extra?.lance?.reloadBeat?.(beat.event);
       if (reloading || beat.clip === 'fire') feelReloadBeat(beat.event);
       if (reloading && beat.commit && (!reloadCommitted || tuning.shellReload)) {
         commitReloadAmmo();
@@ -469,6 +517,12 @@ export function createWeapon({
     let added = 0;
     for (const id of unlocked) added += addTo(id, WEAPONS[id].maxReserve);
     return added;
+  }
+
+  /** What one carried weapon has left, loaded and in reserve, in hand or not. */
+  function roundsOf(id) {
+    if (!unlocked.includes(id)) return 0;
+    return id === active ? ammo + reserve : stowed[id].ammo + stowed[id].reserve;
   }
 
   /** Puts up to `count` rounds in one weapon's reserve; returns how many fitted. */
@@ -797,13 +851,17 @@ export function createWeapon({
     };
   }
 
-  /** One hit on a body: damage, counters, sound and the events the HUD and the mission listen to. */
-  function strike(body, isEnemy, point, normal, damage, isHead, timeline, { weapon = active, from = _rayOrigin } = {}) {
+  /**
+   * One hit on a body: damage, counters, sound and the events the HUD and the mission listen to. `shown` is the damage
+   * those report, when it is not this hit's alone; 0 keeps the hit quiet unless it kills.
+   */
+  function strike(body, isEnemy, point, normal, damage, isHead, timeline, { weapon = active, from = _rayOrigin, shown = damage } = {}) {
     const result = body.hit(point, normal, damage, isHead, from);
     if (!result?.hit) return result;
     const killed = isEnemy && Boolean(result.killed);
     hits += 1;
     if (killed) kills += 1;
+    if (shown <= 0 && !killed) return result;
     if (isEnemy) {
       audio?.playBodyHit?.(isHead);
       if (killed) audio?.playKillConfirm?.();
@@ -818,12 +876,12 @@ export function createWeapon({
       point: point.clone(),
       normal: normal.clone(),
       isHead,
-      damage,
+      damage: shown || damage,
       killed,
       timeline,
       weapon,
     });
-    events?.emit('hitmarker', { isHead, killed, damage, targetId: body.id, kind });
+    events?.emit('hitmarker', { isHead, killed, damage: shown || damage, targetId: body.id, kind });
     if (killed) {
       events?.emit('kill', {
         target: body,
@@ -982,6 +1040,118 @@ export function createWeapon({
     });
   }
 
+  /** What the lance is touching this frame, and how hot that has got. The beam wanders inside the spread cone, it never jumps. */
+  function traceBeam(dt) {
+    const { rise, fall, creep } = LANCE_TUNING.beam;
+    cameraRig.getAimRay(player, _rayOrigin, _rayDir);
+    beam.clock += dt;
+    const t = beam.clock;
+    const reach = Math.tan(computeCurrentSpread()) * 0.5;
+    applyOffset(_rayDir, {
+      x: (Math.sin(t * 13.1) + Math.sin(t * 31.7 + 1.3)) * reach,
+      y: (Math.sin(t * 17.3 + 0.7) + Math.sin(t * 27.1)) * reach,
+    });
+    const ray = castRay(_rayDir, getTimeline());
+    const { hit, category } = ray;
+    const body = category === 'enemy' || category === 'vehicle' ? hit.enemy : category === 'target' ? hit.target : null;
+    if (body && body === beam.body) beam.heat = Math.min(1, beam.heat + dt / rise);
+    else if (body) {
+      beam.body = body;
+      beam.heat = 0;
+      beam.unshown = 0;
+      beam.showIn = 0; // the first tick on someone new is always seen
+    } else beam.heat = Math.max(0, beam.heat - dt / fall);
+    // Metal gets as hot as a man does, as long as the beam creeps along it.
+    const lingers = category === 'world' && beam.ray?.category === 'world' && _scorchAt.distanceTo(hit.point) <= creep * dt + 0.02;
+    beam.scorch = lingers ? Math.min(1, beam.scorch + dt / rise) : Math.max(0, beam.scorch - dt / fall);
+    if (hit) _scorchAt.copy(hit.point);
+    beam.ray = ray;
+    beam.on = beam.lit = true;
+    if (hit) _farPoint.copy(hit.point);
+    else _farPoint.copy(_rayOrigin).addScaledVector(_rayDir, LANCE_TUNING.maxRange);
+    extra?.lance?.beam?.(_farPoint, hit?.normal ?? null, shownHeat(), category, getTimeline());
+  }
+
+  /** 0..1 for the nozzle, the sound and the light: the heat of whatever the beam is on. */
+  function shownHeat() {
+    const category = beam.ray?.category;
+    return category === 'world' ? beam.scorch : category === 'none' ? 0 : beam.heat;
+  }
+
+  function stopBeam() {
+    if (!beam.on) return;
+    beam.on = beam.lit = false;
+    beam.ray = null;
+    extra?.lance?.stop?.();
+    getViewmodel?.()?.setLanceBurn?.(false, 0, ammo / tuning.magSize);
+  }
+
+  /** One tick of the lance: a unit of fuel, and damage to whatever the beam is on right now. */
+  function burnTick() {
+    if (!beam.lit) traceBeam(0);
+    const { vehicle, showEvery, eventEvery } = LANCE_TUNING.beam;
+    const timeline = getTimeline();
+    const { hit, category } = beam.ray;
+    const isHead = Boolean(hit?.isHead);
+    const onEnemy = category === 'enemy' || category === 'vehicle';
+    const body = onEnemy ? hit.enemy : category === 'target' ? hit.target : null;
+    const heat = shownHeat();
+    let result = null;
+    let damage = 0;
+    if (body) {
+      damage = lanceDamage(beam.heat, { isHead, vehicle: category === 'vehicle' });
+      beam.unshown += damage;
+      const shown = beam.showIn <= 0 ? beam.unshown : 0;
+      result = strike(body, onEnemy, hit.point, hit.normal, damage, isHead, timeline, { shown });
+      if (shown > 0 || result?.killed) {
+        beam.unshown = 0;
+        beam.showIn = showEvery;
+      }
+    }
+    const killed = onEnemy && Boolean(result?.killed);
+    if (killed) {
+      beam.body = null;
+      beam.heat = 0;
+    }
+    if (hit && (killed || beam.eventIn <= 0)) {
+      beam.eventIn = eventEvery;
+      events?.emit('lanceBurn', { hit: Boolean(result?.hit), heat, category, killed, timeline, point: hit.point.clone() });
+    }
+    if (input?.activeDevice === 'gamepad') input.rumble(killed ? 0.5 : 0.1 + 0.16 * heat, killed ? 0.7 : 0.26 + 0.2 * heat, killed ? 100 : 90);
+
+    // A tremble, not a kick.
+    const adsBlend = player ? player.adsBlend : 0;
+    const recoil = sampleRecoil(burstIndex, adsBlend);
+    const side = shotsFired % 2 ? 1 : -1;
+    const vm = getViewmodel ? getViewmodel() : null;
+    vm?.playFire();
+    vm?.triggerRecoil({ yawNorm: side * (0.6 + 0.4 * Math.random()) });
+    cameraRig.addRecoilKick(recoil.pitch, recoil.yaw, tuning.fireInterval);
+    cameraRig.addFireKick(FEEL.kick.lance, lerp(1, FEEL.kick.lance.adsScale, adsBlend) * (0.7 + 0.5 * heat), side);
+
+    lastShot = {
+      fired: true,
+      timeline,
+      state,
+      ammo,
+      reserve,
+      didHit: Boolean(hit),
+      hitCategory: category,
+      isTargetHit: category === 'target',
+      isEnemyHit: onEnemy,
+      targetId: result?.targetId || null,
+      isHead,
+      damage,
+      killed,
+      heat: Number(heat.toFixed(3)),
+      distance: hit ? Number(hit.distance.toFixed(3)) : tuning.maxRange,
+      spreadRad: Number(computeCurrentSpread().toFixed(5)),
+      shotIndex: burstIndex - 1,
+      recoil,
+    };
+    return lastShot;
+  }
+
   /**
    * Fires one round from the camera through the crosshair: a single ray, or a cloud of pellets whose
    * damage is added up per body, so each victim takes one hit and gives one hitmarker.
@@ -1016,6 +1186,7 @@ export function createWeapon({
     shotsFired += 1;
     burstIndex += 1;
     burstResetTimer = 0.28;
+    if (tuning.beam) return burnTick();
 
     // 1. Compute hitscan ray from current frame eye position through crosshair.
     cameraRig.getAimRay(player, _rayOrigin, _rayDir);
@@ -1171,10 +1342,26 @@ export function createWeapon({
     return lastShot;
   }
 
-  /**
-   * Per-frame combat state machine update (stage 4, after shift and player movement).
-   */
+  /** Per-frame combat update (stage 4, after shift and player movement). A beam nobody kept burning goes out here. */
   function tick(dt, cmd) {
+    beam.lit = false;
+    beam.showIn = Math.max(0, beam.showIn - dt);
+    beam.eventIn = Math.max(0, beam.eventIn - dt);
+    step(dt, cmd);
+    if (beam.lit) {
+      getViewmodel?.()?.setLanceBurn?.(true, shownHeat(), ammo / tuning.magSize);
+      return;
+    }
+    stopBeam();
+    if (dt > 0 && (beam.heat > 0 || beam.scorch > 0)) {
+      beam.heat = Math.max(0, beam.heat - dt / LANCE_TUNING.beam.fall);
+      beam.scorch = Math.max(0, beam.scorch - dt / LANCE_TUNING.beam.fall);
+    }
+    if (active === 'lance') getViewmodel?.()?.setLanceBurn?.(false, 0, ammo / tuning.magSize);
+  }
+
+  /** The state machine itself. */
+  function step(dt, cmd) {
     const c = cmd || {};
     const vm = getViewmodel ? getViewmodel() : null;
     const vmReloading = vm ? Boolean(vm.isReloading) : false;
@@ -1230,7 +1417,7 @@ export function createWeapon({
       return;
     }
 
-    // Weapon select: 1 to 7 by slot, X for the last weapon, and the mouse wheel, LB, D-pad or touch
+    // Weapon select: 1 to 8 by slot, X for the last weapon, and the mouse wheel, LB, D-pad or touch
     // SWAP button to step through what is carried.
     if (c.weapon1Pressed) switchTo(WEAPON_ORDER[0]);
     else if (c.weapon2Pressed) switchTo(WEAPON_ORDER[1]);
@@ -1239,6 +1426,7 @@ export function createWeapon({
     else if (c.weapon5Pressed) switchTo(WEAPON_ORDER[4]);
     else if (c.weapon6Pressed) switchTo(WEAPON_ORDER[5]);
     else if (c.weapon7Pressed) switchTo(WEAPON_ORDER[6]);
+    else if (c.weapon8Pressed) switchTo(WEAPON_ORDER[7]);
     else if (c.weaponLastPressed) switchTo(lastWeapon(switching?.to ?? active, switching ? active : previous, unlocked));
     else if (c.weaponNextPressed) switchTo(cycleWeapon(switching?.to ?? active, unlocked, 1));
     else if (c.weaponPrevPressed) switchTo(cycleWeapon(switching?.to ?? active, unlocked, -1));
@@ -1316,10 +1504,11 @@ export function createWeapon({
       return;
     }
 
-    // The SMG and the Kestrel repeat while fire is held; the others need a press per shot. Both fire on the press frame.
+    // The SMG, the Kestrel and the lance repeat while fire is held; the others need a press per shot. Both fire on the press frame.
     const wantsFire = Boolean((tuning.auto && c.fire) || c.firePressed || fireBuffer > 0);
     if (wantsFire) {
       setState(WEAPON_STATES.FIRING);
+      if (tuning.beam) traceBeam(dt); // on between ticks too
       if (fireCooldown <= 0 && tuning.burst) {
         burst = { left: Math.min(tuning.burst.count, ammo), t: 0 };
         chargeLeft = tuning.burst.charge;
@@ -1344,6 +1533,9 @@ export function createWeapon({
     switching = null;
     shells.clear();
     cancelBurst();
+    stopBeam();
+    beam.body = null;
+    beam.heat = beam.scorch = 0;
     activate('smg');
     previous = null;
     refillStowed();
@@ -1377,6 +1569,8 @@ export function createWeapon({
       burstLeft: burst?.left ?? 0,
       switchingTo: switching?.to ?? null,
       shellsFlying: shells.flying,
+      burning: beam.on,
+      heat: Number(shownHeat().toFixed(3)),
       state,
       ammo,
       reserve,
@@ -1455,9 +1649,11 @@ export function createWeapon({
     fireRound,
     setAmmo,
     restock,
+    roundsOf,
     addReserve,
-    /** A level's own things to hit: `raycast` and `applySplash`, and the Breach-40's look and sound. Null takes them away. */
+    /** A level's own things to hit: `raycast` and `applySplash`, and the look and sound of the Breach-40 and the Cinder-8. Null takes them away. */
     setExtraTargets(provider) {
+      stopBeam();
       extra = provider ?? null;
       shells.clear();
     },

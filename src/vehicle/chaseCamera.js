@@ -32,12 +32,16 @@ const damp = (from, to, rate, dt) => to + (from - to) * Math.exp(-rate * dt);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const smooth = (k) => k * k * (3 - 2 * k);
 /** Tall enough to swallow the camera. Low things pass under it. */
-const TALL = SOLIDS.filter((s) => s.h > T.height - 0.9);
+const tallOf = (list) => list.filter((s) => s.h > T.height - 0.9);
+/** The road of level 6: walls at the sides, wider in the bay. */
+const ROAD = Object.freeze({ tall: tallOf(SOLIDS), side: (carX) => (carX < BAY.maxX - 2 ? 11 : DECK_HALF - 0.5) });
 
 /** Degrees of field of view the speed adds. */
 export const speedFov = (speed, boosting, top = 27) => T.speedFov * clamp(speed / top, 0, 1) ** 1.4 + (boosting ? T.boostFov : 0);
 
-export function createChaseCamera({ settings = null } = {}) {
+/** `world` { solids: [then, now], minX, maxX, minZ, maxZ }: open ground to drive on instead of the road, see jackal.js. */
+export function createChaseCamera({ settings = null, world = null } = {}) {
+  const ground = world ? { tall: world.solids.flatMap((list, timeline) => tallOf(list).map((s) => ({ ...s, timeline }))) } : ROAD;
   let blend = 0; // 0 first person, 1 behind the car
   let on = false;
   let yaw = EAST;
@@ -104,11 +108,16 @@ export function createChaseCamera({ settings = null } = {}) {
     const back = T.distance + pull;
     eye.set(pivot.x + Math.sin(y) * back, pivot.y + T.height - Math.sin(p - T.pitch) * back * 0.7, pivot.z + Math.cos(y) * back);
     eye.y = Math.max(eye.y, pivot.y + 1.1);
-    const inBay = car.pos.x < BAY.maxX - 2;
-    eye.z = clamp(eye.z, inBay ? -11 : -DECK_HALF + 0.5, inBay ? 11 : DECK_HALF - 0.5);
-    for (const s of TALL) {
+    if (world) {
+      eye.x = clamp(eye.x, world.minX + 0.6, world.maxX - 0.6);
+      eye.z = clamp(eye.z, world.minZ + 0.6, world.maxZ - 0.6);
+    } else eye.z = clamp(eye.z, -ground.side(car.pos.x), ground.side(car.pos.x));
+    for (const s of ground.tall) {
       if (s.timeline !== timeline || open?.has(s.id) || s.minZ > eye.z + 0.4 || s.maxZ < eye.z - 0.4 || eye.y > s.h + 0.3) continue;
-      if (car.pos.x > s.maxX && eye.x < s.maxX + 0.7) eye.x = Math.min(s.maxX + 0.7, car.pos.x - 0.6);
+      if (world && (eye.x < s.minX - 0.4 || eye.x > s.maxX + 0.4)) continue;
+      if (world && car.pos.z > s.maxZ) eye.z = Math.max(eye.z, s.maxZ + 0.6);
+      else if (world && car.pos.z < s.minZ) eye.z = Math.min(eye.z, s.minZ - 0.6);
+      else if (car.pos.x > s.maxX && eye.x < s.maxX + 0.7) eye.x = Math.min(s.maxX + 0.7, car.pos.x - 0.6);
       else if (car.pos.x < s.minX && eye.x > s.minX - 0.7) eye.x = Math.max(s.minX - 0.7, car.pos.x + 0.6);
     }
   }

@@ -443,7 +443,25 @@ export function createLegRig(model, sample) {
     pelvisFloor = 0;
   }
 
-  return { apply, undo, seed, reset, lock };
+  /** The floor under him moved: planted feet and pins go with it, so he does not step to catch up. */
+  function carry(gait, dx, dy, dz) {
+    for (const f of gait.feet) {
+      f.x += dx;
+      f.z += dz;
+      f.fromX += dx;
+      f.fromZ += dz;
+      f.ground += dy;
+    }
+    for (const f of lock.feet) {
+      f.x += dx;
+      f.z += dz;
+      f.ax += dx;
+      f.az += dz;
+      f.ground += dy;
+    }
+  }
+
+  return { apply, undo, seed, reset, carry, lock };
 }
 
 // Slow sideways and backward moves walk instead of playing a slowed run: the hips turn toward the

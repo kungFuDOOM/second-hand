@@ -24,9 +24,9 @@ function assetUrl(relativePath) {
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const LEFT_ARM_LAG_S = 0.1; // 100 ms follow lag (gun leads, left arm follows 80 to 120 ms behind)
-const MUZZLE_FLASH_SCALE = Object.freeze({ smg: 1, pistol: 0.7, shotgun: 1.55, carbine: 1.15, rail: 1, arc: 1, launcher: 1.6 });
+const MUZZLE_FLASH_SCALE = Object.freeze({ smg: 1, pistol: 0.7, shotgun: 1.55, carbine: 1.15, rail: 1, arc: 1, launcher: 1.6, lance: 1 });
 /** Clip speeds of the guns that borrow the SMG's skeleton and clips. */
-const NODE_GUN_RELOAD_SCALE = { rail: RAIL_RELOAD_SCALE, arc: ARC_RELOAD_SCALE }; // and the launcher's, once it is loaded
+const NODE_GUN_RELOAD_SCALE = { rail: RAIL_RELOAD_SCALE, arc: ARC_RELOAD_SCALE }; // and the launcher's and the lance's, once they are loaded
 const NODE_GUN_FIRE_SCALE = Object.freeze({ rail: 2.4, arc: 1.25, launcher: 0.9 });
 const RELOAD_CANCEL_BLEND_S = 0.12; // Smooth blend back on cancelled reload
 const INSPECT_CANCEL_BLEND_S = 0.08; // Cancels inspect cleanly within 0.1 s
@@ -501,6 +501,11 @@ function createViewmodelLights(vmScene) {
       flare = 1;
       flareGain = arc ? 1 : 0;
     },
+    /** A light that stays: the Cinder-8's beam. Call it every frame it burns. */
+    hold(level) {
+      flare = Math.max(flare, level);
+      flareGain = 1;
+    },
     /** Intensities and one colour only, and nothing at all while the lamps are on and no arc is burning. */
     update(dt) {
       const dark = blackoutLevel.value;
@@ -701,9 +706,11 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
   const smgNodes = { baseNode, clipNode: nodesByName.get('clip'), boltNode: nodesByName.get('bolt') };
   const rail = createRailRifle(smgNodes);
   const arc = createArcCarbine(smgNodes);
-  const nodeGuns = { rail, arc }; // and the Breach-40, while level 6 is loaded
+  const nodeGuns = { rail, arc }; // and the Breach-40 and the Cinder-8, while the levels that carry them are loaded
   let launcherLoading = null;
   let launcherAnchors = null;
+  let lanceLoading = null;
+  let lanceAnchors = null;
   let droppedMag = null;
   /** Swaps the metal round the SMG's skeleton: the SMG's own parts, or those of the gun `id` that borrows it. */
   function dressSmgNode(id, all = false) {
@@ -712,7 +719,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     for (const m of smgMeshes) m.visible = all || own === 'smg';
     for (const [gunId, gun] of Object.entries(nodeGuns)) gun.setVisible(all || gunId === own);
     droppedMag?.traverse((o) => {
-      const owner = /^vm-(rail|arc|launcher)-/.exec(o.name)?.[1] ?? 'smg';
+      const owner = /^vm-(rail|arc|launcher|lance)-/.exec(o.name)?.[1] ?? 'smg';
       if (o.isMesh || owner !== 'smg') o.visible = owner === own;
     });
   }
@@ -1219,6 +1226,10 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       muzzleAnchor.position.set(...launcherAnchors.muzzle);
       ejectAnchor.position.set(...launcherAnchors.eject);
     }
+    if (next === 'lance') {
+      muzzleAnchor.position.set(...lanceAnchors.muzzle);
+      ejectAnchor.position.set(...lanceAnchors.eject);
+    }
     muzzleAnchor.scale.setScalar(MUZZLE_FLASH_SCALE[next]);
   }
 
@@ -1247,6 +1258,30 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     delete nodeGuns.launcher;
     delete NODE_GUN_RELOAD_SCALE.launcher;
     launcherAnchors = null;
+  }
+
+  /** The Cinder-8, the same way as the Breach-40: only between this call and `unloadLance`. */
+  function loadLance() {
+    lanceLoading ??= import('./lance.js').then(({ createLance, LANCE_EJECT, LANCE_MUZZLE, LANCE_RELOAD_SECONDS }) => {
+      if (!lanceLoading || nodeGuns.lance) return;
+      droppedMag ??= vmAnchor.getObjectByName('vm-smg-mag-drop') ?? null;
+      nodeGuns.lance = createLance({ ...smgNodes, droppedMag });
+      lanceAnchors = { muzzle: LANCE_MUZZLE, eject: LANCE_EJECT };
+      NODE_GUN_RELOAD_SCALE.lance = Object.fromEntries(Object.entries(LANCE_RELOAD_SECONDS).map(([clip, s]) => [clip, clips[clip].duration / s]));
+      nodeGuns.lance.reset();
+      if (!rig) dressSmgNode(weaponId);
+    });
+    return lanceLoading;
+  }
+
+  function unloadLance() {
+    lanceLoading = null;
+    if (!nodeGuns.lance) return;
+    if (weaponId === 'lance') setWeapon('smg');
+    nodeGuns.lance.dispose();
+    delete nodeGuns.lance;
+    delete NODE_GUN_RELOAD_SCALE.lance;
+    lanceAnchors = null;
   }
 
   function playHolster(duration = 0.2) {
@@ -1355,6 +1390,11 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     if (reloadState.active) return;
     frozen = false;
     nodeGuns[weaponId]?.fire();
+    if (weaponId === 'lance') {
+      // A torch has no action to cycle: the hands stay closed on it, and the tremble is the feel layer's.
+      if (currentClipName !== 'idle') transitionTo('idle', 0.06);
+      return;
+    }
     transitionTo('fire', 0.02, { timeScale: rig ? 1 : NODE_GUN_FIRE_SCALE[weaponId] ?? 1.6 });
   }
 
@@ -1384,7 +1424,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
 
   function triggerRecoil(shot) {
     feel.kick(shot, weaponId);
-    vmLights.flash(weaponId === 'arc');
+    if (weaponId !== 'lance') vmLights.flash(weaponId === 'arc');
   }
 
   /** Extra gun jolt when the magazine seats ('mag_in') or the bolt is pulled ('bolt_pull'). */
@@ -1595,7 +1635,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       sampleHandlingTrack(track, currentAction.time, handlingTarget);
       springOmega = 18;
       springZeta = 0.72;
-      if (weaponId === 'arc' || weaponId === 'launcher') {
+      if (weaponId === 'arc' || weaponId === 'launcher' || weaponId === 'lance') {
         // Too much gun to roll over like the SMG: it is hauled in, muzzle high, while the cell is changed.
         const t = currentAction.time;
         const k = clamp(t / 0.32, 0, 1) * clamp((currentAction.getClip().duration - t) / 0.4, 0, 1);
@@ -1939,6 +1979,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     if (weaponId === 'rail') rail.update(dt, reloadState.active && currentAction ? currentAction.time : null);
     if (weaponId === 'arc') arc.update(dt, reloadState.active && currentAction ? currentAction.time : null, feel.adsBlend);
     if (weaponId === 'launcher') nodeGuns.launcher.update(dt, reloadState.active && currentAction ? currentAction.time : null, feel.adsBlend);
+    if (weaponId === 'lance') nodeGuns.lance.update(dt, reloadState.active && currentAction ? currentAction.time : null, feel.adsBlend);
   }
 
   /**
@@ -2133,6 +2174,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       arc: weaponId === 'arc' ? arc.getState() : null,
       rail: weaponId === 'rail' ? rail.getState() : null,
       launcher: weaponId === 'launcher' ? nodeGuns.launcher.getState() : null,
+      lance: weaponId === 'lance' ? nodeGuns.lance.getState() : null,
       gun: rig && rig !== pistol ? rig.getState() : null,
       clip: currentClipName,
       time: Number((currentAction ? currentAction.time : rigClock.time).toFixed(4)),
@@ -2189,6 +2231,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     mixer.stopAllAction();
     escapement.dispose();
     unloadLauncher();
+    unloadLance();
     arc.dispose();
     rail.dispose();
     vmScene.remove(vmAnchor);
@@ -2247,6 +2290,16 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     unloadLauncher,
     get launcherReady() {
       return Boolean(nodeGuns.launcher);
+    },
+    loadLance,
+    unloadLance,
+    get lanceReady() {
+      return Boolean(nodeGuns.lance);
+    },
+    /** The Cinder-8's beam is on or off, how hot (0..1) and how full its canister is (0..1). */
+    setLanceBurn(on, heat = 0, fuel = 1) {
+      nodeGuns.lance?.setBurn(on, heat, fuel);
+      if (on && weaponId === 'lance') vmLights.hold(0.5 + 0.28 * heat);
     },
     setSlideLocked(locked) {
       slideLocked = Boolean(locked);

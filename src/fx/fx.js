@@ -767,17 +767,18 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
   let shotsSpawned = 0;
   let impactsSpawned = 0;
   let isWarmupActive = false;
+  const lateDraws = new Set(); // what hangs on the gun and must be placed after it, once a frame
 
   /**
    * Computes an accurate world-space muzzle origin by projecting `viewmodel.muzzleAnchor`
    * from `vmCamera` local space into world `camera` space. The two passes use different FOVs, so
-   * the pistol's, rail rifle's, arc carbine's and launcher's point is widened or narrowed to land on the same screen pixel in the world pass.
+   * the pistol's, rail rifle's, arc carbine's, launcher's and lance's point is widened or narrowed to land on the same screen pixel in the world pass.
    */
   function getWorldMuzzlePosition(out = _worldMuzzle) {
     if (viewmodel?.muzzleAnchor && camera) {
       viewmodel.muzzleAnchor.updateWorldMatrix(true, false);
       viewmodel.muzzleAnchor.getWorldPosition(_vmLocal);
-      if (vmCamera && (viewmodel.weaponId === 'pistol' || viewmodel.weaponId === 'rail' || viewmodel.weaponId === 'arc' || viewmodel.weaponId === 'launcher')) {
+      if (vmCamera && (viewmodel.weaponId === 'pistol' || viewmodel.weaponId === 'rail' || viewmodel.weaponId === 'arc' || viewmodel.weaponId === 'launcher' || viewmodel.weaponId === 'lance')) {
         const k = Math.tan((camera.fov * Math.PI) / 360) / Math.tan((vmCamera.fov * Math.PI) / 360);
         _vmLocal.x *= k;
         _vmLocal.y *= k;
@@ -1177,6 +1178,13 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     if (dust > 0) spawnDust(bank, point, normal, dust);
   }
 
+  /** Where the Cinder-8's beam eats into something: a few molten drops, no flash of their own, and now and then smoke. */
+  function spawnBurn({ point, normal, from, count = 2, smoke = false, timeline = 0 }) {
+    const bank = banks[timeline === 1 || timeline === 'NOW' ? 1 : 0];
+    spawnMolten(bank, point, normal, _shotDir.subVectors(point, from).normalize(), count);
+    if (smoke) spawnDust(bank, point, normal, 1);
+  }
+
   /** Billboards that swell and go; `_quat` holds the camera's orientation. */
   function updateFlashes(mesh, slots, dt) {
     let live = false;
@@ -1407,6 +1415,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
       }
       bolts.update(worldDt);
     }
+    for (const draw of lateDraws) draw(worldDt, realDt);
   }
 
   /**
@@ -1528,6 +1537,13 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     spawnEnemyShot,
     spawnArcJump,
     spawnBurst,
+    spawnBurn,
+    getWorldMuzzlePosition,
+    /** Calls `draw(worldDt, realDt)` at the end of every tick, when camera and gun stand where they are drawn. Returns the way out. */
+    addLate(draw) {
+      lateDraws.add(draw);
+      return () => lateDraws.delete(draw);
+    },
     tick,
     clear,
     setWarmupVisible,

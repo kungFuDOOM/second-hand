@@ -5,9 +5,9 @@ import { ACTOR_POSES } from './actorPoses.js';
 import { STING_IDS } from '../fx/stings.js';
 import { CORE, COVER, DOOR_H, DOOR_HALF, FLOORS, LIFT, ORIGIN_X } from '../world/recovery/layout.js';
 
-const ENDINGS = ['l2_outro', 'l3_outro', 'l5_outro', 'l6_outro'];
+const ENDINGS = ['l2_outro', 'l3_outro', 'l5_outro', 'l6_outro', 'l7_outro'];
 /** Seconds a level ending may last. */
-const SPAN = { l2_outro: [14, 30], l3_outro: [14, 30], l5_outro: [24, 38], l6_outro: [30, 45] };
+const SPAN = { l2_outro: [14, 30], l3_outro: [14, 30], l5_outro: [24, 38], l6_outro: [30, 45], l7_outro: [35, 50] };
 const length = (scene) => scene.shots.reduce((s, x) => s + x.dur, 0);
 
 test('the level endings hand over to the end card under a fade', () => {

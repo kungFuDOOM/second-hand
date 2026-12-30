@@ -10,9 +10,9 @@ const memory = (seed = {}) => {
 /** Repeatable stand-in for Math.random. */
 const seeded = (seed) => () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
 
-test('slots 1 to 7 are pistol, SMG, shotgun, carbine, rail rifle, arc carbine and grenade launcher', () => {
-  assert.deepEqual(WEAPON_ORDER.map(slotOf), [1, 2, 3, 4, 5, 6, 7]);
-  assert.deepEqual([...WEAPON_ORDER], ['pistol', 'smg', 'shotgun', 'carbine', 'rail', 'arc', 'launcher']);
+test('slots 1 to 8 are pistol, SMG, shotgun, carbine, rail rifle, arc carbine, grenade launcher and thermal lance', () => {
+  assert.deepEqual(WEAPON_ORDER.map(slotOf), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual([...WEAPON_ORDER], ['pistol', 'smg', 'shotgun', 'carbine', 'rail', 'arc', 'launcher', 'lance']);
 });
 
 test('each mission starts with the weapons of those before it, and its own once found', () => {
@@ -26,7 +26,9 @@ test('each mission starts with the weapons of those before it, and its own once 
   assert.deepEqual(loadoutFor('recovery', []), ['pistol', 'smg', 'shotgun', 'carbine', 'rail']);
   assert.deepEqual(loadoutFor('recovery', ['arc']), WEAPON_ORDER.slice(0, 6));
   assert.deepEqual(loadoutFor('transit', []), WEAPON_ORDER.slice(0, 6));
-  assert.deepEqual(loadoutFor('transit', ['launcher']), [...WEAPON_ORDER]);
+  assert.deepEqual(loadoutFor('transit', ['launcher']), WEAPON_ORDER.slice(0, 7));
+  assert.deepEqual(loadoutFor('bulwark', []), WEAPON_ORDER.slice(0, 7));
+  assert.deepEqual(loadoutFor('bulwark', ['lance']), [...WEAPON_ORDER]);
   assert.deepEqual(loadoutFor('nowhere', ['rail']), ['pistol', 'smg']);
   assert.deepEqual(normalizeUnlocks(['carbine', 'railgun', 'carbine']), ['pistol', 'smg', 'carbine']);
 });
@@ -34,7 +36,7 @@ test('each mission starts with the weapons of those before it, and its own once 
 test('a weapon found later never shows up in an earlier mission', () => {
   const all = [...WEAPON_ORDER];
   const slots = Object.keys(FOUND_IN).map((id) => loadoutFor(id, all).length);
-  assert.deepEqual(slots, [2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(slots, [2, 3, 4, 5, 6, 7, 8]);
 });
 
 test('cycling wraps and skips what is not carried', () => {

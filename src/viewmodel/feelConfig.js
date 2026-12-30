@@ -138,6 +138,19 @@ export const FEEL = Object.freeze({
       shakeRoll: 0.011,
       shakePos: 0.01,
     },
+    // The Cinder-8, twelve times a second: no kick to speak of, only a pipe trembling in the hands.
+    lance: {
+      back: 0.0022,
+      pitch: 0.0034,
+      lift: 0.0006,
+      yaw: 0.0026,
+      roll: 0.0062,
+      adsScale: 0.55,
+      camPunch: 0.0002,
+      camRoll: 0.0005,
+      shakeRoll: 0.0011,
+      shakePos: 0.0011,
+    },
   },
 
   // Reload contacts: gun jolt plus a camera dip (negative pitch = view drops).

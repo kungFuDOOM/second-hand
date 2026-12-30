@@ -14,6 +14,8 @@
     "verify:level3": "node scripts/verify-level3.mjs",
     "verify:level4": "node scripts/verify-level4.mjs",
     "verify:level5": "node scripts/verify-level5.mjs",
+    "verify:level6": "node scripts/verify-level6.mjs",
+    "verify:level7": "node scripts/verify-level7.mjs",
     "verify:audio": "node scripts/verify-audio.mjs",
     "verify:audio-sync": "node scripts/verify-audio-sync.mjs"
   },

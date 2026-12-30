@@ -2,6 +2,9 @@
  * The Jackal's physics: an arcade light utility vehicle on the deck of world/transit/layout.js. Pure numbers, no
  * three.js and no CollisionWorld, so the mission, the tests and the autodriver all run the same car.
  *
+ * Somewhere else than on that road it takes a `world`: { solids: [then, now] sorted by minX, groundAt(era, x, z),
+ * minX, maxX, minZ, maxZ, free }. `free`: open ground, so the wheel does not settle along the road.
+ *
  * Yaw as everywhere: forward = (-sin yaw, -cos yaw), right = (cos yaw, -sin yaw), east is -PI/2. `pos` is on the
  * ground at the middle of the wheelbase.
  */
@@ -43,10 +46,20 @@ const STATIC = Object.freeze([
 ]);
 /** The roller door of the bay, 2650, until the engine starts. */
 export const BAY_DOOR = Object.freeze({ id: 'bay', timeline: NOW, minX: BAY.maxX - 1.3, maxX: BAY.maxX - 0.7, minZ: -DECK_HALF, maxZ: DECK_HALF, h: 6.5 });
+/** The road of level 6, which is where a Jackal drives unless it is told otherwise. */
+const ROAD = Object.freeze({
+  solids: STATIC,
+  groundAt: (timeline, x, z) => deckAt(timeline, x, clamp(z, -DECK_HALF, DECK_HALF)),
+  side: (x) => (x < BAY.maxX - 1.5 ? BAY.halfZ : DECK_HALF),
+  minX: BAY.minX,
+  maxX: END_X,
+  bayDoor: true,
+  free: false,
+});
 /** The body is three discs along its length: slides along walls instead of catching on them. */
 const DISCS = Object.freeze([1.2, 0, -1.2]);
 
-export function createJackal({ tuning = {} } = {}) {
+export function createJackal({ tuning = {}, world = ROAD } = {}) {
   const T = { ...JACKAL_TUNING, ...tuning };
   const R = T.halfWidth;
   const tramBox = { id: '', minX: 0, maxX: 0, minZ: 0, maxZ: 0, h: 3.5 };
@@ -133,24 +146,23 @@ export function createJackal({ tuning = {} } = {}) {
 
   /** Deck under the car: the middle, or either axle when the middle hangs over an edge. */
   function support(timeline, x, z, yaw) {
-    const mid = deckAt(timeline, x, clamp(z, -DECK_HALF, DECK_HALF));
+    const mid = world.groundAt(timeline, x, z);
     if (mid > -Infinity) return mid;
     const fx = -Math.sin(yaw) * 1.1;
-    const side = clamp(z, -DECK_HALF, DECK_HALF);
-    return Math.max(deckAt(timeline, x + fx, side), deckAt(timeline, x - fx, side));
+    return Math.max(world.groundAt(timeline, x + fx, z), world.groundAt(timeline, x - fx, z));
   }
 
   const isOpen = (id, env) => Boolean(env?.open?.has(id));
 
   /** Calls `visit(box, vx)` for everything solid near x in an era; stops when it returns true. */
   function eachSolid(timeline, x, env, visit) {
-    for (const s of STATIC[timeline]) {
+    for (const s of world.solids[timeline]) {
       if (s.maxX < x - 6) continue;
-      if (s.minX > x + 6) break;
+      if (s.minX > x + 6) break; // sorted by minX
       if (isOpen(s.id, env)) continue;
       if (visit(s, 0)) return true;
     }
-    if (timeline === NOW && !isOpen('bay', env) && Math.abs(x - BAY_DOOR.minX) < 8 && visit(BAY_DOOR, 0)) return true;
+    if (world.bayDoor && timeline === NOW && !isOpen('bay', env) && Math.abs(x - BAY_DOOR.minX) < 8 && visit(BAY_DOOR, 0)) return true;
     if (timeline === THEN && env?.trams) {
       for (const t of env.trams) {
         if (Math.abs(t.x - x) > t.len / 2 + 6) continue;
@@ -165,7 +177,8 @@ export function createJackal({ tuning = {} } = {}) {
     return false;
   }
 
-  const sideLimit = (x) => (x < BAY.maxX - 1.5 ? BAY.halfZ : DECK_HALF) - R;
+  const maxSide = (x) => (world.side ? world.side(x) : world.maxZ) - R;
+  const minSide = (x) => (world.side ? -world.side(x) : world.minZ) + R;
 
   /** Does the body, standing at x, z, touch anything solid? Leaves the box in `blocker`. */
   let blocker = null;
@@ -240,18 +253,21 @@ export function createJackal({ tuning = {} } = {}) {
         return false;
       });
       const nose = Math.abs(fz) * 1.2;
-      const limit = sideLimit(pos.x) - nose;
-      if (Math.abs(pos.z) > limit) {
-        const n = pos.z > 0 ? -1 : 1;
-        pos.z = -n * limit;
-        strike(0, n, 0, 'parapet');
+      const south = maxSide(pos.x) - nose;
+      const north = minSide(pos.x) + nose;
+      if (pos.z > south) {
+        pos.z = south;
+        strike(0, -1, 0, 'parapet');
+      } else if (pos.z < north) {
+        pos.z = north;
+        strike(0, 1, 0, 'parapet');
       }
-      const west = BAY.minX + 2.4;
+      const west = world.minX + 2.4;
       if (pos.x < west) {
         pos.x = west;
         strike(1, 0, 0, 'wall');
-      } else if (pos.x > END_X - 2.6) {
-        pos.x = END_X - 2.6;
+      } else if (pos.x > world.maxX - 2.6) {
+        pos.x = world.maxX - 2.6;
         strike(-1, 0, 0, 'wall');
       }
     }
@@ -278,7 +294,7 @@ export function createJackal({ tuning = {} } = {}) {
       // The wheel turns the nose, less at speed, and the other way round in reverse.
       const rate = Math.min(T.maxYawRate, T.lateralAccel / Math.max(pace, 4)) * clamp(pace / 5, 0, 1) * (drift ? 1.5 : 1);
       let turn = -car.steer * rate * Math.sign(along || 1);
-      if (Math.abs(wantSteer) < 0.05 && pace > 6 && !drift) {
+      if (!world.free && Math.abs(wantSteer) < 0.05 && pace > 6 && !drift) {
         const off = wrap(car.yaw - EAST);
         const road = Math.abs(off) < 0.7 ? 0 : Math.abs(off) > Math.PI - 0.7 ? Math.PI * Math.sign(off) : null;
         if (road !== null) turn -= clamp((off - road) * T.align * 2, -T.align, T.align);
@@ -467,7 +483,7 @@ export function createJackal({ tuning = {} } = {}) {
       for (let side = 0; side < (d === 0 ? 1 : 4); side++) {
         const x = pos.x + (side === 2 ? d : side === 3 ? -d : 0);
         const z = pos.z + (side === 0 ? d : side === 1 ? -d : 0);
-        if (Math.abs(z) > sideLimit(x) + 1e-6) continue;
+        if (z > maxSide(x) + 1e-6 || z < minSide(x) - 1e-6) continue;
         const deck = support(to, x, z, car.yaw);
         const flying = !car.grounded && pos.y >= 0;
         if (deck === -Infinity && !flying) {
