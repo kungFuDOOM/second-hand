@@ -1403,8 +1403,9 @@ function slowWalk(cmd, k) {
 function tickPlayerStage(dt, cmd) {
   if (!activeCollision) return;
   const playerCmd = player.dead || cine?.isActive ? null : cmd;
-  // Level 6: at the wheel the Jackal moves Holt, and holds still behind the pause overlay and in cutscenes.
-  if (mission?.driving) mission.tickDriving(!cine?.isActive && (appState.playing || appState.testMode) ? dt : 0, playerCmd, playerTickHelpers);
+  // Levels 6 and 7: at the wheel the Jackal moves Holt, and holds still behind the pause overlay and in cutscenes.
+  // Dead at the wheel he is the player's again: that is where the death fade and the respawn run.
+  if (mission?.driving && !player.dead) mission.tickDriving(!cine?.isActive && (appState.playing || appState.testMode) ? dt : 0, playerCmd, playerTickHelpers);
   else player.tick(dt, mission?.handsDown && playerCmd ? slowWalk(playerCmd, mission.walkScale) : playerCmd, activeCollision, playerTickHelpers);
   if (player.readyToRespawn) {
     respawnPlayer();
