@@ -1339,11 +1339,21 @@
         font-size: 12px;
       }
 
+      /* Under the banner (25%, and 49px tall), right of the left fire button and the DRAG TO MOVE hint. */
       #hud.device-touch .hud-radio {
         position: fixed;
-        top: max(calc(40% - 40px), 128px);
-        left: calc(max(13%, env(safe-area-inset-left, 0px) + 40px) + 88px);
+        top: calc(25% + 56px);
+        left: calc(max(13%, env(safe-area-inset-left, 0px) + 40px) + 106px);
         max-width: min(190px, 20vw);
+      }
+
+      /* A found weapon pushes the banner down: the radio follows, with room for its last line above the control prompt. */
+      #hud.device-touch.has-unlock .hud-radio {
+        top: calc(32% + 56px);
+      }
+
+      #hud.device-touch.has-unlock .hud-radio-line:nth-last-child(n + 2) {
+        display: none;
       }
 
       #hud.device-touch .hud-radio-line {
@@ -1941,6 +1951,11 @@
         z-index: 20;
         background: rgba(10, 12, 16, 0.78);
         cursor: pointer;
+      }
+
+      /* Its buttons ask for taps themselves. Faded out they must not: they lie over the touch music and pause buttons. */
+      #play-overlay.hidden * {
+        pointer-events: none;
       }
 
       .brand-kicker {
