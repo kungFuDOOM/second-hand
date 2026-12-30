@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import '../combat/testHarness.js';
 import { CollisionWorld } from '../world/collision.js';
 import { ALL_GROUPS, ENEMY_SPECS, GROUPS } from '../world/bulwark/encounters.js';
-import { GANTRY, JACKAL_SPOT, LANCE_RACK, NOW, ORIGIN_X, SPAWNS, THEN, TOWER } from '../world/bulwark/layout.js';
+import { CACHES, GANTRY, JACKAL_SPOT, LANCE_RACK, NOW, ORIGIN_X, SPAWNS, SQUARE, THEN, TOWER } from '../world/bulwark/layout.js';
 import { BULWARK_LINES } from './bulwarkLines.js';
 const { BULWARK_CHECKPOINT_KEY, BULWARK_PACING, BULWARK_STEPS, STEP_START, createBulwarkMission } = await import('./bulwark.js');
 const { createBulwarkFight } = await import('../combat/bulwark.js');
@@ -12,7 +12,7 @@ const { createBulwarkFight } = await import('../combat/bulwark.js');
 const DT = 1 / 60;
 const X = (x) => ORIGIN_X + x;
 
-function setup({ onComplete = null, cutscenes = null, seed = 7 } = {}) {
+function setup({ onComplete = null, cutscenes = null, seed = 7, collision = null } = {}) {
   const store = new Map();
   globalThis.window = { localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) } };
   let rnd = seed;
@@ -47,7 +47,7 @@ function setup({ onComplete = null, cutscenes = null, seed = 7 } = {}) {
     acquireActor: () => ((log.actors += 1), { root: {}, setPose() {}, play() {}, update() {} }),
     releaseActor: () => (log.actors -= 1),
   };
-  const weapon = { owned: false, equipped: null, ammo: 100, reserve: 200, unlock(id, o) { this.owned = true; if (o?.equip) this.equipped = id; }, lock() { this.owned = false; }, has() { return this.owned; }, reset() {}, restock: () => 0 };
+  const weapon = { owned: false, equipped: null, ammo: 100, reserve: 200, lance: 300, roundsOf(id) { return id === 'lance' ? this.lance : this.ammo + this.reserve; }, unlock(id, o) { this.owned = true; if (o?.equip) this.equipped = id; }, lock() { this.owned = false; }, has() { return this.owned; }, reset() {}, restock: () => 0 };
   const handlers = {};
   const events = {
     on(name, fn) { (handlers[name] ??= []).push(fn); return () => (handlers[name] = handlers[name].filter((f) => f !== fn)); },
@@ -62,7 +62,7 @@ function setup({ onComplete = null, cutscenes = null, seed = 7 } = {}) {
     hud: { radio: (who, text) => log.radio.push([who, text]), hint: (t) => log.hints.push(t), clearHint() {}, banner() {}, setMissionActive() {}, setObjective: (t) => log.objectives.add(t), setWaypoint() {}, sync() {} },
     lighting: { setZone: (z) => (log.zone = z) }, audio: { playVoice() {} },
     input: { activeDevice: 'kbm', setUseAvailable() {}, setDriving: (on) => log.wheel.push(on) },
-    applyTimeline: (t) => (timeline = t), getTimeline, getCollision: () => null,
+    applyTimeline: (t) => (timeline = t), getTimeline, getCollision: () => collision,
   });
   /** main.js in short: the shift first, then the wheel, then the mission. */
   function frame(cmd = null) {
@@ -197,6 +197,89 @@ test('the Jackal: USE gets him in and out, what hits him hits it, and it comes b
   assert.ok(!g.mission.driving && g.s.jackal.down > 0 && g.player.health > 0, 'thrown clear');
   for (let t = 0; t < BULWARK_PACING.repair + 0.5; t += 0.5) (g.run(0.5), g.player.resetHealth()); // the cannon goes on
   assert.ok(g.s.jackal.down === 0 && g.s.jackal.integrity === 100);
+});
+
+test('getting out: beside the Jackal, and never through the edge of the square, in a wall or over a hole', () => {
+  const world = new CollisionWorld('edges');
+  world.addBox(X(-2), -3, -36, X(132), 0, 36, { id: 'floor', tag: 'floor' });
+  // The walls round the Commons, the terrace and the corner block west of it (world/bulwark/commons.js).
+  world.addBox(X(-2), -1, -36, X(0), 46, 36, { id: 'west' });
+  world.addBox(X(130), -1, -36, X(132), 46, 36, { id: 'east' });
+  world.addBox(X(-1), -1, -36, X(131), 46, -34, { id: 'north' });
+  world.addBox(X(-1), -1, 34, X(131), 46, 36, { id: 'south' });
+  world.addBox(X(0), -1, -35, X(34), 6, -20, { id: 'terrace' });
+  world.addBox(X(-1), 0, -35, X(4), 14, -20, { id: 'corner' });
+  const g = setup({ collision: world });
+  g.mission.start({ fresh: true });
+  const leave = (x, z, yaw) => {
+    g.load('legs');
+    g.kill();
+    g.to(JACKAL_SPOT.x, 0, JACKAL_SPOT.z + 2);
+    g.run(0.1);
+    g.frame({ usePressed: true });
+    assert.ok(g.mission.driving);
+    g.mission.jackal.reset({ x: X(x), y: 0, z, yaw, speed: 0 }, { timeline: NOW });
+    g.frame({ usePressed: true });
+    assert.ok(!g.mission.driving);
+    return g.player.pos;
+  };
+  const open = leave(60, -24, 0);
+  assert.ok(Math.abs(open.x - X(62.1)) < 0.1 && Math.abs(open.z + 24) < 0.1, 'in the open: on its right, as ever');
+  for (const [x, z] of [[2.4, -26.27], [2.4, 0], [1.3, 32.6], [127.6, 0], [128.6, 32.6], [128.6, -32.6], [60, 32.6], [60, -32.6]]) {
+    for (let yaw = 0; yaw < 6.2; yaw += Math.PI / 4) {
+      const p = leave(x, z, yaw);
+      const at = `from ${x}, ${z} facing ${yaw.toFixed(1)}: ${(p.x - ORIGIN_X).toFixed(2)}, ${p.z.toFixed(2)}`;
+      assert.ok(p.x > SQUARE.minX && p.x < SQUARE.maxX && p.z > SQUARE.minZ && p.z < SQUARE.maxZ, at);
+      assert.ok(world.isSafeLanding(p.x, 0, p.z, 0.38, 1.8, { maxFloorDrop: 0.5 }).ok, at);
+    }
+  }
+  // No floor on the side he would step out on.
+  world.boxes.splice(world.boxes.findIndex((b) => b.id === 'floor'), 1);
+  world.addBox(X(-2), -3, -36, X(61), 0, 36, { id: 'floor', tag: 'floor' });
+  assert.ok(leave(60, 0, 0).x < X(61));
+});
+
+test('killed at the wheel, he is back at the checkpoint on foot', () => {
+  const g = setup();
+  g.mission.start({ fresh: true });
+  g.load('legs');
+  g.to(JACKAL_SPOT.x, 0, JACKAL_SPOT.z + 2);
+  g.run(0.1);
+  g.frame({ usePressed: true });
+  assert.ok(g.mission.driving);
+  g.player.applyDamage(1000);
+  g.run(0.1);
+  assert.ok(g.player.dead, 'the wheel does not bring him back to life');
+  assert.ok(g.mission.handleRespawn());
+  assert.ok(!g.mission.driving && !g.shift.solver && g.log.wheel.at(-1) === false && !g.player.dead && g.player.health === 100);
+  assert.ok(g.s.stepId === 'legs' && g.s.runStats.deaths === 1 && Math.abs(g.player.pos.x - SPAWNS.square.x) < 0.01);
+});
+
+test("Nell's door: with the lance and the terrace locker both spent, the lockers open again", () => {
+  const terrace = CACHES.find((c) => c.id === 'terrace');
+  const g = setup();
+  g.weapon.restock = function () { const n = 300 - this.lance; this.lance = 300; return n; };
+  g.mission.start({ fresh: true });
+  g.load('door');
+  g.weapon.lance = 0; // while the gun in hand has plenty
+  g.run(6);
+  assert.ok(!g.log.hints.some((t) => /open again/.test(t)), 'the terrace locker still has some');
+  g.to(terrace.x, terrace.y, terrace.z + 1);
+  g.run(0.1);
+  assert.ok(g.weapon.lance === 300 && g.s.cachesUsed.terrace);
+  g.to(SPAWNS.door.x, SPAWNS.door.y, SPAWNS.door.z);
+  g.weapon.lance = 5;
+  g.run(6);
+  assert.ok(g.s.cachesUsed.terrace, 'not while there is fuel left');
+  Object.assign(g.weapon, { ammo: 0, reserve: 0 }); // another gun, empty: no business of the door's
+  g.run(6);
+  assert.ok(g.s.cachesUsed.terrace);
+  Object.assign(g.weapon, { ammo: 30, reserve: 90, lance: 0 });
+  g.run(5);
+  assert.ok(!g.s.cachesUsed.terrace && g.log.hints.some((t) => /open again/.test(t)));
+  g.to(terrace.x, terrace.y, terrace.z + 1);
+  g.run(0.1);
+  assert.equal(g.weapon.lance, 300);
 });
 
 test('Okafor breaks a joint by himself if he is driven round it', () => {

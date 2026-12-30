@@ -79,6 +79,19 @@ test('the Cinder-8 is slot 8, comes full and burns a unit of fuel a tick', () =>
   assert.equal(weapon.active, 'lance');
 });
 
+test('its fuel can be asked for with another gun in hand', () => {
+  const { weapon, run } = setup({ health: 1e6 });
+  assert.equal(weapon.roundsOf('lance'), 300);
+  run(1.6, HOLD);
+  const left = weapon.ammo + weapon.reserve;
+  assert.ok(left < 300);
+  weapon.tick(DT, { weapon1Pressed: true });
+  run(SWITCH_TIMES.holster + SWITCH_TIMES.draw + 0.05);
+  assert.deepEqual([weapon.active, weapon.roundsOf('lance'), weapon.roundsOf('pistol')], ['pistol', left, weapon.ammo + weapon.reserve]);
+  weapon.lock('lance');
+  assert.equal(weapon.roundsOf('lance'), 0, 'nothing in a gun he does not carry');
+});
+
 test('it burns hotter on the same body, up to 2.6 times, and holds there', () => {
   assert.equal(lanceDamage(0), 9);
   assert.ok(Math.abs(lanceDamage(1) / 9 - 2.6) < 0.06);

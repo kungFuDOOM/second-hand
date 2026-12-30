@@ -11,7 +11,7 @@ import { getControlPrompts } from '../core/input.js';
 import { createJackal } from '../vehicle/jackal.js';
 import { createChaseCamera } from '../vehicle/chaseCamera.js';
 import {
-  CACHES, DECK, DECK_SPAWN, DOORS, DRIVE_WORLD, EAST, FALL_LIMIT, GANTRY, JACKAL_SPOT, LANCE_RACK, NOW, ORIGIN_X, PATROLS, SPAWNS, STAIRS, THEN, TOWER, TRIGGERS,
+  CACHES, DECK, DECK_SPAWN, DOORS, DRIVE_WORLD, EAST, FALL_LIMIT, GANTRY, JACKAL_SPOT, LANCE_RACK, NOW, ORIGIN_X, PATROLS, SPAWNS, SQUARE, STAIRS, THEN, TOWER, TRIGGERS,
   bulwarkZoneFor, isBulwarkX,
 } from '../world/bulwark/layout.js';
 import { ALL_GROUPS, CREWS, ENEMY_SPECS, GROUPS, LINES } from '../world/bulwark/encounters.js';
@@ -33,6 +33,7 @@ const USE_BUFFER_SECONDS = 0.2;
 const DRY_SECONDS = 4;
 const BOARD_REACH = 2.2;
 const STOPPED = 1.6;
+const BODY = Object.freeze({ radius: 0.38, height: 1.8 }); // Holt, standing
 
 /** Pacing and damage, in seconds unless it says otherwise. */
 export const BULWARK_PACING = Object.freeze({
@@ -427,24 +428,36 @@ export function createBulwarkMission({
     buzz(0.3);
     hud?.hint?.(`Okafor has the gun. Drive round it, he shoots at what you look at. ${hints().use} to get out.`, 6);
   }
+  /** A place to stand by the Jackal: in the square, on the ground, in nothing. Beside it, else further and further out. */
+  function exitSpot() {
+    const world = getCollision?.() ?? null;
+    const { radius, height } = BODY;
+    const free = (x, z) =>
+      x > SQUARE.minX + radius && x < SQUARE.maxX - radius && z > SQUARE.minZ + radius && z < SQUARE.maxZ - radius &&
+      (world?.isSafeLanding(x, 0, z, radius, height, { maxFloorDrop: 0.5 }).ok ?? true);
+    const { x: cx, z: cz } = car.pos;
+    const [sin, cos] = [Math.sin(car.yaw), Math.cos(car.yaw)];
+    for (const [side, along] of [[2.1, 0], [-2.1, 0], [0, 3.6], [0, -3.6], [3.4, 0], [-3.4, 0]]) {
+      const [x, z] = [cx + cos * side - sin * along, cz - sin * side - cos * along];
+      if (free(x, z)) return { x, z };
+    }
+    // From just outside its own box, far enough to come out of the corner block west of the terrace.
+    for (let r = 3.2; r < 18; r += 0.8) {
+      for (let i = 0; i < 16; i++) {
+        const [x, z] = [cx + Math.cos((i * Math.PI) / 8) * r, cz + Math.sin((i * Math.PI) / 8) * r];
+        if (free(x, z)) return { x, z };
+      }
+    }
+    return SPAWNS.square;
+  }
   function getOut({ thrown = false } = {}) {
     setUsePrompt('', false);
     transitAudio?.boardClunk?.();
     car.vel.x = car.vel.z = 0;
     car.speed = 0;
     setDriving(false);
-    const world = getCollision?.() ?? null;
-    const [sx, sz] = [Math.cos(car.yaw), -Math.sin(car.yaw)];
-    let spot = null;
-    for (const [side, along] of [[2.1, 0], [-2.1, 0], [0, 3.6], [0, -3.6], [3.4, 0], [-3.4, 0]]) {
-      const x = car.pos.x + sx * side - Math.sin(car.yaw) * along;
-      const z = car.pos.z + sz * side - Math.cos(car.yaw) * along;
-      if (world?.testOverlap?.(x, 0.05, z, 0.38, 1.8)) continue;
-      spot = [x, z];
-      break;
-    }
-    spot ??= [car.pos.x + sx * 2.1, car.pos.z + sz * 2.1];
-    player.teleport(spot[0], 0, spot[1], player.yaw, 0, world);
+    const spot = exitSpot();
+    player.teleport(spot.x, 0, spot.z, player.yaw, 0, getCollision?.() ?? null);
     cameraRig?.snap?.(player);
     if (thrown) player.applyDamage?.(P.ejectDamage, { sourcePos: car.pos, sourceId: 'l7-jackal', timeline: timelineNow() });
   }
@@ -954,9 +967,11 @@ export function createBulwarkMission({
       return;
     }
   }
+  /** Only the lance cuts sealant: with none of its fuel left, and none in the terrace locker, Nell's door would stay shut. */
+  const lanceSpent = () => weapon?.roundsOf?.('lance') === 0 && cachesUsed.terrace;
   /** An empty gun with work left: the lockers open again. On deck, where there are none, Okafor's spare canister. */
   function updateDry(dt) {
-    const dry = weapon?.ammo === 0 && weapon.reserve === 0 && (is('legs') || onDeckStep());
+    const dry = is('door') ? lanceSpent() : weapon?.ammo === 0 && weapon.reserve === 0 && (is('legs') || onDeckStep());
     dryFor = dry ? dryFor + dt : 0;
     if (dryFor < DRY_SECONDS) return;
     dryFor = 0;

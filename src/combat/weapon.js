@@ -519,6 +519,12 @@ export function createWeapon({
     return added;
   }
 
+  /** What one carried weapon has left, loaded and in reserve, in hand or not. */
+  function roundsOf(id) {
+    if (!unlocked.includes(id)) return 0;
+    return id === active ? ammo + reserve : stowed[id].ammo + stowed[id].reserve;
+  }
+
   /** Puts up to `count` rounds in one weapon's reserve; returns how many fitted. */
   function addTo(id, count) {
     const current = id === active ? reserve : stowed[id].reserve;
@@ -1643,6 +1649,7 @@ export function createWeapon({
     fireRound,
     setAmmo,
     restock,
+    roundsOf,
     addReserve,
     /** A level's own things to hit: `raycast` and `applySplash`, and the look and sound of the Breach-40 and the Cinder-8. Null takes them away. */
     setExtraTargets(provider) {
