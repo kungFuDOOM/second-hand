@@ -424,6 +424,93 @@ async function drive(browser) {
   await close();
 }
 
+/** Three ways he could get stuck: out through the edge of the square, dead at the wheel, and out of fuel at Nell's door. */
+async function stuck(browser) {
+  const { page, close } = await bulwarkPage(browser, LOGIC);
+  await page.evaluate(() => {
+    const sh = window.__sh;
+    window.__board = async () => {
+      await sh.jump('bulwark:legs');
+      sh.killAllEnemies({ renderNow: false });
+      const j = __st().jackal;
+      sh.teleport(j.x, 0, j.z + 1.9, 0, 0);
+      __run(0.25);
+      __use();
+      return __st().driving;
+    };
+    window.__where = () => ({ x: +(sh.player.x - 6000).toFixed(2), y: +sh.player.y.toFixed(2), z: +sh.player.z.toFixed(2), driving: __st().driving, health: sh.player.health });
+  });
+  // Into the wall in the north-west corner, as a player would, then a stop and out. `west` stays on the open square.
+  const exits = await page.evaluate(async () => {
+    const sh = window.__sh;
+    const out = {};
+    for (const [id, cmd] of [['corner', { moveZ: 1, moveX: 1, sprint: true }], ['west', null]]) {
+      const on = await __board();
+      for (let t = 0; t < (cmd ? 6 : 14); t += 0.25) {
+        const c = __st().jackal;
+        if (!cmd && c.x < 6003) break;
+        // Round the end of the stairs first, then west along the middle.
+        const goal = c.z < -14 && c.x > 6040 ? { x: 6052, z: 0 } : { x: 5990, z: 0 };
+        const want = Math.atan2(-(goal.x - c.x), -(goal.z - c.z));
+        const off = Math.atan2(Math.sin(want - c.yaw), Math.cos(want - c.yaw));
+        sh.healPlayer();
+        sh.simulate(cmd ?? { moveZ: 0.8, moveX: Math.max(-1, Math.min(1, -off * 2)) }, 0.25, 1 / 60, { renderNow: false });
+      }
+      for (let i = 0; i < 20 && __st().driving && Math.abs(__st().jackal.speed) > 0.3; i++) sh.simulate({ jump: true }, 0.1, 1 / 60, { renderNow: false });
+      const car = __st().jackal;
+      __use();
+      const at = __where();
+      __run(1);
+      out[id] = { on, car: { x: +(car.x - 6000).toFixed(2), z: car.z, hull: car.integrity }, at, later: __where() };
+    }
+    return out;
+  });
+  const inside = (p) => !p.driving && p.x > 0.3 && p.x < 129.7 && Math.abs(p.z) < 33.7 && Math.abs(p.y) < 0.1;
+  for (const [id, e] of Object.entries(exits)) {
+    check(e.on && e.car.x < 5 && inside(e.at) && inside(e.later) && Math.hypot(e.later.x - e.at.x, e.later.z - e.at.z) < 0.5, `out of the Jackal at the edge of the map (${id}): on the ground, in the square, and he stays there`, e);
+  }
+  const death = await page.evaluate(async () => {
+    const sh = window.__sh;
+    const on = await __board();
+    const before = __st().runStats.deaths;
+    sh.damagePlayer(1000, { renderNow: false });
+    const hit = { dead: sh.player.dead, driving: __st().driving };
+    let t = 0;
+    while (t < 4 && sh.player.dead) (sh.simulate({}, 0.1, 1 / 60, { renderNow: false }), (t += 0.1));
+    const back = { dead: sh.player.dead, step: __st().stepId, deaths: __st().runStats.deaths - before, t: +t.toFixed(1), ...__where() };
+    const x0 = sh.player.x;
+    sh.killAllEnemies({ renderNow: false });
+    sh.simulate({ moveZ: 1 }, 0.5, 1 / 60, { renderNow: false });
+    return { on, hit, back, moved: Math.hypot(sh.player.x - x0, sh.player.z - back.z) };
+  });
+  check(death.on && death.hit.dead && death.hit.driving && !death.back.dead && !death.back.driving && death.back.health === 100 && death.back.step === 'legs' && death.back.deaths === 1 && death.back.t < 2 && death.moved > 0.5, 'killed at the wheel: the same respawn as on foot, and he can walk', death);
+  const fuel = await page.evaluate(async () => {
+    const sh = window.__sh;
+    await sh.jump('bulwark:door');
+    const drain = () => {
+      sh.simulate({ weapon8: true }, 1.2, 1 / 60, { renderNow: false });
+      sh.look(Math.PI, 0.9); // away from the door
+      for (let t = 0; t < 60 && (sh.weapon.ammo > 0 || sh.weapon.reserve > 0); t += 0.5) sh.simulate({ fire: sh.weapon.ammo > 0 }, 0.5, 1 / 60, { renderNow: false });
+      return sh.weapon.ammo + sh.weapon.reserve;
+    };
+    const locker = () => (sh.teleport(6028, 6, -31.4, 0, 0), sh.simulate({}, 0.1, 1 / 60, { renderNow: false }), __st().cachesUsed.terrace);
+    const first = drain();
+    const took = locker();
+    const second = drain();
+    sh.teleport(6013, 6, -27.5, 0, 0);
+    sh.simulate({ weapon2: true }, 1.2, 1 / 60, { renderNow: false }); // a gun with rounds in hand
+    sh.simulate({}, 4, 1 / 60, { renderNow: false });
+    const open = !__st().cachesUsed.terrace;
+    const again = locker();
+    sh.teleport(6013, 6, -29.5, 0, 0);
+    sh.simulate({ weapon8: true }, 1.2, 1 / 60, { renderNow: false });
+    const burnt = __burn(() => ({ x: 6013, y: 7.4, z: -33.2 }), () => __st().stepId !== 'door', 30);
+    return { first, took, second, open, again, burnt, step: __st().stepId };
+  });
+  check(fuel.first === 0 && fuel.took && fuel.second === 0 && fuel.open && fuel.again && fuel.burnt.ok && fuel.step === 'commons', "Nell's door: lance and locker spent on nothing, the locker opens again and the door burns", fuel);
+  await close();
+}
+
 async function hazard(browser) {
   const { page, programs, close } = await bulwarkPage(browser, LOGIC);
   // Starts by jumps: the cannon on open ground, then the deck.
@@ -594,6 +681,79 @@ async function touch(browser) {
   await tap('.touch-btn-shift');
   check(await until(page, () => window.__sh.mission.state.answered), 'phone: SHIFT answers Garrick');
   await close();
+}
+
+/** The phone's HUD in play: music and pause under real taps, SETTINGS only where it can be seen, radio lines clear of the banner. */
+async function phone(browser) {
+  for (const mission of ['bulwark', 'transit']) {
+    const { page, close } = await open(browser, `?mission=${mission}&nocutscenes=1&quality=low`, { viewport: { width: 956, height: 440 }, hasTouch: true, isMobile: true });
+    const tap = async (selector) => {
+      const b = await page.locator(selector).first().boundingBox();
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+    };
+    const settings = async () => {
+      await tap('#settings-toggle');
+      const opened = await until(page, () => window.__sh.hud.settingsOpen === true, null, 10000);
+      if (opened) await tap('#settings-close');
+      return opened && until(page, () => window.__sh.hud.settingsOpen === false, null, 10000);
+    };
+    const playing = (want) => until(page, (w) => window.__sh.getState().playing === w && document.getElementById('play-overlay').classList.contains('hidden') === w, want, 15000);
+    const title = await settings();
+    await tap('#play-cta'); // the sound
+    await tap('#play-cta');
+    const began = await playing(true);
+    await page.evaluate(() => window.__sh.killAllEnemies());
+    const owner = await page.evaluate(() => ['.touch-btn-mute', '.touch-btn-pause'].map((s) => {
+      const el = document.querySelector(s);
+      const r = el.getBoundingClientRect();
+      const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return el.contains(at) ? s : at?.id || at?.className || 'nothing';
+    }));
+    const isOff = (w) => document.querySelector('.touch-btn-mute').classList.contains('off') === w;
+    await tap('.touch-btn-mute');
+    const off = await until(page, isOff, true, 10000);
+    await tap('.touch-btn-mute');
+    const on = await until(page, isOff, false, 10000);
+    const quiet = await page.evaluate(() => !window.__sh.hud.settingsOpen && window.__sh.getState().playing);
+    await tap('.touch-btn-pause');
+    const paused = await playing(false);
+    const inPause = paused && (await settings());
+    await tap('#play-cta');
+    const resumed = await playing(true);
+    const got = { title, began, owner, off, on, quiet, paused, inPause, resumed };
+    check(owner.join() === '.touch-btn-mute,.touch-btn-pause' && Object.values(got).every(Boolean), `phone, ${mission}: music and pause take their own taps in play, SETTINGS opens from the title and the pause screen`, got);
+    if (mission === 'bulwark') await radioClear(page);
+    await close();
+  }
+}
+/** The longest banner and radio lines of the level together, at three phone sizes, with and without a found weapon. */
+async function radioClear(page) {
+  await page.evaluate(() => window.__sh.setPaused(true));
+  const said = ['l7_ines_tower', 'l7_okafor_legs'].map((id) => [BULWARK_LINES[id].speaker, BULWARK_LINES[id].text]);
+  for (const [width, height] of [[956, 440], [932, 430], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    for (const found of [false, true]) {
+      const r = await page.evaluate(async ([lines, unlock]) => {
+        document.getElementById('hud-radio').replaceChildren();
+        window.__sh.hudShow({ banner: ['TIER 3 COMMONS', 'BREAK TWO OF ITS SIX JOINTS', 60], radio: lines, hint: 'Tap USE to drive the Jackal' });
+        document.getElementById('hud').classList.toggle('has-unlock', unlock);
+        await new Promise((done) => setTimeout(done, 600)); // the fades
+        const box = (el, inner = false) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const q = (inner ? range : el).getBoundingClientRect();
+          return { l: q.left, t: q.top, r: q.right, b: q.bottom };
+        };
+        const all = (s, inner) => [...document.querySelectorAll(s)].filter((el) => el.getBoundingClientRect().width > 1).map((el) => [s, box(el, inner)]);
+        const radio = all('.hud-radio-line').map(([, b]) => b);
+        const others = [...all('.hud-banner-title', true), ...all('.hud-banner-sub', true), ...all('.hud-hint'), ...all('.hud-objective'), ...all('.hud-vitals'), ...all('.touch-btn'), ...all('.touch-hint')];
+        const hits = radio.flatMap((a) => others.filter(([, b]) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b).map(([s]) => s));
+        const centre = radio.some((a) => a.r > innerWidth / 2 - 24 || a.b > innerHeight);
+        return { lines: radio.length, hits, centre, gap: Math.round(Math.min(...radio.map((a) => a.t)) - Math.max(...others.slice(0, 2).map(([, b]) => b.b))) };
+      }, [said, found]);
+      check(r.lines === (found ? 1 : 2) && r.hits.length === 0 && !r.centre && r.gap >= 4, `phone ${width}x${height}${found ? ', a weapon just found' : ''}: radio lines clear of the banner, the prompt and the buttons`, r);
+    }
+  }
 }
 
 /** A stand in for a real pad, read by the game through navigator.getGamepads. */
@@ -923,7 +1083,7 @@ async function shots(browser) {
   await close();
 }
 
-const SECTIONS = { play, lazy, drive, hazard, weapon, nextshift, ending, save, steps, leave, shots, keys, touch, pad };
+const SECTIONS = { play, lazy, drive, hazard, weapon, nextshift, ending, save, steps, leave, shots, stuck, keys, touch, phone, pad };
 /** `--name value` or `--name=value`, or null. */
 const option = (name) => {
   const at = process.argv.findIndex((a) => a === `--${name}` || a.startsWith(`--${name}=`));
@@ -937,7 +1097,7 @@ if (unknown.length || names.length === 0) {
   process.exit(2);
 }
 // Sections share nothing but the browser, so a few can run at a time in it. The ones on real time go alone, at the end.
-const REAL_TIME = ['keys', 'touch', 'pad'];
+const REAL_TIME = ['keys', 'touch', 'phone', 'pad'];
 const jobs = Math.max(1, Number(option('jobs') ?? process.env.JOBS ?? 3) || 1);
 if (!url) ({ url, server } = await startPreview());
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, args: CHROME_ARGS });
