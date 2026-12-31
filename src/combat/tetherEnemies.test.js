@@ -209,3 +209,84 @@ test('the Kestrel follows him: its arc chains to men who crossed, and only withi
   assert.equal(lost[2], 0, 'the man next to him is still in 2650');
   assert.equal(shots[0].chained, true);
 });
+
+const guard = (id, timeline, extra = {}) => ({ id, variant: 'asf', timeline, x: 0, y: 0, z: -6, yaw: 0, bounds: BOX, ...extra });
+
+test('with both eras active soldiers of both see and shoot him, and otherwise only those of his own', () => {
+  const s = setup([guard('near', 1), guard('far', 0, { x: 4 })]);
+  s.run(4);
+  assert.ok(s.get('near').shotsFired > 0);
+  assert.equal(s.get('far').shotsFired, 0);
+  s.enemies.setActiveEras([0, 1]);
+  assert.ok(s.get('far').beam.layers.isEnabled(0), 'his aim laser shows in both eras');
+  s.run(4);
+  assert.ok(s.get('far').shotsFired > 0);
+  assert.ok(s.shots.every((e) => e.timeline === 1), 'tracers are drawn in the era Holt is in');
+  s.enemies.setActiveEras(null);
+  const before = s.get('far').shotsFired;
+  s.run(4);
+  assert.equal(s.get('far').shotsFired, before);
+  assert.ok(!s.get('far').beam.layers.isEnabled(0));
+});
+
+test('a registered role brings its own numbers, thinking and answer to a hit, on a shipped soldier', () => {
+  const s = setup([]);
+  let ticks = 0;
+  const off = s.enemies.registerRole('ram', {
+    base: 'armored',
+    tuning: { maxHealth: 300 },
+    think(enemy, dt, world) {
+      ticks += 1;
+      world.face(world.player.pos.x, world.player.pos.z);
+      if (world.distance > 5) world.move(world.player.pos.x, world.player.pos.z, 2.6);
+      else {
+        world.move(enemy.pos.x, enemy.pos.z, 0);
+        if (enemy.getState().attackPhase !== 'telegraph' && enemy.shotsFired === 0) world.raise(0.45);
+        else if (enemy.shotsFired === 0 && world.telegraphLeft <= 0) world.fire();
+      }
+      return true;
+    },
+    onHit: (_enemy, { damage, isHead }) => (isHead ? damage : damage / 2),
+  });
+  s.enemies.spawnGroup('g', [guard('r', 1, { role: 'ram', z: -10 }), guard('plain', 0)], { active: true });
+  const r = s.get('r');
+  assert.deepEqual([r.role, r.health, r.getState().armored], ['ram', 300, true]);
+  assert.equal(s.get('plain').health, 100);
+  s.run(1);
+  assert.ok(r.pos.z > -8 && r.pos.z < -7, `walked 2.6 m/s: ${r.pos.z}`);
+  s.run(2.5);
+  assert.equal(r.shotsFired, 1);
+  assert.ok(ticks > 100);
+  r.hit(r.pos.clone(), new THREE.Vector3(), 40, false, null);
+  assert.equal(r.health, 280);
+  const { z } = r.pos;
+  ticks = 0;
+  r.stagger(0.5);
+  s.run(0.4);
+  assert.equal(ticks, 0, 'no thinking while he reels');
+  assert.ok(Math.abs(r.pos.z - z) < 0.3);
+  off();
+  s.enemies.spawnGroup('h', [guard('late', 1, { role: 'ram' })], { active: true });
+  assert.equal(s.get('late').health, 100);
+});
+
+test('a role that is downed goes down alive: no kill, no target, no fading, and he can be carried', () => {
+  const s = setup([]);
+  const heard = [];
+  for (const name of ['enemyDowned', 'kill']) s.events.on(name, (e) => heard.push([name, e.targetId]));
+  s.enemies.registerRole('colonel', { base: 'asf', downed: true });
+  s.enemies.spawnGroup('g', [guard('c', 1, { role: 'colonel' })], { active: true });
+  const c = s.get('c');
+  const result = c.hit(c.pos.clone(), new THREE.Vector3(), 500, false, null);
+  assert.deepEqual([result.hit, result.killed, c.downed, c.health], [true, false, true, 1]);
+  assert.deepEqual(heard, [['enemyDowned', 'c']]);
+  assert.equal(c.isHittable(), false);
+  s.run(15);
+  assert.ok(c.group.visible, 'he does not fade like a body');
+  assert.ok(c.setPose(3, 0.5, -2, 1));
+  s.run(DT);
+  assert.ok(Math.abs(c.group.position.x - 3) < 1e-6);
+  c.reset();
+  assert.deepEqual([c.downed, c.health, c.state], [false, 100, 'IDLE']);
+  assert.equal(c.setPose(0, 0, 0), false);
+});

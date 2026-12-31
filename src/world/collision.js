@@ -575,6 +575,30 @@ export class CollisionWorld {
   }
 
   /**
+   * The nearest place within `reach` metres where the capsule stands clear with a floor close under it, inside
+   * `bounds`, or null. First the shift's own clearance, then rings that widen, on a level first and then a little up.
+   */
+  findSafe(x, y, z, radius, height, { reach = 3, bounds = null, drop = 1.2 } = {}) {
+    const inside = (px, pz) =>
+      !bounds || (px >= bounds.minX + radius && px <= bounds.maxX - radius && pz >= bounds.minZ + radius && pz <= bounds.maxZ - radius);
+    const near = this.findClearance(x, y, z, radius, height, Math.min(0.6, reach));
+    if (near.ok && inside(near.x, near.z)) return { x: near.x, y: near.y, z: near.z };
+    for (const maxFloorDrop of [drop + 0.25, 20]) {
+      for (let dist = 0; dist <= reach + 1e-6; dist += 0.3) {
+        for (const lift of [0, 0.35, 0.7, 1.05]) {
+          for (let d = 0; d < (dist ? CLEARANCE_DIRS : 1); d++) {
+            const a = (d / CLEARANCE_DIRS) * Math.PI * 2;
+            const px = x + Math.cos(a) * dist;
+            const pz = z + Math.sin(a) * dist;
+            if (inside(px, pz) && this.isSafeLanding(px, y + lift, pz, radius, height, { maxFloorDrop }).ok) return { x: px, y: y + lift, z: pz };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
    * Slab-method raycast against all AABBs in this world.
    * `dir` should be normalized. Returns `{ hit: true, distance, point, normal, box }`
    * or `null` if nothing is hit within `maxDist`.

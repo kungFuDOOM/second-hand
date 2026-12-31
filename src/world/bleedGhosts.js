@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { LAYER_SHARED } from './layers.js';
+import { eraLink } from './shift.js';
 import { BLEED_TUNING, createBleedVoice, createEraDiff, createPushback, nearestThreat } from './shiftBleed.js';
 
 const ERA_COLOR = [new THREE.Color(0.95, 0.56, 0.2), new THREE.Color(0.24, 0.72, 0.86)]; // THEN, NOW
@@ -12,6 +13,7 @@ const REACH = 3; // a long wall or floor is outlined only this far to each side
  * shifts. Three pooled line meshes with the same shader as the denial outline.
  */
 export function createShiftBleed({ scene, player, shift, post, audio, settings, getLevel, getEnemies, getTimeline, isLive }) {
+  Object.assign(eraLink, { settings, getEnemies, isLive });
   const geometry = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1));
   const diff = createEraDiff();
   const voice = createBleedVoice();
@@ -96,9 +98,10 @@ export function createShiftBleed({ scene, player, shift, post, audio, settings, 
     post.setPushback(0);
   }
 
-  shift.on('shift', ({ to }) => {
+  shift.on('shift', ({ to, auto }) => {
     clear(); // the other era is the one just left
     probeTimer = 0.35;
+    if (auto) return; // nobody hurried
     const level = pushback.shift(to);
     if (level > 0) audio.playPushback?.(level);
   });
@@ -106,7 +109,8 @@ export function createShiftBleed({ scene, player, shift, post, audio, settings, 
   function tick(dt) {
     pushback.tick(dt);
     post.setPushback(pushback.level);
-    if (!isLive() || player.dead || shift.isLocked()) {
+    // With both eras open the ghost draws all this, and a dead device shows nothing.
+    if (!isLive() || player.dead || shift.isLocked() || eraLink.modes?.isDual || eraLink.modes?.mode === 'dead') {
       if (cues.length || ghosts.some((g) => g.mesh.visible)) clear();
       return;
     }
