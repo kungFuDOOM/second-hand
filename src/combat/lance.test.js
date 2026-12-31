@@ -66,6 +66,7 @@ const HOLD = { fire: true };
 test('the Cinder-8 is slot 8, comes full and burns a unit of fuel a tick', () => {
   assert.equal(slotOf('lance'), 8);
   assert.ok(ACTIONS.includes('weapon8'));
+  assert.ok(ACTIONS.includes('weapon9') && ACTIONS.includes('weapon10') && ACTIONS.includes('weapon11') && ACTIONS.includes('weapon12'));
   const { weapon, run, calls } = setup({ health: 1e6 });
   assert.deepEqual([weapon.active, weapon.name, weapon.ammo, weapon.reserve, weapon.maxReserve], ['lance', 'Cinder-8', 100, 200, 300]);
   run(1.6, HOLD);

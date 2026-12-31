@@ -41,6 +41,43 @@ export function createSceneFx({ scenes, scene, post, lighting, fx, getTimeline =
     kits.set(def.id, kit);
   }
 
+  function addKit(def) {
+    if (!def?.fires && !def?.steam) return;
+    const kit = { fires: [], steam: null };
+    for (const spec of def.fires ?? []) {
+      const system = createFireSystem({ emitters: spec.emitters });
+      system.update(-1);
+      scene.add(system.object);
+      kit.fires.push({ t: spec.t ?? 0, system });
+    }
+    if (def.steam) {
+      kit.steam = createSteamSystem({ jets: def.steam });
+      kit.steam.setStrength(0);
+      scene.add(kit.steam.object);
+    }
+    kits.set(def.id, kit);
+  }
+
+  function registerScenes(extra = {}) {
+    for (const def of Object.values(extra)) addKit(def);
+  }
+
+  function unregisterScenes(ids = []) {
+    for (const id of ids) {
+      const kit = kits.get(id);
+      if (!kit) continue;
+      for (const f of kit.fires) {
+        scene.remove(f.system.object);
+        f.system.dispose();
+      }
+      if (kit.steam) {
+        scene.remove(kit.steam.object);
+        kit.steam.dispose();
+      }
+      kits.delete(id);
+    }
+  }
+
   function begin(id) {
     end();
     current = kits.get(id) ?? null;
@@ -153,6 +190,8 @@ export function createSceneFx({ scenes, scene, post, lighting, fx, getTimeline =
     run,
     update,
     end,
+    registerScenes,
+    unregisterScenes,
     /** Boot warmup: shows every system for one frame so its programs compile then. */
     setWarmupVisible(visible) {
       for (const kit of kits.values()) {

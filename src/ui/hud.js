@@ -5,6 +5,7 @@ import { QUALITY_MODES } from '../core/settings.js';
 import { WEAPON_STATES, WEAPON_TUNING } from '../combat/weapon.js';
 import { WEAPON_LABELS, WEAPON_ORDER, slotOf } from '../combat/arsenal.js';
 import { SHELL_RELOAD } from '../viewmodel/longGun.js';
+import { lateReloadSeconds, lateUnlockNotes } from '../combat/weapons/index.js';
 
 const HITMARKER_DURATION = 0.17;
 const KILL_HITMARKER_DURATION = 0.28;
@@ -34,6 +35,7 @@ const RELOAD_SECONDS = Object.freeze({
   arc: { tac: 1.86, empty: 2.78 },
   launcher: { tac: 2.6, empty: 3.1 },
   lance: { tac: 2.3, empty: 2.9 },
+  ...lateReloadSeconds(),
 });
 /** How long the reload in progress takes. The shotgun's depends on how many shells go in. */
 function reloadSeconds(id, wasEmpty, shells) {
@@ -50,6 +52,7 @@ const UNLOCK_NOTES = Object.freeze({
   arc: 'Arc carbine. Slow and heavy, and each hit jumps to the next man close by.',
   launcher: 'Grenade launcher. Six shells, wide blast. Made for armor and vehicles.',
   lance: 'Thermal lance. Hold the beam on one thing: it burns hotter, and best through machines.',
+  ...lateUnlockNotes(),
 });
 const RIFLE_ICON =
   '<svg class="feed-gun" viewBox="0 0 40 14" aria-hidden="true"><path d="M0 5h9l2-2h8V1h5v2h7v2h9v2h-9v1h-6l1 5h-4l-2-5h-3l-2 4h-4l1-4H9L2 11H0z"/></svg>';
@@ -461,6 +464,8 @@ export function createHud({
   let shakeValueEl = null;
   let hapticsButtons = [];
   let hapticsValueEl = null;
+  let holdOpenButtons = [];
+  let holdOpenValueEl = null;
   let sensControls = [];
   let volumeControls = [];
 
@@ -584,6 +589,16 @@ export function createHud({
             ${slider('touch-sens', 'TOUCH SENSITIVITY', SENS_RANGE)}
             <div class="settings-group">
               <div class="settings-row">
+                <span class="settings-label">HOLD TO KEEP OPEN</span>
+                <span id="settings-hold-open-value" class="settings-value">TOGGLE</span>
+              </div>
+              <div class="settings-segmented settings-segmented-2" role="radiogroup" aria-label="Hold to keep open">
+                <button type="button" class="settings-seg-btn" data-hold-open="on">TOGGLE</button>
+                <button type="button" class="settings-seg-btn" data-hold-open="off">HOLD</button>
+              </div>
+            </div>
+            <div class="settings-group">
+              <div class="settings-row">
                 <span class="settings-label">HAPTICS</span>
                 <span id="settings-haptics-value" class="settings-value">ON</span>
               </div>
@@ -608,6 +623,8 @@ export function createHud({
     shakeValueEl = settingsPanel.querySelector('#settings-shake-value');
     hapticsButtons = Array.from(settingsPanel.querySelectorAll('[data-haptics]'));
     hapticsValueEl = settingsPanel.querySelector('#settings-haptics-value');
+    holdOpenButtons = Array.from(settingsPanel.querySelectorAll('[data-hold-open]'));
+    holdOpenValueEl = settingsPanel.querySelector('#settings-hold-open-value');
     const bind = ([id, key, setter]) => ({
       key,
       setter,
@@ -678,6 +695,14 @@ export function createHud({
       });
     }
 
+    for (const btn of holdOpenButtons) {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        settings?.setHoldToKeepOpen?.(btn.dataset.holdOpen === 'on');
+        syncSettingsControls();
+      });
+    }
+
     for (const { setter, slider } of sensControls) {
       slider.addEventListener('input', () => {
         settings?.[setter]?.(clamp(Number(slider.value) || 1.0, 0.2, 3.0));
@@ -721,6 +746,14 @@ export function createHud({
     const shakePct = Math.round(clamp(snap.screenShake ?? 1, 0, 1) * 100);
     if (shakeSliderEl) shakeSliderEl.value = String(shakePct);
     if (shakeValueEl) shakeValueEl.textContent = `${shakePct}%`;
+
+    const holdOpen = snap.holdToKeepOpen !== false;
+    if (holdOpenValueEl) holdOpenValueEl.textContent = holdOpen ? 'TOGGLE' : 'HOLD';
+    for (const btn of holdOpenButtons) {
+      const active = (btn.dataset.holdOpen === 'on') === holdOpen;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
 
     const hapticsOn = snap.haptics !== false;
     if (hapticsValueEl) hapticsValueEl.textContent = hapticsOn ? 'ON' : 'OFF';
@@ -1508,6 +1541,10 @@ export function createHud({
     elVigLowHealth.style.opacity = clamp(lowHealthIntensity * 0.24, 0, 0.24).toFixed(4);
 
     // 3. Ammo readout, low-ammo warning, weapon state machine, device-correct RELOAD prompt.
+    const emptyHands = Boolean(weapon) && (!weapon.unlocked || weapon.unlocked.length === 0);
+    elAmmo.hidden = emptyHands;
+    elAmmo.style.visibility = emptyHands ? 'hidden' : '';
+    elAmmo.style.pointerEvents = emptyHands ? 'none' : '';
     const mag = weapon ? weapon.ammo : WEAPON_TUNING.magSize;
     const reserve = weapon ? weapon.reserve : WEAPON_TUNING.maxReserve;
     const magSize = weapon ? weapon.magSize : WEAPON_TUNING.magSize;
@@ -1983,6 +2020,19 @@ export function createHud({
     setWaypoint,
     setProgress,
     setThenDate,
+    setMeter(meter) {
+      const dial = elShift.querySelector('.hud-shift-dial');
+      if (!dial) return;
+      if (!meter) {
+        dial.style.removeProperty('--meter');
+        elShift.classList.remove('has-meter');
+        return;
+      }
+      elShift.classList.add('has-meter');
+      dial.style.setProperty('--meter', String(clamp(meter.value ?? 0, 0, 1)));
+      elShift.dataset.meter = meter.kind ?? '';
+      elShift.dataset.meterState = meter.state ?? 'idle';
+    },
     banner,
     clearBanner,
     radio,

@@ -99,15 +99,15 @@ test('every feel number the shot reads is there', () => {
   assert.ok(FEEL.kick.rail && FEEL.shove.rail > 0 && FEEL.hitStop.rail > 0);
 });
 
-test('all eight slots: by number, by stepping either way (wheel, LB, D-pad, touch SWAP) and back to the last one', () => {
+test('all twelve slots: by number, by stepping either way (wheel, LB, D-pad, touch SWAP) and back to the last one', () => {
   const { weapon, run } = setup();
   for (const id of WEAPON_ORDER) weapon.unlock(id, { equip: false });
   const press = (name) => (run(SWITCH_TIMES.holster + SWITCH_TIMES.draw + 0.1, { [name]: true }), weapon.active);
-  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => press(`weapon${n}Pressed`)), WEAPON_ORDER);
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => press(`weapon${n}Pressed`)), WEAPON_ORDER);
   assert.deepEqual(WEAPON_ORDER.map(() => press('weaponNextPressed')), WEAPON_ORDER); // from the last slot round to it again
-  assert.deepEqual(WEAPON_ORDER.map(() => press('weaponPrevPressed')), ['launcher', 'arc', 'rail', 'carbine', 'shotgun', 'smg', 'pistol', 'lance']);
+  assert.deepEqual(WEAPON_ORDER.map(() => press('weaponPrevPressed')), ['palisade', 'tandem', 'provost', 'lance', 'launcher', 'arc', 'rail', 'carbine', 'shotgun', 'smg', 'pistol', 'beacon']);
   press('weapon3Pressed');
-  assert.deepEqual([press('weaponLastPressed'), press('weaponLastPressed')], ['lance', 'shotgun']);
+  assert.deepEqual([press('weaponLastPressed'), press('weaponLastPressed')], ['beacon', 'shotgun']);
   // Two quick flicks of the wheel while the first swap is still under way go two slots on.
   run(0.05, { weaponNextPressed: true });
   assert.equal(press('weaponNextPressed'), 'rail');

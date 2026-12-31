@@ -91,7 +91,7 @@ const TIMELINE_PRESETS = Object.freeze({
 
 // Zone lighting overrides reusing the exact same 4 pooled PointLights
 // (zero added lights, zero shader program changes) + tighter shadow frustums.
-const NOW_ZONE_OVERRIDES = Object.freeze({
+const NOW_ZONE_OVERRIDES = {
   merrow: null,
   'then-arcade': null,
   'pod-bay': Object.freeze({
@@ -306,7 +306,7 @@ const NOW_ZONE_OVERRIDES = Object.freeze({
   ...TRANSIT_NOW_LIGHTS,
   // Level 7, Bulwark.
   ...BULWARK_NOW_LIGHTS,
-});
+};
 
 const THEN_ARCADE_POINTS = Object.freeze([
   // 0: West stone arcade hanging lantern glow
@@ -319,7 +319,7 @@ const THEN_ARCADE_POINTS = Object.freeze([
   Object.freeze({ position: [0.0, 2.95, 4.1], color: '#ffce6e', intensity: 6.5, distance: 12, decay: 2 }),
 ]);
 
-const THEN_ZONE_OVERRIDES = Object.freeze({
+const THEN_ZONE_OVERRIDES = {
   merrow: null,
   'ration-corridor': Object.freeze({
     shadowTarget: Object.freeze([-22, 0, 0]),
@@ -487,7 +487,7 @@ const THEN_ZONE_OVERRIDES = Object.freeze({
   ...TRANSIT_THEN_LIGHTS,
   // Level 7, Bulwark.
   ...BULWARK_THEN_LIGHTS,
-});
+};
 
 /**
  * Paints the upper half of the equirectangular sky with fbm clouds. Directions match
@@ -915,7 +915,29 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
   const BLACKOUT_SECONDS = 0.8;
   const blackout = { k: 0, target: 0, shown: 0 };
   const inRecovery = (zone) => zone.startsWith('l5-');
-  const inTransit = (zone) => zone.startsWith('l6-') || zone.startsWith('l7-'); // level 7 keeps the same air and the same following key
+  const registeredZones = { now: [], then: [] };
+  let registeredAir = null;
+  const inLate = (zone) => /^l(8|9|10|11)-/.test(zone);
+  const inTransit = (zone) => zone.startsWith('l6-') || zone.startsWith('l7-') || (inLate(zone) && registeredAir === 'lab'); // level 7 keeps the same air and the same following key
+  function registerZones({ now = {}, then = {}, air = 'open' } = {}) {
+    registeredAir = air;
+    for (const [name, spec] of Object.entries(now)) {
+      NOW_ZONE_OVERRIDES[name] = spec;
+      registeredZones.now.push(name);
+    }
+    for (const [name, spec] of Object.entries(then)) {
+      THEN_ZONE_OVERRIDES[name] = spec;
+      registeredZones.then.push(name);
+    }
+  }
+  function unregisterZones() {
+    for (const name of registeredZones.now) delete NOW_ZONE_OVERRIDES[name];
+    for (const name of registeredZones.then) delete THEN_ZONE_OVERRIDES[name];
+    registeredZones.now.length = 0;
+    registeredZones.then.length = 0;
+    registeredAir = null;
+    if (inLate(currentZone)) currentZone = 'merrow';
+  }
   /** Rooms with a real roof reflect the dimmed hall instead of the open canyon. */
   const nowEnv = () => (inRecovery(currentZone) || inTransit(currentZone) ? labEnvRT.texture : nowEnvRT.texture);
   /** The dark preset in force, or null. */
@@ -1458,6 +1480,8 @@ export async function createLightingRig({ renderer, scene, vmScene, settings }) 
       return pts.map((p) => [...p.position]);
     },
     setZone,
+    registerZones,
+    unregisterZones,
     setTimeline,
     setMuzzleFlashLight,
     setBlastLight,

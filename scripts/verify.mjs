@@ -9,7 +9,7 @@ import { createPlayer, PLAYER_ARMOR_TUNING } from '../src/player/player.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
-const SHOTS_DIR = '/workspace/second-hand-shots';
+const SHOTS_DIR = process.env.SHOTS_DIR || './.shots';
 
 const SHOT_THEN = path.join(SHOTS_DIR, 'u3-then.png');
 const SHOT_NOW = path.join(SHOTS_DIR, 'u3-now.png');

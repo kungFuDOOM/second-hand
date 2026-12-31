@@ -43,13 +43,17 @@ export const ACTIONS = Object.freeze([
   'weapon6',
   'weapon7',
   'weapon8',
+  'weapon9',
+  'weapon10',
+  'weapon11',
+  'weapon12',
   'weaponNext',
   'weaponPrev',
   'weaponLast',
   'use',
 ]);
 
-const KEY_TO_ACTION = {
+export const KEY_TO_ACTION = {
   Space: 'jump',
   ControlLeft: 'crouch',
   ControlRight: 'crouch',
@@ -69,6 +73,10 @@ const KEY_TO_ACTION = {
   Digit6: 'weapon6',
   Digit7: 'weapon7',
   Digit8: 'weapon8',
+  Digit9: 'weapon9',
+  Digit0: 'weapon10',
+  Minus: 'weapon11',
+  Equal: 'weapon12',
   KeyX: 'weaponLast', // Q is SHIFT
   Escape: 'pause',
 };
@@ -266,7 +274,9 @@ export function createInput({
   onDeviceChange = null,
   onGamepadStart = null,
   isTestMode = false,
+  onWeaponPicker = null,
 } = {}) {
+  let shiftHoldMode = false;
   const isTouchDevice = detectTouchDevice();
   let activeDevice = isTouchDevice ? 'touch' : 'kbm';
   let gameplayActive = Boolean(isTestMode);
@@ -329,6 +339,9 @@ export function createInput({
       if (action in latchedRelease) {
         latchedRelease[action] = true;
       }
+    },
+    onWeaponPicker(pointerId) {
+      onWeaponPicker?.(pointerId);
     },
   });
 
@@ -720,7 +733,8 @@ export function createInput({
           const btn = buttons[index];
           const val = typeof btn === 'number' ? btn : btn?.value || 0;
           if (btn && (btn.pressed || val > PAD_BUTTON_THRESHOLD)) {
-            padHeld[action] = true;
+            if (shiftHoldMode && index === 4) padHeld.shift = true;
+            else padHeld[action] = true;
           }
         }
       }
@@ -732,7 +746,7 @@ export function createInput({
       // Gamepad hold Y (button 3) for 0.4 s triggers weapon inspect (tap still shifts immediately).
       const yBtn = buttons[3];
       const yDown = Boolean(yBtn && (yBtn.pressed || yBtn.value > PAD_BUTTON_THRESHOLD));
-      if (yDown && (gameplayActive || isTestMode)) {
+      if (yDown && (gameplayActive || isTestMode) && !shiftHoldMode) {
         padYHoldTimer += Math.max(0, dt);
         if (!padYInspectFired && padYHoldTimer >= PAD_Y_INSPECT_HOLD_S) {
           padYInspectFired = true;
@@ -872,6 +886,13 @@ export function createInput({
       return gameplayActive;
     },
 
+    setShiftHoldMode(on) {
+      shiftHoldMode = Boolean(on);
+      touchControls.setShiftLookDrag?.(shiftHoldMode);
+    },
+    setWeaponPickerHandler(fn) {
+      onWeaponPicker = fn;
+    },
     triggerAction(action) {
       if (action in latchedPress) {
         latchedPress[action] = true;

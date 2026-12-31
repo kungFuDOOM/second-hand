@@ -121,7 +121,7 @@ async function playThrough(browser) {
   const programs = await page.evaluate(() => window.__sh.programCount);
   const near = (p, y) => p.short < 0.5 && Math.abs(p.y - y) < 0.1;
 
-  const boot = await page.evaluate(() => ({ id: window.__sh.mission.id, s: window.__sh.mission.state, tl: window.__sh.timeline, x: window.__sh.player.x, date: document.body.innerText.includes('19 OCT 2411'), carried: window.__sh.weapon.unlocked }));
+  const boot = await page.evaluate(() => ({ id: window.__sh.mission.id, s: window.__sh.mission.state, tl: window.__sh.timeline, x: window.__sh.player.x, date: document.body.innerText.includes('2 OCT 2411'), carried: window.__sh.weapon.unlocked }));
   check(boot.id === 'harbour' && boot.s.stepId === 'quay_arrive' && boot.s.missionId === 'old-harbour' && boot.tl === 1 && Math.abs(boot.x - X - 2.4) < 1 && boot.carried.join() === 'pistol,smg,shotgun,carbine', '?mission=harbour starts level 4 in 2650', { id: boot.id, step: boot.s.stepId, x: boot.x, carried: boot.carried });
 
   // The rail rifle: picked up, fired at a soldier, swapped away and back, reloaded.

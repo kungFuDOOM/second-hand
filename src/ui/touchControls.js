@@ -9,7 +9,8 @@ const AMMO_INSPECT_MOVE_TOLERANCE_PX = 20;
 const SPRINT_ON_THRESHOLD = 0.93;
 const SPRINT_OFF_THRESHOLD = 0.78;
 
-const HOLD_ACTIONS = ['fire', 'shift', 'jump', 'reload', 'weaponNext', 'pause', 'use'];
+const HOLD_ACTIONS = ['fire', 'shift', 'jump', 'reload', 'pause', 'use'];
+const SWAP_HOLD_MS = 300;
 const TOGGLE_ACTIONS = ['ads', 'crouch'];
 // Tap buttons that act on release and never reach the input command (music on/off).
 const TAP_ACTIONS = ['mute'];
@@ -58,7 +59,12 @@ export function createTouchControls({
   container = document.getElementById('touch-controls'),
   onActionPress = null,
   onActionRelease = null,
+  onWeaponPicker = null,
 } = {}) {
+  let shiftLookDrag = false;
+  let swapPointerId = null;
+  let swapTimerId = 0;
+  let swapHeldOpen = false;
   let root = container;
   let ownsRoot = false;
   if (!root && typeof document !== 'undefined') {
@@ -244,6 +250,20 @@ export function createTouchControls({
         return true;
       }
 
+      if (action === 'weaponNext') {
+        pointerToButton.set(event.pointerId, btn);
+        btn.classList.add('pressed');
+        swapPointerId = event.pointerId;
+        swapHeldOpen = false;
+        clearTimeout(swapTimerId);
+        swapTimerId = window.setTimeout(() => {
+          swapTimerId = 0;
+          swapHeldOpen = true;
+          onWeaponPicker?.(swapPointerId);
+        }, SWAP_HOLD_MS);
+        return true;
+      }
+
       if (HOLD_ACTIONS.includes(action)) {
         const set = holdSets[action];
         const wasEmpty = set.size === 0;
@@ -251,7 +271,7 @@ export function createTouchControls({
         pointerToHoldAction.set(event.pointerId, action);
         pointerToButton.set(event.pointerId, btn);
         btn.classList.add('pressed');
-        if (btn.dataset.touchLook === '1') {
+        if (btn.dataset.touchLook === '1' || (action === 'shift' && shiftLookDrag)) {
           lookViaFire.set(event.pointerId, { x: event.clientX, y: event.clientY });
         }
         if (wasEmpty && onActionPress) {
@@ -406,6 +426,13 @@ export function createTouchControls({
       if (TAP_ACTIONS.includes(pressedBtn.dataset.touchAction) && event.type === 'pointerup') {
         window.dispatchEvent(new CustomEvent('sh-touch-tap', { detail: { action: pressedBtn.dataset.touchAction } }));
       }
+      if (pressedBtn.dataset.touchAction === 'weaponNext' && event.pointerId === swapPointerId) {
+        clearTimeout(swapTimerId);
+        swapTimerId = 0;
+        swapPointerId = null;
+        if (!swapHeldOpen && event.type === 'pointerup' && onActionPress) onActionPress('weaponNext');
+        swapHeldOpen = false;
+      }
       handled = true;
     }
 
@@ -480,6 +507,9 @@ export function createTouchControls({
     },
 
     setVisible,
+    setShiftLookDrag(on) {
+      shiftLookDrag = Boolean(on);
+    },
     setDriving(on) {
       const driving = Boolean(on);
       if (!root || root.classList.contains('driving') === driving) return;

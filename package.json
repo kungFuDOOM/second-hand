@@ -17,7 +17,17 @@
     "verify:level6": "node scripts/verify-level6.mjs",
     "verify:level7": "node scripts/verify-level7.mjs",
     "verify:audio": "node scripts/verify-audio.mjs",
-    "verify:audio-sync": "node scripts/verify-audio-sync.mjs"
+    "verify:audio-sync": "node scripts/verify-audio-sync.mjs",
+    "test": "node --test 'src/**/*.test.js'",
+    "verify:foundation": "node scripts/verify-foundation.mjs",
+    "verify:eras": "node scripts/verify-level9.mjs",
+    "verify:cast": "node scripts/verify-level11.mjs",
+    "verify:level8": "node scripts/verify-level8.mjs",
+    "verify:level9": "node scripts/verify-level9.mjs",
+    "verify:level10": "node scripts/verify-level10.mjs",
+    "verify:level11": "node scripts/verify-level11.mjs",
+    "verify:campaign": "node scripts/verify-foundation.mjs && node scripts/verify-level8.mjs && node scripts/verify-level9.mjs && node scripts/verify-level10.mjs && node scripts/verify-level11.mjs",
+    "voices:missing": "node scripts/list-voices.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

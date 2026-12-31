@@ -18,6 +18,12 @@ import { loadSoldierModel } from './combat/soldierModel.js';
 import { createPickups } from './combat/pickups.js';
 import { createWeapon } from './combat/weapon.js';
 import { createArsenalStore, loadoutFor } from './combat/arsenal.js';
+import { MISSION_IDS, RELEASED_IDS, missionById, nextReleased, endCardFor, thenDates, titleMissions } from './mission/registry.js';
+import { createShiftModes } from './world/shiftModes.js';
+import { createEraGhost } from './render/eraGhost.js';
+import { createCast } from './cast/index.js';
+import { createPairs } from './combat/pairs.js';
+import { characterById } from './player/characters.js';
 import { createCampaignProgress, describeEntry } from './core/campaignProgress.js';
 import { createFpsOverlay } from './ui/fpsOverlay.js';
 import { createPlayer } from './player/player.js';
@@ -42,14 +48,16 @@ const isTestMode = params.get('test') === '1';
 const isProfileMode = params.get('profile') === '1';
 const isFpsMode = params.get('fps') === '1';
 const missionParam = params.get('mission');
-const MISSION_IDS = ['sealing', 'scrubber', 'spine', 'harbour', 'recovery', 'transit', 'bulwark'];
+const previewMode = params.get('preview') === '1';
+const releasedOverride = params.get('released') === '11' ? MISSION_IDS : RELEASED_IDS;
 const MISSION_STORAGE_KEY = 'sh-mission'; // last mission played, so a reload comes back to it
 const isSandboxMode = params.get('sandbox') === '1';
 // Cutscenes: off in ?test=1 sandbox runs unless ?cutscenes=1, and off everywhere with ?nocutscenes=1.
 const cutscenesEnabled = params.get('nocutscenes') !== '1' && (!isTestMode || params.get('cutscenes') === '1');
 // ?mission= still enters that mission before ready. The title screen itself builds no world.
-const startInMission = MISSION_IDS.includes(missionParam);
-const startInSandbox = isTestMode && !startInMission;
+const canOpenMission = (id) => releasedOverride.includes(id) || (previewMode && MISSION_IDS.includes(id));
+const startInMission = canOpenMission(missionParam);
+const startInSandbox = isTestMode && !startInMission && !missionParam;
 
 const canvas = document.getElementById('viewport');
 const loadingScreenEl = document.getElementById('loading-screen');
@@ -72,7 +80,7 @@ const browserStorage = (() => {
   }
 })();
 const arsenal = createArsenalStore(browserStorage);
-const campaign = createCampaignProgress(MISSION_IDS, browserStorage);
+const campaign = createCampaignProgress(releasedOverride, browserStorage);
 const time = createTimeController();
 
 const appState = {
@@ -125,7 +133,7 @@ const vmCamera = new THREE.PerspectiveCamera(
 
 // Runtime world references populated during async boot().
 let level = null; // the world being played: levels.sealing (Merrow), levels.scrubber, levels.spine, levels.harbour, levels.recovery, levels.transit or levels.bulwark
-const levels = { sealing: null, scrubber: null, spine: null, harbour: null, recovery: null, transit: null, bulwark: null };
+const levels = { sealing: null, scrubber: null, spine: null, harbour: null, recovery: null, transit: null, bulwark: null, garrick: null, overlap: null, opendoor: null, threedays: null };
 let dressing = null;
 let lighting = null;
 let atmosphere = null;
@@ -137,7 +145,13 @@ let fx = null;
 let hud = null;
 let fpsOverlay = null;
 let mission = null; // the active one of `missions`
-const missions = { sealing: null, scrubber: null, spine: null, harbour: null, recovery: null, transit: null, bulwark: null };
+const missions = { sealing: null, scrubber: null, spine: null, harbour: null, recovery: null, transit: null, bulwark: null, garrick: null, overlap: null, opendoor: null, threedays: null };
+let packRuntime = null; // the loaded pack handle: { pack, built, late }
+let shiftModes = null;
+let eraGhost = null;
+let cast = null;
+let lateArsenal = null;
+let weaponPicker = null;
 let sceneFx = null;
 let recoveryFx = null; // level 5's own particles
 let transit = null; // level 6's own systems: { fx, audio, jackal, pursuit, driveHud, autodrive }
@@ -163,7 +177,25 @@ let titleSoundStarted = false;
 // Title mission choice. `pending`: Play has to load the chosen mission instead of resuming this run.
 const missionPick = { selected: 'sealing', loaded: null, finished: false, inRun: false, pending: false };
 let run = { full: false, shotsFired: 0, hits: 0 }; // the run in progress, for the campaign record
-const missionButtons = [...document.querySelectorAll('#mission-select [data-mission]')];
+function fillTitleCards(ids = releasedOverride) {
+  const root = document.getElementById('mission-select');
+  const pipRoot = document.querySelector('#campaign-progress .campaign-pips');
+  if (!root) return;
+  root.classList.toggle('two-rows', ids.length > 7);
+  root.replaceChildren(...titleMissions(ids).map((mission, i) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'mission-option';
+    button.setAttribute('role', 'radio');
+    button.dataset.mission = mission.id;
+    button.setAttribute('aria-checked', i === 0 ? 'true' : 'false');
+    button.innerHTML = `<span>Mission ${mission.number}</span><b>${mission.title}</b><small data-progress>Not cleared</small>`;
+    return button;
+  }));
+  if (pipRoot) pipRoot.replaceChildren(...ids.map(() => document.createElement('i')));
+}
+fillTitleCards();
+let missionButtons = [...document.querySelectorAll('#mission-select [data-mission]')];
 
 function updatePlayOverlayCopy(device) {
   const prompts = getControlPrompts(device);
@@ -284,7 +316,7 @@ function resumePlay(device) {
 }
 
 function selectMission(id) {
-  if (!MISSION_IDS.includes(id)) return;
+  if (!releasedOverride.includes(id) && !(previewMode && MISSION_IDS.includes(id))) return;
   missionPick.selected = id;
   missionPick.pending = missionPick.loaded !== null && (id !== missionPick.loaded || missionPick.finished);
   for (const button of missionButtons) {
@@ -302,8 +334,8 @@ function syncCampaignPanel() {
     button.classList.toggle('cleared', Boolean(entry));
     button.querySelector('[data-progress]').textContent = describeEntry(entry);
   }
-  document.querySelectorAll('#campaign-progress i').forEach((pip, i) => pip.classList.toggle('done', Boolean(campaign.get(MISSION_IDS[i]))));
-  document.getElementById('campaign-count').textContent = `${campaign.completed} / ${campaign.total}`;
+  document.querySelectorAll('#campaign-progress i').forEach((pip, i) => pip.classList.toggle('done', Boolean(campaign.get(releasedOverride[i]))));
+  document.getElementById('campaign-count').textContent = `${campaign.completed} / ${releasedOverride.length}`;
 }
 syncCampaignPanel();
 
@@ -330,6 +362,11 @@ function enterLevel(id) {
   transit?.fx.setVisible(id === 'transit');
   levels.bulwark?.setVisible(id === 'bulwark');
   bulwark?.fx.setVisible(id === 'bulwark');
+  packRuntime?.built?.setVisible?.(missionById(id)?.pack && id === loadedWorldId);
+  if (missionById(id)?.pack && packRuntime?.pack) {
+    const zone = packRuntime.pack.zoneFor?.(next.spawn.x, next.spawn.y, next.spawn.z) ?? packRuntime.pack.zones?.[0];
+    if (zone) lighting?.setZone?.(zone);
+  }
   dressing?.setAway(inMerrow ? null : next.fogVolumes, next.fogLook ?? null);
   post.setLook(next.postLook ?? null);
   if (atmosphere) atmosphere.group.visible = inMerrow;
@@ -384,6 +421,9 @@ async function ensureSharedCombat() {
     quality: settings.quality,
   });
   pickups ??= createPickups({ scene, player, weapon, audio, events, createWeaponModel: viewmodel.createWorldModel });
+  shiftModes ??= createShiftModes({ getTimeline: () => appState.timeline });
+  eraGhost ??= createEraGhost({ scene });
+  cast ??= createCast({ enemies });
   weapon.attachViewmodel(viewmodel);
   sceneFx ??= createSceneFx({
     scenes: CUTSCENES,
@@ -436,6 +476,7 @@ function disposeWorld(id) {
   }
   if (id === 'transit') disposeTransit();
   if (id === 'bulwark') disposeBulwark();
+  if (missionById(id)?.pack) disposePack();
   missions[id]?.dispose?.();
   missions[id] = null;
   if (loadedWorldId === id) loadedWorldId = null;
@@ -565,6 +606,61 @@ function disposeBulwark() {
   viewmodel?.unloadLauncher?.();
   viewmodel?.unloadLance?.();
   vmScene.visible = true;
+}
+
+function resetSharedMissionState() {
+  player.setCharacter?.('holt');
+  player.setSpeedCap?.(null);
+  viewmodel?.setHandling?.({ sway: 1 });
+  viewmodel?.setWristDevice?.('escapement');
+  viewmodel?.setDial?.(null);
+  shiftModes?.reset?.();
+  hud?.setMeter?.(null);
+  weapon.setExtraTargets?.(null);
+  weapon.setDamageFilter?.(null);
+  shift.setVehicleSolver?.(null);
+  shift.setSurge?.(null);
+  audio.setEraMix?.(null);
+  lighting?.unregisterZones?.();
+  if (packRuntime?.pack?.scenes) cine?.unregisterScenes?.(Object.keys(packRuntime.pack.scenes));
+  for (const id of ['provost', 'tandem', 'palisade', 'beacon']) viewmodel?.unloadWeapon?.(id);
+  input.setShiftHoldMode?.(false);
+}
+
+async function buildPack(id, kit) {
+  const entry = missionById(id);
+  const pack = (await entry.loadPack()).default;
+  shiftModes ??= createShiftModes({ getTimeline: () => appState.timeline });
+  eraGhost ??= createEraGhost({ scene });
+  cast ??= createCast({ enemies });
+  const loadout = typeof pack.loadout === 'function' ? pack.loadout(arsenal.found) : loadoutFor(id, arsenal.found);
+  const { createLateArsenal } = await import('./combat/lateArsenal.js');
+  lateArsenal = await createLateArsenal({
+    scene, audio, fx, settings, viewmodel, getTimeline: () => appState.timeline, loadout,
+  });
+  const ctx = {
+    scene, vmScene, camera, kit, settings, hudContainer, deps: missionDeps(), cine, enemies, fx, audio, weapon, viewmodel,
+    shiftModes, eraGhost, createPairs, cast, lateArsenal, getTimeline: () => appState.timeline,
+    progress: (p, text) => loading.setProgress(p, text),
+    yieldFrame, hud,
+  };
+  const built = await pack.build(ctx);
+  levels[id] = built.level;
+  missions[id] = built.mission;
+  packRuntime = { pack, built, late: lateArsenal };
+  lighting?.registerZones?.(pack.lights ?? {});
+  if (pack.scenes) cine?.registerScenes?.(pack.scenes);
+  player.setCharacter?.(pack.character ?? 'holt');
+  viewmodel?.setHandling?.({ sway: characterById(pack.character ?? 'holt').sway });
+  weapon.setExtraTargets?.(lateArsenal.provider);
+}
+
+function disposePack() {
+  resetSharedMissionState();
+  packRuntime?.built?.dispose?.();
+  packRuntime?.late?.dispose?.();
+  packRuntime = null;
+  lateArsenal = null;
 }
 
 async function buildMissionWorld(id) {
@@ -701,6 +797,9 @@ async function buildMissionWorld(id) {
   } else if (id === 'bulwark') {
     loading.setProgress(0.45, 'Building the Tier 3 Commons...');
     await buildBulwark(kit);
+  } else if (missionById(id)?.pack) {
+    loading.setProgress(0.45, 'Building the mission...');
+    await buildPack(id, kit);
   }
   loadedWorldId = id;
   return levels[id];
@@ -760,6 +859,11 @@ async function warmMission(id) {
       if (id === 'recovery') recoveryFx?.setWarmupVisible(true, camera);
       warmTransit(true);
       warmBulwark(true);
+      packRuntime?.built?.setWarmupVisible?.(true, camera);
+      packRuntime?.late?.setWarmupVisible?.(true, camera);
+      eraGhost?.setWarmupVisible?.(true);
+      shiftModes?.setWarmupVisible?.(true);
+      cast?.setWarmupVisible?.(true);
       post.uniforms.uFlash.value = 0.12;
       post.uniforms.uSweepIntensity.value = 0.5;
       post.uniforms.uSweepProgress.value = 0.5;
@@ -788,6 +892,11 @@ async function warmMission(id) {
       if (id === 'recovery') recoveryFx?.setWarmupVisible(false, camera);
       warmTransit(false);
       warmBulwark(false);
+      packRuntime?.built?.setWarmupVisible?.(false, camera);
+      packRuntime?.late?.setWarmupVisible?.(false, camera);
+      eraGhost?.setWarmupVisible?.(false);
+      shiftModes?.setWarmupVisible?.(false);
+      cast?.setWarmupVisible?.(false);
       post.uniforms.uFlash.value = 0.0;
       post.uniforms.uSweepIntensity.value = 0.0;
       post.uniforms.uSweepProgress.value = 0.0;
@@ -799,7 +908,7 @@ async function warmMission(id) {
       post.uniforms.uTickStepDecay.value = 0.0;
     },
     warmFrames: 2,
-    hiddenToo: id === 'transit' || id === 'bulwark',
+    hiddenToo: id === 'transit' || id === 'bulwark' || Boolean(missionById(id)?.pack),
   });
 
   if (id !== 'sealing' && levels[id]) {
@@ -824,6 +933,9 @@ async function warmMission(id) {
       const { BULWARK_ZONES } = await import('./world/bulwark/layout.js');
       views = BULWARK_ZONES.flatMap((zone) => [[1, zone], [0, zone]]);
     }
+    if (missionById(id)?.pack && packRuntime?.pack?.zones) {
+      views = packRuntime.pack.zones.flatMap((zone) => [[1, zone], [0, zone]]);
+    }
     const { x, y, z } = levels[id].spawn;
     enterLevel(id);
     levels[id].setWarmupVisible?.(true);
@@ -833,6 +945,8 @@ async function warmMission(id) {
     camera.updateMatrixWorld(true);
     warmTransit(true);
     warmBulwark(true);
+    packRuntime?.built?.setWarmupVisible?.(true, camera);
+    packRuntime?.late?.setWarmupVisible?.(true, camera);
     const zones = views.length ? views : [[1, lighting.zone], [0, lighting.zone]];
     for (const [t, shadowZone] of zones) {
       if (shadowZone) lighting.setZone(shadowZone);
@@ -846,6 +960,8 @@ async function warmMission(id) {
     if (id === 'recovery') recoveryFx?.setWarmupVisible(false, camera);
     warmTransit(false);
     warmBulwark(false);
+    packRuntime?.built?.setWarmupVisible?.(false, camera);
+    packRuntime?.late?.setWarmupVisible?.(false, camera);
   }
 
   post.resetTemporalHistory();
@@ -867,7 +983,12 @@ function beginLoadedMission(id, { fresh = false, useSavedCheckpoint = true, rend
   audio.stopVoice?.();
   audio.stopStings?.();
   player.resetHealth();
-  weapon.setUnlocked(loadoutFor(id, arsenal.found));
+  const pack = packRuntime?.pack;
+  const loadout = typeof pack?.loadout === 'function' ? pack.loadout(arsenal.found) : loadoutFor(id, arsenal.found);
+  weapon.setUnlocked(loadout);
+  shiftModes?.reset?.();
+  shiftModes?.setMode?.('tap');
+  input.setShiftHoldMode?.(Boolean(shiftModes?.usesHold));
   shiftBleed.reset();
   weapon.reset();
   fx?.clear();
@@ -883,7 +1004,7 @@ function beginLoadedMission(id, { fresh = false, useSavedCheckpoint = true, rend
     // Storage can be blocked; a reload then starts at mission 1.
   }
   hud?.setThenDate(THEN_DATES[id] ?? null);
-  audio.preloadVoices?.(MISSION_VOICES[id]);
+  audio.preloadVoices?.(MISSION_VOICES[id] ?? missionById(id)?.voices ?? []);
   player.teleport(level.spawn.x, level.spawn.y, level.spawn.z, level.spawn.yaw, level.spawn.pitch, activeCollision);
   cameraRig.snap(player);
   const state = mission.start({ fresh, useSavedCheckpoint, renderNow });
@@ -894,7 +1015,7 @@ function beginLoadedMission(id, { fresh = false, useSavedCheckpoint = true, rend
 }
 
 async function startMission(id, { fresh = false, useSavedCheckpoint = true, renderNow = false } = {}) {
-  if (!MISSION_IDS.includes(id)) return null;
+  if (!canOpenMission(id)) return null;
   if (loadedWorldId === id && missions[id]) return beginLoadedMission(id, { fresh, useSavedCheckpoint, renderNow });
   const runLoad = async () => {
     loading.show(`Loading mission ${MISSION_IDS.indexOf(id) + 1}...`);
@@ -912,7 +1033,7 @@ async function startMission(id, { fresh = false, useSavedCheckpoint = true, rend
 }
 
 /** What the 2411 clock reads, where it is not the day of the Sealing. */
-const THEN_DATES = { spine: '1 OCT 2411', harbour: '19 OCT 2411', recovery: '4 OCT 2411', transit: '6 OCT 2411', bulwark: '8 OCT 2411' };
+const THEN_DATES = { ...thenDates(), harbour: '2 OCT 2411' };
 
 const MISSION_VOICES = {
   sealing: [...sceneVoiceIds(CUTSCENES.sendoff), ...sceneVoiceIds(CUTSCENES.outro)],
@@ -1003,8 +1124,8 @@ const END_CARDS = {
   },
 };
 
-/** The mission after the loaded one, back round to the first after the last. */
-const nextMission = () => MISSION_IDS[(MISSION_IDS.indexOf(missionPick.loaded) + 1) % MISSION_IDS.length];
+/** The next released mission, or null on the last released level. Never wraps round to Level 1. */
+const nextMission = () => nextReleased(missionPick.loaded, releasedOverride);
 
 function onEndCardAction(action) {
   audio.unlock();
@@ -1017,7 +1138,9 @@ function onEndCardAction(action) {
     return;
   }
   if (!appState.testMode && input.activeDevice === 'kbm') input.requestLock();
-  startMission(action === 'next' ? nextMission() : missionPick.loaded, { fresh: true }).then(() => {
+  const nextId = action === 'next' ? nextMission() : missionPick.loaded;
+  if (!nextId) return;
+  startMission(nextId, { fresh: true }).then(() => {
     if (!appState.testMode) resumePlay(input.activeDevice);
   });
 }
@@ -1038,7 +1161,7 @@ function showEndCard(stats) {
     playOverlay.classList.add('hidden');
   }
   hud?.clearBanner({ immediate: true }); // the card is see-through while it fades in
-  endCard.show(stats, END_CARDS[missionPick.loaded] ?? END_CARDS.sealing);
+  endCard.show(stats, endCardFor(missionPick.loaded, releasedOverride) ?? END_CARDS[missionPick.loaded] ?? END_CARDS.sealing);
   events.emit('missionComplete', stats);
   hud?.sync();
 }
@@ -1187,6 +1310,8 @@ const weapon = createWeapon({
   events,
   input,
   getTimeline: () => appState.timeline,
+  getShiftModes: () => shiftModes,
+  getCollisionForEra: (era) => (level ? (era === 0 ? level.collision.then : level.collision.now) : activeCollision),
 });
 
 const musicDirector = createMusicDirector({
@@ -1224,6 +1349,8 @@ function applyTimelineSwap(timeline) {
   recoveryFx?.setTimeline(next);
   transit?.fx.setTimeline(next);
   bulwark?.fx.setTimeline(next);
+  packRuntime?.built?.setTimeline?.(next);
+  eraGhost?.setTimeline?.(next);
 
   post.resetTemporalHistory();
   return next;
@@ -1319,6 +1446,8 @@ settings.onChange((state, changedKey) => {
     levels.recovery?.setQuality(state.quality);
     recoveryFx?.setQuality(state.quality);
     setTransitQuality(state.quality);
+    packRuntime?.built?.setQuality?.(state.quality);
+    packRuntime?.late?.setQuality?.(state.quality);
     levels.sealing?.extensions?.['sealing-pod']?.setQuality(state.quality);
     enemies?.setQuality?.(state.quality);
     viewmodel?.setQuality(state.quality);
@@ -1354,6 +1483,7 @@ function applyTimeline(timeline, { renderNow = false } = {}) {
 
 function respawnPlayer() {
   if (!level) return;
+  shiftModes?.reset?.();
   if (mission?.isActive && mission.handleRespawn()) {
     return;
   }
@@ -1389,6 +1519,7 @@ function resolveShiftStage(dt, cmd) {
   // Always handled FIRST in the tick before player movement (PLAN.md section 2).
   // Input is locked while dead.
   shift.tick(dt, player.dead || cine?.isActive ? null : cmd, loop ? loop.telemetry.frameCount : 0);
+  if (cmd) shiftModes?.tick?.(dt, cmd);
 }
 
 /** Level 7's last beat: a man with every gun on him walks slowly, and does not run, jump or duck. */
@@ -1497,6 +1628,10 @@ function tickPresentationStage(dt, cmd) {
   post.tickEffects(dt);
   shift.tickEffects(dt);
   shiftBleed.tick(dt);
+  eraGhost?.tick?.(dt);
+  cast?.tick?.(dt);
+  packRuntime?.late?.tick?.(worldDt, camera);
+  if (shiftModes?.meter) hud?.setMeter?.(shiftModes.mode === 'tap' ? null : shiftModes.meter);
   audio.setAmbienceAllowed(appState.playing || appState.testMode);
   audio.tick(dt, time.scale);
   musicDirector.tick(dt);
@@ -1609,6 +1744,10 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60, options = {}) {
         if (raw.weapon6 && raw.weapon6Pressed !== false) scratchCmd.weapon6Pressed = true;
         if (raw.weapon7 && raw.weapon7Pressed !== false) scratchCmd.weapon7Pressed = true;
         if (raw.weapon8 && raw.weapon8Pressed !== false) scratchCmd.weapon8Pressed = true;
+        if (raw.weapon9 && raw.weapon9Pressed !== false) scratchCmd.weapon9Pressed = true;
+        if (raw.weapon10 && raw.weapon10Pressed !== false) scratchCmd.weapon10Pressed = true;
+        if (raw.weapon11 && raw.weapon11Pressed !== false) scratchCmd.weapon11Pressed = true;
+        if (raw.weapon12 && raw.weapon12Pressed !== false) scratchCmd.weapon12Pressed = true;
         if (raw.weaponNext && raw.weaponNextPressed !== false) scratchCmd.weaponNextPressed = true;
         if (raw.weaponPrev && raw.weaponPrevPressed !== false) scratchCmd.weaponPrevPressed = true;
         if (raw.weaponLast && raw.weaponLastPressed !== false) scratchCmd.weaponLastPressed = true;
@@ -1621,6 +1760,10 @@ function simulate(cmdOrFn = {}, seconds = 0.5, stepDt = 1 / 60, options = {}) {
         scratchCmd.weapon6Pressed = false;
         scratchCmd.weapon7Pressed = false;
         scratchCmd.weapon8Pressed = false;
+        scratchCmd.weapon9Pressed = false;
+        scratchCmd.weapon10Pressed = false;
+        scratchCmd.weapon11Pressed = false;
+        scratchCmd.weapon12Pressed = false;
         scratchCmd.weaponNextPressed = false;
         scratchCmd.weaponPrevPressed = false;
         scratchCmd.weaponLastPressed = false;
@@ -1765,6 +1908,7 @@ createDebugHook({
   simulate,
   getTransit: () => transit,
   getBulwark: () => bulwark,
+  getPack: () => packRuntime?.pack ?? null,
   onTeleport() {
     syncSealedView();
     lighting?.invalidateShadows?.();
@@ -1853,10 +1997,30 @@ createDebugHook({
     levels.recovery?.setQuality(tier);
     recoveryFx?.setQuality(tier);
     setTransitQuality(tier);
+    packRuntime?.built?.setQuality?.(tier);
+    packRuntime?.late?.setQuality?.(tier);
     levels.sealing?.extensions?.['sealing-pod']?.setQuality(tier);
     enemies?.setQuality?.(tier);
     viewmodel?.setQuality(tier);
+    packRuntime?.built?.setQuality?.(tier);
   },
+});
+
+input.setWeaponPickerHandler(async (pointerId) => {
+  if (!weaponPicker) {
+    const { createWeaponPicker } = await import('./ui/weaponPicker.js');
+    weaponPicker = createWeaponPicker({
+      getWeapon: () => ({
+        ...weapon.getState(),
+        unlocked: weapon.unlocked,
+        active: weapon.active,
+        roundsOf: (id) => weapon.roundsOf(id),
+        labelOf: (id) => weapon.labelOf(id),
+      }),
+      onPick: (id) => weapon.switchTo(id),
+    });
+  }
+  weaponPicker.show(pointerId);
 });
 
 // Music and sound on or off: the round touch button (sh-touch-tap) and the M key.
@@ -1926,8 +2090,8 @@ function touchedInside(button) {
 // anywhere else) to play. Touch: tapping a mission only ever chooses it; PLAY or anywhere else plays.
 // Keys: arrows, or 1 to 6, then Enter. Pad: d-pad, then any button.
 function stepMission(delta, { focus = false } = {}) {
-  const i = Math.max(0, Math.min(MISSION_IDS.length - 1, MISSION_IDS.indexOf(missionPick.selected) + delta));
-  selectMission(MISSION_IDS[i]);
+  const i = Math.max(0, Math.min(releasedOverride.length - 1, releasedOverride.indexOf(missionPick.selected) + delta));
+  selectMission(releasedOverride[i]);
   if (focus) missionButtons[i]?.focus({ preventScroll: true });
 }
 for (const button of missionButtons) {
@@ -1965,8 +2129,10 @@ window.addEventListener('keydown', (event) => {
   if (MISSION_KEYS[event.code]) {
     event.preventDefault();
     stepMission(MISSION_KEYS[event.code], { focus: true });
-  } else if (MISSION_IDS[Number(event.code.replace('Digit', '')) - 1]) {
-    stepMission(Number(event.code.replace('Digit', '')) - 1 - MISSION_IDS.indexOf(missionPick.selected), { focus: true });
+  } else if (event.code.startsWith('Digit') || event.code === 'Minus') {
+    const n = event.code === 'Digit0' ? 10 : event.code === 'Minus' ? 11 : Number(event.code.replace('Digit', ''));
+    const id = releasedOverride[n - 1];
+    if (id) stepMission(releasedOverride.indexOf(id) - releasedOverride.indexOf(missionPick.selected), { focus: true });
   } else if ((event.code === 'Enter' || event.code === 'NumpadEnter') && document.activeElement === document.body && !event.repeat) {
     // Nothing focused yet: Enter plays, as it does on the overlay itself.
     event.preventDefault();
@@ -1992,6 +2158,8 @@ const LATER_ENDINGS = {
 function jumpMissionId(target) {
   const [id] = String(target).split(':');
   if (MISSION_IDS.includes(id)) return id;
+  const packEnding = packRuntime?.pack?.endings?.[id];
+  if (packEnding) return loadedWorldId;
   if (LATER_ENDINGS[id]) return LATER_ENDINGS[id].mission;
   if (['sendoff', 'outro', 'l1-end'].includes(id)) return 'sealing';
   return null;
@@ -2011,6 +2179,19 @@ function jumpNow(target) {
     startMission(id, { fresh: true });
     if (stepId) run.full = false;
     return stepId ? mission.skipTo(stepId, { renderNow: false }) : { ok: true, state: mission.getState() };
+  }
+  const packEnding = packRuntime?.pack?.endings?.[id];
+  if (packEnding) {
+    if (packEnding.step) mission.skipTo(packEnding.step, { renderNow: false });
+    if (packEnding.at) {
+      player.teleport(...packEnding.at, -Math.PI / 2, 0, activeCollision);
+      cameraRig.snap(player);
+    }
+    if (packEnding.scene) {
+      cine.setEnabled(true);
+      cine.play(packEnding.scene, { force: true });
+    }
+    return { ok: true, state: mission.getState(), cinematics: cine.getState() };
   }
   const ending = LATER_ENDINGS[id];
   if (ending) {
@@ -2082,10 +2263,10 @@ window.addEventListener('resize', () => {
 });
 
 function getBootMission() {
-  if (MISSION_IDS.includes(missionParam)) return missionParam;
+  if (canOpenMission(missionParam)) return missionParam;
   try {
     const last = sessionStorage.getItem(MISSION_STORAGE_KEY);
-    if (MISSION_IDS.includes(last)) return last;
+    if (releasedOverride.includes(last)) return last;
   } catch {
     // Storage can be blocked.
   }
@@ -2161,6 +2342,18 @@ async function boot() {
 
   loop.start();
   appState.ready = true;
+  import('./ui/weaponPicker.js').then(({ createWeaponPicker }) => {
+    weaponPicker = createWeaponPicker({
+      getWeapon: () => ({
+        ...weapon.getState(),
+        unlocked: weapon.unlocked,
+        active: weapon.active,
+        roundsOf: (id) => weapon.roundsOf(id),
+        labelOf: (id) => weapon.labelOf(id),
+      }),
+      onPick: (id) => weapon.switchTo(id),
+    });
+  });
 }
 
 boot().catch((error) => {

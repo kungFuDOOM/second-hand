@@ -209,6 +209,7 @@
       }
 
       .hud-shift-dial {
+        position: relative;
         width: 22px;
         height: 22px;
         flex: 0 0 22px;
@@ -1989,6 +1990,28 @@
         gap: 10px;
         max-width: 96vw;
         margin-top: 4px;
+      }
+
+      .mission-select.two-rows {
+        width: min(96vw, 1080px);
+      }
+
+      .mission-select.two-rows .mission-option {
+        width: calc(16.66% - 10px);
+        min-width: 72px;
+        min-height: 44px;
+        padding: 6px 8px 7px;
+      }
+
+      .hud-shift.has-meter .hud-shift-dial::before {
+        content: '';
+        position: absolute;
+        inset: -5px;
+        border-radius: 50%;
+        background: conic-gradient(#f4b942 calc(var(--meter, 0) * 360deg), rgba(255, 255, 255, 0.16) 0);
+        -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+        mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+        pointer-events: none;
       }
 
       .mission-option {

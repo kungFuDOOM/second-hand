@@ -72,6 +72,7 @@ const DEFAULTS = Object.freeze({
   caIntensity: 1.0,
   screenShake: 1.0,
   haptics: true,
+  holdToKeepOpen: true,
   fov: 80,
   masterVolume: 1.0,
   sfxVolume: 1.0,
@@ -220,6 +221,7 @@ export function createSettings(search = window.location.search) {
       1.0
     ),
     haptics: stored.haptics !== undefined ? Boolean(stored.haptics) : DEFAULTS.haptics,
+    holdToKeepOpen: stored.holdToKeepOpen !== undefined ? Boolean(stored.holdToKeepOpen) : (detectTouchDevice() ? true : DEFAULTS.holdToKeepOpen),
     fov: clamp(Number(stored.fov ?? DEFAULTS.fov) || DEFAULTS.fov, 60, 110),
     masterVolume: clamp(Number(stored.masterVolume ?? DEFAULTS.masterVolume), 0.0, 1.0),
     sfxVolume: clamp(Number(stored.sfxVolume ?? DEFAULTS.sfxVolume), 0.0, 1.0),
@@ -496,6 +498,15 @@ export function createSettings(search = window.location.search) {
       state.screenShake = next;
       persist();
       notify('screenShake');
+      return next;
+    },
+
+    setHoldToKeepOpen(enabled) {
+      const next = Boolean(enabled);
+      if (state.holdToKeepOpen === next) return next;
+      state.holdToKeepOpen = next;
+      persist();
+      notify('holdToKeepOpen');
       return next;
     },
 
