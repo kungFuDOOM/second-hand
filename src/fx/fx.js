@@ -778,7 +778,7 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
     if (viewmodel?.muzzleAnchor && camera) {
       viewmodel.muzzleAnchor.updateWorldMatrix(true, false);
       viewmodel.muzzleAnchor.getWorldPosition(_vmLocal);
-      if (vmCamera && (viewmodel.weaponId === 'pistol' || viewmodel.weaponId === 'rail' || viewmodel.weaponId === 'arc' || viewmodel.weaponId === 'launcher' || viewmodel.weaponId === 'lance')) {
+      if (vmCamera && viewmodel.weaponId && viewmodel.weaponId !== 'smg' && viewmodel.weaponId !== 'shotgun' && viewmodel.weaponId !== 'carbine') {
         const k = Math.tan((camera.fov * Math.PI) / 360) / Math.tan((vmCamera.fov * Math.PI) / 360);
         _vmLocal.x *= k;
         _vmLocal.y *= k;

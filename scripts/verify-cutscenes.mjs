@@ -12,7 +12,7 @@ import { chromium } from 'playwright-core';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
-const SHOTS_DIR = '/workspace/second-hand-shots';
+const SHOTS_DIR = process.env.SHOTS_DIR || './.shots';
 const CHROME_PATH = '/usr/bin/google-chrome';
 const CHROME_ARGS = [
   '--use-angle=swiftshader',

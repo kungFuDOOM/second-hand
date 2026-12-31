@@ -126,6 +126,15 @@ export function createCinematicDirector({
 }) {
   let isEnabled = Boolean(enabled);
   const played = new Set();
+  const scenes = { ...CUTSCENES };
+  const registerScenes = (extra = {}) => {
+    Object.assign(scenes, extra);
+    sceneFx?.registerScenes?.(extra);
+  };
+  const unregisterScenes = (ids = []) => {
+    for (const id of ids) delete scenes[id];
+    sceneFx?.unregisterScenes?.(ids);
+  };
 
   // Active scene runtime.
   let scene = null;
@@ -564,11 +573,11 @@ export function createCinematicDirector({
   }
 
   function canPlay(id) {
-    return Boolean(isEnabled && CUTSCENES[id] && !scene && !played.has(id) && !player.dead);
+    return Boolean(isEnabled && scenes[id] && !scene && !played.has(id) && !player.dead);
   }
 
   function play(id, { onEnd: cb = null, onEvent = null, force = false } = {}) {
-    const def = CUTSCENES[id];
+    const def = scenes[id];
     if (!isEnabled || !def || scene || player.dead) return false;
     if (played.has(id) && !force) return false;
     played.add(id);
@@ -808,11 +817,11 @@ export function createCinematicDirector({
   }
 
   function list() {
-    return Object.keys(CUTSCENES).map((id) => ({
+    return Object.keys(scenes).map((id) => ({
       id,
-      duration: CUTSCENES[id].shots.reduce((sum, s) => sum + s.dur, 0),
-      shots: CUTSCENES[id].shots.length,
-      handoff: CUTSCENES[id].handoff,
+      duration: scenes[id].shots.reduce((sum, s) => sum + s.dur, 0),
+      shots: scenes[id].shots.length,
+      handoff: scenes[id].handoff,
       played: played.has(id),
     }));
   }
@@ -848,6 +857,8 @@ export function createCinematicDirector({
     getState,
     list,
     dispose,
+    registerScenes,
+    unregisterScenes,
     setEnabled(value) {
       isEnabled = Boolean(value);
       if (!isEnabled) cancel();

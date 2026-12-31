@@ -45,6 +45,7 @@ export function createDebugHook({
   simulate,
   getTransit = null,
   getBulwark = null,
+  getPack = null,
   onTeleport = null,
   onFire,
   onReload,
@@ -202,6 +203,12 @@ export function createDebugHook({
 
     get weapon() {
       return weapon ? weapon.getState() : null;
+    },
+    unlockWeapon(id) {
+      return weapon ? weapon.unlock(id, { equip: false }) : false;
+    },
+    setLoadout(ids) {
+      return weapon ? weapon.setUnlocked(ids) : [];
     },
 
     get targets() {
@@ -483,8 +490,10 @@ export function createDebugHook({
       player.teleport(x, y, z, yaw, pitch, collision);
       const lightRig = getLighting ? getLighting() : null;
       if (lightRig?.setZone) {
-        const zone =
-          isBulwarkX(player.pos.x)
+        const pack = getPack ? getPack() : null;
+        const zone = pack?.zoneFor
+          ? pack.zoneFor(player.pos.x, player.pos.y, player.pos.z)
+          : isBulwarkX(player.pos.x) && player.pos.x < 6400
             ? bulwarkZoneFor(player.pos.x, player.pos.y)
             : isTransitX(player.pos.x)
             ? transitZoneFor(player.pos.x)
@@ -727,6 +736,12 @@ export function createDebugHook({
         post.render(1 / 60);
       }
       return { ...result, player: getPlayerSnapshot() };
+    },
+
+    setMeter(meter) {
+      hud?.setMeter?.(meter ?? null);
+      hud?.sync?.();
+      return hud ? hud.getState() : null;
     },
 
     /** Drives the HUD extras (banner, radio, hint, progress bar, radar ping) for layout checks and shots. */

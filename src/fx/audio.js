@@ -225,6 +225,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   }
 
   let activeTimeline = initialTimeline === 1 ? 1 : 0;
+  let eraMix = null;
   let initialized = false;
   let disposed = false;
 
@@ -2334,6 +2335,28 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     playInterlock,
     stopReloadFoley,
     setTimelineImmediate,
+    setEraMix(mix) {
+      eraMix = mix;
+      if (!ctx || !thenBedGain || !nowBedGain) return;
+      const t = ctx.currentTime;
+      if (!mix) {
+        scheduleEqualPowerRamp(thenBedGain.gain, t, activeTimeline === 0 ? THEN_BED_GAIN : 0.0, XFADE_SECONDS);
+        scheduleEqualPowerRamp(nowBedGain.gain, t, activeTimeline === 1 ? 1.0 : 0.0, XFADE_SECONDS);
+        return;
+      }
+      thenBedGain.gain.setTargetAtTime(mix.then ?? 0, t, 0.05);
+      nowBedGain.gain.setTargetAtTime(mix.now ?? 0, t, 0.05);
+    },
+    duckAll(depth = 0.4, seconds = 0.4) {
+      if (!ctx || !masterGain) return;
+      const t = ctx.currentTime;
+      masterGain.gain.cancelScheduledValues(t);
+      masterGain.gain.setTargetAtTime(masterLevel() * (1 - clamp(depth, 0, 1)), t, 0.02);
+      masterGain.gain.setTargetAtTime(masterLevel(), t + Math.max(0.05, seconds), 0.08);
+    },
+    graph() {
+      return ctx ? { ctx, out: masterGain } : { ctx: null, out: null };
+    },
     duck,
     tick,
     getState,

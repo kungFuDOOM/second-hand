@@ -1204,6 +1204,7 @@ function createHexBolt(materials, radius = 0.24, height = 0.16) {
  * Builds and mounts the LONGCASE ESC-2 Escapement onto `L_wrist_03`.
  */
 export function createEscapement({ wristBone, renderer = null, initialTimeline = 0 }) {
+  let dialState = null;
   if (!wristBone) {
     throw new Error('createEscapement requires a valid `L_wrist_03` bone.');
   }
@@ -2283,6 +2284,9 @@ export function createEscapement({ wristBone, renderer = null, initialTimeline =
 
     onShift,
     onDeny,
+    setDial(state) {
+      dialState = state;
+    },
     setTimeline,
     syncForearmBasis,
     tick,

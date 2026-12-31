@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { TRANSIT_LINES } from '../src/mission/transitLines.js';
+import { RELEASED_IDS } from '../src/mission/registry.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS_DIR = process.env.SHOTS_DIR || '/workspace/second-hand-shots';
@@ -181,7 +182,7 @@ async function lazy(browser) {
   const { page, requests, close } = await open(browser, '?nocutscenes=1&quality=low', { viewport: { width: 1280, height: 720 } });
   const title = await page.evaluate(() => ({ overlay: !document.getElementById('play-overlay').classList.contains('hidden'), id: window.__sh.mission.id, options: [...document.querySelectorAll('[data-mission]')].map((b) => b.dataset.mission), pips: document.querySelectorAll('#campaign-progress i').length, count: document.getElementById('campaign-count').textContent }));
   const early = requests.filter((r) => L6_CHUNK.test(r));
-  check(title.overlay && title.id == null && title.options.join() === 'sealing,scrubber,spine,harbour,recovery,transit,bulwark' && title.pips === 7 && title.count === '0 / 7', 'title: seven missions, nothing loaded yet', title);
+  check(title.overlay && title.id == null && title.options.join() === RELEASED_IDS.join() && title.pips === RELEASED_IDS.length && title.count === `0 / ${RELEASED_IDS.length}`, 'title: released missions, nothing loaded yet', title);
   check(requests.length > 0 && early.length === 0, 'title loads nothing of level 6', early);
   await page.evaluate(() => window.__sh.mission.load('scrubber', { fresh: true }));
   await page.waitForFunction(() => window.__sh.mission.id === 'scrubber', null, { timeout: 180000 });
@@ -377,7 +378,7 @@ async function play(browser) {
     return { ending: __st().ending, shown: card?.classList.contains('show') ?? false, title: card?.querySelector('[data-k=title]')?.textContent, text: card?.textContent.replace(/\s+/g, ' '), buttons: [...(card?.querySelectorAll('button') ?? [])].map((q) => q.textContent), saved: JSON.parse(localStorage.getItem('sh-progress') ?? '{}').transit ?? null, count: document.getElementById('campaign-count').textContent, cp: localStorage.getItem('sh-transit-checkpoint'), stats: __st().runStats, said: __st().spokenLines };
   });
   check(end.ending && end.shown && end.title === 'TRANSIT SPINE' && /Mission 6/.test(end.text) && end.buttons.length === 3 && end.buttons[0] === 'Next shift: Bulwark', 'the overlook ends the level on its own card', { ending: end.ending, shown: end.shown, title: end.title, buttons: end.buttons, stats: end.stats });
-  check(end.saved?.completions === 1 && end.count === '1 / 7' && end.cp === null, 'the campaign record has mission 6, and its checkpoint is cleared', { saved: end.saved, count: end.count, cp: end.cp });
+  check(end.saved?.completions === 1 && end.count === `1 / ${RELEASED_IDS.length}` && end.cp === null, 'the campaign record has mission 6, and its checkpoint is cleared', { saved: end.saved, count: end.count, cp: end.cp });
   const lines = Object.keys(TRANSIT_LINES);
   const unsaid = lines.filter((id) => !end.said.includes(id));
   check(lines.length === 15 && unsaid.length === 0, `all ${lines.length} radio lines were spoken, recorded or not`, unsaid);
@@ -638,7 +639,7 @@ async function touch(browser) {
     const r = document.querySelector(`#play-overlay ${s}`).getBoundingClientRect();
     return [s, Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)];
   }));
-  check(boxes.every(([, l, t, r, b]) => r > l && b > t && l >= 0 && t >= 0 && r <= width && b <= height) && new Set(boxes.slice(0, 7).map((q) => q[2])).size === 1, `title: seven missions in one row at ${width}x${height}`, boxes);
+  check(boxes.every(([, l, t, r, b]) => r > l && b > t && l >= 0 && t >= 0 && r <= width && b <= height) && (RELEASED_IDS.length > 7 || new Set(boxes.slice(0, RELEASED_IDS.length).map((q) => q[2])).size === 1), `title: released missions fit at ${width}x${height}`, boxes);
   await page.tap('#play-overlay');
   await page.tap('[data-mission=transit]');
   await page.tap('#play-cta');

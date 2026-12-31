@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { BULWARK_LINES } from '../src/mission/bulwarkLines.js';
+import { RELEASED_IDS } from '../src/mission/registry.js';
 import { FLIGHTS, GANTRY, LANCE_RACK, ORIGIN_X, STAIRS } from '../src/world/bulwark/layout.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -341,7 +342,7 @@ async function play(browser) {
   check(f.mid.y < f.y0 - 1.5 && f.mid.riding && !f.mid.dead && f.moved > 0.5, 'the ride down is played: it falls, he rides it and can walk', { y0: f.y0, mid: f.mid, moved: f.moved });
   check(f.down.step === 'kneel' && f.down.state === 'down' && f.down.y === 0 && f.t < 14 && f.walked > 0.2 && f.walked < 2.2 && f.shots === 0, 'at the bottom he stands before the guns: a slow walk and no shots', { down: f.down, t: f.t, walked: f.walked });
   check(f.pressed.era === 0 && f.pressed.answered && f.shown && f.title === 'BULWARK', 'the shift key is the answer, and the level ends on its card', { pressed: f.pressed, shown: f.shown, title: f.title, buttons: f.buttons, stats: f.stats });
-  check(f.saved?.completions === 1 && f.count === '1 / 7' && f.cp === null, 'the campaign record has mission 7, and its checkpoint is cleared', { saved: f.saved, count: f.count, cp: f.cp });
+  check(f.saved?.completions === 1 && f.count === `1 / ${RELEASED_IDS.length}` && f.cp === null, 'the campaign record has mission 7, and its checkpoint is cleared', { saved: f.saved, count: f.count, cp: f.cp });
   const lines = Object.keys(BULWARK_LINES);
   const unsaid = lines.filter((id) => !f.said.includes(id));
   check(lines.length === 15 && unsaid.length === 0, `all ${lines.length} radio lines were spoken, recorded or not`, unsaid);
@@ -353,7 +354,7 @@ async function lazy(browser) {
   const { page, requests, close } = await open(browser, '?nocutscenes=1&quality=low', { viewport: { width: 1280, height: 720 } });
   const title = await page.evaluate(() => ({ overlay: !document.getElementById('play-overlay').classList.contains('hidden'), id: window.__sh.mission.id, options: [...document.querySelectorAll('[data-mission]')].map((b) => b.dataset.mission), pips: document.querySelectorAll('#campaign-progress i').length, count: document.getElementById('campaign-count').textContent }));
   const mine = () => requests.filter((r) => L7_CHUNK.test(r) || /\/l7_[a-z_0-9]+\.mp3/.test(r));
-  check(title.overlay && title.id == null && title.options.join() === 'sealing,scrubber,spine,harbour,recovery,transit,bulwark' && title.pips === 7 && title.count === '0 / 7', 'title: seven missions, nothing loaded yet', title);
+  check(title.overlay && title.id == null && title.options.join() === RELEASED_IDS.join() && title.pips === RELEASED_IDS.length && title.count === `0 / ${RELEASED_IDS.length}`, 'title: released missions, nothing loaded yet', title);
   check(requests.length > 0 && mine().length === 0, 'title loads nothing of level 7', mine());
   await page.evaluate(() => window.__sh.mission.load('transit', { fresh: true }));
   await page.waitForFunction(() => window.__sh.mission.id === 'transit', null, { timeout: 180000 });
@@ -646,7 +647,7 @@ async function touch(browser) {
     const r = document.querySelector(`#play-overlay ${s}`).getBoundingClientRect();
     return [s, Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)];
   }));
-  check(boxes.every(([, l, t, r, b]) => r > l && b > t && l >= 0 && t >= 0 && r <= width && b <= height) && new Set(boxes.slice(0, 7).map((q) => q[2])).size === 1, `title: seven missions in one row at ${width}x${height}`, boxes);
+  check(boxes.every(([, l, t, r, b]) => r > l && b > t && l >= 0 && t >= 0 && r <= width && b <= height) && (RELEASED_IDS.length > 7 || new Set(boxes.slice(0, RELEASED_IDS.length).map((q) => q[2])).size === 1), `title: released missions fit at ${width}x${height}`, boxes);
   await page.tap('#play-overlay');
   await page.tap('[data-mission=bulwark]');
   await page.tap('#play-cta');

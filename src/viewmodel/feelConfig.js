@@ -1,3 +1,5 @@
+import { lateFeel } from '../combat/weapons/index.js';
+
 /**
  * Gun feel tunables: every spring that layers on top of the authored viewmodel clips.
  *
@@ -5,6 +7,9 @@
  * 1 = no overshoot). Impulse sizes are the peak displacement they produce (metres or radians).
  * Viewmodel space: +x right, +y up, +z toward the eye; +pitch muzzle up, +yaw muzzle left.
  */
+
+const LATE_FEEL = lateFeel();
+
 export const FEEL = Object.freeze({
   // Turn inertia: the gun trails the look direction, then springs back.
   turn: {
@@ -151,6 +156,7 @@ export const FEEL = Object.freeze({
       shakeRoll: 0.0011,
       shakePos: 0.0011,
     },
+    ...LATE_FEEL.kick,
   },
 
   // Reload contacts: gun jolt plus a camera dip (negative pitch = view drops).
@@ -200,13 +206,13 @@ export const FEEL = Object.freeze({
 
   // World-only hit stop on a kill, in seconds (core/time.js). Aim, movement and sound run on.
   // `chain`: the Kestrel's arc jumped to a second man. `snap`: a tether trooper torn back to the era he left.
-  hitStop: { kill: 0.035, headshot: 0.06, shotgun: 0.055, carbineHead: 0.075, rail: 0.028, arc: 0.022, chain: 0.034, snap: 0.07, blast: 0.045, blastKill: 0.075 },
+  hitStop: { kill: 0.035, headshot: 0.06, shotgun: 0.055, carbineHead: 0.075, rail: 0.028, arc: 0.022, chain: 0.034, snap: 0.07, blast: 0.045, blastKill: 0.075, ...LATE_FEEL.hitStop },
 
   // Level 5's tethers: camera trauma at the spot, fading to nothing at `reach` metres.
   tether: { arrive: 0.16, snap: 0.34, reach: 22 },
 
   // Directional shove of the view, away from a blast or a hit (metres at full strength).
-  shove: { spring: { omega: 20, zeta: 0.6 }, maxPos: 0.05, rail: 0.34, arc: 0.26, launcher: 0.42 },
+  shove: { spring: { omega: 20, zeta: 0.6 }, maxPos: 0.05, rail: 0.34, arc: 0.26, launcher: 0.42, ...LATE_FEEL.shove },
 
   // A 40 mm burst: camera trauma right beside it, fading to nothing 26 m out, and the push of the air inside 9 m.
   launcher: { blastTrauma: 0.62, blastShove: 1.0 },

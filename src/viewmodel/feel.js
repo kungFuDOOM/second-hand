@@ -67,6 +67,8 @@ function stepBlend(spring, target, dt) {
  * reload jolts. Outputs one additive offset for the `feelPose` group.
  */
 export function createViewmodelFeel() {
+  let swayGain = 1;
+  let braceSway = 1;
   const adsSpring = new SecondOrderSpring(FEEL.ads);
   const sprintSpring = new SecondOrderSpring(FEEL.sprint.blend);
   const turn = {
@@ -124,7 +126,7 @@ export function createViewmodelFeel() {
     stepViewmodelSway(swayState, lookX || 0, lookY || 0, adsBlend, dt, {
       maxX: t.maxPos,
       maxY: t.maxPos,
-      gain: 0.72,
+      gain: 0.72 * swayGain * braceSway,
       rate: 12,
     });
     turn.x.step(swayState.x, dt);
@@ -160,7 +162,7 @@ export function createViewmodelFeel() {
 
   /** One shot. `yawNorm` (-1..1) picks the sideways lean from the recoil pattern. */
   function kick({ yawNorm = 0, kickZ, pitch, yaw, roll } = {}, weapon = 'smg') {
-    const k = FEEL.kick[weapon];
+    const k = FEEL.kick[weapon] ?? FEEL.kick.smg;
     const scale = lerp(1, k.adsScale, adsBlend);
     kickSprings.z.punch((kickZ ?? k.back) * scale);
     kickSprings.y.punch(k.lift * scale);
@@ -177,6 +179,12 @@ export function createViewmodelFeel() {
   }
 
   return {
+    setHandling({ sway = 1 } = {}) {
+      swayGain = Number(sway) || 1;
+    },
+    setBraceSway(scale) {
+      braceSway = Number(scale) || 1;
+    },
     step,
     sample,
     kick,

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp } from '../core/math.js';
+import { BRACE, characterById } from './characters.js';
 import {
   GAMEPAD_TUNING,
   applyExponentialFriction,
@@ -144,6 +145,10 @@ export function createPlayer({
   let lastSteppedUp = false;
   let lastStepDeltaY = 0;
   let lastBlockingBoxId = null;
+  let character = characterById('holt');
+  let speedCap = null;
+  let braceHold = 0;
+  let braceBlend = 0;
 
   function getHorizSpeed() {
     return Math.hypot(vel.x, vel.z);
@@ -160,7 +165,7 @@ export function createPlayer({
   }
 
   function getMaxAirSpeed() {
-    return PLAYER_TUNING.sprintSpeed * PLAYER_TUNING.airSpeedCapMultiplier;
+    return (speedCap?.sprint ?? character.sprint) * PLAYER_TUNING.airSpeedCapMultiplier;
   }
 
   function computeLandingImpact(fallSpeed) {
@@ -621,7 +626,10 @@ export function createPlayer({
     adsProgress = stepAdsProgress(adsProgress, ads, dt, PLAYER_TUNING.adsInTime, PLAYER_TUNING.adsOutTime);
     adsBlend = smoothstep01(adsProgress);
 
-    const minSlideEntrySpeed = PLAYER_TUNING.sprintSpeed * PLAYER_TUNING.slideEntrySpeedRatio;
+    const sprintSpeed = speedCap?.sprint ?? character.sprint;
+    const walkSpeed = speedCap?.walk ?? character.walk;
+    const allowSlide = character.slide && speedCap?.slide !== false;
+    const minSlideEntrySpeed = sprintSpeed * PLAYER_TUNING.slideEntrySpeedRatio;
     const currentHorizSpeed = getHorizSpeed();
 
     // Pressing crouch in the air queues a slide for the landing frame.
@@ -637,7 +645,7 @@ export function createPlayer({
       (deferredSlide ||
         (Boolean(input.crouchPressed) && (sprinting || Boolean(input.sprint) || sprintLock)));
 
-    if (wantsGroundSlide) {
+    if (wantsGroundSlide && allowSlide) {
       sprintLock = false;
       beginSlide(currentHorizSpeed, wishDirX, wishDirZ, rawWishLen, fwdX, fwdZ);
     } else if (grounded && deferredSlide) {
@@ -685,14 +693,21 @@ export function createPlayer({
     }
 
     // 6. Horizontal velocity update (Quake/Source ground friction + accel, slide ramp, or air strafe).
-    let targetSpeed = PLAYER_TUNING.walkSpeed;
+    let targetSpeed = walkSpeed;
     if (crouching) {
-      targetSpeed = PLAYER_TUNING.crouchSpeed;
+      targetSpeed = character.crouch;
     } else if (ads) {
-      targetSpeed = PLAYER_TUNING.adsSpeed;
+      targetSpeed = character.ads;
     } else if (sprinting) {
-      targetSpeed = PLAYER_TUNING.sprintSpeed;
+      targetSpeed = sprintSpeed;
     }
+
+    const still = grounded && getHorizSpeed() < 0.2;
+    if (character.brace && still && (crouching || ads)) braceHold += dt;
+    else braceHold = 0;
+    const braceTarget = braceHold >= BRACE.holdSeconds ? 1 : 0;
+    braceBlend = damp(braceBlend, braceTarget, braceTarget ? 10 : 18, dt);
+    if (braceBlend < 1e-3) braceBlend = 0;
 
     if (sliding && grounded) {
       slideElapsed += dt;
@@ -903,6 +918,12 @@ export function createPlayer({
     get adsBlend() {
       return adsBlend;
     },
+    get braceBlend() {
+      return braceBlend;
+    },
+    get characterId() {
+      return character.id;
+    },
     get sprintBlend() {
       return sprintBlend;
     },
@@ -997,6 +1018,15 @@ export function createPlayer({
       }
     },
 
+    setCharacter(id) {
+      character = characterById(id);
+      braceHold = 0;
+      braceBlend = 0;
+      return character.id;
+    },
+    setSpeedCap(cap) {
+      speedCap = cap && typeof cap === 'object' ? { ...cap } : null;
+    },
     applyDamage,
     resetHealth,
     resetArmor,

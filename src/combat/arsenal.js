@@ -3,8 +3,10 @@
  * Pure (no three.js, no DOM), so the unit tests run the same numbers the game does.
  */
 
-/** Slot order, keys 1 to 8: the two starters, then the found weapons. The SMG is in hand at the start. */
-export const WEAPON_ORDER = Object.freeze(['pistol', 'smg', 'shotgun', 'carbine', 'rail', 'arc', 'launcher', 'lance']);
+import { lateLabels } from './weapons/index.js';
+
+/** Slot order, keys 1 to 8 then 9, 0, minus and equals. The SMG is in hand at the start of Levels 1 to 7. */
+export const WEAPON_ORDER = Object.freeze(['pistol', 'smg', 'shotgun', 'carbine', 'rail', 'arc', 'launcher', 'lance', 'provost', 'tandem', 'palisade', 'beacon']);
 
 export const WEAPON_LABELS = Object.freeze({
   smg: 'Sexton-45',
@@ -15,30 +17,44 @@ export const WEAPON_LABELS = Object.freeze({
   arc: 'Kestrel-9',
   launcher: 'Breach-40',
   lance: 'Cinder-8',
+  ...lateLabels(),
 });
 
 export const STARTERS = Object.freeze(['pistol', 'smg']);
 /** The weapon each mission adds, in campaign order. A mission starts with everything the ones before it add. */
-export const FOUND_IN = Object.freeze({ sealing: null, scrubber: 'shotgun', spine: 'carbine', harbour: 'rail', recovery: 'arc', transit: 'launcher', bulwark: 'lance' });
+export const FOUND_IN = Object.freeze({
+  sealing: null, scrubber: 'shotgun', spine: 'carbine', harbour: 'rail', recovery: 'arc', transit: 'launcher', bulwark: 'lance',
+  garrick: 'provost', overlap: 'tandem', opendoor: 'palisade', threedays: 'beacon',
+});
 
 export const slotOf = (id) => WEAPON_ORDER.indexOf(id) + 1;
 
-/** Known weapon ids only, in slot order, without duplicates. */
+/** Known weapon ids only, in slot order, without duplicates. Starters stay unless the list is only late guns. */
 export function normalizeUnlocks(ids) {
-  const set = new Set([...STARTERS, ...(Array.isArray(ids) ? ids : [])]);
+  const list = Array.isArray(ids) ? ids : [];
+  const lateOnly = list.length > 0 && list.every((id) => !STARTERS.includes(id) && WEAPON_ORDER.indexOf(id) >= 8);
+  const set = new Set(lateOnly ? list : [...STARTERS, ...list]);
   return WEAPON_ORDER.filter((id) => set.has(id));
 }
 
 /**
  * Weapons available when `missionId` starts: what the missions before it hand over, plus its own weapon on a
  * replay once that has been found. Weapons of later missions stay out, so every mission keeps its own slots.
+ * Level 8 carries only the Provost-11. Level 11 starts with empty hands.
  */
 export function loadoutFor(missionId, found = []) {
+  if (missionId === 'garrick') return ['provost'];
+  if (missionId === 'threedays') return [];
   const order = Object.keys(FOUND_IN);
   const at = order.indexOf(missionId);
   if (at < 0) return normalizeUnlocks([]);
   const own = FOUND_IN[missionId];
-  return normalizeUnlocks([...order.slice(0, at).map((id) => FOUND_IN[id]), ...(found.includes(own) ? [own] : [])]);
+  const prior = order.slice(0, at).map((id) => FOUND_IN[id]).filter(Boolean);
+  if (missionId === 'overlap' || missionId === 'opendoor') {
+    const carried = ['launcher', 'lance', ...prior.filter((id) => WEAPON_ORDER.indexOf(id) >= 8)];
+    return normalizeUnlocks([...WEAPON_ORDER.slice(0, 8), ...carried, ...(found.includes(own) ? [own] : [])]);
+  }
+  return normalizeUnlocks([...prior, ...(found.includes(own) ? [own] : [])]);
 }
 
 /** The weapon `dir` steps along the unlocked list from `current`, wrapping round. */

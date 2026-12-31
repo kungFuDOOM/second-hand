@@ -14,6 +14,9 @@ import { createLongGuns } from './longGun.js';
 import { createSmgMagSwap } from './smgMagSwap.js';
 import { PISTOL_INSPECT_SECONDS, PISTOL_INSPECT_KICKS, pistolInspectTilt } from './pistolInspect.js';
 import { FEEL } from './feelConfig.js';
+import { lateMuzzleFlash } from '../combat/weapons/index.js';
+import { createTetherRig } from './tetherRig.js';
+import { BRACE } from '../player/characters.js';
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
 
@@ -24,7 +27,7 @@ function assetUrl(relativePath) {
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const LEFT_ARM_LAG_S = 0.1; // 100 ms follow lag (gun leads, left arm follows 80 to 120 ms behind)
-const MUZZLE_FLASH_SCALE = Object.freeze({ smg: 1, pistol: 0.7, shotgun: 1.55, carbine: 1.15, rail: 1, arc: 1, launcher: 1.6, lance: 1 });
+const MUZZLE_FLASH_SCALE = { smg: 1, pistol: 0.7, shotgun: 1.55, carbine: 1.15, rail: 1, arc: 1, launcher: 1.6, lance: 1, ...lateMuzzleFlash() };
 /** Clip speeds of the guns that borrow the SMG's skeleton and clips. */
 const NODE_GUN_RELOAD_SCALE = { rail: RAIL_RELOAD_SCALE, arc: ARC_RELOAD_SCALE }; // and the launcher's and the lance's, once they are loaded
 const NODE_GUN_FIRE_SCALE = Object.freeze({ rail: 2.4, arc: 1.25, launcher: 0.9 });
@@ -663,6 +666,9 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     renderer,
     initialTimeline,
   });
+  const tetherRig = createTetherRig();
+  wristBone.add(tetherRig.group);
+  let wristDevice = 'escapement';
   let activeTimeline = initialTimeline === 1 || initialTimeline === 'NOW' ? 1 : 0;
   const inspectState = {
     enabled: false,
@@ -719,7 +725,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     for (const m of smgMeshes) m.visible = all || own === 'smg';
     for (const [gunId, gun] of Object.entries(nodeGuns)) gun.setVisible(all || gunId === own);
     droppedMag?.traverse((o) => {
-      const owner = /^vm-(rail|arc|launcher|lance)-/.exec(o.name)?.[1] ?? 'smg';
+      const owner = /^vm-(rail|arc|launcher|lance|provost|tandem|palisade|beacon)-/.exec(o.name)?.[1] ?? 'smg';
       if (o.isMesh || owner !== 'smg') o.visible = owner === own;
     });
   }
@@ -1178,6 +1184,14 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
 
   /** Shows the other gun. Call between `playHolster` and `playDraw`. */
   function setWeapon(id) {
+    if (id == null) {
+      weaponId = null;
+      smgNode.visible = false;
+      for (const gun of Object.values(nodeGuns)) gun.setVisible?.(false);
+      if (rig) rig.group.visible = false;
+      rig = null;
+      return;
+    }
     const next = rigs[id] || nodeGuns[id] ? id : 'smg';
     if (next === weaponId) return;
     if (weaponInspect.active) cancelInspect('switch');
@@ -1230,7 +1244,41 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       muzzleAnchor.position.set(...lanceAnchors.muzzle);
       ejectAnchor.position.set(...lanceAnchors.eject);
     }
-    muzzleAnchor.scale.setScalar(MUZZLE_FLASH_SCALE[next]);
+    muzzleAnchor.scale.setScalar(MUZZLE_FLASH_SCALE[next] ?? 1);
+  }
+
+  const lateLoading = {};
+  function loadWeapon(id) {
+    if (id === 'launcher') return loadLauncher();
+    if (id === 'lance') return loadLance();
+    if (!['provost', 'tandem', 'palisade', 'beacon'].includes(id)) return Promise.resolve();
+    const loaders = {
+      provost: () => import('./weapons/provost.js'),
+      tandem: () => import('./weapons/tandem.js'),
+      palisade: () => import('./weapons/palisade.js'),
+      beacon: () => import('./weapons/beacon.js'),
+    };
+    lateLoading[id] ??= loaders[id]().then((mod) => {
+      if (!lateLoading[id]) return;
+      const create = mod.createProvost || mod.createTandem || mod.createPalisade || mod.createBeacon;
+      droppedMag ??= vmAnchor.getObjectByName('vm-smg-mag-drop') ?? null;
+      nodeGuns[id] = create();
+      vmAnchor.add(nodeGuns[id].group);
+      nodeGuns[id].reset();
+      if (!rig) dressSmgNode(weaponId);
+    });
+    return lateLoading[id];
+  }
+
+  function unloadWeapon(id) {
+    if (id === 'launcher') return unloadLauncher();
+    if (id === 'lance') return unloadLance();
+    lateLoading[id] = null;
+    if (!nodeGuns[id]) return;
+    if (weaponId === id) setWeapon('smg');
+    nodeGuns[id].dispose();
+    nodeGuns[id].group.removeFromParent();
+    delete nodeGuns[id];
   }
 
   /**
@@ -1389,7 +1437,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     }
     if (reloadState.active) return;
     frozen = false;
-    nodeGuns[weaponId]?.fire();
+    nodeGuns[weaponId]?.fire?.();
     if (weaponId === 'lance') {
       // A torch has no action to cycle: the hands stay closed on it, and the tremble is the feel layer's.
       if (currentClipName !== 'idle') transitionTo('idle', 0.06);
@@ -1946,6 +1994,7 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
       _feelStepParams.lookY = live && cmd ? (cmd.lookY || 0) + (cmd.padY || 0) : 0;
       _feelStepParams.speed = stepping ? clamp(player.horizSpeed / PLAYER_TUNING.walkSpeed, 0, 1.35) : 0;
       _feelStepParams.phase = options?.bobPhase ?? 0;
+      feel.setBraceSway?.(1 - (player?.braceBlend ?? 0) * (1 - BRACE.sway));
       feel.step(dt, _feelStepParams);
 
       // Strafe roll tilt.
@@ -2293,6 +2342,18 @@ export async function createViewmodel({ vmScene, vmCamera, renderer, initialTime
     },
     loadLance,
     unloadLance,
+    loadWeapon,
+    unloadWeapon,
+    setHandling(opts) {
+      feel.setHandling?.(opts);
+    },
+    setDial(state) {
+      escapement.setDial?.(state);
+    },
+    setWristDevice(kind) {
+      wristDevice = kind === 'tether' ? 'tether' : 'escapement';
+      tetherRig.setVisible(wristDevice === 'tether');
+    },
     get lanceReady() {
       return Boolean(nodeGuns.lance);
     },
