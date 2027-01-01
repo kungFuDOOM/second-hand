@@ -290,15 +290,20 @@ async function lazy(browser) {
   };
   await load('bulwark');
   verify(mine().length === 0, 'level 7 requests nothing of it', mine());
-  await load('garrick');
+  // Twice round, the same way: the first visit may fill caches that belong to the game, the second may not add anything.
+  const visit = async () => {
+    const seen = await load('garrick');
+    seen.awake = await page.evaluate(async () => {
+      await window.__sh.jump('garrick:workshop');
+      window.__sh.simulate({}, 0.2);
+      return window.__sh.enemies.filter((e) => e.active && e.groupId === 'l8-workshop').length;
+    });
+    return seen;
+  };
+  await visit();
   verify(['garrickLevel', 'provost'].every((c) => mine().some((r) => r.includes(c))), 'it comes in its own chunks when it is asked for', mine().map((r) => r.split('/').at(-1)));
   const before = await load('scrubber');
-  const inside = await load('garrick');
-  inside.awake = await page.evaluate(async () => {
-    await window.__sh.jump('garrick:workshop');
-    window.__sh.simulate({}, 0.2);
-    return window.__sh.enemies.filter((e) => e.active && e.groupId === 'l8-workshop').length;
-  });
+  const inside = await visit();
   const after = await load('scrubber');
   verify(inside.guns === 'provost' && inside.awake === 5, 'it can be left and loaded again', inside);
   verify(after.l8 === 0 && !after.guns.includes('provost') && after.geometries <= before.geometries && after.textures <= before.textures && after.nodes <= before.nodes, 'leaving disposes all of it', { before, after });

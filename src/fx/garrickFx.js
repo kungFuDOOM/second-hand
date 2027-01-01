@@ -15,7 +15,7 @@ const NOISE = `
 
 /** A low grey lid of cloud. It stands in front of the sunny dome the other levels share. */
 export function createOvercast({ timeUniform, fog }) {
-  const geometry = new THREE.SphereGeometry(170, 32, 20); // inside the camera's far plane (180)
+  const geometry = new THREE.SphereGeometry(140, 64, 40); // just inside the shared sky dome (142), so nothing shows between them
   const material = new THREE.ShaderMaterial({
     name: 'GarrickOvercast', side: THREE.BackSide, fog: false, depthWrite: false,
     uniforms: { uTime: timeUniform, uFog: { value: new THREE.Color(fog) } },
@@ -36,7 +36,7 @@ export function createOvercast({ timeUniform, fog }) {
   mesh.name = 'l8-overcast';
   mesh.layers.set(LAYER_THEN);
   mesh.frustumCulled = false;
-  mesh.renderOrder = 3; // after the shared sky dome (2), which is nearer, writes no depth and would paint over it
+  mesh.renderOrder = 3; // after the shared sky dome (2), which would paint over it
   mesh.userData.skipAO = true;
   return { mesh, dispose: () => (geometry.dispose(), material.dispose()) };
 }
