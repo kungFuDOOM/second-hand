@@ -1,3 +1,4 @@
+import { eraLink } from '../world/shift.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, damp } from '../core/math.js';
@@ -30,6 +31,9 @@ const STENCIL_EXTRA_TILT_X = (5 * Math.PI) / 180; // Additional stencil tilt (+1
 const COLOR_THEN = new THREE.Color('#f4b942'); // Gold (THEN 2411)
 const COLOR_NOW = new THREE.Color('#46d8d2'); // Teal (NOW 2650)
 const COLOR_DENY = new THREE.Color('#ff3535'); // Vivid red (Shift Denied)
+const COLOR_WARN = new THREE.Color(1.0, 0.48, 0.06);
+const COLOR_DEAD = new THREE.Color(0.2, 0.21, 0.22);
+const TWITCH_SECONDS = 0.12;
 
 const SWEEP_FULL_TURN_RAD = -(Math.PI * 2); // Clockwise one fast full turn per shift (U13)
 const HAND_SPIN_DURATION_S = 0.28; // Fast full turn with eased mechanical stop
@@ -2046,8 +2050,11 @@ export function createEscapement({ wristBone, renderer = null, initialTimeline =
       materials.sweepTip.emissiveIntensity = 1.25 + ringFlash * 0.95;
     }
 
+    if (dialState) showDial(dialState);
+
     const denyHandJitter = denyJoltAmp > 0.01 ? Math.sin(denyJoltPhase * 1.35) * 0.09 * denyJoltAmp : 0;
-    sweepHandPivot.rotation.y = handAngle + denyHandJitter;
+    const sweep = dialState?.sweep;
+    sweepHandPivot.rotation.y = (sweep === undefined || dialState.dead ? handAngle : SWEEP_FULL_TURN_RAD * sweep) + denyHandJitter;
 
     const denyLateral = Math.sin(denyJoltPhase) * 0.42 * denyJoltAmp;
     const denyRoll = Math.sin(denyJoltPhase) * 0.11 * denyJoltAmp;
@@ -2061,6 +2068,47 @@ export function createEscapement({ wristBone, renderer = null, initialTimeline =
       denyLateral * 0.06,
       denyRoll + kickValue * 0.05
     );
+  }
+
+  /**
+   * A shift mode on the dial: { ring: 0..1 left, tone: null | 'amber' | 'red', sweep: turns, dead }. As `sweep` falls
+   * from 1 to 0 the hand runs backwards. A dead one is dark, whatever else happens.
+   */
+  function showDial({ ring, tone, dead }) {
+    const u = materials.statusRing.uniforms;
+    if (dead) {
+      u.uColor.value.copy(COLOR_DEAD);
+      u.uIntensity.value = 0.1;
+      u.uTrackBrightness.value = 0.05;
+      u.uFill.value = 1;
+      materials.sweepTip.emissiveIntensity = 0;
+      return;
+    }
+    if (denyTimer > 0) return;
+    if (ring !== undefined) u.uFill.value = clamp(ring, 0.02, 1);
+    if (!tone) return;
+    u.uColor.value.copy(tone === 'red' ? COLOR_DENY : COLOR_WARN);
+    u.uIntensity.value = 2;
+    materials.sweepTip.emissive.copy(u.uColor.value);
+  }
+
+  /** A dead press: the device and the hand under it jump a little, with none of the red of a denial. */
+  let twitchTime = 0;
+  const twitchPose = { set: wristBone.quaternion.clone(), was: wristBone.quaternion.clone(), on: false };
+  function twitch() {
+    denyJoltAmp = Math.max(denyJoltAmp, 0.45);
+    denyJoltPhase = Math.PI * 0.35;
+    twitchTime = TWITCH_SECONDS;
+  }
+  function tickTwitch(dt) {
+    // A clip that animates the wrist has already replaced the last twitch; otherwise take it back out first.
+    if (twitchPose.on && wristBone.quaternion.equals(twitchPose.set)) wristBone.quaternion.copy(twitchPose.was);
+    twitchPose.on = twitchTime > 0;
+    if (!twitchPose.on) return;
+    twitchPose.was.copy(wristBone.quaternion);
+    wristBone.rotateX(-0.09 * Math.sin((twitchTime / TWITCH_SECONDS) * Math.PI));
+    twitchPose.set.copy(wristBone.quaternion);
+    twitchTime = Math.max(0, twitchTime - dt);
   }
 
   function syncForearmBasis() {
@@ -2118,6 +2166,7 @@ export function createEscapement({ wristBone, renderer = null, initialTimeline =
   }
 
   function tick(dt) {
+    if (dt > 0) tickTwitch(dt);
     syncForearmBasis();
 
     if (dt > 0) {
@@ -2229,6 +2278,7 @@ export function createEscapement({ wristBone, renderer = null, initialTimeline =
       ringIntensity: Number(materials.statusRing.uniforms.uIntensity.value.toFixed(3)),
       lockoutFill: Number(materials.statusRing.uniforms.uFill.value.toFixed(3)),
       lockoutTimer: Number(lockoutTimer.toFixed(4)),
+      dial: dialState,
       denyActive: denyTimer > 0,
       denyTimer: Number(denyTimer.toFixed(4)),
       kickValue: Number(kickValue.toFixed(4)),
@@ -2271,6 +2321,10 @@ export function createEscapement({ wristBone, renderer = null, initialTimeline =
 
   syncForearmBasis();
   applyVisualState();
+  const setDial = (state) => {
+    dialState = state ?? null;
+  };
+  eraLink.dial = { set: setDial, twitch };
 
   return {
     root,
@@ -2284,9 +2338,7 @@ export function createEscapement({ wristBone, renderer = null, initialTimeline =
 
     onShift,
     onDeny,
-    setDial(state) {
-      dialState = state;
-    },
+    setDial,
     setTimeline,
     syncForearmBasis,
     tick,

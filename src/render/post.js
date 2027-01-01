@@ -27,6 +27,8 @@ const REDUCED_FLASH_CA_PEAK = 0.0024;
 const EXIT_CA_SNAP = 0.0042;
 const LOCKOUT_CA_SNAP = 0.0028;
 
+const DUAL_FOV_DEG = 3;
+
 const AO_DEFAULT = Object.freeze({ radius: 0.62, scale: 1.08, blend: 0.78 });
 
 /** Things the ambient occlusion pre-pass must not draw. */
@@ -161,6 +163,7 @@ const GradeShader = {
     uSceneVignette: { value: 0.0 },
     uPushback: { value: 0.0 }, // glitch after hurried shifts, 0 to 1
     uPushSeed: { value: 0.0 },
+    uDual: { value: 0.0 }, // both eras open: the grade stands between the two
     uBlackout: { value: 0.0 }, // level 5 with the power out, 0 to 1 (render/recoveryLights.js)
   },
   vertexShader: /* glsl */ `
@@ -198,6 +201,7 @@ const GradeShader = {
     uniform float uPushback;
     uniform float uPushSeed;
     uniform float uBlackout;
+    uniform float uDual;
 
     varying vec2 vUv;
 
@@ -269,7 +273,7 @@ const GradeShader = {
         alpha = centerSample.a;
       }
 
-      float isNow = step(0.5, uTimeline);
+      float isNow = mix(step(0.5, uTimeline), 0.5, uDual * 0.62);
       float isHigh = 1.0 - step(0.5, uLowQuality);
       const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
@@ -445,7 +449,7 @@ const GradeShader = {
 
 /**
  * Builds the EffectComposer post-processing stack defined in PLAN.md section 5:
- *   RenderPass -> HalfResGTAOPass -> ViewmodelPass -> UnrealBloomPass ->
+ *   RenderPass -> (EraGhostPass) -> HalfResGTAOPass -> ViewmodelPass -> UnrealBloomPass ->
  *   GradePass -> OutputPass (AgX) -> SMAAPass
  */
 export function createPostStack({
@@ -478,6 +482,7 @@ export function createPostStack({
     }
   );
   renderTarget.texture.name = 'SecondHand.HDR';
+  renderTarget.depthTexture = new THREE.DepthTexture(renderTarget.width, renderTarget.height); // the ghost of the other era reads it
 
   const composer = new EffectComposer(renderer, renderTarget);
   composer.setPixelRatio(pixelRatio);
@@ -486,6 +491,8 @@ export function createPostStack({
   // 1. World scene render pass
   const renderPass = new RenderPass(scene, camera);
   composer.addPass(renderPass);
+
+  // 1b. The other era over it: loadGhost puts its pass here, and it only runs while something shows it
 
   // 2. Half-res GTAO on world geometry only
   const gtaoPass = new HalfResGTAOPass(scene, camera, width * pixelRatio, height * pixelRatio);
@@ -644,6 +651,37 @@ export function createPostStack({
     const next = Math.min(1, level) * Math.min(1, gradePass.uniforms.uFlashScale.value);
     gradePass.uniforms.uPushback.value = next;
     if (next > 0 && pushTick++ % 3 === 0) gradePass.uniforms.uPushSeed.value = Math.random(); // slices hold for 3 frames
+  }
+
+  /** The ghost of `era` at `amount`; `dual` (0..1) splits the grade between the eras and opens the view by 3 degrees. */
+  let widen = 0;
+  let ghostPass = null;
+  let ghostLoad = null;
+  let ghostWarm = false;
+  const ghost = { amount: 0, era: 0 };
+  function setGhost(amount, era, dual = 0) {
+    if (amount > 0 !== ghost.amount > 0) resetTemporalHistory();
+    Object.assign(ghost, { amount, era });
+    ghostPass?.set(ghost);
+    gradePass.uniforms.uDual.value = dual;
+    widen = dual;
+  }
+
+  function loadGhost() {
+    ghostLoad ??= import('./eraGhostPass.js')
+      .then(({ createEraGhostPass }) => {
+        ghostPass = createEraGhostPass(scene, camera, settings);
+        ghostPass.set(ghost);
+        composer.insertPass(ghostPass, 1);
+        if (ghostWarm) ghostPass.compile(renderer);
+      })
+      .catch((error) => console.warn('[ghost] failed to load', error));
+    return ghostLoad;
+  }
+  /** Compiles the ghost now, or the moment it arrives. */
+  function warmGhost() {
+    ghostWarm = true;
+    ghostPass?.compile(renderer);
   }
 
   function setTimeline(timeline) {
@@ -911,7 +949,8 @@ export function createPostStack({
       gradePass.uniforms.uSceneVignette.value > 0.005 ||
       gradePass.uniforms.uPushback.value > 0.005 ||
       gradePass.uniforms.uWash.value.r + gradePass.uniforms.uWash.value.g + gradePass.uniforms.uWash.value.b > 0.005 ||
-      gradePass.uniforms.uSurgeIntensity.value > 0.005
+      gradePass.uniforms.uSurgeIntensity.value > 0.005 ||
+      ghost.amount > 0
     );
   }
 
@@ -941,6 +980,20 @@ export function createPostStack({
   }
 
   function render(dt) {
+    if (widen <= 0) {
+      renderFrame(dt);
+      return;
+    }
+    const { fov } = camera;
+    const across = Math.atan(Math.tan((fov * Math.PI) / 360) * camera.aspect);
+    camera.fov = (Math.atan(Math.tan(across + (DUAL_FOV_DEG * widen * Math.PI) / 360) / camera.aspect) * 360) / Math.PI;
+    camera.updateProjectionMatrix();
+    renderFrame(dt);
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
+
+  function renderFrame(dt) {
     renderer.info.reset();
     gradePass.uniforms.uBlackout.value = blackoutLevel.value;
     if (warming && directRenderPreferred) composer.render(dt);
@@ -955,6 +1008,7 @@ export function createPostStack({
 
   function dispose() {
     renderPass.dispose?.();
+    ghostPass?.dispose();
     gtaoPass.dispose();
     viewmodelPass.dispose?.();
     bloomPass.dispose();
@@ -968,7 +1022,7 @@ export function createPostStack({
   applySettings();
   const unsubscribe = settings.onChange(() => applySettings());
 
-  return {
+  const api = {
     composer,
     passes: {
       renderPass,
@@ -988,6 +1042,9 @@ export function createPostStack({
     setPushback,
     setScenePulse,
     setLook,
+    setGhost,
+    loadGhost,
+    warmGhost,
     triggerShiftEffects,
     triggerExitCue,
     tickEffects,
@@ -1005,4 +1062,5 @@ export function createPostStack({
       dispose();
     },
   };
+  return api;
 }

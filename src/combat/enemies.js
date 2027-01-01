@@ -103,6 +103,14 @@ const LOOK_KEYS = new Set([...SOLDIER_VARIANTS, ...CHARACTER_VARIANTS]);
 const factionKey = (variant) => (LOOK_KEYS.has(variant) ? variant : 'salvage');
 const ACTOR_SCALE = Object.freeze({ garrick: 1.05 }); // he stands over his own men
 
+/** What a registered role may be built on: the shipped soldier it falls back to. */
+const BASES = Object.freeze({
+  asf: { role: undefined },
+  armored: { role: undefined, armored: true },
+  marksman: { role: 'marksman' },
+  tether: { role: undefined, tether: true },
+});
+
 /** Add-on kit worn over the ASF look, if any. */
 const kitOf = (spec) => (spec.armored ? HEAVY_KEY : spec.role === 'marksman' ? MARKSMAN_KEY : spec.tether ? TETHER_KEY : null);
 
@@ -595,6 +603,9 @@ export function createEnemies({
   root.add(warmupBeam);
 
   const enemies = [];
+  const roles = new Map(); // registerRole
+  let activeEras = null; // setActiveEras: both while the player has both open, else null
+  let shownEra = 0; // the era the player is in
   const layerFor = (era) => (era === 1 ? LAYER_NOW : LAYER_THEN);
 
   function setObjectLayer(obj, layer) {
@@ -1294,9 +1305,14 @@ export function createEnemies({
     return !hit;
   }
 
-  function buildEnemy(spec, options = {}) {
+  function buildEnemy(given, options = {}) {
+    // A registered role is a shipped one underneath: `role` keeps what is its own, `spec` reads as its base.
+    const role = roles.get(given.role) ?? null;
+    const spec = role ? { ...given, ...BASES[role.base], variant: given.variant ?? role.look, health: given.health ?? role.tuning?.maxHealth } : given;
+    const roleId = given.role ?? null;
     const marksman = spec.role === 'marksman';
-    const tune = marksman ? MARKSMAN_TUNING : ENEMY_TUNING;
+    const shipped = marksman ? MARKSMAN_TUNING : ENEMY_TUNING;
+    const tune = role?.tuning ? { ...shipped, ...role.tuning } : shipped;
     const bandMid = (tune.preferredRangeMin + tune.preferredRangeMax) / 2;
     const bandHalf = (tune.preferredRangeMax - tune.preferredRangeMin) / 2;
     const groupId = options.groupId ?? spec.groupId ?? 'merrow';
@@ -1422,6 +1438,8 @@ export function createEnemies({
     let health = maxHealth;
     let state = ENEMY_STATES.IDLE;
     let stateTime = 0;
+    let downed = false; // out of the fight, alive
+    let staggerTime = 0; // a role's own, from world.stagger
 
     // Perception state
     let hasLineOfSight = false;
@@ -1559,7 +1577,14 @@ export function createEnemies({
       era = next;
       layer = layerFor(era);
       setObjectLayer(group, layer);
-      beam.layers.set(layer);
+      syncWarnings();
+    }
+
+    /** His aim laser and glint are his only warning, so with both eras open they are drawn whichever one he is in. */
+    function syncWarnings() {
+      const shown = activeEras?.includes(era) ? LAYER_SHARED : layer;
+      beam.layers.set(shown);
+      glintSprite.layers.set(shown);
     }
 
     function findArrival() {
@@ -1870,9 +1895,9 @@ export function createEnemies({
         start: muzzlePos,
         hitPoint,
         hitNormal,
-        didHit: didHitWorld,
+        didHit: didHitWorld && era === shownEra,
         decal: !hitDoor,
-        timeline: era,
+        timeline: shownEra, // the tracer is drawn where the player can see it
       });
       audio?.playEnemyShot?.(muzzlePos, { timeline: era, heavy: marksman });
     }
@@ -2231,9 +2256,9 @@ export function createEnemies({
         // Death clip plays once and clamps on its last frame; corpse holds for 8 s, then fades.
         deathAge += dt;
         visual.update(fillAnimContext(dt), animCtx);
-        contactShadow.visible = deathAge < 0.7 && !usingFadeMat;
+        contactShadow.visible = (downed || deathAge < 0.7) && !usingFadeMat;
 
-        if (deathAge >= tune.corpseHoldDuration) {
+        if (!downed && deathAge >= tune.corpseHoldDuration) {
           const fadeT = clamp(
             (deathAge - tune.corpseHoldDuration) / tune.corpseFadeDuration,
             0,
@@ -2328,6 +2353,22 @@ export function createEnemies({
       if (tether && tickTether(dt, activeTimeline)) return;
 
       // Scripted fall back: no fighting, walk the points, then stand down on arrival.
+      if (role?.think && !retreatRoute) {
+        thinkDt = dt;
+        staggerTime = Math.max(0, staggerTime - dt);
+        if (staggerTime > 0) {
+          attackPhase = 'idle';
+          moveTowards(pos.x, pos.z, 0, dt, collision);
+          updateVisuals(dt);
+          return;
+        }
+        if (role.think(entity, dt, world)) {
+          if (attackPhase === 'telegraph') telegraphTimer = Math.max(0, telegraphTimer - dt);
+          updateVisuals(dt);
+          return;
+        }
+      }
+
       if (retreatRoute) {
         attackPhase = 'idle';
         hasLineOfSight = false;
@@ -2553,6 +2594,83 @@ export function createEnemies({
       updateVisuals(dt);
     }
 
+    let thinkDt = 0;
+    /** What a role's `think` works with. It returns true on a tick it has handled itself; otherwise the shipped AI runs. */
+    const world = {
+      player,
+      get collision() {
+        return getCollisionForTimeline(era);
+      },
+      get sees() {
+        return hasLineOfSight;
+      },
+      /** Seconds until he forgets where the player went. */
+      get memory() {
+        return memoryTimer;
+      },
+      get lastKnown() {
+        return lastKnownPos;
+      },
+      get distance() {
+        return Math.hypot(player.pos.x - pos.x, player.pos.z - pos.z);
+      },
+      get telegraphLeft() {
+        return attackPhase === 'telegraph' ? telegraphTimer : 0;
+      },
+      face(x, z) {
+        yaw = turnBody(Math.atan2(x - pos.x, z - pos.z), tune.turnRate, thinkDt);
+      },
+      /** One tick of walking; speed 0 stands him still. */
+      move(x, z, speed) {
+        if (speed > 0 && state !== ENEMY_STATES.CHASE && attackPhase !== 'telegraph') enterState(ENEMY_STATES.CHASE);
+        moveTowards(x, z, speed, thinkDt, getCollisionForTimeline(era));
+      },
+      /** Raises the barrel: aim, laser and sound, for `seconds`. */
+      raise(seconds) {
+        if (state === ENEMY_STATES.ATTACK) startTelegraph();
+        else enterState(ENEMY_STATES.ATTACK);
+        telegraphTimer = seconds;
+      },
+      /** One round with his own accuracy. Several make a blast. */
+      fire() {
+        attackPhase = 'cooldown';
+        fireEnemyShot(getCollisionForTimeline(era), era);
+      },
+      stagger,
+    };
+
+    /** Knocks him out of what he is doing. */
+    function stagger(seconds = STAGGER_TIME) {
+      if (state === ENEMY_STATES.DEAD) return;
+      staggerTime = Math.max(staggerTime, seconds);
+      flinchAge = 0;
+      attackPhase = 'idle';
+      telegraphTimer = 0;
+      visual.onHit(false);
+    }
+
+    /** Puts him out of the fight alive: he goes down, stays there, and nobody can hit him any more. */
+    function goDown() {
+      if (state === ENEMY_STATES.DEAD) return false;
+      health = 1;
+      downed = true;
+      deathPoseAge = 0;
+      fallName = 'back';
+      enterState(ENEMY_STATES.DEAD); // every system that leaves bodies alone leaves him alone too
+      events?.emit('enemyDowned', { target: entity, targetId: spec.id, timeline: era, position: at3(pos) });
+      return true;
+    }
+
+    /** Moves a downed man, for the two who carry him. */
+    function setPose(x, y, z, nextYaw = yaw) {
+      if (!downed) return false;
+      carry(x - pos.x, y - pos.y, z - pos.z);
+      yaw = aimYaw = prevYaw = turn.yaw = nextYaw;
+      grounded = true;
+      vel.set(0, 0, 0);
+      return true;
+    }
+
     function raycast(origin, dir, maxDist) {
       if (state === ENEMY_STATES.DEAD) return null;
 
@@ -2664,7 +2782,8 @@ export function createEnemies({
         };
       }
 
-      const dmg = Math.max(0, Number(damage) || 0);
+      const own = role?.onHit?.(entity, { damage, isHead: Boolean(isHead), point, from: shotOrigin });
+      const dmg = Math.max(0, Number(own ?? damage) || 0);
       health = Math.max(0, health - dmg);
       recentHitTimes.push(elapsedTotal);
 
@@ -2685,8 +2804,11 @@ export function createEnemies({
       const localX = dirX * Math.cos(-yaw) + dirZ * Math.sin(-yaw);
       const localZ = -dirX * Math.sin(-yaw) + dirZ * Math.cos(-yaw);
 
-      const killed = health <= 0;
-      if (killed) {
+      const out = health <= 0;
+      const killed = out && !role?.downed;
+      if (out && !killed) {
+        goDown();
+      } else if (killed) {
         deathPoseAge = 0;
         deathSide = localX >= 0 ? 1 : -1;
         deathBack = localZ >= 0 ? 1 : -1;
@@ -2754,6 +2876,7 @@ export function createEnemies({
 
     function killImmediate() {
       if (state === ENEMY_STATES.DEAD) return false;
+      if (role?.downed) return goDown();
       health = 0;
       deathPoseAge = 0;
       enterState(ENEMY_STATES.DEAD);
@@ -2801,6 +2924,8 @@ export function createEnemies({
       pose.death.active = false;
       grounded = true;
       health = maxHealth;
+      downed = false;
+      staggerTime = 0;
       state = ENEMY_STATES.IDLE;
       stateTime = 0;
 
@@ -2867,7 +2992,7 @@ export function createEnemies({
 
     function setActive(nextActive) {
       active = Boolean(nextActive);
-      group.visible = active && !(state === ENEMY_STATES.DEAD && deathAge >= tune.corpseHoldDuration + tune.corpseFadeDuration);
+      group.visible = active && !(state === ENEMY_STATES.DEAD && !downed && deathAge >= tune.corpseHoldDuration + tune.corpseFadeDuration);
       if (!active) {
         dropTether();
         beam.visible = false;
@@ -2927,7 +3052,8 @@ export function createEnemies({
         health,
         maxHealth,
         armored: Boolean(spec.armored),
-        role: spec.role ?? null,
+        role: roleId,
+        downed,
         tether: tether
           ? {
               phase: tether.busy ? tether.phase : 'idle',
@@ -2979,7 +3105,7 @@ export function createEnemies({
       id: spec.id,
       groupId,
       kind: 'enemy',
-      role: spec.role ?? null,
+      role: roleId,
       tethered: Boolean(tether),
       /** The era he is in right now. */
       get timeline() {
@@ -3009,6 +3135,13 @@ export function createEnemies({
       get health() {
         return health;
       },
+      get downed() {
+        return downed;
+      },
+      goDown,
+      setPose,
+      stagger,
+      syncWarnings,
       get shotsFired() {
         return shotsFired;
       },
@@ -3033,6 +3166,7 @@ export function createEnemies({
     };
 
     reset();
+    syncWarnings();
     return entity;
   }
 
@@ -3142,11 +3276,31 @@ export function createEnemies({
   function tick(dt, activeTimeline = 0) {
     if (dt <= 0) return;
     const tl = activeTimeline === 1 || activeTimeline === 'NOW' ? 1 : 0;
+    shownEra = tl;
     for (let i = 0; i < enemies.length; i++) {
-      if (!enemies[i].active) continue;
-      enemies[i].tick(dt, tl);
+      const e = enemies[i];
+      if (!e.active) continue;
+      // While both eras are open, a soldier of either has the player in his own.
+      e.tick(dt, activeEras?.includes(e.timeline) ? e.timeline : tl);
     }
     tetherGhosts.tick(dt);
+  }
+
+  /** [0, 1] lets the soldiers of both eras see and shoot the player; null puts it back to the one he is in. */
+  function setActiveEras(eras = null) {
+    activeEras = eras?.length > 1 ? [...eras] : null;
+    for (const e of enemies) e.syncWarnings();
+  }
+
+  /**
+   * A role of a level's own, for specs with `role: id`: { base: 'asf' | 'armored' | 'marksman' | 'tether', tuning,
+   * look, think(enemy, dt, world), onHit(enemy, hit), downed }. `onHit` may return the damage to take instead, and
+   * `downed` puts him out of the fight alive where another would die. Returns the way to take the role back.
+   */
+  function registerRole(id, role = {}) {
+    const entry = { ...role, base: BASES[role.base] ? role.base : 'asf' };
+    roles.set(id, entry);
+    return () => roles.get(id) === entry && roles.delete(id);
   }
 
   /** The next crossing gets the long telegraph, and runs alone. */
@@ -3429,6 +3583,8 @@ export function createEnemies({
     killAll,
     resetAll,
     armFirstCrossing,
+    setActiveEras,
+    registerRole,
     tetherGhosts,
     setWarmupVisible,
     acquireActor,

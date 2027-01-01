@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { LAYER_SHARED } from './layers.js';
 
+/**
+ * What the shift modes need from the rest of the game. main.js hands createShiftModes and createEraGhost only
+ * a little, so the makers of these parts (this file, bleedGhosts.js, post.js, escapement.js) put them here.
+ */
+export const eraLink = {};
+
 // Shift contract constants (campaign sections 4.1, 4.2, 4.4, 13.3 + U13 surge).
 export const SHIFT_TUNING = Object.freeze({
   inputBufferSeconds: 0.2,
@@ -179,6 +185,7 @@ export function createShiftSystem({
     deny: new Set(),
     surgeEnd: new Set(),
     lockoutReady: new Set(),
+    sync: new Set(),
   };
 
   const denialGhost = createDenialGhost(scene);
@@ -207,6 +214,7 @@ export function createShiftSystem({
   let gateFn = null;
   let vehicleSolver = null; // a vehicle Holt sits in finds its own room in the other era
   let surgeFn = null; // overrides for the camera's part of the surge
+  let driver = null; // a shift mode that answers presses itself
 
   function setGate(fn) {
     gateFn = typeof fn === 'function' ? fn : null;
@@ -223,6 +231,15 @@ export function createShiftSystem({
   /** `fn()` gives { fovDeg, trauma } for the next shift's punch: it grows with speed. Null puts the defaults back. */
   function setSurge(fn) {
     surgeFn = typeof fn === 'function' ? fn : null;
+  }
+
+  /**
+   * A shift mode's hooks, both optional: `press()` sees a press on its tick and returns true when it has answered
+   * it, `fire()` runs in place of the plain shift once the lockout allows one, `sound(to)` in place of its sound.
+   */
+  function setDriver(next) {
+    driver = next ?? null;
+    if (driver) bufferTimer = 0;
   }
 
   function isLocked() {
@@ -278,7 +295,7 @@ export function createShiftSystem({
    * - 'shift' event for viewmodel (Escapement 360 spin + ring glow) and HUD
    */
   function shiftEffects(to, meta = {}) {
-    time?.triggerShiftSurge();
+    if (meta.hitStop !== false) time?.triggerShiftSurge();
     if (time) {
       audio?.setTimeScale?.(time.scale);
     }
@@ -294,7 +311,7 @@ export function createShiftSystem({
     } else {
       cameraRig?.punchFov(SHIFT_TUNING.fovPunchDeg);
     }
-    audio?.playShift(to);
+    if (!driver?.sound?.(to, meta)) audio?.playShift(to);
     audio?.duck(SHIFT_TUNING.musicDuck);
     if (input?.triggerShiftHaptics) {
       input.triggerShiftHaptics();
@@ -322,9 +339,10 @@ export function createShiftSystem({
       frame: meta.frame ?? lastShiftFrame,
       requestFrame: meta.requestFrame ?? lastShiftRequestFrame,
       latencyFrames: meta.latencyFrames ?? lastShiftLatencyFrames,
+      auto: Boolean(meta.auto), // nobody pressed for this one
       timestamp: performance.now(),
     };
-    emit('shift', payload);
+    if (!meta.still) emit('shift', payload);
     return payload;
   }
 
@@ -338,6 +356,7 @@ export function createShiftSystem({
     frame = getFrame ? getFrame() : 0,
     requestFrame = frame,
     respectLockout = true,
+    auto = false,
   } = {}) {
     if (respectLockout && lockoutTimer > 0) {
       return {
@@ -534,7 +553,12 @@ export function createShiftSystem({
       }
     }
 
-    // Success: commit timeline swap immediately on this frame.
+    return commit(to, { pushed, pushDist, frame, requestFrame, auto });
+  }
+
+  /** Swaps the eras on this frame and fires every channel of the arrival. */
+  function commit(to, { pushed = false, pushDist = 0, frame, requestFrame = frame, auto = false, hitStop = true, loud = false }) {
+    const from = timeline;
     clearDenialGhost();
     timeline = to;
     lockoutTimer = SHIFT_TUNING.lockoutSeconds;
@@ -560,6 +584,9 @@ export function createShiftSystem({
       frame,
       requestFrame,
       latencyFrames: lastShiftLatencyFrames,
+      auto,
+      hitStop,
+      loud,
     });
 
     return {
@@ -577,6 +604,47 @@ export function createShiftSystem({
       latencyFrames: lastShiftLatencyFrames,
       lastShiftFrame,
     };
+  }
+
+  /**
+   * A shift that cannot fail, for a tether that pulls its wearer home. It lands where he stands if there is room,
+   * else on the nearest free floor within `reach`, else on the last of `fallbacks` that is safe.
+   */
+  function forceShift(to, { reach = 3, fallbacks = [], frame = getFrame ? getFrame() : 0, ...meta } = {}) {
+    if (to === timeline) return { ok: true, noop: true, timeline, frame };
+    const level = getLevel ? getLevel() : null;
+    const world = level ? (to === 0 ? level.collision.then : level.collision.now) : null;
+    let pushDist = 0;
+    if (world && player && !vehicleSolver?.({ from: timeline, to })?.ok) {
+      const { radius } = player.tuning;
+      const { x, y, z } = player.pos;
+      let spot = world.findSafe(x, y, z, radius, player.height, { reach, bounds: level.bounds });
+      for (const f of spot ? [] : [...fallbacks, level.spawn]) {
+        if (!f) continue;
+        spot = world.findSafe(f.x, f.y, f.z, radius, player.height, { reach: 1, bounds: level.bounds });
+        if (spot) break;
+      }
+      spot ??= level.spawn;
+      if (spot) {
+        pushDist = Math.hypot(spot.x - x, spot.y - y, spot.z - z);
+        if (pushDist > 1e-6) player.pos.set(spot.x, spot.y, spot.z);
+      }
+    }
+    return commit(to, { frame, pushed: pushDist > 1e-6, pushDist, ...meta });
+  }
+
+  /** The arrival pass without a swap: it says which era the player is in now that both were open. */
+  function arrive(meta = {}) {
+    shiftEffects(timeline, { from: timeline, auto: true, still: true, frame: getFrame ? getFrame() : 0, ...meta });
+  }
+
+  /** Changes era with no effects at all, for a respawn. */
+  function swapSilently(to) {
+    if (to === timeline) return;
+    applyTimelineSwap?.(to);
+    post?.setTimeline?.(to);
+    audio?.setTimelineImmediate?.(to);
+    syncTimeline(to);
   }
 
   /**
@@ -598,7 +666,7 @@ export function createShiftSystem({
       }
     }
 
-    if (cmd && cmd.shiftPressed) {
+    if (cmd && cmd.shiftPressed && !driver?.press?.(frame)) {
       bufferTimer = SHIFT_TUNING.inputBufferSeconds;
       lastRequestFrame = frame;
     }
@@ -606,6 +674,7 @@ export function createShiftSystem({
     if (bufferTimer > 0 && lockoutTimer <= 0) {
       const reqFrame = lastRequestFrame >= 0 ? lastRequestFrame : frame;
       bufferTimer = 0;
+      if (driver?.fire?.(frame)) return null;
       return attemptShift({
         targetTimeline: 1 - timeline,
         frame,
@@ -675,6 +744,7 @@ export function createShiftSystem({
     surgeTimer = 0;
     surgeFirstFrame = false;
     clearDenialGhost();
+    emit('sync', { timeline });
   }
 
   /**
@@ -723,10 +793,11 @@ export function createShiftSystem({
     listeners.deny.clear();
     listeners.surgeEnd.clear();
     listeners.lockoutReady.clear();
+    listeners.sync.clear();
     denialGhost.dispose();
   }
 
-  return {
+  const api = {
     tuning: SHIFT_TUNING,
     denialGhost,
     get timeline() {
@@ -748,7 +819,11 @@ export function createShiftSystem({
     setGate,
     setVehicleSolver,
     setSurge,
+    setDriver,
     isLocked,
+    forceShift,
+    arrive,
+    swapSilently,
     tick,
     tickEffects,
     attemptShift,
@@ -758,4 +833,6 @@ export function createShiftSystem({
     getState,
     dispose,
   };
+  Object.assign(eraLink, { shift: api, scene, player, cameraRig, post, audio, input, getLevel, applyTimelineSwap });
+  return api;
 }
