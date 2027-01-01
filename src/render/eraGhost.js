@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { eraLink } from '../world/shift.js';
 
 /**
- * The other era as an edge-lit ghost over this one. The drawing is in eraGhostPass.js, which loads with the first mission.
+ * The other era as an edge-lit ghost over this one. The drawing is in eraGhostPass.js, which is asked for behind a mission's
+ * loading card, never by the title.
  * `setAmount(k)` shows the ghost at 0 to 1 by a level's own hand (null gives it back), for scenes and set pieces.
  * A shift mode that opens both eras uses `setDual`.
  */
@@ -10,7 +11,6 @@ export function createEraGhost({ scene, link = eraLink } = {}) {
   const group = new THREE.Group(); // for things a level wants to stand in the ghost
   group.name = 'era-ghost';
   scene?.add(group);
-  link.post?.loadGhost?.();
   let own = null;
   let dual = 0;
   let target = 0;
@@ -19,6 +19,7 @@ export function createEraGhost({ scene, link = eraLink } = {}) {
 
   function apply() {
     const next = warm ? 1 : Math.max(dual, own ?? 0);
+    if (next > 0) link.post?.loadGhost?.();
     if (next > 0 || shown > 0) link.post?.setGhost?.(next, 1 - (link.shift?.timeline ?? 0), warm ? 1 : dual);
     shown = next;
   }

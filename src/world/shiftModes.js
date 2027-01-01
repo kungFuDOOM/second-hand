@@ -1,7 +1,7 @@
 /**
  * What the shift button does: 'tap' in Levels 1 to 7, or one of the modes of the later levels. The modes themselves
- * are in shiftModesLive.js, which arrives behind the loading card of the first mission. Until then this answers as
- * 'tap' and keeps what it was asked for.
+ * are in shiftModesLive.js, which is asked for behind the loading card of the first mission (never by the title). Until
+ * it arrives this answers as 'tap' and keeps what it was asked for.
  */
 import { eraLink } from './shift.js';
 import { createPairs } from '../combat/pairs.js';
@@ -19,19 +19,28 @@ export function createShiftModes({ getTimeline = () => 0, link = eraLink, load =
   let options = {};
   const waiting = []; // listeners from before the modes arrived
 
+  let loading = null;
+  const start = () => (loading ??= load()
+    .then(({ createLiveModes }) => {
+      if (gone) return;
+      live = createLiveModes({ getTimeline, link });
+      for (const row of waiting) if (row.fn) row.off = live.on(row.name, row.fn);
+      if (mode !== 'tap') live.setMode(mode, options);
+    })
+    .catch((error) => {
+      loading = null; // the next one to ask tries again
+      console.warn('[shift modes] failed to load', error);
+    }));
+
   const api = {
-    /** Settles once the modes are here. Nothing needs to wait for it. */
-    ready: load()
-      .then(({ createLiveModes }) => {
-        if (gone) return;
-        live = createLiveModes({ getTimeline, link });
-        for (const row of waiting) if (row.fn) row.off = live.on(row.name, row.fn);
-        if (mode !== 'tap') live.setMode(mode, options);
-      })
-      .catch((error) => console.warn('[shift modes] failed to load', error)),
+    /** Asks for the modes and settles once they are here. Nothing needs to wait for it. */
+    get ready() {
+      return start();
+    },
     setMode(next, nextOptions = {}) {
       mode = MODES.includes(next) ? next : 'tap';
       options = nextOptions ?? {};
+      if (mode !== 'tap') start();
       live?.setMode(mode, options);
     },
     get mode() {
@@ -68,7 +77,9 @@ export function createShiftModes({ getTimeline = () => 0, link = eraLink, load =
     tick(dt, cmd) {
       live?.tick(dt, cmd);
     },
-    setWarmupVisible() {},
+    setWarmupVisible(visible) {
+      if (visible) start();
+    },
     dispose() {
       gone = true;
       live?.dispose();
