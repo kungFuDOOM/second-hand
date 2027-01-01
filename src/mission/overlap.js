@@ -1030,6 +1030,12 @@ export function createOverlapMission({
     return indexOf(ALIASES[k] ?? k);
   }
   function skipTo(target, { renderNow = true } = {}) {
+    if (target === 'outro') {
+      const at = skipTo('gate', { renderNow: false });
+      cutscenes?.setEnabled?.(true);
+      startEnding();
+      return { ...at, state: getState() };
+    }
     const idx = resolveStep(target);
     if (idx < 0) return { ok: false, reason: `Unknown mission step: ${target}`, state: getState() };
     dropScene();

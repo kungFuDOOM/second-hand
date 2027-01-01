@@ -14,6 +14,7 @@ import { OVERLAP_AIR, OVERLAP_FOG, OVERLAP_FOG_LOOK, OVERLAP_POST_LOOK } from '.
 import { GHOST, N, NO_SHADOW, T, createBuilder } from '../transit/build.js';
 import { createBoards } from '../transit/screens.js';
 import { createOldTown, standingHouse } from './oldtown.js';
+import { POST, TAPE_PATH } from '../../cinematics/overlapScenes.js';
 import { createUnderways } from './underways.js';
 import {
   ARMOR, COLUMN_PATH, COVER_POINTS, CUTS, DOORS, DOORWAY, GATE, HOUSES, LENGTH, LOCKER, ORIGIN_X, ROOMS, SPAWNS, STORM, THEN, WHEELS, X,
@@ -22,6 +23,10 @@ import {
 
 /** Rooms are drawn from this far behind the camera to this far ahead of it; the haze has closed by then. */
 const REACH = 84;
+/** The recordings: metres a second, how far on they are when the first begins, and the length of the way. */
+const TAPE_SPEED = 1.35;
+const TAPE_START = 6;
+const TAPE_LENGTH = TAPE_PATH.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - TAPE_PATH[i][0], p[2] - TAPE_PATH[i][2]), 0);
 
 /** The lid of cloud over 10 October 2411. Drawn first, and everything stands in front of it. */
 function createCloud(timeUniform) {
@@ -182,6 +187,31 @@ export function buildOverlapLevel({ scene, kit, camera, lighting = null, quality
     cacheLamps[c.id] = g;
   }
 
+  // --- The command post of the last scene: a room of its own behind the walls, drawn only while the scene is in it --------------
+  const office = small(root, ({ vis }) => {
+    const px = (x) => X(POST.x + x);
+    const pz = (z) => POST.z + z;
+    vis(N, 'blockDark', px(-5), -0.2, pz(-4.4), px(5), 0, pz(4.4), { boxUvScale: 0.3 });
+    vis(N, 'blockDark', px(-5), 3.3, pz(-4.4), px(5), 3.5, pz(4.4), NO_SHADOW);
+    for (const s of [-1, 1]) {
+      vis(N, 'blockWall', px(-5), 0, pz(s > 0 ? 4.2 : -4.4), px(5), 3.3, pz(s > 0 ? 4.4 : -4.2), { ...NO_SHADOW, boxUvScale: 0.3 });
+      vis(N, 'blockWall', px(s > 0 ? 4.8 : -5), 0, pz(-4.4), px(s > 0 ? 5 : -4.8), 3.3, pz(4.4), { ...NO_SHADOW, boxUvScale: 0.3 });
+      vis(N, 'safetyYellow', px(s > 0 ? 4.76 : -4.8), 1.05, pz(-4.2), px(s > 0 ? 4.8 : -4.76), 1.12, pz(4.2), NO_SHADOW);
+    }
+    // The desk under the screens, and the frames they hang in.
+    vis(N, 'trayPaint', px(-3.2), 0.78, pz(-3.7), px(3.2), 0.86, pz(-2.9));
+    for (const x of [-3, 0, 2.9]) vis(N, 'legSteel', px(x), 0, pz(-3.6), px(x + 0.1), 0.78, pz(-3));
+    for (const x of [-2.1, 0, 2.1]) for (const y of [1.45, 2.4]) vis(N, 'legSteel', px(x - 0.98), y - 0.43, pz(-4.2), px(x + 0.98), y + 0.43, pz(-4.06), NO_SHADOW);
+    for (const z of [-1.6, 1.6]) vis(N, 'coldTube', px(-1.4), 3.2, pz(z - 0.06), px(1.4), 3.26, pz(z + 0.06), GHOST);
+  });
+  office.name = 'l9-post';
+  office.visible = false;
+  for (const [n, x] of [-2.1, 0, 2.1].entries()) {
+    for (const [k, y] of [2.4, 1.45].entries()) {
+      boardsNow.add(office, k ? ['LOCKDOWN', 'TIER 3'] : ['UNDERWAY 6', 'RECORDING'], 1.84, X(POST.x + x), y, POST.z - 4.04 + n * 0.001, 0, { bg: '#0c2025', fg: '#cfeeff', accent: k ? '#ff7a50' : '#8fd6e8' });
+    }
+  }
+
   for (const r of [...roomsThen, ...roomsNow]) r.builder.flush(r.group);
   for (const b of [boardsNow, boardsThen, stormBoards]) b.build();
 
@@ -196,12 +226,24 @@ export function buildOverlapLevel({ scene, kit, camera, lighting = null, quality
   }
   root.add(...soft);
   const crowd = createCrowd?.({ count: 20, era: 1, path: COLUMN_PATH, seed: 17, width: 2, speed: 1.9 }) ?? null;
-  if (crowd?.mesh && !crowd.mesh.parent) root.add(crowd.mesh);
+  // The same people as the cameras saw them: they walk by the clock of the recording.
+  const tape = createCrowd?.({ count: 14, era: 1, path: TAPE_PATH, seed: 23, width: 2, speed: TAPE_SPEED }) ?? null;
+  for (const c of [crowd, tape]) {
+    if (!c?.mesh) continue;
+    if (!c.mesh.parent) root.add(c.mesh);
+    c.mesh.visible = false;
+  }
 
   // =================================================================================================
   // State
   // =================================================================================================
   let warming = false;
+  const shown = { families: false, tape: false, post: false };
+  function syncShown() {
+    if (crowd?.mesh) crowd.mesh.visible = warming || shown.families;
+    if (tape?.mesh) tape.mesh.visible = warming || shown.tape;
+    office.visible = warming || shown.post;
+  }
   let low = quality === 'Low';
   let alarm = 0; // amber light of a house on its way: 0..1
   const smooth = (k) => k * k * (3 - 2 * k);
@@ -281,6 +323,7 @@ export function buildOverlapLevel({ scene, kit, camera, lighting = null, quality
   function setQuality(tier) {
     low = tier === 'Low';
     crowd?.setLow?.(low);
+    tape?.setLow?.(low);
   }
   let hidden = null;
   function setDepthProxy(on) {
@@ -362,6 +405,7 @@ export function buildOverlapLevel({ scene, kit, camera, lighting = null, quality
     /** Warmup: one of everything on screen, so every program compiles behind the loading card. */
     setWarmupVisible(visible) {
       warming = Boolean(visible);
+      syncShown();
       for (const h of houses.values()) {
         h.marks.visible = warming || h.state !== 'away';
         h.group.traverse((o) => o.isMesh && (warming || h.state === 'here' ? o.layers.enable(LAYER_NOW) : o.layers.disable(LAYER_NOW)));
@@ -378,6 +422,21 @@ export function buildOverlapLevel({ scene, kit, camera, lighting = null, quality
     setCacheUsed(id, used) {
       if (cacheLamps[id]) cacheLamps[id].visible = !used;
     },
+    setFamilies(on) {
+      shown.families = Boolean(on);
+      syncShown();
+    },
+    setPost(on) {
+      shown.post = Boolean(on);
+      syncShown();
+    },
+    setTape(on) {
+      shown.tape = Boolean(on);
+      syncShown();
+    },
+    runTape(seconds) {
+      tape?.setProgress?.(Math.min(1, (TAPE_START + seconds * TAPE_SPEED) / TAPE_LENGTH));
+    },
     setTandemTaken(on) {
       taken = Boolean(on);
       prop.group.visible = !taken;
@@ -388,6 +447,7 @@ export function buildOverlapLevel({ scene, kit, camera, lighting = null, quality
       scene.remove(root);
       prop.dispose();
       crowd?.dispose?.();
+      tape?.dispose?.();
       const seen = new Set();
       root.traverse((o) => o.isMesh && seen.add(o.geometry));
       for (const g of seen) g.dispose();
