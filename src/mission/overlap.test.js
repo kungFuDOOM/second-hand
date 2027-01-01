@@ -163,8 +163,9 @@ for (const held of [true, false]) {
     const g = START(setup({ overlap: held, onComplete: (s) => (stats = s) }));
     assert.equal(g.s.stepId, 'stairs');
     playTo(g, held);
-    g.run(20);
+    g.run(30);
     assert.ok(stats && g.s.endShown && stats.deaths === 0);
+    assert.ok(g.s.column.d >= COLUMN_LENGTH - 0.6, `he was fast, and still every one of them is under the gate: ${g.s.column.d}`);
     assert.equal(stats.shifts, held ? 0 : 1);
   });
 }

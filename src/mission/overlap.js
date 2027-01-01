@@ -42,10 +42,11 @@ export const OVERLAP_PACING = Object.freeze({
   houseMin: 3.4, houseMax: 5.6, // a house stays in 2650 between 3 and 6 s
   houseGap: 3.2,
   column: 1.9, // m/s
+  hurry: 2.6, // once the last gate moves
   quiet: 1.6, // since the last shot, before the families get up
   wheelHold: 1.5, // a wheel springs back
   bothFallback: 45,
-  cross: 9, // the longest the last walk under the gate is waited for
+  cross: 18, // the longest the last walk under the gate is waited for
 });
 const P = OVERLAP_PACING;
 /** Metres from the first of the families to the last. */
@@ -578,7 +579,7 @@ export function createOverlapMission({
     }
     const goal = columnGoal();
     // Behind the parapet they keep low and keep moving; in the open they wait for it to be over.
-    const pace = calm ? P.column : is('pumphall') ? P.column * 0.5 : 0;
+    const pace = wheel.done ? P.hurry : calm ? P.column : is('pumphall') ? P.column * 0.5 : 0;
     if (goal > column.d) placeColumn(Math.min(goal, column.d + pace * dt));
     level.crowd?.setPlayer?.(player.pos);
     for (let i = 0; i < people.length; i++) {
@@ -632,7 +633,7 @@ export function createOverlapMission({
     }
     column.through += dt;
     // The last of them is under it, or the scene takes over while they still walk.
-    if (column.d >= COLUMN_LENGTH - 0.5 || column.through > P.cross + 4) startEnding();
+    if (column.d >= COLUMN_LENGTH - 0.5 || column.through > P.cross) startEnding();
   }
 
   // --- Things with a USE prompt ---------------------------------------------------------------------------------------------------------------
@@ -761,6 +762,8 @@ export function createOverlapMission({
       level.crowd?.setCrouch?.(false);
       placeColumn(SHELTER_AT[id === 'column' ? 0 : id === 'pumphall' ? 4 : 6] - (id === 'gate' ? 4 : 0));
     }
+    // He ran ahead: behind the shutter, where he cannot see it, they have come as far as the pumps.
+    if (id === 'gate' && column.d < SHELTER_AT[5]) placeColumn(SHELTER_AT[5]);
     if (id === 'column') visit.left = 2.2;
     if (!fromCheckpoint) checkpoint();
     const c = CALLOUTS[id];
