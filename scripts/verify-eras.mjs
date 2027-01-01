@@ -311,8 +311,8 @@ const stagePair = (page) => page.evaluate(() => {
   const spot = (side, ahead) => ({ x: pos.x - Math.sin(yaw) * ahead + Math.cos(yaw) * side, y: pos.y, z: pos.z - Math.cos(yaw) * ahead - Math.sin(yaw) * side });
   const box = { minX: pos.x - 30, maxX: pos.x + 30, minZ: pos.z - 30, maxZ: pos.z + 30 };
   enemies.spawnGroup('pair', [
-    { id: 'pair-then', variant: 'asf', timeline: 0, yaw: yaw, bounds: box, ...spot(-1.6, 7) },
-    { id: 'pair-now', variant: 'salvage', timeline: 1, yaw: yaw, bounds: box, ...spot(1.6, 7) },
+    { id: 'pair-then', variant: 'asf', timeline: 0, yaw: yaw, bounds: box, ...spot(-1.9, 6.5) },
+    { id: 'pair-now', variant: 'salvage', timeline: 1, yaw: yaw, bounds: box, ...spot(0.75, 6.5) },
   ], { active: true });
   const [a, b] = ['pair-then', 'pair-now'].map((id) => enemies.enemies.find((e) => e.id === id));
   window.__pairs = createPairs({ enemies });

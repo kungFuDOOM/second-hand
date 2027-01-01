@@ -7,7 +7,7 @@ import { LAYER_SHARED } from '../world/layers.js';
 import { eraLink } from '../world/shift.js';
 
 export const PAIR_SHARE = 0.15;
-const JOINTS = 20;
+const JOINTS = 40;
 const _side = new THREE.Vector3();
 const _along = new THREE.Vector3();
 const _at = new THREE.Vector3();
@@ -16,7 +16,7 @@ const _view = new THREE.Vector3();
 export function createPairs({ enemies = null, weapon = null, windowSeconds = 0.5, events = null, link: shared = eraLink } = {}) {
   const links = [];
   const root = shared.scene ?? enemies?.root?.parent ?? null;
-  // The settings of the soldiers' aim laser, so it shares that program.
+  // The settings of the soldiers' aim laser, so it shares that program, which every level has warmed.
   const material = new THREE.MeshBasicMaterial({
     color: new THREE.Color(1.5, 1.15, 0.7),
     blending: THREE.AdditiveBlending,
@@ -46,6 +46,7 @@ export function createPairs({ enemies = null, weapon = null, windowSeconds = 0.5
     if (spare.length) return spare.pop();
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(JOINTS * 6), 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(JOINTS * 6), 3)); // unlit, but the laser has them
     const index = [];
     for (let i = 0; i < JOINTS - 1; i++) index.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
     geometry.setIndex(index);
@@ -54,8 +55,7 @@ export function createPairs({ enemies = null, weapon = null, windowSeconds = 0.5
     mesh.layers.set(LAYER_SHARED); // seen from both eras
     mesh.frustumCulled = false;
     mesh.userData.skipAO = true;
-    mesh.visible = false;
-    root?.add(mesh);
+    root?.add(mesh); // with no area yet: it draws nothing, but the loading card's warm frames compile it
     return mesh;
   }
   if (root) for (let i = 0; i < 4; i++) spare.push(ribbon());
@@ -141,11 +141,11 @@ export function createPairs({ enemies = null, weapon = null, windowSeconds = 0.5
     for (let i = 0; i < JOINTS; i++) {
       const k = i / (JOINTS - 1);
       const free = Math.sin(k * Math.PI);
-      const shake = (a.shiver * (1 - k) + b.shiver * k) * Math.sin(clock * 70 + i * 1.9) * 0.22 + Math.sin(clock * 3 + i * 0.7) * 0.03;
+      const shake = (a.shiver * (1 - k) + b.shiver * k) * Math.sin(clock * 70 + i * 0.95) * 0.2 + Math.sin(clock * 3 + i * 0.35) * 0.03;
       _at.copy(from).addScaledVector(_along, k);
       _at.y += 1.15 - free * Math.min(0.5, _along.length() * 0.04);
       _at.addScaledVector(_side, shake * free);
-      const wide = 0.014 + 0.02 * Math.max(a.shiver, b.shiver);
+      const wide = 0.018 + 0.016 * Math.max(a.shiver, b.shiver);
       for (const s of [0, 1]) {
         const o = (i * 2 + s) * 3;
         const w = s ? wide : -wide;
@@ -173,6 +173,7 @@ export function createPairs({ enemies = null, weapon = null, windowSeconds = 0.5
     isLinked: (body) => Boolean(rowOf(body)),
     tick(dt) {
       clock += dt;
+      for (const mesh of spare) mesh.visible = false;
       for (const row of [...links]) {
         // One half dead or taken away frees the other, so no pair can hold a level up.
         if (gone(row.a.body) || gone(row.b.body)) {
