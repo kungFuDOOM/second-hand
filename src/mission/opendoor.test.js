@@ -341,12 +341,14 @@ test('every step loads on free ground, and saves what it was', () => {
     const { x, y, z } = g.player.pos;
     assert.ok(world.isSafeLanding(x, y + 0.01, z, 0.38, 1.8, { maxFloorDrop: 0.5 }).ok, id);
     assert.equal(g.era, STEP_START[id][1]);
-    if (id === 'dead_click') continue;
     const saved = JSON.parse(g.store.get(OPENDOOR_CHECKPOINT_KEY));
     assert.deepEqual([saved.stepId, saved.held, saved.cross], [id, DOOR_START[id]?.held, DOOR_START[id]?.cross]);
     g.mission.stop();
     g.mission.start();
     assert.equal(g.s.stepId, id);
+    g.player.dead = true;
+    g.mission.handleRespawn();
+    assert.equal(g.s.stepId, id, 'a death stays in the step');
   }
   assert.deepEqual(Object.keys(SPAWNS), OPENDOOR_STEPS.map((s) => s.id));
 });

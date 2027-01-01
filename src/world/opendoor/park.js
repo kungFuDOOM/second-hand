@@ -4,31 +4,57 @@
  * On the ground it is the same plan as the way down to Dig Nine.
  */
 import * as THREE from 'three';
+import { createFoliageClusterGeometry } from '../levelMerrow.js';
 import { FLAT, GHOST, NO_SHADOW, T } from '../transit/build.js';
 import { CACHES, COVER, GALLERY, NOTICE, PADS, PIT, ROOMS, STEPS_PER_STAIR, THEN, WALLS, X, roomAt } from './layout.js';
 
 const order = (a, b) => [Math.min(a, b), Math.max(a, b)];
 const STONE = { boxUvScale: 0.35 };
 const PAINT = { bg: '#1f4a38', fg: '#f0e6c8', accent: '#d8b45a', serif: true };
-const LEAVES = ['leafGold', 'leafRust', 'leafOlive', 'leafGold'];
+const LEAVES = ['#d0a13a', '#c98a2a', '#a8451f', '#b8651f', '#8d7a2c'];
+const FALLEN = ['leafGold', 'leafRust', 'leafOlive'];
 
-export function createParkside({ builders, groups, far, farGroup, boards, rand, pools }) {
+export function createParkside({ builders, groups, far, farGroup, boards, rand, pools, leafCard }) {
   const cacheSpots = [];
   const indexAt = (x) => ROOMS.indexOf(roomAt(X(x)));
 
-  /** A tree: a trunk, three limbs and a crown of faceted clumps in autumn colours. */
+  /**
+   * A tree: a trunk, its limbs and a crown of the same leaf cards the harbour's trees have, in autumn colours. The cards of
+   * one room are one draw; `plant` puts them there when everything stands.
+   */
+  const crowns = new Map();
+  const tint = new THREE.Color();
   const tree = (b, x, y, z, h, { cheap = false } = {}) => {
-    b.cyl(T, 'timberDark', X(x), y + h * 0.3, z, 0.12, 0.27, h * 0.6, cheap ? 5 : 8, NO_SHADOW);
-    const tone = Math.floor(rand() * 4);
-    for (let i = 0; i < (cheap ? 3 : 7); i++) {
-      const a = rand() * 6.28;
-      const out = h * (i ? 0.1 + rand() * 0.16 : 0);
-      const r = h * (0.13 + rand() * 0.08) * (cheap ? 1.4 : 1);
-      const [px, py, pz] = [X(x) + Math.cos(a) * out, y + h * (0.6 + rand() * 0.32), z + Math.sin(a) * out];
-      if (!cheap && i > 3) b.bar(T, 'timberDark', [X(x), y + h * 0.45, z], [px, py, pz], 0.08, NO_SHADOW);
-      const g = new THREE.IcosahedronGeometry(r, cheap ? 0 : 1);
-      b.push(T, LEAVES[(tone + (i % 3 === 2 ? 1 : 0)) % 4], g, { pos: [px, py, pz], rot: [rand() * 3, rand() * 3, 0], castShadow: !cheap });
-      g.dispose();
+    const home = b === far ? farGroup : groups[builders.indexOf(b)];
+    if (!crowns.has(home)) crowns.set(home, { at: [], colors: [], shade: !cheap });
+    const { at, colors } = crowns.get(home);
+    b.cyl(T, 'treeBark', X(x), y + h * 0.33, z, 0.1, 0.25, h * 0.66, cheap ? 5 : 8, NO_SHADOW);
+    const tone = Math.floor(rand() * LEAVES.length);
+    const cards = cheap ? 7 : 22;
+    for (let i = 0; i < cards; i++) {
+      // An egg of cards: wide in the middle, a few on top, darker and browner inside.
+      const up = (i + 0.5) / cards;
+      const a = i * 2.4 + rand() * 0.8;
+      const out = h * 0.27 * Math.sin(Math.PI * (0.16 + up * 0.76)) * (0.45 + rand() * 0.6);
+      const p = [X(x) + Math.cos(a) * out, y + h * (0.46 + up * 0.48), z + Math.sin(a) * out];
+      if (!cheap && i % 5 === 1) b.bar(T, 'treeBark', [X(x), y + h * 0.42, z], p, 0.07, NO_SHADOW);
+      const size = h * (cheap ? 0.36 : 0.23 + rand() * 0.08);
+      at.push(new THREE.Matrix4().compose(new THREE.Vector3(...p), new THREE.Quaternion().setFromEuler(new THREE.Euler((rand() - 0.5) * 0.5, rand() * 6.28, (rand() - 0.5) * 0.5)), new THREE.Vector3(size, size, size)));
+      tint.set(LEAVES[(tone + (rand() < 0.25 ? 1 : 0)) % LEAVES.length]).multiplyScalar(0.72 + up * 0.35);
+      colors.push(tint.r, tint.g, tint.b);
+    }
+  };
+  const plant = () => {
+    for (const [home, { at, colors, shade }] of crowns) {
+      const mesh = new THREE.InstancedMesh(createFoliageClusterGeometry(), leafCard, at.length);
+      mesh.name = 'l10-leaves';
+      at.forEach((m, i) => mesh.setMatrixAt(i, m));
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(Float32Array.from(colors), 3);
+      mesh.layers.set(T);
+      mesh.castShadow = shade;
+      mesh.receiveShadow = true;
+      mesh.computeBoundingSphere();
+      home.add(mesh);
     }
   };
   const lampPost = (b, x, y, z) => {
@@ -101,7 +127,7 @@ export function createParkside({ builders, groups, far, farGroup, boards, rand, 
       for (let n = 0; n < Math.round((r.x1 - r.x0) * 0.9); n++) {
         const [x, z] = [r.x0 + rand() * (r.x1 - r.x0 - 0.3), -r.half + rand() * (r.half * 2 - 0.3)];
         if (r.id === 'tier1' && x > PIT.x0 - 1 && x < PIT.x1 + 1) continue;
-        vis(T, LEAVES[n % 3], X(x), r.y + 0.014, z, X(x + 0.13), r.y + 0.024, z + 0.1, GHOST);
+        vis(T, FALLEN[n % 3], X(x), r.y + 0.014, z, X(x + 0.13), r.y + 0.024, z + 0.1, GHOST);
       }
     }
   }
@@ -188,5 +214,6 @@ export function createParkside({ builders, groups, far, farGroup, boards, rand, 
     }
     farGroup.name = 'l10-far';
   }
+  plant();
   return { cacheSpots };
 }

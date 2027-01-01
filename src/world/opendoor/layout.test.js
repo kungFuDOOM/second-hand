@@ -90,3 +90,11 @@ test('the door rules: held, slipped, caught, shut, let go, and run dry', () => {
   run(0.1, true);
   assert.equal(log.at(-1), 'deadClick');
 });
+
+test('soldiers are what the enemy pool can build: a body it has, and a place for each era they can cross to', () => {
+  const bodies = ['asf', 'voss', 'watch', 'salvage', 'holt']; // SOLDIER_VARIANTS; the Colonel's looks come with his role
+  for (const s of Object.values(ENEMY_SPECS).flat()) {
+    assert.ok(bodies.includes(s.variant), `${s.id}: ${s.variant}`);
+    if (s.crossBounds) assert.ok([0, 1].every((era) => Number.isFinite(s.crossBounds[era].minX)), s.id);
+  }
+});

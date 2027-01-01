@@ -614,6 +614,7 @@ export function createOpendoorMission({
         fight.start({ phase: 'two', broken: saved?.broken ?? 0 });
         garrick.enter();
         garrick.overload();
+        radio.say('l10_garrick_both', { delay: 0.5 });
       }
     } else if (is('last_family')) {
       level.setCrowd?.('last', true);
@@ -791,6 +792,7 @@ export function createOpendoorMission({
     if (seam === 0) people.drop('colonel');
   }
   function updateClick(dt) {
+    if (rules) setEra(THEN); // there a quick press is kept and crosses a moment later
     sound?.set?.({ grind: 0, hum: 0, wind: 1, feet: 0 });
     sound?.tick?.(dt);
     tickSeam(dt);
@@ -889,7 +891,7 @@ export function createOpendoorMission({
       else beginHeld(); // the door stays open from one step to the next
     } else becomeQuiet({ load: rebuild, soft });
     if (rebuild) followDown();
-    if (!fromCheckpoint && id !== 'dead_click') checkpoint();
+    if (!fromCheckpoint) checkpoint(); // the last step as well: what he let go of stays let go
     const c = CALLOUTS[id];
     if (c?.banner) hud?.banner?.(c.banner[0], c.banner[1]);
     for (const [line, delay] of c?.radio ?? []) radio.say(line, { delay, ...(line === 'l10_hart_pa' ? { at: LOUDSPEAKER } : {}) });

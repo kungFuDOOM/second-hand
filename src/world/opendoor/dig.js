@@ -19,7 +19,7 @@ export function createDig({ builders, groups, boards, rand, pools }) {
     const b = builders[i];
     const { vis, bar, cyl, pipeX } = b;
     const tier = r.half === 9;
-    const foot = r.y1 - 0.3;
+    const foot = r.id === 'tier1' ? PIT.floor - 0.3 : r.y1 - 0.3; // beside the cut they go on down
     const roof = r.y + r.top;
     const [x0, x1] = [X(r.x0), X(r.x1)];
     const south = tier ? GALLERY.z1 : r.half;
@@ -49,6 +49,11 @@ export function createDig({ builders, groups, boards, rand, pools }) {
       for (let x = r.x0 + 4; x < r.x1; x += 8) vis(N, 'blockWall', X(x - 0.35), roof - 0.55, -r.half, X(x + 0.35), roof, south, { ...FLAT, ...BIG });
     }
 
+    // Where the next roof is lower, the step in it.
+    const next = ROOMS[i + 1];
+    if (next && r.id !== 'chamber' && next.y + next.top < roof) vis(N, 'blockWall', x1 - 0.4, next.y + next.top, -r.half - 0.9, x1, roof, south + 0.9, { ...FLAT, ...BIG });
+    if (i === 0) vis(N, 'blockWall', x0 - 0.8, r.y, -r.half - 0.9, x0, roof, south + 0.9, { ...BIG, castShadow: false });
+
     // Floors and stairs.
     if (r.stair) {
       const run = (r.x1 - r.x0) / STEPS_PER_STAIR;
@@ -71,6 +76,8 @@ export function createDig({ builders, groups, boards, rand, pools }) {
       vis(N, 'commons', X(r.x0), 11.6, r.half, X(r.x1), 12, south, { castShadow: false, boxUvScale: 0.26 });
       // The tier below, where the floor went: slabs on their edges in the dark.
       vis(N, 'blockDark', X(PIT.x0 - 2), PIT.floor - 0.3, -r.half, X(PIT.x1 + 2), PIT.floor, r.half, { ...FLAT, ...BIG });
+      for (const [a, c] of [[PIT.x0 - 0.9, PIT.x0 - 0.1], [PIT.x1 + 0.1, PIT.x1 + 0.9]]) vis(N, 'blockWall', X(a), PIT.floor, -r.half, X(c), 11.5, r.half, { ...FLAT, ...BIG });
+      vis(N, 'blockWall', X(PIT.x0 - 0.9), PIT.floor, r.half + 0.02, X(PIT.x1 + 0.9), 11.62, r.half + 0.2, { ...FLAT, ...BIG });
       for (let n = 0; n < 16; n++) {
         const x = PIT.x0 + 1 + rand() * (PIT.x1 - PIT.x0 - 2);
         b.batcher.addBox(N, n % 3 ? 'blockWall' : 'commons', X(x), PIT.floor + 0.5, -7.5 + rand() * 15, 2 + rand() * 2.4, 0.4, 2 + rand() * 2, { rot: [(rand() - 0.5) * 0.9, rand() * 3, (rand() - 0.5) * 0.9], boxUvScale: 0.3 });
@@ -211,10 +218,10 @@ export function createDig({ builders, groups, boards, rand, pools }) {
     builders[i].vis(N, 'trayPaint', c.x - 0.55, c.y, c.z - 0.28 + s * 0.3, c.x + 0.55, c.y + 1.5, c.z + 0.28 + s * 0.3, { bevel: 0.03, boxUvScale: 0.6 });
     cacheSpots.push({ id: c.id, layer: N, group: groups[i], at: [c.x, c.y + 1.56, c.z + s * 0.1] });
   }
-  boards.add(groups[0], ['BLOCK 17 RESIDENTS', 'RETURN TO YOUR FLOOR'], 4.4, X(22), 16.6, -12.4, 0, WARN);
+  boards.add(groups[0], ['BLOCK 17 RESIDENTS', 'RETURN TO YOUR FLOOR'], 4.2, X(20), 16.6, -12.4, 0, WARN);
   boards.add(groups[0], ['DIG NINE', 'THREE TIERS DOWN'], 3.2, X(49.9), 17, 0, -Math.PI / 2, DARK);
-  boards.add(groups[1], ['TIER MINUS 4', 'FLOOR LOAD: NONE'], 3.4, X(57), 15, -8.9, 0, WARN);
-  boards.add(groups[3], ['FOURTH COMPANY', 'GUN LANDING'], 3.4, X(146), 11.4, -8.9, 0, DARK);
-  boards.add(groups[5], ['STORM DRAINS', 'KEEP GRATES CLEAR'], 3.4, X(234), 7.2, -8.9, 0, DARK);
+  boards.add(groups[1], ['TIER MINUS 4', 'FLOOR LOAD: NONE'], 3.4, X(55), 15, -8.9, 0, WARN);
+  boards.add(groups[3], ['FOURTH COMPANY', 'GUN LANDING'], 3.4, X(148), 11.4, -8.9, 0, DARK);
+  boards.add(groups[5], ['STORM DRAINS', 'KEEP GRATES CLEAR'], 3.4, X(236), 7.2, -8.9, 0, DARK);
   return { cacheSpots };
 }

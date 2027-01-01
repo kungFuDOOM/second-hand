@@ -21,7 +21,7 @@ const armored = { armored: true };
 const marksman = { role: 'marksman' };
 /** The 2411 half of a pair: a coil on his back, and no crossing. Free troopers cross inside their place. */
 const pair = (id, x, z, place) => [man(`${id}-now`, NOW, x, z, place, armored), man(`${id}-then`, THEN, x + 0.5, z + 1.1, place, { tether: true })];
-const crosser = (id, timeline, x, z, place) => man(id, timeline, x, z, place, { tether: true, crossBounds: PLACES[place] });
+const crosser = (id, timeline, x, z, place) => man(id, timeline, x, z, place, { tether: true, crossBounds: [PLACES[place], PLACES[place]] });
 
 export const GROUPS = freeze({
   landingA: 'l10-landing-a', landingB: 'l10-landing-b', drainA: 'l10-drain-a', drainB: 'l10-drain-b', drainC: 'l10-drain-c',
@@ -41,7 +41,7 @@ export const ENEMY_SPECS = freeze({
   [GROUPS.lineB]: freeze([man('l4', THEN, 417, -11, 'north'), man('l5', NOW, 422, 11, 'south'), man('l6', NOW, 436, -11.6, 'north', armored)]),
   [GROUPS.lineC]: freeze([man('l7', NOW, 381, -11, 'north', armored), man('l8', THEN, 385, 11, 'south', armored), man('l9', THEN, 441, 11.6, 'south'), man('l10', NOW, 436, -11.6, 'north')]),
   [GROUPS.duel]: freeze([man('d1', NOW, 436, -11.6, 'north'), man('d2', THEN, 441, 11.6, 'south')]),
-  [GROUPS.garrick]: freeze(GARRICK_IDS.map((id, era) => freeze({ id, variant: 'garrick', role: GARRICK_ROLE, timeline: era, x: X(414), y: 0, z: -2.4, yaw: WEST_YAW, bounds: PLACES.duel, coverInBounds: false, health: 100000 }))),
+  [GROUPS.garrick]: freeze(GARRICK_IDS.map((id, era) => freeze({ id, variant: 'asf', role: GARRICK_ROLE, timeline: era, x: X(414), y: 0, z: -2.4, yaw: WEST_YAW, bounds: PLACES.duel, coverInBounds: false, health: 100000 }))),
   [GROUPS.rifles]: freeze([man('r1', NOW, 348, -3, 'path'), man('r2', NOW, 348, 0, 'path'), man('r3', THEN, 350, 3, 'path'), man('r4', NOW, 352, -1.5, 'path', armored), man('r5', THEN, 346, 1.5, 'path'), man('r6', NOW, 346, 4, 'path')]),
 });
 /** Which two are joined: [[2650 id, 2411 id], ...] by group. */

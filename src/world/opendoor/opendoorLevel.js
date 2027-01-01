@@ -14,6 +14,7 @@ import { createPalisadeProp } from '../../viewmodel/weapons/palisade.js';
 import { DUSK_KEY, OPENDOOR_AIR, OPENDOOR_FOG, OPENDOOR_FOG_LOOK, OPENDOOR_POST_LOOK } from '../../render/opendoorLights.js';
 import { GHOST, N, NO_SHADOW, T, createBuilder } from '../transit/build.js';
 import { createBoards } from '../transit/screens.js';
+import { createFoliageClusterGeometry } from '../levelMerrow.js';
 import { createDig } from './dig.js';
 import { createParkside } from './park.js';
 import {
@@ -111,6 +112,7 @@ export function buildOpendoorLevel({ scene, kit, camera, lighting = null, qualit
   const mats = { ...kit.materials, ...palette.own };
   const mine = {
     grass: mats.stucco.clone(), hedge: mats.stucco.clone(),
+    dark: new THREE.MeshStandardMaterial({ color: '#0d0a07', roughness: 1, metalness: 0, envMapIntensity: 0 }),
     riverDusk: new THREE.MeshStandardMaterial({ color: '#4c4650', roughness: 0.16, metalness: 0.5, envMapIntensity: 1.5 }),
   };
   mine.grass.color.set('#6a6a34');
@@ -132,7 +134,7 @@ export function buildOpendoorLevel({ scene, kit, camera, lighting = null, qualit
   const boardsNow = createBoards(N, { glow: 0.42 });
   const boardsThen = createBoards(T, { glow: 0.12 });
   const pools = { now: [], then: [] };
-  const park = createParkside({ builders: roomsThen.map((r) => r.builder), groups: roomsThen.map((r) => r.group), far, farGroup, boards: boardsThen, rand, pools: pools.then });
+  const park = createParkside({ builders: roomsThen.map((r) => r.builder), groups: roomsThen.map((r) => r.group), far, farGroup, boards: boardsThen, rand, pools: pools.then, leafCard: mats.foliageCard });
   const dig = createDig({ builders: roomsNow.map((r) => r.builder), groups: roomsNow.map((r) => r.group), boards: boardsNow, rand, pools: pools.now });
   for (const r of [...roomsThen, ...roomsNow]) r.builder.flush(r.group);
   far.flush(farGroup);
@@ -147,6 +149,13 @@ export function buildOpendoorLevel({ scene, kit, camera, lighting = null, qualit
     b.flush(g);
     return g;
   };
+  // Behind everything in 2650: the dark of the dig, so that no gap and no far room shows a sky. Its faces look inwards.
+  const dark = new THREE.Mesh(new THREE.BoxGeometry(LENGTH + 8, 50, 44).scale(-1, 1, 1), mine.dark);
+  dark.name = 'l10-dark';
+  dark.position.set(X(LENGTH / 2), 9, 0);
+  dark.layers.set(N);
+  dark.userData.skipAO = true;
+  root.add(dark);
   const both = new THREE.Group();
   both.name = 'l10-moving';
   root.add(both);
@@ -212,8 +221,12 @@ export function buildOpendoorLevel({ scene, kit, camera, lighting = null, qualit
   const slabs = createDrift(slabGeo, mats.blockWall, scatter(Math.round(90 * many), (i) => ({
     at: [X(352 + rand() * 112), 2.2 + rand() * 9, sideOf(i) * (7.4 + rand() * 7.6)], rot: [(rand() - 0.5) * 0.5, rand() * 0.6, (rand() - 0.5) * 0.4], size: [3 + rand() * 5, 0.35 + rand() * 0.3, 2 + rand() * 3], late: 0.15 + rand() * 0.85,
   })), [LAYER_NOW, LAYER_THEN], drift, 'l10-drift-slabs');
-  const crown = mergeGeometries([[0, 0, 0, 1], [0.8, -0.2, 0.3, 0.75], [-0.7, -0.1, -0.4, 0.8], [0.1, 0.7, 0.2, 0.7], [-0.1, 0.1, 0.9, 0.65]].map(([x, y, z, r]) => new THREE.IcosahedronGeometry(r, 1).translate(x, y, z)));
-  const crowns = createDrift(crown, mats.leafGold, scatter(Math.round(44 * many), (i) => ({
+  const crown = mergeGeometries(Array.from({ length: 12 }, (_, i) => createFoliageClusterGeometry().scale(1.5, 1.5, 1.5).rotateY(i * 2.1).translate(Math.cos(i * 2.4) * (0.5 + (i % 3) * 0.2), -0.7 + i * 0.13, Math.sin(i * 2.4) * (0.5 + (i % 3) * 0.2))));
+  mine.leafDrift = mats.foliageCard.clone();
+  mine.leafDrift.onBeforeCompile = mats.foliageCard.onBeforeCompile;
+  mine.leafDrift.customProgramCacheKey = mats.foliageCard.customProgramCacheKey;
+  mine.leafDrift.color.set('#c98a2a');
+  const crowns = createDrift(crown, mine.leafDrift, scatter(Math.round(44 * many), (i) => ({
     at: [X(338 + rand() * 126), 4.5 + rand() * 6, sideOf(i) * (6.6 + rand() * 7)], rot: [0, rand() * 6, 0], size: [1.6 + rand(), 1.3 + rand() * 0.8, 1.6 + rand()], late: 0.2 + rand() * 0.8,
   })), [LAYER_NOW, LAYER_THEN], drift, 'l10-drift-crowns');
   // The edges: what the path has been torn through. They close in when he slips.
