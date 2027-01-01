@@ -52,8 +52,9 @@ function partMap(donor) {
 
 const cellReader = (cells) => (u, v) => cells[Math.min(MAP_SIZE - 1, Math.floor(v * MAP_SIZE)) * MAP_SIZE + Math.min(MAP_SIZE - 1, Math.floor(u * 2 * MAP_SIZE))];
 
+const BODY = PARTS.indexOf('body');
 const labelled = new WeakMap();
-/** Which garment each triangle of a donor belongs to, as an index into PARTS, -1 for a crumb. Worked out once per mesh. */
+/** Which garment each triangle of a donor belongs to, as an index into PARTS, -1 for a crumb on the body. Worked out once per mesh. */
 function labelsOf(geometry, group0, cells, isLow) {
   if (labelled.has(geometry)) return labelled.get(geometry);
   const { index } = geometry;
@@ -87,7 +88,9 @@ function labelsOf(geometry, group0, cells, isLow) {
   const winner = new Map([...votes].map(([key, v]) => [key, [...v].sort((p, q) => q[1] - p[1])[0]]));
   const partOf = (tri) => {
     const part = isLow ? first.get(tri[0] * 1e6 + tri[1]) : winner.get(find(tri[0]))[0];
-    return isLow && winner.get(find(tri[0]) * 32 + part)[1] < 5 ? -1 : part;
+    const piece = find(tri[0]) * 32;
+    if (!isLow || winner.get(piece + part)[1] >= 5) return part;
+    return (winner.get(piece + BODY)?.[1] ?? 0) >= 40 ? -1 : 0;
   };
   labelled.set(geometry, partOf);
   return partOf;
@@ -327,7 +330,7 @@ const profileOf = ({ wear = 0.25, dirt = 0.2, rim = 0.2 } = {}) => ({
 
 /**
  * spec: { body, face: { donor, ... } (face.js), wear: { part: '#colour' }, shape(p, part), gear(api), profile }.
- * `faceSize` is the width of the painted face map. `textures` takes the maps from the other tier.
+ * `faceSize` is the width of the painted face map. `textures` takes the colours from the other tier.
  */
 export function buildPerson(asset, tier, spec, { textures = tier, faceSize = textures === 'Low' ? 512 : 1024 } = {}) {
   const set = asset.tiers[tier];
@@ -348,8 +351,9 @@ export function buildPerson(asset, tier, spec, { textures = tier, faceSize = tex
   const label = (tri) => {
     const part = partOf(tri);
     const name = part < 0 ? null : wears[part];
-    const hand = Math.abs(position.getX(tri[0])) * scale > (spec.gloveFrom ?? 0.556);
-    return hand && (name === 'body' || part < 0) ? 'hands' : name; // fingertips are crumbs too
+    const x = Math.abs(position.getX(tri[0])) * scale;
+    // Fingertips are crumbs too.
+    return (name === 'body' && x > (spec.gloveFrom ?? 0.556)) || (part < 0 && x > 0.62) ? 'hands' : name;
   };
   // What each garment looks like in the atlas on average, so that a dye comes out as the colour asked for.
   const read = readAtlas(donorSkin.map);
@@ -439,9 +443,16 @@ export function buildPerson(asset, tier, spec, { textures = tier, faceSize = tex
   const profile = profileOf(spec.profile);
   const eyes = eyeCentre(out);
   const painted = paintFace(headSkin[0].map, head.geometry, scale, spec.face, faceSize);
+  // A normal map only fits the mesh it was baked for.
+  const fitted = (skin, name) => {
+    if (textures === tier) return skin;
+    const own = skin.clone();
+    own.normalMap = [set[name].material].flat()[0].normalMap;
+    return own;
+  };
   const material = [
-    dressMaterial(donorSkin, lowSkin, { ...spec.profile, profile }, scale),
-    faceMaterial(headSkin[0], lowSkin, { ...spec.face, profile: { ...profile, surface: { ...profile.surface, dirt: 0, wear: 0 } } }, scale, painted, eyes),
+    dressMaterial(fitted(donorSkin, spec.body), lowSkin, { ...spec.profile, profile }, scale),
+    faceMaterial(fitted(headSkin[0], spec.face.donor), lowSkin, { ...spec.face, profile: { ...profile, surface: { ...profile.surface, dirt: 0, wear: 0 } } }, scale, painted, eyes),
   ];
   if (headGroups[1]) material.push(headSkin[1]); // the film over the eyes is everybody's
   return {

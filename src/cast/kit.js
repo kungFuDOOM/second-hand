@@ -5,8 +5,9 @@ import { findSoldierMesh } from '../combat/soldierModel.js';
 import { buildPerson } from './build.js';
 import { PEOPLE } from './people.js';
 import { CROWD_LOOKS } from './crowdLooks.js';
+import { createCrowd } from './crowd.js';
 
-export { createCrowd } from './crowd.js';
+export { createCrowd };
 
 const pause = () => new Promise((done) => setTimeout(done, 0));
 
@@ -23,15 +24,18 @@ export function dress(root, body) {
 export function createStudio({ asset, scene }) {
   const made = new Map(); // `${name}/${tier}` -> body, or a list of them for a crowd
   let warm = null;
+  let warmCrowd = null; // stays as long as the crowd's bodies: its shaders go with its last material
 
   const lists = (entry) => (Array.isArray(entry) ? entry : [entry]);
+
+  const hasCrowd = () => [...made.keys()].some((key) => key.startsWith('crowd-'));
 
   async function make(name, tier) {
     if (!name.startsWith('crowd-')) {
       const spec = PEOPLE[name];
       return Object.assign(buildPerson(asset, tier, spec), { height: spec.height });
     }
-    // Crowds always wear the light meshes, in the textures that are on the card already.
+    // Crowds always wear the light meshes, in the colours that are on the card already.
     const list = [];
     for (const spec of CROWD_LOOKS[name.slice(6)]) {
       list.push(Object.assign(buildPerson(asset, 'Low', spec, { textures: tier, faceSize: 256 }), { height: spec.height, look: spec }));
@@ -63,6 +67,9 @@ export function createStudio({ asset, scene }) {
         lists(entry).forEach((b) => b.dispose());
         made.delete(key);
       }
+      if (hasCrowd()) return;
+      warmCrowd?.dispose();
+      warmCrowd = null;
     },
     /** Draws every body once, wherever the camera is, so that nothing compiles or uploads in play. */
     setWarmupVisible(on) {
@@ -91,6 +98,12 @@ export function createStudio({ asset, scene }) {
       }
       pattern.removeFromParent();
       warm.add(rig);
+      if (hasCrowd()) {
+        // The figures in the distance have shaders of their own.
+        warmCrowd ??= createCrowd({ places: [{ x: 0, y: 0, z: 0 }], near: 0 });
+        warmCrowd.mesh.traverse((o) => o.layers.set(0));
+        warm.add(warmCrowd.mesh);
+      }
       scene.add(warm);
       warm.updateMatrixWorld(true);
     },

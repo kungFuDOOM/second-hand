@@ -361,7 +361,7 @@ const SECTIONS = {
     });
     check(t.state.near === 24 && t.state.shown === 150, 'the nearest 24 have skinned bodies', t.state);
     console.log(`      a tick of 150 passers-by with 24 bodies: ${t.median.toFixed(2)} ms here`);
-    load('2411 crowd', await look(page, 0, [0, 1.65, 9.5], [-0.4, 1.15, -6], 52, 0.2));
+    load('2411 crowd', await look(page, 0, [3.2, 1.75, 9.5], [-1.4, 1.1, -6], 52, 0.2));
     await picture(page, 'c-crowd-then.png');
     await samePrograms(page, programs, 'crowd in 2411: no new shader program', check);
 
@@ -403,7 +403,7 @@ const SECTIONS = {
       c.setPlayer({ x: s.X, y: 0, z: 8 });
       for (let i = 0; i < 60; i++) s.ctx.cast.tick(1 / 30);
     }, shape({ ...WALK, count: 200 }));
-    const low = await look(phone.page, 0, [0, 1.65, 9.5], [-0.4, 1.15, -6], 46, 0.2);
+    const low = await look(phone.page, 0, [3.2, 1.75, 9.5], [-1.4, 1.1, -6], 46, 0.2);
     load('Low', low);
     check(low.calls < 500 && low.triangles < 8e5, 'the crowd is inside the Low budget', { calls: low.calls, triangles: low.triangles });
     await picture(phone.page, 'c-crowd-low.png');
