@@ -1,106 +1,83 @@
 /**
- * Level 11 stub: a small lit room with a floor in both eras and an exit that shows the end card.
- * World origin x = 7900. Hands empty.
+ * Level 11, THREE DAYS: everything of it, loaded when the mission is picked and gone when another one is.
+ * The world is world/threedays, the mission mission/threedays.js, the scenes cinematics/threedaysScenes.js.
  */
-import * as THREE from 'three';
-import { CollisionWorld } from '../world/collision.js';
-import { LAYER_NOW, LAYER_THEN } from '../world/layers.js';
+import { THREEDAYS_SCENES } from '../cinematics/threedaysScenes.js';
+import { THREEDAYS_VOICE_IDS } from '../mission/threedaysLines.js';
+import { THREEDAYS_LIGHTS } from '../render/threedaysLights.js';
+import { ORIGIN_X, SPAWNS, THREEDAYS_ZONES, threedaysZoneFor } from '../world/threedays/layout.js';
 
-export const ORIGIN_X = 7900;
-const ZONES = Object.freeze(['l11-room']);
+export { ORIGIN_X };
 
-function roomLights() {
-  const points = [
-    { position: [ORIGIN_X + 4, 2.6, 0], color: '#ffd8a0', intensity: 10, distance: 14, decay: 2 },
-    { position: [ORIGIN_X + 10, 2.6, 0], color: '#cfe8ff', intensity: 8, distance: 12, decay: 2 },
-    { position: [ORIGIN_X + 4, 2.6, -4], color: '#ffe0b0', intensity: 6, distance: 10, decay: 2 },
-    { position: [ORIGIN_X + 10, 2.6, 4], color: '#d0f0ff', intensity: 6, distance: 10, decay: 2 },
-  ];
-  const zone = { indoor: true, keyIntensity: 1.4, hemiIntensity: 0.55, envIntensity: 0.4, fogDensity: 0.012, points };
-  return { now: { 'l11-room': zone }, then: { 'l11-room': { ...zone, keyIntensity: 1.8 } }, air: 'open' };
-}
-
-function addBox(root, world, layer, mat, x0, y0, z0, x1, y1, z1, tag = 'solid') {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0)), mat);
-  mesh.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-  mesh.layers.set(layer);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  root.add(mesh);
-  world.addBox(x0, y0, z0, x1, y1, z1, { tag });
+/**
+ * The last card counts time and clicks. The card is shared and always shows four numbers, so the two that mean nothing
+ * here are put away while it is up, and come back before anybody else uses it.
+ */
+function createLastCard() {
+  const stat = (key) => document.querySelector(`#end-card [data-k="${key}"]`)?.parentElement ?? null;
+  const say = (el, text) => el && (el.textContent = text);
+  const rename = (clicks) => {
+    say(stat('shifts')?.querySelector('span'), clicks ? 'Clicks' : 'Shifts');
+    say(document.querySelector('#end-card .ec-sub'), clicks ? '12 October 2411' : 'Shift complete');
+    for (const key of ['kills', 'deaths']) if (stat(key)) stat(key).hidden = clicks;
+    const grid = document.querySelector('#end-card .ec-stats');
+    if (grid) grid.style.gridTemplateColumns = clicks ? 'repeat(2, minmax(96px, 1fr))' : '';
+  };
+  return { show: () => rename(true), restore: () => rename(false) };
 }
 
 export default {
   id: 'threedays',
-  scenes: {},
-  zones: ZONES,
-  zoneFor() {
-    return 'l11-room';
-  },
-  lights: roomLights(),
+  scenes: THREEDAYS_SCENES,
+  zones: THREEDAYS_ZONES,
+  zoneFor: (x, _y, z) => threedaysZoneFor(x, z),
+  lights: { now: THREEDAYS_LIGHTS, then: THREEDAYS_LIGHTS, air: 'open' },
   character: 'holt',
   loadout: () => [],
-  endings: { 'l11-outro': { step: 'exit', scene: null, at: [ORIGIN_X + 12, 0, 0] } },
+  voices: THREEDAYS_VOICE_IDS,
+  endings: { 'l11-outro': { step: 'ending', scene: null, at: [SPAWNS.ending.x, 0, SPAWNS.ending.z] } },
   async build(ctx) {
-    const { scene, progress, yieldFrame } = ctx;
-    progress?.(0.4, 'Opening the room...');
+    const { scene, vmScene, kit, settings, deps, cine, shiftModes, cast, viewmodel, audio, progress, yieldFrame } = ctx;
+    progress?.(0.34, 'Opening the park gate...');
     await yieldFrame?.();
-    const root = new THREE.Group();
-    root.name = 'pack-threedays';
-    const then = new CollisionWorld('threedays-then');
-    const now = new CollisionWorld('threedays-now');
-    const thenMat = new THREE.MeshStandardMaterial({ color: '#8a6a42', roughness: 0.78, metalness: 0.08 });
-    const nowMat = new THREE.MeshStandardMaterial({ color: '#5a6168', roughness: 0.7, metalness: 0.18 });
-    const x0 = ORIGIN_X;
-    const x1 = ORIGIN_X + 16;
-    for (const [world, layer, mat] of [[then, LAYER_THEN, thenMat], [now, LAYER_NOW, nowMat]]) {
-      addBox(root, world, layer, mat, x0, -0.3, -6, x1, 0, 6, 'floor');
-      addBox(root, world, layer, mat, x0, 0, -6.3, x1, 3.2, -6, 'wall');
-      addBox(root, world, layer, mat, x0, 0, 6, x1, 3.2, 6.3, 'wall');
-      addBox(root, world, layer, mat, x0 - 0.3, 0, -6, x0, 3.2, 6, 'wall');
-      addBox(root, world, layer, mat, x1, 0, -6, x1 + 0.3, 3.2, 6, 'wall');
-    }
-    scene.add(root);
-    const spawn = { x: ORIGIN_X + 3, y: 0, z: 0, yaw: -Math.PI / 2, pitch: 0 };
-    const exit = { x: ORIGIN_X + 13.2, z: 0 };
-    const level = {
-      id: 'threedays', root, collision: { then, now }, spawn,
-      bounds: { minX: x0, maxX: x1, minZ: -6, maxZ: 6, lidY: 3.2 }, fogVolumes: [],
-      setVisible(on) { root.visible = Boolean(on); },
-      setQuality() {}, setWarmupVisible() {}, tick() {},
-      dispose() {
-        scene.remove(root);
-        thenMat.dispose();
-        nowMat.dispose();
-        root.traverse((o) => o.geometry?.dispose?.());
-      },
+    const [{ buildThreedaysLevel }, { createThreedaysMission }, { createThreedaysAudio }, { createThreedaysFx }, { setBeaconOpen }] = await Promise.all([
+      import('../world/threedays/threedaysLevel.js'), import('../mission/threedays.js'), import('../fx/threedaysAudio.js'), import('../fx/threedaysFx.js'), import('../viewmodel/weapons/beacon.js'),
+      cast?.prepare?.(['ines', 'nell', 'sato', 'brandt'], { crowd: 'then' }),
+      viewmodel?.loadWeapon?.('beacon'), // given to him on the barrier: built and warmed now
+    ]);
+    progress?.(0.44, 'Laying out Merrow...');
+    await yieldFrame?.();
+    const level = buildThreedaysLevel({ scene, kit, cast, quality: settings?.quality ?? 'High' });
+    const flareFx = createThreedaysFx({ scene, settings });
+    flareFx.setQuality(settings?.quality ?? 'High');
+    const sound = createThreedaysAudio({ audio });
+    const setLowered = (k) => {
+      if (vmScene) vmScene.position.y = -0.16 * k;
     };
-    let active = false;
-    let ended = false;
-    const mission = {
-      get isActive() { return active; },
-      get state() { return { missionId: 'threedays', stepId: ended ? 'exit' : 'room', stepIndex: ended ? 1 : 0 }; },
-      getState() { return this.state; },
-      start() { active = true; ended = false; ctx.hud?.setObjective?.('Walk to the far door'); ctx.deps.lighting?.setZone?.('l11-room'); return this.state; },
-      stop() { active = false; return this.state; },
-      skipTo() { return { ok: true, state: this.state }; },
-      handleRespawn() { return false; },
-      clearCheckpoint() {},
-      tick(_dt, cmd) {
-        if (!active || ended || !cmd) return;
-        const p = ctx.deps.player.pos;
-        if (Math.hypot(p.x - exit.x, p.z - exit.z) < 1.4) {
-          ended = true;
-          ctx.deps.onComplete?.({ seconds: 1, kills: 0, shifts: 0, deaths: 0 });
-        }
-      },
-      dispose() { active = false; },
-    };
+    const mission = createThreedaysMission({ ...deps, level, cutscenes: cine, shiftModes, cast, viewmodel, sound, flareFx, setBeaconOpen, setLowered, settings, card: createLastCard() });
     return {
-      level, mission,
-      setVisible: (on) => level.setVisible(on),
-      setTimeline() {}, setQuality() {}, setWarmupVisible() {},
-      dispose() { mission.dispose(); level.dispose(); },
+      level,
+      mission,
+      setVisible(on) {
+        level.setVisible(on);
+        if (!on) flareFx.clear();
+      },
+      setTimeline() {},
+      setQuality(tier) {
+        level.setQuality(tier);
+        flareFx.setQuality(tier);
+      },
+      setWarmupVisible(on, camera) {
+        level.setWarmupVisible(on);
+        flareFx.setWarmupVisible(on, camera);
+      },
+      dispose() {
+        mission.dispose();
+        sound.dispose();
+        flareFx.dispose();
+        level.dispose();
+        setLowered(0);
+      },
     };
   },
 };
