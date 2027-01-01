@@ -113,7 +113,8 @@ async function hundred() {
     });
     const after = await page.evaluate(() => {
       const { modes: m } = window.__eras;
-      for (const [mode, presses] of [['overlap', 40], ['tether', 40], ['door', 40], ['dead', 10]]) {
+      // The door gives one shift: pressed again this soon it is held on to, which is a press but no crossing.
+      for (const [mode, presses] of [['overlap', 55], ['tether', 55], ['door', 20], ['dead', 10]]) {
         m.setMode(mode, { canCommit: () => false });
         for (let i = 0; i < presses; i++) window.__round();
       }
