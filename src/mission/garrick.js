@@ -504,7 +504,7 @@ export function createGarrickMission({
     const spot = tether.home ?? start;
     // Half a metre in from where he left it, or the next step is over the edge again.
     const back = spot.x - 0.9;
-    const safe = level.collision.now.isSafeLanding(back, spot.y, spot.z, 0.38, 1.8, { maxFloorDrop: 0.1 }).ok;
+    const safe = level.collision.now.isSafeLanding(back, spot.y, spot.z, 0.38, 1.8, { maxFloorDrop: TETHER.level }).ok;
     player.teleport(safe ? back : spot.x, spot.y, spot.z, player.yaw, 0, getCollision ? getCollision() : null);
     player.vel?.set?.(0, 0, 0);
     cameraRig?.snap?.(player);

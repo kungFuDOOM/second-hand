@@ -4,7 +4,7 @@
  * The shared shift modes own this behaviour (shiftModes.setMode('tether')). While they only hold a plain tap shift, this
  * runs the clock instead; the first `tetherCross` they send says that they have it, and from then on this only listens.
  */
-export const TETHER = Object.freeze({ seconds: 4, warn: 1, reach: 3, ring: 0.3, drop: 0.6 });
+export const TETHER = Object.freeze({ seconds: 4, warn: 1, reach: 3, ring: 0.3, drop: 0.6, level: 0.35 });
 
 /** Free floor in 2650 for somebody at (x, y, z): there, or the nearest within reach, or null. */
 export function landingFor(world, { x, y, z }, { radius = 0.38, height = 1.8, bounds = null } = {}) {
@@ -92,7 +92,8 @@ export function createTether({ shift, shiftModes = null, player, getNow, bounds,
       if (!enabled) return;
       if (era === 1) {
         left = 0;
-        if (player.grounded !== false && landingFor(getNow(), player.pos, { ...body(), bounds }) && getNow().isSafeLanding(player.pos.x, player.pos.y, player.pos.z, 0.38, 1.8, { maxFloorDrop: 0.1 }).ok) {
+        // Collision looks down from 0.25 m above his feet, so `level` is floor at most 0.1 m under them.
+        if (player.grounded !== false && getNow().isSafeLanding(player.pos.x, player.pos.y, player.pos.z, 0.38, 1.8, { maxFloorDrop: TETHER.level }).ok) {
           Object.assign(home, { x: player.pos.x, y: player.pos.y, z: player.pos.z, known: true });
         }
         return;
