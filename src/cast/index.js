@@ -28,13 +28,13 @@ export function createCast({ enemies } = {}) {
     return studio;
   }
 
-  /** Builds people (and, with `crowd: 'then' | 'now'`, the near bodies of a crowd) for the mission being loaded. */
+  /** Builds people (and, with `crowd: 'then'`, 'now' or both in a list, the near bodies of a crowd) for the mission being loaded. */
   async function prepare(names = [], { crowd = null } = {}) {
-    for (const name of names) if (CAST_VARIANTS.includes(name)) wanted.add(name);
-    if (crowd) wanted.add(`crowd-${crowd}`);
+    const ask = [...names.filter((name) => CAST_VARIANTS.includes(name)), ...(crowd ? [crowd].flat().map((era) => `crowd-${era}`) : [])];
+    for (const name of ask) wanted.add(name);
     if (!(await open())) return;
     tier ??= getSoldierAsset().tiers.High ? 'High' : 'Low';
-    await studio.build([...wanted], tier);
+    await studio.build(ask, tier);
   }
 
   function dress(actor, name) {

@@ -179,7 +179,7 @@ function figureMaterial(uniforms) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec4 vCoat; varying vec4 vLegs; varying vec4 vSkin; varying float vPart;')
       .replace('#include <color_fragment>', `#include <color_fragment>
-        vec3 cHair = mix(vec3(0.012, 0.008, 0.006), vec3(0.42, 0.38, 0.34), vSkin.w);
+        vec3 cHair = mix(vec3(0.012, 0.008, 0.006), vec3(0.26, 0.24, 0.22), vSkin.w);
         diffuseColor.rgb = vPart < 0.5 ? vCoat.rgb : vPart < 1.5 ? vSkin.rgb : vPart < 2.5 ? cHair : vPart < 3.5 ? vLegs.rgb
           : vPart < 4.5 ? vec3(0.035, 0.024, 0.017) : vPart < 5.5 ? mix(vLegs.rgb, vec3(0.5, 0.22, 0.09), 0.55) : vec3(0.16, 0.13, 0.09);`);
   };

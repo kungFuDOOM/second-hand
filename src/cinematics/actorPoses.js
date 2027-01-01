@@ -7,7 +7,7 @@
  * hip [x, y, z]: between the hip joints. pelvis, chest, head [pitch, yaw, roll] in radians: pitch is
  * forward, yaw to his left. foot* { at, toe, knee }: sole joint, toe direction, the way the knee points.
  * handR { at, gun [yaw, pitch, roll], elbow }: the gun is part of the right hand. handL { at, dir, elbow }.
- * People with empty hands (src/cast) give handR a `dir` as well. `look` [x, y, z] is a point in the world that the
+ * People with empty hands (src/cast) give handR a `dir` as well, and `roll` turns a hand about it. `look` [x, y, z] is a point in the world that the
  * head and the eyes turn to, as far as a neck goes: posed('sitGround', { look }) in a cue, or poser.look(point).
  */
 import * as THREE from 'three';
@@ -101,38 +101,38 @@ export const ACTOR_POSES = Object.freeze({
   // On both feet, the weight a little on the left one, arms down.
   stand: pose({
     ...STAND, hip: [0.025, 0.92, 0], chest: [0.02, 0.03, 0], head: [0, 0, 0],
-    handR: { at: [-0.27, 0.83, 0.07], dir: [0.05, -1, 0.16], elbow: [-0.5, 0.1, -1] },
-    handL: { at: [0.29, 0.83, 0.05], dir: [-0.05, -1, 0.16], elbow: [0.5, 0.1, -1] },
+    handR: { at: [-0.27, 0.83, 0.07], dir: [0.05, -1, 0.16], elbow: [-0.5, 0.1, -1], roll: -1.3 },
+    handL: { at: [0.29, 0.83, 0.05], dir: [-0.05, -1, 0.16], elbow: [0.5, 0.1, -1], roll: 1.3 },
   }),
   // Down on the grass, knees up, forearms over them.
   sitGround: pose({
     hip: [0, 0.13, -0.12], pelvis: [-0.2, 0, 0], chest: [0.3, 0, 0], head: [0.06, 0, 0],
     footL: { at: [0.17, 0.04, 0.44], toe: [0.22, 0, 1], knee: [0.12, 1, 0.1] },
     footR: { at: [-0.15, 0.04, 0.5], toe: [-0.25, 0, 1], knee: [-0.14, 1, 0.1] },
-    handR: { at: [-0.06, 0.5, 0.4], dir: [0.5, -0.5, 0.6], elbow: [-1, -0.2, -0.1] },
-    handL: { at: [0.1, 0.47, 0.38], dir: [-0.6, -0.4, 0.6], elbow: [1, -0.2, -0.1] },
+    handR: { at: [-0.06, 0.5, 0.4], dir: [0.5, -0.5, 0.6], elbow: [-1, -0.2, -0.1], roll: -1.3 },
+    handL: { at: [0.1, 0.47, 0.38], dir: [-0.6, -0.4, 0.6], elbow: [1, -0.2, -0.1], roll: 1.3 },
   }),
   // On the right knee, both hands on the rim of a bucket in front (BUCKET).
   kneelBucket: pose({
     hip: [0, 0.5, -0.06], pelvis: [0.2, 0, 0], chest: [0.5, 0, 0], head: [0.42, 0, 0],
     footL: { at: [0.18, 0.04, 0.28], toe: [0.16, 0, 1], knee: [0.3, 0.4, 1] },
     footR: { at: [-0.13, 0.1, -0.5], toe: [0, -0.9, 0.35], knee: [-0.2, -0.6, 1] },
-    handR: { at: [-0.16, 0.43, 0.46], dir: [0.12, -0.75, 0.6], elbow: [-1, 0, -0.5] },
-    handL: { at: [0.16, 0.43, 0.46], dir: [-0.12, -0.75, 0.6], elbow: [1, 0, -0.5] },
+    handR: { at: [-0.16, 0.43, 0.46], dir: [0.12, -0.75, 0.6], elbow: [-1, 0, -0.5], roll: -1.3 },
+    handL: { at: [0.16, 0.43, 0.46], dir: [-0.12, -0.75, 0.6], elbow: [1, 0, -0.5], roll: 1.3 },
   }),
   // Forearms on a rail 1.05 m up and 0.42 m in front, weight on them, one foot back.
   leanRail: pose({
     hip: [0, 0.88, -0.13], pelvis: [0.2, 0, 0], chest: [0.42, 0, 0], head: [0.06, 0, 0],
     footL: { at: [0.13, 0.04, 0.06], toe: [0.2, 0, 1], knee: [0.12, 0, 1] },
     footR: { at: [-0.12, 0.05, -0.3], toe: [-0.2, -0.15, 1], knee: [-0.12, 0, 1] },
-    handR: { at: [-0.07, 1.12, 0.47], dir: [0.8, -0.25, 0.5], elbow: [-1, -0.5, -0.1] },
-    handL: { at: [0.09, 1.14, 0.49], dir: [-0.8, -0.3, 0.5], elbow: [1, -0.5, -0.1] },
+    handR: { at: [-0.07, 1.12, 0.47], dir: [0.8, -0.25, 0.5], elbow: [-1, -0.5, -0.1], roll: -1.3 },
+    handL: { at: [0.09, 1.14, 0.49], dir: [-0.8, -0.3, 0.5], elbow: [1, -0.5, -0.1], roll: 1.3 },
   }),
   // A sheaf of papers in both hands at reading height (PAPERS).
   holdPapers: pose({
     ...STAND, chest: [0.06, 0, 0], head: [0.3, 0, 0],
-    handR: { at: [-0.13, 1.1, 0.3], dir: [0.35, 0.25, 0.9], elbow: [-0.7, -0.8, -0.2] },
-    handL: { at: [0.13, 1.1, 0.3], dir: [-0.35, 0.25, 0.9], elbow: [0.7, -0.8, -0.2] },
+    handR: { at: [-0.13, 1.1, 0.3], dir: [0.35, 0.25, 0.9], elbow: [-0.7, -0.8, -0.2], roll: -0.01 },
+    handL: { at: [0.13, 1.1, 0.3], dir: [-0.35, 0.25, 0.9], elbow: [0.7, -0.8, -0.2], roll: 0.01 },
   }),
 });
 
@@ -303,6 +303,7 @@ export function createPoser(root) {
         lower.updateWorldMatrix(true, false);
         const e = lower.matrixWorld.elements;
         const out = V().set(e[8], e[9], e[10]).normalize().applyQuaternion(_r.copy(_root).invert());
+        if (hand.roll) out.applyAxisAngle(_d.fromArray(hand.dir).normalize(), hand.roll);
         orient(bones[`Wrist${s}`], basis(V().fromArray(hand.dir), out));
       }
     }

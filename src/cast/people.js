@@ -19,6 +19,9 @@ const smooth = (a, b, x) => {
 export const figure = ({ slim = 1, waist = 1, hip = 1, skirt = 1, bust = 1, stout = 0 } = {}) => (p, part) => {
   if (part === 'skirt' || part === 'edge') {
     if (p.y < 1) p.y = 1 - (1 - p.y) * skirt;
+    const hang = 0.15 * smooth(1, 0.78, p.y); // cut closer than an officer's coat
+    p.x *= 1 - hang;
+    p.z = 0.04 + (p.z - 0.04) * (1 - hang);
   }
   const side = Math.sign(p.x);
   const x = Math.abs(p.x);
