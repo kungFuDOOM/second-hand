@@ -25,6 +25,7 @@ export function createThreedaysMaterials(shared, timeUniform, { low = false } = 
     stuccoRose: borrow('paintedPlaster', 'l11-plaster', '#c7937a', 1.1, PLASTER),
     stuccoBlue: borrow('paintedPlaster', 'l11-plaster', '#9aaeb2', 1.1, PLASTER),
     stuccoWhite: borrow('paintedPlaster', 'l11-plaster', '#dcd8cb', 1.1, PLASTER),
+    deckStone: borrow('paintedPlaster', 'l11-plaster', '#77736a', 1.1, PLASTER),
     timber: borrow('warmWood', 'l11-planks', '#a5886b', 1.2, PLANKS),
     timberDark: borrow('warmWood', 'l11-planks', '#5e4a3a', 1.2, PLANKS),
     canvasRed: cloth('#a83826'),
@@ -34,6 +35,7 @@ export function createThreedaysMaterials(shared, timeUniform, { low = false } = 
     blanket: cloth('#6f7478'),
     blanketRust: cloth('#84533c'),
     enamelTin: flat('#d9dcd8', 0.35, { metalness: 0.2 }),
+    drumSteel: flat('#6a655c', 0.72, { metalness: 0.35 }),
     paperWhite: flat('#e9e3d2', 0.9),
     lampOn: flat('#fff0cc', 0.4, { emissive: '#ffbe66', emissiveIntensity: 0.25 }),
   };

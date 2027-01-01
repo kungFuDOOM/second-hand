@@ -5,7 +5,6 @@
  */
 import * as THREE from 'three';
 import { CollisionWorld } from '../collision.js';
-import { seededRandom } from '../scrubber/scrubberLevel.js';
 import { THREEDAYS_FOG_LOOK, THREEDAYS_POST_LOOK } from '../../render/threedaysLights.js';
 import { T, createBuilder } from '../transit/build.js';
 import { createBoards } from '../transit/screens.js';
@@ -23,6 +22,15 @@ const FOG_VOLUMES = Object.freeze([
   { x: X(432), y: 3.6, z: 7, r: 5, color: [0.5, 0.27, 0.1], strength: 0.2 },
   { x: X(454), y: 3.6, z: 7, r: 5, color: [0.5, 0.27, 0.1], strength: 0.2 },
 ]);
+
+/** The same numbers every time. Its own copy: the one in the scrubber level would bring that whole level along. */
+function seededRandom(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
 
 export function buildThreedaysLevel({ scene, kit, cast = null, quality = 'High' }) {
   const root = new THREE.Group();

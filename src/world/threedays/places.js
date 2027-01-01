@@ -320,7 +320,7 @@ export function createPlaces({ kit, mats, boards, groups, rand, root, builder })
     const { vis, bar, cyl, pipeX } = b;
     vis(T, 'setts', X(348), -0.5, -15.5, X(364), 0, 15.5, { castShadow: false, boxUvScale: 0.42 });
     vis(T, 'paleStone', X(348), -6, -15.6, X(364), -0.5, 15.6, { ...WALL, castShadow: false });
-    vis(T, 'paleStone', X(364), -0.5, -9.5, X(484), 0, 8.5, { castShadow: false, boxUvScale: 0.22 });
+    vis(T, 'deckStone', X(364), -0.5, -9.5, X(484), 0, 8.5, { castShadow: false, boxUvScale: 0.22 });
     vis(T, 'nowConcrete', X(364), -7, -9.9, X(484), -0.5, 8.9, { castShadow: false, boxUvScale: 0.2 });
     railing(b, 348, -6.2, 348, -15.2, 'girderDark');
     railing(b, 348, 15.2, 348, 6.4, 'girderDark');
@@ -344,7 +344,7 @@ export function createPlaces({ kit, mats, boards, groups, rand, root, builder })
     for (const id of ['winch-a', 'winch-b', 'winch-c']) {
       const w = prop(id);
       vis(T, 'girderDark', w.minX, 0, w.minZ, w.maxX, 0.3, w.maxZ);
-      pipeX(T, 'chrome', w.minX + 0.5, w.maxX - 0.5, 0.95, w.z, 0.52, { seg: 20 });
+      pipeX(T, 'drumSteel', w.minX + 0.5, w.maxX - 0.5, 0.95, w.z, 0.52, { seg: 20 });
       for (const x of [w.minX + 0.35, w.maxX - 0.35]) cyl(T, 'craneRust', x, 0.95, w.z, 0.78, 0.78, 0.16, 24, { rot: [0, 0, Math.PI / 2] });
       vis(T, 'girderGreen', w.maxX - 0.2, 0.3, w.z - 0.4, w.maxX + 0.1, 1.5, w.z + 0.4, { bevel: 0.05 });
     }
@@ -457,14 +457,14 @@ export function createPlaces({ kit, mats, boards, groups, rand, root, builder })
   blade.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   blade.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
   const TUFTS = 15000;
-  const grass = own(new THREE.InstancedMesh(own(blade), own(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.55, side: THREE.DoubleSide })), TUFTS));
+  const grass = own(new THREE.InstancedMesh(own(blade), own(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, envMapIntensity: 0.3, side: THREE.DoubleSide })), TUFTS));
   const tone = new THREE.Color();
   for (let i = 0; i < TUFTS; i++) {
     let z = -27.6 + rand() * 51;
     if (Math.abs(z) < 2.2) z += z < 0 ? -2.4 : 2.4;
     m4.compose(v.set(X(rand() * 91), 0, z), q.setFromEuler(e.set(0, rand() * 6.3, 0)), s.setScalar(0.75 + rand() * 0.8));
     grass.setMatrixAt(i, m4);
-    grass.setColorAt(i, tone.setHSL(0.2 + rand() * 0.07, 0.42, 0.2 + rand() * 0.13));
+    grass.setColorAt(i, tone.setHSL(0.2 + rand() * 0.07, 0.5, 0.13 + rand() * 0.1));
   }
   grass.layers.set(T);
   Object.assign(grass, { name: 'l11-grass', receiveShadow: true, castShadow: false, frustumCulled: false });

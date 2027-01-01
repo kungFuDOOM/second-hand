@@ -99,7 +99,8 @@ async function lazy(browser) {
   const two = await open(browser, url, `${LOGIC}&released=11`, {}, errors);
   const loaded = new Set(two.requests.filter((r) => L11.test(r)).map((r) => r.match(L11)[1]));
   check(['threedaysLevel', 'beacon'].every((c) => loaded.has(c)), 'Level 11 comes in chunks of its own', [...loaded]);
-  check(!two.requests.some((r) => /(bulwark|transit|recovery|harbour|spine|scrubber)Level[-.]/.test(r)), 'and brings no other level with it');
+  const others = two.requests.filter((r) => /(bulwark|transit|recovery|harbour|spine|scrubber)Level[-.]/.test(r));
+  check(others.length === 0, 'and brings no other level with it', others);
   const swap = () => two.page.evaluate(async () => {
     for (const id of ['sealing', 'threedays']) await window.__sh.mission.load(id, { fresh: true });
     return window.__sh.getRenderInfo();
@@ -164,7 +165,7 @@ async function click(browser) {
     __run(5);
     return { was, now: sh.timeline, clicks: __st().runStats.clicks, line: __st().spokenLines.includes('l11_sato_click') };
   });
-  check(r.was === 1 && r.now === 1 && r.clicks === 5 && r.line, 'the cuff clicks, the year stays, Sato says a word', r);
+  check(r.was === 0 && r.now === 0 && r.clicks === 5 && r.line, 'the cuff clicks, the year stays, Sato says a word', r);
   await close();
 }
 
@@ -277,7 +278,7 @@ async function save(browser) {
 }
 
 async function scenes(browser) {
-  const { page, programs, close } = await level(browser, `${BASE}&test=1&quality=low`);
+  const { page, programs, close } = await level(browser, `${BASE}&test=1&cutscenes=1&quality=low`);
   const r = await page.evaluate((spawns) => {
     const sh = window.__sh;
     const out = {};
@@ -305,6 +306,22 @@ async function scenes(browser) {
   check(r.intro === 'l11_intro' && r.introDone, 'the opening plays and leaves him in the park', r.intro);
   check(r.bridge === 'l11_bridge' && r.bridgeDone && r.ines.present, 'the bridge plays and hands him over at the far end', r);
   check(r.skipped, 'skipping it does the same');
+  // A few frames of each, to look at.
+  for (const [step, times] of [['park', [5, 12, 17]], ['bridge', [5, 16, 28]]]) {
+    await page.evaluate(([s, b]) => {
+      if (s === 'park') return window.__sh.mission.start({ fresh: true });
+      window.__sh.mission.skipTo('bridge');
+      __walk(b.x + 9, 1);
+      return __run(0.1);
+    }, [step, SPAWNS.bridge]);
+    let at = 0;
+    for (const t of times) {
+      await page.evaluate((d) => window.__sh.cinematics.advance(d), t - at);
+      at = t;
+      await shot(page, `l11-scene-${step}-${t}.png`);
+    }
+    await page.evaluate(() => window.__sh.cinematics.advance(45));
+  }
   await samePrograms(page, programs, 'the scenes built no shader program', check);
   await close();
 }

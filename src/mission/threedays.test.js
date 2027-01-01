@@ -39,7 +39,7 @@ function setup({ cutscenes = null, liveModes = false } = {}) {
     hud: { radio: (who, text) => log.radio.push(text), setThenDate: (d) => log.dates.push(d), setObjective: (t) => (log.objective = t), setWaypoint() {} },
     audio: { playVoice: (id, o) => log.voices.push([id, o?.volume]) },
     sound: { click: () => (log.clicks += 1), shot: () => (log.shots += 1), burst() {}, tick() {}, quiet() {}, setDrone: (k) => (log.drone = k), lastNote: () => (log.note += 1), answer: () => (log.answers += 1) },
-    getTimeline: () => 1, onComplete: (s) => log.done.push(s), setLowered: (k) => (log.lowered = k),
+    getTimeline: () => 0, onComplete: (s) => log.done.push(s), setLowered: (k) => (log.lowered = k),
     card: { show: () => (log.card = 'clicks'), restore: () => (log.card = null) },
   });
   const frame = (cmd = {}) => { weapon.tick(DT); mission.tick(DT, cmd); };
