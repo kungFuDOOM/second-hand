@@ -93,3 +93,18 @@ Shipped as 1K and 512 WebP pairs via `tools/textures/process.py`:
 Cutscene and radio voices and the score (intro cue, explore and combat loops) were generated with ElevenLabs text to speech and music, then trimmed and filtered with ffmpeg. Files live in public/assets/audio/voice and public/assets/audio/music.
 
 Level 5, Recovery, has no recorded voices yet: its lines show as text. The script is in `src/mission/recoveryLines.js` and the `l5_outro` scene of `src/cinematics/scenes.js`. To add a recording, save it as `public/assets/audio/voice/<line id>.mp3` (mono, 44.1 kHz, 128 kbit/s, about -17.6 LUFS, peak near -2 dB) and build again. The build lists the files it finds (`vite.config.js`), so a new one plays without a code change and a missing one is never requested. The set piece samples (`public/assets/audio/sfx-*.mp3`, ids in `src/fx/stings.js`) work the same way.
+
+## Levels 8 to 11
+
+Geometry, signs, skies, weapons and effects of Garrick, Overlap, Open Door and Three Days are original work made for SECOND HAND, built in code at load time. They use the textures, sky, soldier clips and arms listed above and add no third party asset.
+
+Three Days has no music. Its birds, water, crowd, tram bell, busker, dog, flares and last notes are synthesized in code (`src/fx/threedaysAudio.js`); the tune the busker plays is original.
+
+### Recordings still missing
+
+Lines without a recording show as text, and no level waits for one. A recording goes in as `public/assets/audio/voice/<line id>.mp3` (mono, 44.1 kHz).
+
+- Level 8: `src/mission/garrickLines.js` and `src/cinematics/garrickScenes.js`
+- Level 9: `src/mission/overlapLines.js` and `src/cinematics/overlapScenes.js`
+- Level 10: `src/mission/opendoorLines.js` and `src/cinematics/opendoorScenes.js`
+- Level 11: `src/mission/threedaysLines.js` and `src/cinematics/threedaysScenes.js`
