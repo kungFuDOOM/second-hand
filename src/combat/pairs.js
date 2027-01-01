@@ -13,7 +13,7 @@ const _along = new THREE.Vector3();
 const _at = new THREE.Vector3();
 const _view = new THREE.Vector3();
 
-export function createPairs({ enemies = null, weapon = null, windowSeconds = 0.5, link: shared = eraLink } = {}) {
+export function createPairs({ enemies = null, weapon = null, windowSeconds = 0.5, events = null, link: shared = eraLink } = {}) {
   const links = [];
   const root = shared.scene ?? enemies?.root?.parent ?? null;
   // The settings of the soldiers' aim laser, so it shares that program.
@@ -112,7 +112,7 @@ export function createPairs({ enemies = null, weapon = null, windowSeconds = 0.5
       const [point, normal, isHead, from] = last;
       const result = body.hit(point, normal, Math.round(owed), isHead, from);
       if (result?.killed) {
-        shared.events?.emit?.('kill', { target: body, targetId: body.id, isHead: Boolean(isHead), timeline: body.timeline, position: { x: body.pos.x, y: body.pos.y, z: body.pos.z } });
+        (events ?? shared.events)?.emit?.('kill', { target: body, targetId: body.id, isHead: Boolean(isHead), timeline: body.timeline, position: { x: body.pos.x, y: body.pos.y, z: body.pos.z } });
       }
     }
     shared.tones?.chord();

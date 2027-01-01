@@ -122,3 +122,16 @@ test('one real shot through both eras breaks a pair', () => {
   assert.equal(pairs.size, 0);
   assert.ok(a.health <= 980 && b.health <= 980, `${a.health} ${b.health}`);
 });
+
+test('a half killed by the damage it owed is told as a kill, through the events it was given', () => {
+  const log = [];
+  const pairs = createPairs({ link: { scene: new THREE.Scene() }, events: { emit: (name, e) => log.push([name, e.targetId]) } });
+  const a = soldier('a', 0, 100);
+  const b = soldier('b', 1, 1000);
+  pairs.link(a, b);
+  a.hit(at, up, 120, false, null);
+  assert.equal(a.health, 82);
+  b.hit(at, up, 100, false, null);
+  assert.equal(a.state, 'DEAD');
+  assert.deepEqual(log, [['kill', 'a']]);
+});
