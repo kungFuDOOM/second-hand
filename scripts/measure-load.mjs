@@ -1,4 +1,4 @@
-// Load-time meter for title, Level 1, Level 5 and Level 6 on a phone-sized profile and a desktop profile.
+// Load-time meter for title, Levels 1, 5, 6 and 8 to 11 on a phone-sized profile and a desktop profile.
 // Usage: npm run build && node scripts/measure-load.mjs
 import { spawn } from 'node:child_process';
 import net from 'node:net';
@@ -80,7 +80,7 @@ async function measureProfile(browser, url, name, contextOptions, cpuRate) {
   if (cpuRate > 1) await client.send('Emulation.setCPUThrottlingRate', { rate: cpuRate });
 
   const t0 = Date.now();
-  await page.goto(`${url}?nocutscenes=1`, { waitUntil: 'domcontentloaded', timeout: 180000 });
+  await page.goto(`${url}?nocutscenes=1&released=11`, { waitUntil: 'domcontentloaded', timeout: 180000 });
   await page.waitForFunction(() => window.__sh?.ready === true, null, { timeout: 180000 });
   const titleMs = Date.now() - t0;
   const title = await gpuEstimate(page);
@@ -100,13 +100,16 @@ async function measureProfile(browser, url, name, contextOptions, cpuRate) {
   const l1 = await startMission('sealing');
   const l5 = await startMission('recovery');
   const l6 = await startMission('transit');
+  const late = {};
+  for (const [key, id] of [['l8', 'garrick'], ['l9', 'overlap'], ['l10', 'opendoor'], ['l11', 'threedays']]) late[key] = await startMission(id);
   await ctx.close();
-  return { name, titleMs, overlay, title, l1, l5, l6 };
+  return { name, titleMs, overlay, title, l1, l5, l6, ...late };
 }
 
 const { url, child } = await startPreview();
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, args: CHROME_ARGS });
 try {
+  // One after the other: side by side they would slow each other down and the numbers would mean nothing.
   const mobile = await measureProfile(browser, url, 'mobile', {
     viewport: { width: 844, height: 390 },
     deviceScaleFactor: 3,
