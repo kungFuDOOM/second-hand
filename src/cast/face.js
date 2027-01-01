@@ -106,20 +106,12 @@ const strand = (x, h, f, curl) => {
   return 0.5 + 0.75 * noise(a * 3 + way, h * 14) + 0.35 * (noise(a * 9, h * 30) - 0.5) + 0.35 * (noise(a * 0.8, h * 22) - 0.5);
 };
 
-/**
- * The head half of the donor's atlas, repainted. `source` is its two to one colour map, `size` the edge of the
- * new square map. look: { skin, lips, iris, hair, brow, smooth (0..1), blush, curl }, colours as hex strings.
- */
-export function paintFace(source, geometry, scale, look, size) {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const w = source.image.width / 2;
-  ctx.drawImage(source.image, w, 0, w, source.image.height, 0, 0, size, size);
-  const image = ctx.getImageData(0, 0, size, size);
-  const px = image.data;
-
-  // Where each texel sits on the head.
+const places = new WeakMap();
+/** Where each texel of a square head map sits on the head, in rest metres. Kept, since a crowd shares a few heads. */
+function placeOf(geometry, scale, size) {
+  if (!places.has(geometry)) places.set(geometry, new Map());
+  const kept = places.get(geometry);
+  if (kept.has(size)) return kept.get(size);
   const place = new Float32Array(size * size * 3);
   const { position, uv } = geometry.attributes;
   const index = geometry.index;
@@ -143,6 +135,24 @@ export function paintFace(source, geometry, scale, look, size) {
       }
     }
   }
+  if (size <= 256) kept.set(size, place); // the large ones are used once or twice
+  return place;
+}
+
+/**
+ * The head half of the donor's atlas, repainted. `source` is its two to one colour map, `size` the edge of the
+ * new square map. look: { skin, lips, iris, hair, brow, smooth (0..1), blush, curl }, colours as hex strings.
+ */
+export function paintFace(source, geometry, scale, look, size) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const w = source.image.width / 2;
+  ctx.drawImage(source.image, w, 0, w, source.image.height, 0, 0, size, size);
+  const image = ctx.getImageData(0, 0, size, size);
+  const px = image.data;
+
+  const place = placeOf(geometry, scale, size);
 
   // The skin with the fine detail taken out, by way of a small copy.
   const small = document.createElement('canvas');
@@ -210,7 +220,7 @@ export function paintFace(source, geometry, scale, look, size) {
     const grown = scalp(x, h, f, 0.007 + 0.006 * noise(x * 900, f * 900));
     const red = blush * (bump(x, h, f, 0.046, 1.642, 0.1, 0.022) + bump(x, h, f, -0.046, 1.642, 0.1, 0.022) + 0.6 * bump(x, h, f, 0, 1.64, 0.16, 0.014));
     const pore = 1 + 0.035 * (noise(x * 1400, h * 1400 + f * 900) - 0.5);
-    const lock = strand(x, h, f, curl);
+    const lock = grown > 0 ? strand(x, h, f, curl) : 1;
     for (let k = 0; k < 3; k++) {
       const fine = (px[o + k] + 6) / (soft[o + k] + 6);
       const broad = Math.min(1.15, soft[o + k] / own[k]);

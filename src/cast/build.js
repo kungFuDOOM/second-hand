@@ -50,6 +50,49 @@ function partMap(donor) {
   return maps.get(donor);
 }
 
+const cellReader = (cells) => (u, v) => cells[Math.min(MAP_SIZE - 1, Math.floor(v * MAP_SIZE)) * MAP_SIZE + Math.min(MAP_SIZE - 1, Math.floor(u * 2 * MAP_SIZE))];
+
+const labelled = new WeakMap();
+/** Which garment each triangle of a donor belongs to, as an index into PARTS, -1 for a crumb. Worked out once per mesh. */
+function labelsOf(geometry, group0, cells, isLow) {
+  if (labelled.has(geometry)) return labelled.get(geometry);
+  const { index } = geometry;
+  const { uv } = geometry.attributes;
+  const cellAt = cellReader(cells);
+  const guess = (tri) => {
+    let [u, v] = [0, 0];
+    for (const t of tri) {
+      u += uv.getX(t) / 3;
+      v += uv.getY(t) / 3;
+    }
+    if (u > 0.5) return 0;
+    // A cell on the seam between two garments: ask the corners.
+    const corners = tri.map((t) => cellAt((uv.getX(t) * 2 + u) / 3, (uv.getY(t) * 2 + v) / 3));
+    if (corners[0] === corners[1] || corners[0] === corners[2]) return corners[0];
+    return corners[1] === corners[2] ? corners[1] : cellAt(u, v);
+  };
+  // High: every garment is its own piece, so each piece goes by its majority. Low: the garments are welded
+  // together, so triangles go one by one, and crumbs left between two garments are dropped.
+  const find = piecesOf(geometry, group0);
+  const votes = new Map();
+  const first = new Map();
+  for (let i = group0.start; i < group0.start + group0.count; i += 3) {
+    const tri = [index.getX(i), index.getX(i + 1), index.getX(i + 2)];
+    const part = guess(tri);
+    first.set(tri[0] * 1e6 + tri[1], part);
+    const key = isLow ? find(tri[0]) * 32 + part : find(tri[0]);
+    if (!votes.has(key)) votes.set(key, new Map());
+    votes.get(key).set(part, (votes.get(key).get(part) ?? 0) + 1);
+  }
+  const winner = new Map([...votes].map(([key, v]) => [key, [...v].sort((p, q) => q[1] - p[1])[0]]));
+  const partOf = (tri) => {
+    const part = isLow ? first.get(tri[0] * 1e6 + tri[1]) : winner.get(find(tri[0]))[0];
+    return isLow && winner.get(find(tri[0]) * 32 + part)[1] < 5 ? -1 : part;
+  };
+  labelled.set(geometry, partOf);
+  return partOf;
+}
+
 const linear = new THREE.Color();
 export const dye = (hex) => linear.set(hex).toArray();
 const luma = (r, g, b) => 0.3 * r + 0.6 * g + 0.1 * b;
@@ -99,7 +142,7 @@ export function bend(field, p, n) {
 
 /** Plain vertex lists of the mesh being built, in rest metres. */
 function createBody() {
-  return { pos: [], nor: [], uv: [], joint: [], weight: [], tint: [], groups: [], idx: [] };
+  return { pos: [], nor: [], uv: [], joint: [], weight: [], tint: [], part: [], groups: [], idx: [] };
 }
 
 /** Copies triangles of `source` into `out`. `label(tri)` gives a part name or null, `paint` its [r, g, b, reference]. */
@@ -130,6 +173,7 @@ function copyTriangles(out, source, group, scale, label, paint, field) {
           out.weight.push(skinWeight.getComponent(v, k));
         }
         out.tint.push(...paint(part));
+        out.part.push(part);
       }
       out.idx.push(at);
     }
@@ -297,41 +341,15 @@ export function buildPerson(asset, tier, spec, { textures = tier, faceSize = tex
   const cells = partMap(spec.body);
   const { uv, position } = donor.geometry.attributes;
   const out = createBody();
-  const cellAt = (u, v) => cells[Math.min(MAP_SIZE - 1, Math.floor(v * MAP_SIZE)) * MAP_SIZE + Math.min(MAP_SIZE - 1, Math.floor(u * 2 * MAP_SIZE))];
+  const cellAt = cellReader(cells);
   const wears = PARTS.map((name) => (spec.wear[name] ? name : null));
   const group0 = donor.geometry.groups[0] ?? { start: 0, count: donor.geometry.index.count };
-  const { index } = donor.geometry;
-  const guess = (tri) => {
-    let [u, v] = [0, 0];
-    for (const t of tri) {
-      u += uv.getX(t) / 3;
-      v += uv.getY(t) / 3;
-    }
-    if (u > 0.5) return 0;
-    // A cell on the seam between two garments: ask the corners.
-    const corners = tri.map((t) => cellAt((uv.getX(t) * 2 + u) / 3, (uv.getY(t) * 2 + v) / 3));
-    if (corners[0] === corners[1] || corners[0] === corners[2]) return corners[0];
-    return corners[1] === corners[2] ? corners[1] : cellAt(u, v);
-  };
-  // High: every garment is its own piece, so each piece goes by its majority. Low: the garments are welded
-  // together, so triangles go one by one, and crumbs left between two garments are dropped.
-  const find = piecesOf(donor.geometry, group0);
-  const votes = new Map();
-  const first = new Map();
-  for (let i = group0.start; i < group0.start + group0.count; i += 3) {
-    const tri = [index.getX(i), index.getX(i + 1), index.getX(i + 2)];
-    const part = guess(tri);
-    first.set(tri[0] * 1e6 + tri[1], part);
-    const key = isLow ? find(tri[0]) * 32 + part : find(tri[0]);
-    if (!votes.has(key)) votes.set(key, new Map());
-    votes.get(key).set(part, (votes.get(key).get(part) ?? 0) + 1);
-  }
-  const winner = new Map([...votes].map(([key, v]) => [key, [...v].sort((p, q) => q[1] - p[1])[0]]));
+  const partOf = labelsOf(donor.geometry, group0, cells, isLow);
   const label = (tri) => {
-    const part = isLow ? first.get(tri[0] * 1e6 + tri[1]) : winner.get(find(tri[0]))[0];
-    if (isLow && winner.get(find(tri[0]) * 32 + part)[1] < 5) return null;
-    const name = wears[part];
-    return name === 'body' && Math.abs(position.getX(tri[0])) * scale > (spec.gloveFrom ?? 0.556) ? 'hands' : name;
+    const part = partOf(tri);
+    const name = part < 0 ? null : wears[part];
+    const hand = Math.abs(position.getX(tri[0])) * scale > (spec.gloveFrom ?? 0.556);
+    return hand && (name === 'body' || part < 0) ? 'hands' : name; // fingertips are crumbs too
   };
   // What each garment looks like in the atlas on average, so that a dye comes out as the colour asked for.
   const read = readAtlas(donorSkin.map);
@@ -352,6 +370,16 @@ export function buildPerson(asset, tier, spec, { textures = tier, faceSize = tex
   const shape = spec.shape ?? (() => {});
   copyTriangles(out, donor.geometry, group0, scale, label, paint, shape);
   const clothed = out.pos.length / 3;
+  if (!spec.gloves) {
+    // Bare hands: the donors wear gloves, whose seams and shine would look like stains on skin.
+    const at = sums.trousers?.uv ?? Object.values(sums)[0].uv;
+    const grey = Math.max(0.002, read(...at));
+    for (let i = 0; i < clothed; i++) {
+      if (out.part[i] !== 'hands') continue;
+      [out.uv[i * 2], out.uv[i * 2 + 1]] = at;
+      out.tint[i * 4 + 3] = grey;
+    }
+  }
 
   // Gear and extra garments, then the hair, which is painted from the face map.
   const spotOf = (part) => sums[part]?.uv ?? Object.values(sums)[0].uv;

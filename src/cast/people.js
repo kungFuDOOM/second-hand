@@ -175,16 +175,25 @@ function glasses(sink, patch, low, { h = 1.669, f = 0.146, r = 0.0205 }) {
   rod(sink, { from: [-0.0085, h + 0.005, f], to: [0.0085, h + 0.005, f], r: 0.0015, sides: 4, bone: 'Head', patch });
 }
 
+// An apron: half its width and how far out it hangs, by height.
+const apronHalf = (h) => (h > 1.05 ? mix(0.15, 0.095, smooth(1.06, 1.22, h)) : 0.15 + 0.05 * smooth(1.0, 0.6, h));
+const apronDepth = (x, h) => 0.238 - 0.026 * smooth(1.2, 1.02, h) + 0.066 * smooth(0.98, 0.55, h) - 2.7 * x * x;
+/** Keeps the clothes behind the apron. */
+function underApron(p, top, bottom) {
+  if (p.z < 0.05 || p.y > top || p.y < bottom - 0.05) return;
+  const half = apronHalf(p.y);
+  const limit = apronDepth(p.x, p.y) - 0.024;
+  if (p.z > limit) p.z = mix(p.z, limit, smooth(half + 0.05, half + 0.01, Math.abs(p.x)));
+}
+
 /** Cloth panel on the front of the body: a bib and an apron. */
 function apron(sink, patch, low, { top = 1.36, bottom = 0.52 }) {
   addShell(sink, {
     surface: (u, v, out) => {
       const h = mix(top, bottom, v);
-      const half = h > 1.05 ? mix(0.15, 0.095, smooth(1.06, 1.22, h)) : 0.15 + 0.05 * smooth(1.0, 0.6, h);
-      const x = mix(-1, 1, u) * half;
-      const deep = 0.232 - 0.035 * smooth(1.2, 1.02, h) + 0.075 * smooth(0.98, 0.55, h);
+      const x = mix(-1, 1, u) * apronHalf(h);
       const fold = 0.007 * smooth(1.0, 0.7, h) * Math.sin(u * 23);
-      return out.set(x, h, deep - 2.7 * x * x + fold);
+      return out.set(x, h, apronDepth(x, h) + fold);
     },
     center: (u, v, out) => out.set(0, mix(top, bottom, v), 0),
     thickness: 0.006,
@@ -273,6 +282,11 @@ const INES = {
   },
 };
 
+const behindApron = (shape, top, bottom) => (p, part) => {
+  shape(p, part);
+  underApron(p, top, bottom);
+};
+
 const NELL = {
   id: 'nell',
   height: 0.93,
@@ -280,7 +294,7 @@ const NELL = {
   // A long cardigan over a blouse, an apron over both.
   wear: { body: '#6f3a33', hands: '#c2917b', trousers: '#46444a', boots: '#3c2c22', top: '#7a3b34', sleeve: '#7a3b34', cuff: '#672f2a', skirt: '#74382f', edge: '#5e2a26', lapel: '#672f2a', button: '#c9b48a' },
   face: { donor: 'voss', soft: 0.85, age: 0.8, skin: '#cf9d86', lips: '#a8665c', iris: '#5b7480', hair: '#8c7664', brow: '#6b5444', smooth: 0.6, blush: 0.3, curl: 1, relief: 0.6, volume: (x, h, f) => 0.021 + 0.013 * noise(x * 75 + 4, h * 75 + f * 50) + 0.006 * noise(x * 190, h * 190 + f * 150) },
-  shape: figure({ skirt: 0.56, stout: 1, waist: 0, hip: 1.4, slim: 0.45, bust: 1.4 }),
+  shape: behindApron(figure({ skirt: 0.56, stout: 1, waist: 0, hip: 1.4, slim: 0.45, bust: 1.4 }), 1.36, 0.56),
   profile: { wear: 0.05, dirt: 0.12 },
   gear({ low, add, hair }) {
     add('#c4b999', (s, patch) => apron(s, patch, low, { bottom: 0.56 }), { follow: true });
@@ -388,6 +402,7 @@ const BRANDT = {
 
 const HART = {
   id: 'hart',
+  gloves: true,
   height: 0.965,
   body: 'voss',
   // One long grey coat, buttoned high, nothing on it.

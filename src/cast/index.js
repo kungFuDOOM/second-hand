@@ -7,6 +7,7 @@
  * `cast.createCrowd()` work at once. Somebody who was not prepared stands in as a soldier until the body is ready.
  * Whoever the next mission does not prepare is thrown away when that mission is warm.
  */
+import { Group } from 'three';
 import { getSoldierAsset } from '../combat/soldierModel.js';
 
 export const CAST_VARIANTS = Object.freeze(['ines', 'nell', 'sato', 'brandt', 'hart', 'rowan']);
@@ -16,7 +17,8 @@ export function createCast({ enemies } = {}) {
   let kit = null; // kit.js, once loaded
   let studio = null; // what it made: bodies by name, the crowd's bodies
   let wanted = new Set();
-  let tier = null;
+  let quality = null; // the last setQuality, whether or not anybody is here yet
+  let tier = null; // the tier of the bodies in use
   const crowds = new Set();
   const dressed = new Map(); // actor -> name
   const own = { acquire: enemies?.acquireActor, release: enemies?.releaseActor, quality: enemies?.setQuality };
@@ -33,7 +35,7 @@ export function createCast({ enemies } = {}) {
     const ask = [...names.filter((name) => CAST_VARIANTS.includes(name)), ...(crowd ? [crowd].flat().map((era) => `crowd-${era}`) : [])];
     for (const name of ask) wanted.add(name);
     if (!(await open())) return;
-    tier ??= getSoldierAsset().tiers.High ? 'High' : 'Low';
+    tier ??= quality ?? (getSoldierAsset().tiers.High ? 'High' : 'Low');
     await studio.build(ask, tier);
   }
 
@@ -67,13 +69,13 @@ export function createCast({ enemies } = {}) {
     enemies.releaseActor = releaseActor;
     enemies.setQuality = (next) => {
       own.quality?.(next);
-      if (tier === null) return;
-      const from = tier;
       const to = next === 'Low' ? 'Low' : 'High';
-      if (from === to) return;
+      if (to === quality) return;
+      quality = to;
+      if (tier === null || !studio) return;
       // The bodies in use stay on until the other tier's are made.
-      const names = studio?.names() ?? [];
-      studio?.build(names, to).then(() => {
+      studio.build(studio.names(), to).then(() => {
+        if (quality !== to) return; // changed again meanwhile
         tier = to;
         studio.drop((name, t) => t === to);
       }, (error) => console.warn('[cast] bodies for this quality failed', error));
@@ -100,7 +102,7 @@ export function createCast({ enemies } = {}) {
       if (!studio) return;
       studio.setWarmupVisible(on, tier);
       if (on) return;
-      studio.drop((name) => wanted.has(name));
+      studio.drop((name, t) => wanted.has(name) && t === tier);
       wanted = new Set();
     },
     dispose() {
@@ -115,7 +117,8 @@ function deferred(options, open, getKit, getStudio) {
   let real = null;
   let gone = false;
   const said = {};
-  const mesh = Object.assign(new (Object.getPrototypeOf(getSoldierAsset().template).constructor)(), { name: 'crowd' });
+  const mesh = new Group();
+  mesh.name = 'crowd';
   open().then(() => {
     if (gone) return;
     real = getKit().createCrowd(options, getStudio);
