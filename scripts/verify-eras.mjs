@@ -113,15 +113,16 @@ async function hundred() {
     });
     const after = await page.evaluate(() => {
       const { modes: m } = window.__eras;
-      for (const mode of ['overlap', 'tether', 'door', 'dead']) {
+      for (const [mode, presses] of [['overlap', 40], ['tether', 40], ['door', 40], ['dead', 10]]) {
         m.setMode(mode, { canCommit: () => false });
-        for (let i = 0; i < 25; i++) window.__round();
+        for (let i = 0; i < presses; i++) window.__round();
       }
       m.setMode('tap');
       const { geometries, textures } = window.__sh.getRenderInfo();
       return { geometries, textures, shifts: window.__sh.getState().shift.shiftCount, heard: window.__heard.length };
     });
-    await samePrograms(page, before.programs, `${id} ${quality}: 100 presses in four modes compile nothing`, check);
+    check(after.shifts >= 100, `${id} ${quality}: at least 100 shifts were made`, after.shifts);
+    await samePrograms(page, before.programs, `${id} ${quality}: those shifts in every mode compile nothing`, check);
     // What a level had not drawn yet may upload once; a leak would grow with every press.
     const more = await page.evaluate(() => {
       const { modes: m } = window.__eras;
@@ -213,7 +214,7 @@ async function holds() {
     window.__eras.modes.setMode('door', { canCommit: () => false });
   });
   await p.keyboard.down('KeyQ');
-  await p.waitForFunction(() => window.__eras.modes.door.open, null, { timeout: 20000 });
+  await p.waitForFunction(() => window.__eras.modes.door.heldSeconds > 0.1, null, { timeout: 20000 }); // its clock runs
   await p.keyboard.press('Escape');
   await p.waitForFunction(() => !window.__sh.getState().playing, null, { timeout: 20000 });
   const at = await p.evaluate(() => window.__eras.modes.door);
