@@ -93,7 +93,8 @@ async function modes() {
 
 async function hundred() {
   for (const [id, quality] of [['spine', 'high'], ['bulwark', 'low']]) {
-    const { page, close } = await level(id, { quality });
+    // A small picture: nothing here depends on its size, and a software renderer draws it several hundred times.
+    const { page, close } = await level(id, { quality, view: { viewport: { width: 320, height: 180 } } });
     const before = await page.evaluate(() => {
       const sh = window.__sh;
       const { modes: m } = window.__eras;
@@ -203,10 +204,9 @@ async function holds() {
   // The real pause overlay, outside the test sandbox.
   const real = await level('scrubber', { quality: 'low', test: false, view: PHONE });
   const p = real.page;
-  await p.evaluate(() => window.__eras.link.input && document.getElementById('play-cta')?.click());
-  await p.waitForFunction(() => window.__sh.getState().playing, null, { timeout: 30000 }).catch(() => {});
-  if (!(await p.evaluate(() => window.__sh.getState().playing))) await p.touchscreen.tap(478, 220);
-  await p.waitForFunction(() => window.__sh.getState().playing, null, { timeout: 30000 });
+  const cta = await p.locator('#play-cta').boundingBox();
+  for (let i = 0; i < 2; i++) await p.touchscreen.tap(cta.x + cta.width / 2, cta.y + cta.height / 2); // the sound, then play
+  await p.waitForFunction(() => window.__sh.getState().playing, null, { timeout: 15000 });
   await p.evaluate(() => {
     window.__eras.link.shift.setGate(null);
     window.__sh.setTimeline(1);
@@ -350,6 +350,27 @@ async function pairs() {
     window.__eras.link.post.render(1 / 60);
   });
   console.log('     picture', await shot(page, 'e-pair-link.png'));
+  const seen = await page.evaluate(() => {
+    const { link } = window.__eras;
+    const { composer } = link.post;
+    const ghost = composer.passes.find((p) => p.masks);
+    const his = link.getEnemies().enemies.find((e) => e.id === 'pair-now').visualRoot;
+    const count = () => {
+      link.post.render(1 / 60);
+      const { width, height } = ghost.target;
+      const pixels = new Uint16Array(width * height * 4);
+      composer.renderer.readRenderTargetPixels(ghost.target, 0, 0, width, height, pixels);
+      return pixels;
+    };
+    const there = count();
+    his.visible = false;
+    const away = count();
+    his.visible = true;
+    let differs = 0;
+    for (let i = 0; i < there.length; i += 4) if (there[i] !== away[i] || there[i + 3] !== away[i + 3]) differs += 1;
+    return differs;
+  });
+  check(seen > 500, 'the soldier of the other era is drawn in the ghost', `${seen} pixels`);
   const done = await page.evaluate(() => {
     const enemies = window.__eras.link.getEnemies().enemies;
     const [a, b] = ['pair-then', 'pair-now'].map((id) => enemies.find((e) => e.id === id));

@@ -105,7 +105,8 @@ const _centre = new THREE.Vector3();
 export function isGhostable(o) {
   if (!o.isMesh || o.userData.skipAO || o.userData.noGhost || o.geometry.morphAttributes.position) return false;
   const m = Array.isArray(o.material) ? o.material[0] : o.material;
-  return !(m.transparent || m.alphaTest > 0 || m.isShaderMaterial || m.isMeshBasicMaterial);
+  // A cut-out is a leaf or a fence, except on a soldier: he carries it for his gear, and he must be seen.
+  return !(m.transparent || (m.alphaTest > 0 && !o.isSkinnedMesh) || m.isShaderMaterial || m.isMeshBasicMaterial);
 }
 
 /** Runs straight after the world pass, whose target it reads the depth of. */

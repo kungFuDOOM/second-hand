@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { isGhostable } from '../render/eraGhostPass.js';
 import * as THREE from 'three';
 import { CollisionWorld } from './collision.js';
 import { createShiftSystem, eraLink } from './shift.js';
@@ -399,4 +400,13 @@ test('modes asked for before their code is here start when it arrives', async ()
   g.shift.tick(1 / 60, { shiftPressed: true }, 2);
   assert.equal(clicks, 1);
   modes.dispose();
+});
+
+test('the ghost draws every soldier, also those with a cut-out material, and no leaves', () => {
+  const geometry = new THREE.BufferGeometry();
+  const cut = new THREE.MeshStandardMaterial({ alphaTest: 0.5 });
+  assert.equal(isGhostable(new THREE.SkinnedMesh(geometry, [cut, new THREE.MeshStandardMaterial({ transparent: true })])), true);
+  assert.equal(isGhostable(new THREE.Mesh(geometry, cut)), false);
+  assert.equal(isGhostable(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial())), true);
+  assert.equal(isGhostable(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ transparent: true }))), false);
 });
