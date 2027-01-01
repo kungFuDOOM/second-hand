@@ -92,7 +92,7 @@ export const WALLS = Object.freeze([
 export const PROPS = Object.freeze([
   ['bandstand', 54, -12, 3.6, 3.6, 0.9], ['tea-table', 27, 5.5, 1.5, 0.5, 0.9], ['kiosk', 120, -11.4, 1.5, 1.1, 2.6],
   ['cart-a', 142, 15, 1.3, 0.8, 1.3], ['cart-b', 186, 15.4, 1.3, 0.8, 1.3], ['fish-stall', 164, -11.8, 2, 0.9, 1.1], ['bench-a', 76, 18, 1, 0.35, 0.5],
-  ['bench-b', 108, 18.6, 1, 0.35, 0.5], ['bench-c', 210, 18.6, 1, 0.35, 0.5], ['bench-d', 356, 11.5, 1, 0.35, 0.5], ['desk', 371.4, -7.9, 2.2, 0.7, 0.85],
+  ['bench-b', 108, 18.6, 1, 0.35, 0.5], ['bench-c', 210, 18.6, 1, 0.35, 0.5], ['bench-d', 354, 14, 1, 0.35, 0.5], ['desk', 371.4, -7.9, 2.2, 0.7, 0.85],
   ['cabinet', 379.2, -6.4, 0.5, 1.6, 1.5], ['winch-a', 398, -7.2, 1.7, 1.1, 1.7], ['winch-b', 430, -7.2, 1.7, 1.1, 1.7], ['winch-c', 462, -7.2, 1.7, 1.1, 1.7],
 ].map(([id, x, z, hx, hz, h]) => Object.freeze({ id, x: X(x), z, minX: X(x - hx), maxX: X(x + hx), minZ: z - hz, maxZ: z + hz, y0: 0, h })));
 
@@ -102,7 +102,7 @@ export const TREES = Object.freeze([
 ].map(([x, z]) => Object.freeze({ x: X(x), z, r: 0.34 })));
 export const LAMPS = Object.freeze([
   [24, -4.4], [50, 4.6], [76, -4.4], ...[100, 124, 148, 172, 196, 220].map((x) => [x, 19.4]), ...[244, 268, 292, 316, 340].flatMap((x) => [[x, -5.5], [x + 12 > 347 ? 346 : x + 12, 5.5]]),
-  [352, 12], ...[388, 410, 432, 454, 474].map((x) => [x, 7.2]),
+  [351, 13.6], ...[388, 410, 432, 454, 474].map((x) => [x, 7.2]),
 ].map(([x, z]) => Object.freeze({ x: X(x), z, r: 0.12 })));
 
 const at = (x, z, yaw = EAST, pitch = 0) => Object.freeze({ x: X(x), y: 0, z, yaw, pitch });
@@ -133,7 +133,7 @@ export const PEOPLE = Object.freeze({
 
 /** The way Ines goes, and Sato behind her. `wait`: she lets him catch up here. */
 export const INES_PATH = Object.freeze([
-  [86, 1.4], [92, 0.6], [112, 1.5], [136, 5], [160, 3], [184, 6], [208, 4], [229, 1], [236, 1], [342, 1.4], [352, 3], [375.6, 2.6], [375.6, -3], [372, -5.6],
+  [86, 1.4], [92, 0.6], [112, 1.5], [136, 5], [160, 3], [184, 6], [208, 4], [229, 1], [236, 1], [342, 1.2], [352, 1.2], [375.6, 2.6], [375.6, -3], [372, -5.6],
 ].map(([x, z]) => Object.freeze({ x: X(x), y: 0, z })));
 export const OFFICE_EXIT = Object.freeze([[375.6, -3], [375.6, 2.6], [404, 3], [420, 4.6]].map(([x, z]) => Object.freeze({ x: X(x), y: 0, z })));
 export const RAIL_PATH = Object.freeze([[420, 4.6], [440, 3.4], [459.4, 6.4]].map(([x, z]) => Object.freeze({ x: X(x), y: 0, z })));
@@ -167,7 +167,7 @@ export const CAMP = Object.freeze(camp());
 export const TOWNSFOLK = Object.freeze([
   ...[[118, -9.4, 0], [122, -9.6, 0], [163, -10, 3], [166, -9.8, 3.3], [130.4, 14.2, 0.4], [133.6, 14, -0.5], [134.6, 15.4, -1.2], [200, -12.8, 0], [176, 20.6, 0], [177, 20.7, 0], [214, 20.6, 0.1]].map(([x, z, yaw]) => ({ x: X(x), y: 0, z, yaw, pose: 'stand' })),
   ...[[129.8, 15.4, 1.2, 0.64], [156, 20.4, 0, 0.66]].map(([x, z, yaw, s]) => ({ x: X(x), y: 0, z, yaw, s, pose: 'stand' })),
-  ...[[354, 13.4, 0], [358.6, 13.6, 0.2], [353, -12, 2]].map(([x, z, yaw]) => ({ x: X(x), y: 0, z, yaw, pose: 'stand' })),
+  ...[[351.6, 11.6, 0.8], [362, 13.6, -0.6], [353, -12, 2]].map(([x, z, yaw]) => ({ x: X(x), y: 0, z, yaw, pose: 'stand' })),
 ].map(Object.freeze));
 export const WALKS = Object.freeze([
   { path: [[94, -10.6], [160, -8.4], [230, -9.6]], count: 22, width: 2.4, seed: 5 },
@@ -177,7 +177,7 @@ export const WALKS = Object.freeze([
 
 /** Trams on the street and the bridge. They pass behind a low kerb: [z, direction, seconds from stop to stop, phase]. */
 export const TRACKS = Object.freeze([11, 4.3]); // z on the street and z on the bridge
-export const TRAM_PATH = Object.freeze([[-60, 11], [206, 11], [236, 4.1], [352, 4.1]].map(([x, z]) => Object.freeze({ x: X(x), z })));
+export const TRAM_PATH = Object.freeze([[-60, 11], [206, 11], [236, 4.1], [350, 4.1], [359, 9.4]].map(([x, z]) => Object.freeze({ x: X(x), z })));
 export const TRAM = Object.freeze({ speed: 6.4, half: 1.25, length: 13, gap: 3.4 });
 
 export const THREEDAYS_ZONES = Object.freeze(['l11-park', 'l11-street', 'l11-bridge', 'l11-office', 'l11-barrier']);
