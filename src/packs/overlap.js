@@ -1,106 +1,96 @@
 /**
- * Level 9 stub: a small lit room with a floor in both eras and an exit that shows the end card.
- * World origin x = 6800.
+ * Level 9, OVERLAP. The registry loads this file when the mission is opened; the world, the mission, the sound and the
+ * particles come in with build(). World origin x = 6800.
  */
-import * as THREE from 'three';
-import { CollisionWorld } from '../world/collision.js';
-import { LAYER_NOW, LAYER_THEN } from '../world/layers.js';
-
-export const ORIGIN_X = 6800;
-const ZONES = Object.freeze(['l9-room']);
-
-function roomLights() {
-  const points = [
-    { position: [ORIGIN_X + 4, 2.6, 0], color: '#ffd8a0', intensity: 10, distance: 14, decay: 2 },
-    { position: [ORIGIN_X + 10, 2.6, 0], color: '#cfe8ff', intensity: 8, distance: 12, decay: 2 },
-    { position: [ORIGIN_X + 4, 2.6, -4], color: '#ffe0b0', intensity: 6, distance: 10, decay: 2 },
-    { position: [ORIGIN_X + 10, 2.6, 4], color: '#d0f0ff', intensity: 6, distance: 10, decay: 2 },
-  ];
-  const zone = { indoor: true, keyIntensity: 1.4, hemiIntensity: 0.55, envIntensity: 0.4, fogDensity: 0.012, points };
-  return { now: { 'l9-room': zone }, then: { 'l9-room': { ...zone, keyIntensity: 1.8 } }, air: 'lab' };
-}
-
-function addBox(root, world, layer, mat, x0, y0, z0, x1, y1, z1, tag = 'solid') {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0)), mat);
-  mesh.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-  mesh.layers.set(layer);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  root.add(mesh);
-  world.addBox(x0, y0, z0, x1, y1, z1, { tag });
-}
+import { OVERLAP_SCENES } from '../cinematics/overlapScenes.js';
+import { OVERLAP_NOW_LIGHTS, OVERLAP_THEN_LIGHTS } from '../render/overlapLights.js';
+import { OVERLAP_ZONES, overlapZoneFor } from '../world/overlap/layout.js';
 
 export default {
   id: 'overlap',
-  scenes: {},
-  zones: ZONES,
-  zoneFor() {
-    return 'l9-room';
-  },
-  lights: roomLights(),
+  scenes: OVERLAP_SCENES,
+  zones: OVERLAP_ZONES,
+  zoneFor: (x) => overlapZoneFor(x),
+  lights: { now: OVERLAP_NOW_LIGHTS, then: OVERLAP_THEN_LIGHTS, air: 'lab' },
   character: 'holt',
   loadout: null,
-  endings: { 'l9-outro': { step: 'exit', scene: null, at: [ORIGIN_X + 12, 0, 0] } },
+  // The mission runs the scene itself, so that its hooks (cameras, command post, recordings) are there.
+  endings: { 'l9-outro': { step: 'outro', scene: null, at: null } },
+
   async build(ctx) {
-    const { scene, progress, yieldFrame } = ctx;
-    progress?.(0.4, 'Opening the room...');
+    const { scene, camera, kit, settings, deps, cine, enemies, audio, viewmodel, shiftModes, eraGhost, createPairs, cast, lateArsenal, getTimeline, progress, yieldFrame } = ctx;
+    progress?.(0.46, 'Reading the survey...');
+    const [{ buildOverlapLevel }, { createOverlapMission }, { createOverlapAudio }, { createOverlapFx }, { createTransitFx }, { registerBreacherRoles }, { linkTandem }, { BREACHER_ROLE, LINE_ROLE }] = await Promise.all([
+      import('../world/overlap/overlapLevel.js'),
+      import('../mission/overlap.js'),
+      import('../fx/overlapAudio.js'),
+      import('../fx/overlapFx.js'),
+      import('../fx/transitFx.js'),
+      import('../combat/breacher.js'),
+      import('../combat/weapons/tandem.js'),
+      import('../world/overlap/encounters.js'),
+      // Both guns this level hands out, before the shaders are warmed.
+      viewmodel?.loadWeapon?.('provost'),
+      viewmodel?.loadWeapon?.('tandem'),
+    ]);
     await yieldFrame?.();
-    const root = new THREE.Group();
-    root.name = 'pack-overlap';
-    const then = new CollisionWorld('overlap-then');
-    const now = new CollisionWorld('overlap-now');
-    const thenMat = new THREE.MeshStandardMaterial({ color: '#8a6a42', roughness: 0.78, metalness: 0.08 });
-    const nowMat = new THREE.MeshStandardMaterial({ color: '#5a6168', roughness: 0.7, metalness: 0.18 });
-    const x0 = ORIGIN_X;
-    const x1 = ORIGIN_X + 16;
-    for (const [world, layer, mat] of [[then, LAYER_THEN, thenMat], [now, LAYER_NOW, nowMat]]) {
-      addBox(root, world, layer, mat, x0, -0.3, -6, x1, 0, 6, 'floor');
-      addBox(root, world, layer, mat, x0, 0, -6.3, x1, 3.2, -6, 'wall');
-      addBox(root, world, layer, mat, x0, 0, 6, x1, 3.2, 6.3, 'wall');
-      addBox(root, world, layer, mat, x0 - 0.3, 0, -6, x0, 3.2, 6, 'wall');
-      addBox(root, world, layer, mat, x1, 0, -6, x1 + 0.3, 3.2, 6, 'wall');
-    }
-    scene.add(root);
-    const spawn = { x: ORIGIN_X + 3, y: 0, z: 0, yaw: -Math.PI / 2, pitch: 0 };
-    const exit = { x: ORIGIN_X + 13.2, z: 0 };
-    const level = {
-      id: 'overlap', root, collision: { then, now }, spawn,
-      bounds: { minX: x0, maxX: x1, minZ: -6, maxZ: 6, lidY: 3.2 }, fogVolumes: [],
-      setVisible(on) { root.visible = Boolean(on); },
-      setQuality() {}, setWarmupVisible() {}, tick() {},
-      dispose() {
-        scene.remove(root);
-        thenMat.dispose();
-        nowMat.dispose();
-        root.traverse((o) => o.geometry?.dispose?.());
+    progress?.(0.5, 'Pouring the underways...');
+    const level = buildOverlapLevel({ scene, kit, camera, lighting: deps.lighting, quality: settings.quality, settings, createCrowd: (options) => cast.createCrowd(options) });
+    await yieldFrame?.();
+    progress?.(0.57, 'Packing forty bags...');
+
+    const sound = createOverlapAudio({ audio, settings });
+    const glass = createOverlapFx({ camera, settings });
+    // The launcher brings the pool of particles along; without it the level has its own.
+    const own = lateArsenal?.transitFx ? null : createTransitFx({ scene, settings });
+    const particles = own ?? lateArsenal.transitFx;
+    particles.setVisible(false);
+    particles.setTimeline(getTimeline());
+
+    let mission = null;
+    // Before the mission, which puts the soldiers up.
+    const dropRoles = registerBreacherRoles(enemies, { breacher: BREACHER_ROLE, line: LINE_ROLE, families: () => mission?.families() ?? [], onHold: () => mission?.onHold() });
+    mission = createOverlapMission({ ...deps, cutscenes: cine, level, shiftModes, eraGhost, createPairs, sound, particles, glass, viewmodel, settings });
+    const aim = { origin: deps.player.pos.clone(), dir: deps.player.pos.clone() };
+    const unlink = linkTandem({
+      collision: level.collision,
+      aim() {
+        deps.cameraRig.getAimRay(deps.player, aim.origin, aim.dir);
+        return aim;
       },
-    };
-    let active = false;
-    let ended = false;
-    const mission = {
-      get isActive() { return active; },
-      get state() { return { missionId: 'overlap', stepId: ended ? 'exit' : 'room', stepIndex: ended ? 1 : 0 }; },
-      getState() { return this.state; },
-      start() { active = true; ended = false; ctx.hud?.setObjective?.('Walk to the far door'); ctx.deps.lighting?.setZone?.('l9-room'); return this.state; },
-      stop() { active = false; return this.state; },
-      skipTo() { return { ok: true, state: this.state }; },
-      handleRespawn() { return false; },
-      clearCheckpoint() {},
-      tick(_dt, cmd) {
-        if (!active || ended || !cmd) return;
-        const p = ctx.deps.player.pos;
-        if (Math.hypot(p.x - exit.x, p.z - exit.z) < 1.4) {
-          ended = true;
-          ctx.deps.onComplete?.({ seconds: 1, kills: 0, shifts: 0, deaths: 0 });
-        }
-      },
-      dispose() { active = false; },
+      onFire: ({ era }) => sound.secondReport(era),
+    });
+
+    const tickLevel = level.tick;
+    level.tick = (dt) => {
+      tickLevel(dt);
+      own?.tick(dt, camera);
     };
     return {
-      level, mission,
-      setVisible: (on) => level.setVisible(on),
-      setTimeline() {}, setQuality() {}, setWarmupVisible() {},
-      dispose() { mission.dispose(); level.dispose(); },
+      level,
+      mission,
+      setVisible(on) {
+        level.setVisible(on);
+        particles.setVisible(on);
+      },
+      setTimeline: (era) => particles.setTimeline(era),
+      setQuality(tier) {
+        level.setQuality(tier);
+        own?.setQuality(tier);
+      },
+      setWarmupVisible(on, cam) {
+        level.setWarmupVisible(on);
+        own?.setWarmupVisible(on, cam);
+      },
+      dispose() {
+        mission.dispose();
+        unlink();
+        dropRoles?.();
+        glass.dispose();
+        sound.dispose();
+        own?.dispose();
+        level.dispose();
+      },
     };
   },
 };
