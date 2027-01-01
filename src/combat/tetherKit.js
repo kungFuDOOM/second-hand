@@ -17,7 +17,7 @@ const ELBOW = 0.332;
 const ARM = { h: 1.423, f: 0.062 };
 
 /** Closed cylinder from `from` to `to`, [x, h, f] each. */
-function rod(sink, { from, to, r, r2 = r, sides, bone, patch }) {
+export function rod(sink, { from, to, r, r2 = r, sides, bone, patch }) {
   const a = new THREE.Vector3(...from);
   const b = new THREE.Vector3(...to);
   const axis = new THREE.Vector3().subVectors(b, a);
@@ -50,7 +50,7 @@ function rod(sink, { from, to, r, r2 = r, sides, bone, patch }) {
 const ROD_RINGS = Object.freeze([0, 0.02, 0.98, 1]);
 
 /** Rounded box: half sizes hx, hh, hf round (x, h, f). */
-function slab(sink, { x, h, f, hx, hh, hf, bone, patch, low }) {
+export function slab(sink, { x, h, f, hx, hh, hf, bone, patch, low }) {
   const power = 0.32; // a superellipse in both directions, so the edges are bevelled
   const pow = (v) => Math.sign(v) * Math.abs(v) ** power;
   addShell(sink, {

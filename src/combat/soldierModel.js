@@ -447,6 +447,10 @@ export function buildSoldierAsset(gltf, { height = 1.8 } = {}) {
   };
 }
 
+let loadedAsset = null;
+/** The template of the last loadSoldierModel, for the people src/cast builds from the same meshes on demand. */
+export const getSoldierAsset = () => loadedAsset;
+
 /**
  * Loads and prepares the soldier template and the meshes of one quality tier. Resolves to null (after
  * logging the reason) when an asset cannot be used, so the caller keeps the primitive fallback.
@@ -480,6 +484,7 @@ export async function loadSoldierModel({ height = 1.8, quality = 'High' } = {}) 
         `${SOLDIER_VARIANTS.map((v) => `${v} ${set[v].triangles} tris`).join(', ')}, ` +
         `${asset.clips.size} clips, scale ${asset.scale.toFixed(3)}`
     );
+    loadedAsset = asset;
     return asset;
   } catch (error) {
     console.error(

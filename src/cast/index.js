@@ -1,41 +1,142 @@
 /**
- * Named actors and crowds. Stub bodies fall back to a shipped soldier variant so a level still runs.
+ * Named actors and crowds. Small on purpose: the people themselves (kit.js and what it imports) load when a
+ * mission asks for them, so the title and Levels 1 to 7 carry none of it.
+ *
+ * In a mission pack's build(): `await ctx.cast.prepare(['ines', 'nell'], { crowd: 'then' })`. Bodies are then built
+ * and warmed behind the loading card. After that `enemies.acquireActor('ines')`, scene `actors` and
+ * `cast.createCrowd()` work at once. Somebody who was not prepared stands in as a soldier until the body is ready.
+ * Whoever the next mission does not prepare is thrown away when that mission is warm.
  */
-import { createCrowd } from './crowd.js';
+import { getSoldierAsset } from '../combat/soldierModel.js';
 
-const FALLBACK = Object.freeze({
-  ines: 'watch',
-  nell: 'salvage',
-  sato: 'recovery',
-  brandt: 'asf',
-  hart: 'asf',
-  rowan: 'asf',
-});
+export const CAST_VARIANTS = Object.freeze(['ines', 'nell', 'sato', 'brandt', 'hart', 'rowan']);
+const STAND_IN = 'watch';
 
 export function createCast({ enemies } = {}) {
-  const crowds = [];
+  let kit = null; // kit.js, once loaded
+  let studio = null; // what it made: bodies by name, the crowd's bodies
+  let wanted = new Set();
+  let tier = null;
+  const crowds = new Set();
+  const dressed = new Map(); // actor -> name
+  const own = { acquire: enemies?.acquireActor, release: enemies?.releaseActor, quality: enemies?.setQuality };
+
+  async function open() {
+    kit ??= await import('./kit.js');
+    const asset = getSoldierAsset();
+    if (!studio && asset) studio = kit.createStudio({ asset, scene: enemies.root.parent });
+    return studio;
+  }
+
+  /** Builds people (and, with `crowd: 'then' | 'now'`, the near bodies of a crowd) for the mission being loaded. */
+  async function prepare(names = [], { crowd = null } = {}) {
+    for (const name of names) if (CAST_VARIANTS.includes(name)) wanted.add(name);
+    if (crowd) wanted.add(`crowd-${crowd}`);
+    if (!(await open())) return;
+    tier ??= getSoldierAsset().tiers.High ? 'High' : 'Low';
+    await studio.build([...wanted], tier);
+  }
+
+  function dress(actor, name) {
+    const body = studio?.body(name, tier);
+    if (body) kit.dress(actor.root, body);
+    return Boolean(body);
+  }
+
+  function acquireActor(variant = 'asf') {
+    if (!CAST_VARIANTS.includes(variant)) return own.acquire?.(variant) ?? null;
+    const ready = studio?.body(variant, tier);
+    const actor = own.acquire?.(ready ? 'asf' : STAND_IN) ?? null;
+    if (!actor) return null;
+    dressed.set(actor, variant);
+    if (!dress(actor, variant)) prepare([variant]).catch((error) => console.warn('[cast] body failed to load', error));
+    return actor;
+  }
+
+  function releaseActor(actor) {
+    own.release?.(actor);
+    if (!dressed.delete(actor)) return;
+    // Back into uniform: only a change of variant puts the soldier's own mesh on again.
+    actor.setVariant('holt');
+    actor.setVariant('asf');
+    actor.root.scale.setScalar(1);
+  }
+
+  if (enemies?.acquireActor) {
+    enemies.acquireActor = acquireActor;
+    enemies.releaseActor = releaseActor;
+    enemies.setQuality = (next) => {
+      own.quality?.(next);
+      if (tier === null) return;
+      const from = tier;
+      const to = next === 'Low' ? 'Low' : 'High';
+      if (from === to) return;
+      // The bodies in use stay on until the other tier's are made.
+      const names = studio?.names() ?? [];
+      studio?.build(names, to).then(() => {
+        tier = to;
+        studio.drop((name, t) => t === to);
+      }, (error) => console.warn('[cast] bodies for this quality failed', error));
+    };
+  }
+
   return {
-    acquireActor(variant = 'asf') {
-      const mapped = FALLBACK[variant] ?? variant;
-      return enemies?.acquireActor?.(mapped) ?? enemies?.acquireActor?.('asf') ?? null;
-    },
-    releaseActor(actor) {
-      enemies?.releaseActor?.(actor);
-    },
+    prepare,
+    acquireActor,
+    releaseActor,
     createCrowd(options) {
-      const crowd = createCrowd(options);
-      crowds.push(crowd);
-      return crowd;
+      // Asked for before prepare(): an empty group that fills when the code is here.
+      const crowd = kit ? kit.createCrowd(options, () => studio) : deferred(options, open, () => kit, () => studio);
+      crowds.add(crowd);
+      const { step, dispose, ...handle } = crowd;
+      // cast.tick() moves every crowd made here, so a level that ticks its own does no harm.
+      return { ...handle, tick() {}, dispose() { crowds.delete(crowd); dispose(); } };
     },
     tick(dt) {
-      for (const crowd of crowds) crowd.tick(dt);
+      for (const [actor, name] of dressed) dress(actor, name); // a quality change puts them back into uniform
+      for (const crowd of crowds) crowd.step(dt);
     },
-    setWarmupVisible() {},
+    setWarmupVisible(on) {
+      if (!studio) return;
+      studio.setWarmupVisible(on, tier);
+      if (on) return;
+      studio.drop((name) => wanted.has(name));
+      wanted = new Set();
+    },
     dispose() {
       for (const crowd of crowds) crowd.dispose();
-      crowds.length = 0;
+      crowds.clear();
+      studio?.drop(() => false);
     },
   };
 }
 
-export { createCrowd };
+function deferred(options, open, getKit, getStudio) {
+  let real = null;
+  let gone = false;
+  const said = {};
+  const mesh = Object.assign(new (Object.getPrototypeOf(getSoldierAsset().template).constructor)(), { name: 'crowd' });
+  open().then(() => {
+    if (gone) return;
+    real = getKit().createCrowd(options, getStudio);
+    mesh.add(real.mesh);
+    for (const [name, value] of Object.entries(said)) real[name](value);
+  });
+  const pass = (name) => (value) => {
+    said[name] = value;
+    real?.[name](value);
+  };
+  return {
+    mesh,
+    setPlayer: pass('setPlayer'),
+    setLow: pass('setLow'),
+    setProgress: pass('setProgress'),
+    setCrouch: pass('setCrouch'),
+    step: (dt) => real?.step(dt),
+    dispose() {
+      gone = true;
+      real?.dispose();
+      mesh.removeFromParent();
+    },
+  };
+}
