@@ -3,7 +3,7 @@ export default {
   number: 8,
   title: 'Garrick',
   released: false,
-  thenDate: '10 OCT 2411',
+  thenDate: '9 OCT 2411',
   hideDate: false,
   kicker: 'Merrow Arc / Mission 8',
   nextTitle: 'NEXT SHIFT',
