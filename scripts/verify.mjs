@@ -964,13 +964,21 @@ async function main() {
       const enemyShotsInNow = sh.enemies.find((e) => e.id === 'now-salvage-1')?.shotsFired || 0;
 
       // Shift away to THEN -> NOW enemies must stop damaging player!
+      // The THEN crew hunt on their own account, so the NOW crew's shots are what must stop.
+      const shotsBy = (era) => sh.enemies.filter((e) => e.timeline === era).reduce((n, e) => n + e.shotsFired, 0);
+      const nowShotsAtShift = shotsBy(1);
+      const thenShotsAtShift = shotsBy(0);
       sh.shift({ renderNow: false });
       const timelineAfterShiftAway = sh.timeline;
       sh.simulate({}, 2.4, 1 / 60, { renderNow: false });
       const healthAfterShiftAway = sh.player.health;
+      const nowShotsAway = shotsBy(1) - nowShotsAtShift;
+      const thenShotsAway = shotsBy(0) - thenShotsAtShift;
 
-      // Wait past the 4.0 s regen delay (2.4 s already elapsed + 2.8 s = 5.2 s -> +30 HP regen).
-      sh.simulate({}, 2.8, 1 / 60, { renderNow: false });
+      // With nobody left to shoot, wait past the 4.0 s regen delay, whenever the last hit was.
+      sh.killAllEnemies({ renderNow: false });
+      const healthBeforeRegen = sh.player.health;
+      sh.simulate({}, 4.2, 1 / 60, { renderNow: false });
       const healthAfterRegen = sh.player.health;
       sh.simulate({}, 3.0, 1 / 60, { renderNow: false });
       const healthAfterFullRegen = sh.player.health;
@@ -1105,6 +1113,9 @@ async function main() {
         damagedEventCount: damagedEvents.length,
         firstDamageEvent: damagedEvents[0] || null,
         timelineAfterShiftAway,
+        healthBeforeRegen,
+        nowShotsAway,
+        thenShotsAway,
         healthAfterShiftAway,
         healthAfterRegen,
         healthAfterFullRegen,
@@ -2722,9 +2733,10 @@ async function main() {
     const soldierShots = soldierChecks.shots;
     assertCheck(
       checkFailures,
-      ['Idle_Gun_Pointing', 'Run_Shoot'].includes(soldierChecks.telegraphClip) &&
+      ['Idle_Gun_Pointing', 'Run_Shoot', 'Walk_Aim'].includes(soldierChecks.telegraphClip) &&
         soldierShots.length >= 2 &&
-        soldierShots.every((sh) => ['Idle_Gun_Shoot', 'Run_Shoot'].includes(sh.clip)) &&
+        // Walk_Aim: firing on a sidestep, rifle held on target over walking legs.
+        soldierShots.every((sh) => ['Idle_Gun_Shoot', 'Run_Shoot', 'Walk_Aim'].includes(sh.clip)) &&
         soldierShots
           .filter((sh) => sh.clip === 'Idle_Gun_Shoot')
           .every((sh) => sh.time <= 0.3),
@@ -2764,16 +2776,17 @@ async function main() {
         u7bChecks.damagedEventCount >= 1 &&
         typeof u7bChecks.firstDamageEvent?.yaw === 'number' &&
         u7bChecks.timelineAfterShiftAway === 0 &&
-        u7bChecks.healthAfterShiftAway === u7bChecks.healthAfterEnemyFire,
+        u7bChecks.nowShotsAway === 0 &&
+        (u7bChecks.healthAfterShiftAway === u7bChecks.healthAfterEnemyFire || u7bChecks.thenShotsAway > 0),
       'U7b enemy shots reduce player health only in active timeline (shift away stops damage)',
-      `hp ${u7bChecks.healthStart}->${u7bChecks.healthAfterEnemyFire}->${u7bChecks.healthAfterShiftAway}, tl=${u7bChecks.timelineAfterShiftAway}, dmgEvents=${u7bChecks.damagedEventCount}`
+      `hp ${u7bChecks.healthStart}->${u7bChecks.healthAfterEnemyFire}->${u7bChecks.healthAfterShiftAway}, tl=${u7bChecks.timelineAfterShiftAway}, shots after the shift NOW=${u7bChecks.nowShotsAway} THEN=${u7bChecks.thenShotsAway}, dmgEvents=${u7bChecks.damagedEventCount}`
     );
     assertCheck(
       checkFailures,
-      u7bChecks.healthAfterRegen > u7bChecks.healthAfterShiftAway &&
+      u7bChecks.healthAfterRegen > u7bChecks.healthBeforeRegen &&
         u7bChecks.healthAfterFullRegen === 100,
       'U7b player health regenerates after 4 s delay at 25 HP/s',
-      `hp shift=${u7bChecks.healthAfterShiftAway} -> regen=${u7bChecks.healthAfterRegen} -> full=${u7bChecks.healthAfterFullRegen}`
+      `hp shift=${u7bChecks.healthBeforeRegen} -> regen=${u7bChecks.healthAfterRegen} -> full=${u7bChecks.healthAfterFullRegen}`
     );
     assertCheck(
       checkFailures,
