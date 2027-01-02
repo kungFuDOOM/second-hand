@@ -40,6 +40,7 @@ import { createSceneFx } from './cinematics/sceneFx.js';
 import { hitStopSeconds, tetherTrauma } from './viewmodel/feelConfig.js';
 import { createDebugHook } from './debug/hook.js';
 import { createLoadingScreen } from './ui/loadingScreen.js';
+import { FAILED_TEXT, createStaleDeployRecovery, isChunkLoadError } from './core/staleDeploy.js';
 import { bindContextRecovery } from './render/contextRecovery.js';
 import { releaseSceneCanvases } from './render/canvasMemory.js';
 
@@ -92,6 +93,19 @@ const appState = {
   activeDevice: 'kbm',
   warmup: null,
 };
+
+const loadingHidden = () => loadingScreenEl.classList.contains('hidden');
+const staleDeploy = createStaleDeployRecovery({
+  canReload: () => !appState.playing,
+  onFailed: () => {
+    if (!loadingHidden()) loading.setProgress(loading.progress, FAILED_TEXT);
+  },
+});
+/** On the title with no world built or loading: the only place the page may reload by itself. */
+const isTitleIdle = () => appState.ready && !appState.playing && !loadedWorldId && loadingHidden();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') staleDeploy.check(isTitleIdle);
+});
 
 // WebGLRenderer configured for AgX HDR post-processing and soft shadows.
 const renderer = new THREE.WebGLRenderer({
@@ -2342,6 +2356,7 @@ async function boot() {
 
   loop.start();
   appState.ready = true;
+  staleDeploy.check(isTitleIdle);
   import('./ui/weaponPicker.js').then(({ createWeaponPicker }) => {
     weaponPicker = createWeaponPicker({
       getWeapon: () => ({
@@ -2358,5 +2373,9 @@ async function boot() {
 
 boot().catch((error) => {
   console.error('SECOND HAND boot failed:', error);
+  if (isChunkLoadError(error)) {
+    staleDeploy.handleFailure();
+    return;
+  }
   loading.setProgress(1, 'Initialization failed. Check console for details.');
 });
