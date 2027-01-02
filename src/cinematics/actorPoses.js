@@ -7,6 +7,9 @@
  * hip [x, y, z]: between the hip joints. pelvis, chest, head [pitch, yaw, roll] in radians: pitch is
  * forward, yaw to his left. foot* { at, toe, knee }: sole joint, toe direction, the way the knee points.
  * handR { at, gun [yaw, pitch, roll], elbow }: the gun is part of the right hand. handL { at, dir, elbow }.
+ * People with empty hands (src/cast) give handR a `dir` as well, and `roll` turns a hand about it.
+ * `look` [x, y, z] is a point in the world that the head and the eyes turn to, as far as a neck goes:
+ * posed('sitGround', { look }) in a cue, or poser.look(point).
  */
 import * as THREE from 'three';
 
@@ -94,7 +97,48 @@ export const ACTOR_POSES = Object.freeze({
     handR: { at: [-0.08, 1.14, 0.3], gun: [0.9, 0.2, 0.4], elbow: [-1, -0.5, -0.2] },
     handL: { at: [0.06, 1.24, 0.32], dir: [-0.95, 0.1, 0.2], elbow: [0.9, -0.6, 0] },
   }),
+
+  // --- Empty hands: the cast and the people around them ---
+  // On both feet, the weight a little on the left one, arms down.
+  stand: pose({
+    ...STAND, hip: [0.025, 0.92, 0], chest: [0.02, 0.03, 0], head: [0, 0, 0],
+    handR: { at: [-0.27, 0.83, 0.07], dir: [0.05, -1, 0.16], elbow: [-0.5, 0.1, -1], roll: -0.8 },
+    handL: { at: [0.29, 0.83, 0.05], dir: [-0.05, -1, 0.16], elbow: [0.5, 0.1, -1], roll: 0.8 },
+  }),
+  // Down on the grass, knees up, forearms over them.
+  sitGround: pose({
+    hip: [0, 0.13, -0.12], pelvis: [-0.2, 0, 0], chest: [0.3, 0, 0], head: [0.06, 0, 0],
+    footL: { at: [0.17, 0.04, 0.44], toe: [0.22, 0, 1], knee: [0.12, 1, 0.1] },
+    footR: { at: [-0.15, 0.04, 0.5], toe: [-0.25, 0, 1], knee: [-0.14, 1, 0.1] },
+    handR: { at: [-0.06, 0.5, 0.4], dir: [0.5, -0.5, 0.6], elbow: [-1, -0.2, -0.1], roll: -1.3 },
+    handL: { at: [0.1, 0.47, 0.38], dir: [-0.6, -0.4, 0.6], elbow: [1, -0.2, -0.1], roll: 1.3 },
+  }),
+  // On the right knee, both hands on the rim of a bucket in front.
+  kneelBucket: pose({
+    hip: [0, 0.5, -0.06], pelvis: [0.2, 0, 0], chest: [0.5, 0, 0], head: [0.42, 0, 0],
+    footL: { at: [0.18, 0.04, 0.28], toe: [0.16, 0, 1], knee: [0.3, 0.4, 1] },
+    footR: { at: [-0.13, 0.1, -0.5], toe: [0, -0.9, 0.35], knee: [-0.2, -0.6, 1] },
+    handR: { at: [-0.16, 0.43, 0.46], dir: [0.12, -0.75, 0.6], elbow: [-1, 0, -0.5], roll: -1.3 },
+    handL: { at: [0.16, 0.43, 0.46], dir: [-0.12, -0.75, 0.6], elbow: [1, 0, -0.5], roll: 1.3 },
+  }),
+  // Forearms on a rail 1.05 m up and 0.42 m in front, weight on them, one foot back.
+  leanRail: pose({
+    hip: [0, 0.88, -0.13], pelvis: [0.2, 0, 0], chest: [0.42, 0, 0], head: [0.06, 0, 0],
+    footL: { at: [0.13, 0.04, 0.06], toe: [0.2, 0, 1], knee: [0.12, 0, 1] },
+    footR: { at: [-0.12, 0.05, -0.3], toe: [-0.2, -0.15, 1], knee: [-0.12, 0, 1] },
+    handR: { at: [-0.07, 1.12, 0.47], dir: [0.8, -0.25, 0.5], elbow: [-1, -0.5, -0.1], roll: -1.3 },
+    handL: { at: [0.09, 1.14, 0.49], dir: [-0.8, -0.3, 0.5], elbow: [1, -0.5, -0.1], roll: 1.3 },
+  }),
+  // A sheaf of papers in both hands at reading height.
+  holdPapers: pose({
+    ...STAND, chest: [0.06, 0, 0], head: [0.3, 0, 0],
+    handR: { at: [-0.13, 1.1, 0.3], dir: [0.35, 0.25, 0.9], elbow: [-0.7, -0.8, -0.2], roll: -0.01 },
+    handL: { at: [0.13, 1.1, 0.3], dir: [-0.35, 0.25, 0.9], elbow: [0.7, -0.8, -0.2], roll: 0.01 },
+  }),
 });
+
+/** A pose with fields changed or added, for a cue: posed('leanRail', { look: [x, y, z] }). */
+export const posed = (name, extra) => ({ ...ACTOR_POSES[name], ...extra });
 
 const V = () => new THREE.Vector3();
 const _x = V();
@@ -124,6 +168,7 @@ const GRIP = (() => {
 function blend(a, b, k) {
   if (typeof a === 'number') return a + (b - a) * k;
   if (Array.isArray(a)) return a.map((v, i) => blend(v, b[i], k));
+  if (!a || typeof a !== 'object') return b; // a field only the new pose has
   return Object.fromEntries(Object.keys(b).map((key) => [key, blend(a[key], b[key], k)]));
 }
 
@@ -138,6 +183,37 @@ export function createPoser(root) {
   let age = 0;
   let dur = 0;
   let time = 0;
+  // Where he looks: a held point, how far head and eyes have come round to it, the eyeballs of a cast face.
+  let point = null;
+  const gaze = { yaw: 0, pitch: 0, on: 0 };
+  let eyes = null;
+  let mesh = null;
+  root.traverse((o) => {
+    if (o.isSkinnedMesh) mesh ??= o;
+  });
+  const _eye = V();
+  function turnHead(p, dt) {
+    const target = point ?? p.look;
+    const ease = 1 - Math.exp(-dt * 5);
+    gaze.on += ((target ? 1 : 0) - gaze.on) * ease;
+    if (target) {
+      root.worldToLocal(_eye.fromArray(target)).sub(at(bones.Head, _a));
+      const yaw = Math.atan2(_eye.x, _eye.z);
+      const pitch = -Math.atan2(_eye.y - 0.08, Math.hypot(_eye.x, _eye.z));
+      gaze.yaw += (Math.max(-1.25, Math.min(1.25, yaw)) - gaze.yaw) * ease;
+      gaze.pitch += (Math.max(-0.6, Math.min(0.6, pitch)) - gaze.pitch) * ease;
+    }
+    if (gaze.on < 1e-3) {
+      eyes?.set(0, 0);
+      return p.head;
+    }
+    // The head comes most of the way, the eyes do the rest. A glance to the side now and then.
+    const pose = p.head.map((v, i) => blend(v, [gaze.pitch * 0.75, gaze.yaw * 0.8, v * 0.5][i], gaze.on));
+    const dart = Math.sin(time * 0.7) * Math.sin(time * 1.9) > 0.8 ? 0.06 : 0;
+    const limit = (v, k) => Math.max(-k, Math.min(k, v)) * gaze.on;
+    eyes?.set(limit(gaze.yaw - pose[1] + dart, 0.45), limit(pose[0] - gaze.pitch, 0.25));
+    return pose;
+  }
 
   /** Turns a bone so that its axes in the actor's space are the given ones. */
   function orient(bone, q) {
@@ -182,7 +258,7 @@ export function createPoser(root) {
     return tip;
   }
 
-  function apply(p) {
+  function apply(p, dt) {
     root.updateWorldMatrix(true, false);
     root.getWorldQuaternion(_root);
     // The spine: pelvis at the bottom, chest pitch shared out going up, the head on its own.
@@ -198,8 +274,9 @@ export function createPoser(root) {
       mixIn[0] -= breath * k;
       orient(bones[name], euler(mixIn));
     });
-    orient(bones.Neck, euler(p.chest.map((v, i) => v + (p.head[i] - v) * 0.45)));
-    orient(bones.Head, euler([p.head[0] + breath * 0.6, p.head[1], p.head[2]]));
+    const head = turnHead(p, dt);
+    orient(bones.Neck, euler(p.chest.map((v, i) => v + (head[i] - v) * 0.45)));
+    orient(bones.Head, euler([head[0] + breath * 0.6, head[1], head[2]]));
     // Legs: thigh Z points at the other leg, shin Z backward.
     for (const [s, foot] of [['L', p.footL], ['R', p.footR]]) {
       const m = s === 'L' ? -1 : 1;
@@ -227,7 +304,8 @@ export function createPoser(root) {
         lower.updateWorldMatrix(true, false);
         const e = lower.matrixWorld.elements;
         const out = V().set(e[8], e[9], e[10]).normalize().applyQuaternion(_r.copy(_root).invert());
-        orient(bones.WristL, basis(V().fromArray(hand.dir), out));
+        if (hand.roll) out.applyAxisAngle(_d.fromArray(hand.dir).normalize(), hand.roll);
+        orient(bones[`Wrist${s}`], basis(V().fromArray(hand.dir), out));
       }
     }
   }
@@ -250,13 +328,19 @@ export function createPoser(root) {
       time += dt;
       const u = dur > 0 ? Math.min(1, age / dur) : 1;
       shown = u >= 1 ? to : blend(from, to, u * u * (3 - 2 * u));
-      apply(shown);
+      eyes = mesh?.material[1]?.userData.gaze ?? null;
+      apply(shown, dt);
+    },
+    /** Head and eyes turn to a point in the world, [x, y, z], over the pose. Null: back to the pose. */
+    look(at) {
+      point = at;
     },
     release() {
       for (const [b, p, q] of saved) {
         b.position.copy(p);
         b.quaternion.copy(q);
       }
+      eyes?.set(0, 0);
     },
   };
 }

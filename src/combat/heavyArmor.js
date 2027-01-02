@@ -29,7 +29,7 @@ export function createSink() {
 }
 
 function pushVertex(sink, p, n, patch, u, v, bone, hang) {
-  const [x0, y0, x1, y1] = PATCH[patch];
+  const [x0, y0, x1, y1] = PATCH[patch] ?? patch; // a name above, or the caller's own spot in another atlas
   sink.pos.push(p.x, p.y, p.z);
   sink.nor.push(n.x, n.y, n.z);
   sink.uv.push((x0 + (x1 - x0) * u) / ATLAS, (y0 + (y1 - y0) * v) / ATLAS);
