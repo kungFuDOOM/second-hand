@@ -102,7 +102,7 @@ async function play(browser) {
   const { page, close } = await open(browser, '?test=1&mission=sealing');
   const programs = await page.evaluate(() => {
     window.__sh.setPaused(true);
-    return window.__sh.programCount;
+    return window.__sh.getPrograms().map((p) => p.key);
   });
   const l1 = await page.evaluate(() => window.__sh.weapon.unlocked);
   check(l1.join() === 'pistol,smg', 'The Sealing starts with pistol and SMG', l1.join());
@@ -219,8 +219,10 @@ async function play(browser) {
     return window.__sh.weapon.unlocked;
   });
   check(l1Again.join() === 'pistol,smg', 'The Sealing is clean again after both finds', l1Again.join());
-  const end = await page.evaluate(() => window.__sh.programCount);
-  check(end === programs, 'no new shader programs after loading', `${programs} -> ${end}`);
+  // Leaving a level frees its programs, so a smaller count is fine; a program not there before is a hitch.
+  const end = await page.evaluate(() => window.__sh.getPrograms().map((p) => p.key));
+  const fresh = end.filter((key) => !programs.includes(key));
+  check(!fresh.length, 'no new shader programs after loading', `${programs.length} -> ${end.length}, ${fresh.length} new ${fresh.map((key) => key.slice(0, 60))}`);
   await close();
 }
 

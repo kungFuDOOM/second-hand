@@ -171,6 +171,8 @@ async function main() {
       failedRequests.push(`${req.url()} (${req.failure()?.errorText || 'failed'})`);
     });
 
+    // A screenshot waits for every frame still queued before it, and software WebGL can be minutes behind.
+    page.setDefaultTimeout(180000);
     await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
 
     // Generous wait for SwiftShader HDRI PMREM prefiltering, PBR upload, and shader warmup.
@@ -912,7 +914,7 @@ async function main() {
         telegraphEventsCount: telegraphEvents.length,
       };
     });
-    await page.screenshot({ path: SHOT_U7_TELEGRAPH, type: 'png', timeout: 60000 });
+    await page.screenshot({ path: SHOT_U7_TELEGRAPH, type: 'png' });
 
     // Capture u7-combat.png: firing directly at now-salvage-1 with muzzle flash & tracer live.
     const u7bCombatShot = await page.evaluate(() => {
@@ -932,7 +934,7 @@ async function main() {
         fx: sh.getState().fx,
       };
     });
-    await page.screenshot({ path: SHOT_U7_COMBAT, type: 'png', timeout: 60000 });
+    await page.screenshot({ path: SHOT_U7_COMBAT, type: 'png' });
 
     // Run full U7b behavioral assertions.
     const u7bChecks = await page.evaluate(() => {
@@ -1512,7 +1514,7 @@ async function main() {
         shotHudState,
       };
     });
-    await page.screenshot({ path: SHOT_U8_HUD, type: 'png', timeout: 60000 });
+    await page.screenshot({ path: SHOT_U8_HUD, type: 'png' });
 
     await page.evaluate(() => {
       const sh = window.__sh;
@@ -1543,7 +1545,7 @@ async function main() {
         player: sh.player,
       };
     });
-    await page.screenshot({ path: SHOT_U13_SURGE, type: 'png', timeout: 60000 });
+    await page.screenshot({ path: SHOT_U13_SURGE, type: 'png' });
 
     // Trigger a trusted pointer gesture so navigator.vibrate gesture guard passes realistically.
     await page.mouse.click(640, 360);
@@ -2005,7 +2007,7 @@ async function main() {
       u12Elapsed = targetTime;
       if (sample.peakRoll > u12EmptyPeakRoll) u12EmptyPeakRoll = sample.peakRoll;
       if (sample.maxArmDeg > u12EmptyMaxLeftLagDeg) u12EmptyMaxLeftLagDeg = sample.maxArmDeg;
-      const pngBuffer = await page.screenshot({ type: 'png', timeout: 120000 });
+      const pngBuffer = await page.screenshot({ type: 'png' });
       reloadStripFrames.push({
         label: `${targetTime.toFixed(1)}s`,
         rollDeg: sample.vm.handling.rollDeg,
