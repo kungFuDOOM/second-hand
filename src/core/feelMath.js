@@ -89,6 +89,63 @@ export function stepHorizontalVelocity(vel, wishX, wishZ, rate, dt) {
 }
 
 /**
+ * Ground movement: an exponential approach plus a constant push, `v' = -rate * v - crisp`, solved exactly so every
+ * frame rate walks the same curve. The push is what ends it: a stop has no creeping tail and a start reaches full speed.
+ * Setting off and turning back are quickest; the last stretch from a walk up to a sprint takes longer, so it has weight.
+ */
+export function stepGroundVelocity(vel, wishX, wishZ, dt, { startRate, sprintRate, stopRate, turnRate, crisp, walkSpeed }) {
+  if (dt <= 0) return vel;
+  const wish = Math.hypot(wishX, wishZ);
+  const speed = Math.hypot(vel.x, vel.z);
+  let rate = stopRate;
+  if (wish > 1e-4) {
+    const along = (vel.x * wishX + vel.z * wishZ) / wish;
+    rate = along < -0.1 * speed ? turnRate : wish > walkSpeed && along >= walkSpeed * 0.98 ? sprintRate : startRate;
+  }
+  const dx = vel.x - wishX;
+  const dz = vel.z - wishZ;
+  const gap = Math.hypot(dx, dz);
+  if (gap < 1e-6) return vel;
+  const left = Math.max(0, (gap + crisp / rate) * Math.exp(-rate * dt) - crisp / rate);
+  vel.x = wishX + (dx / gap) * left;
+  vel.z = wishZ + (dz / gap) * left;
+  return vel;
+}
+
+/**
+ * Steering in the air: pushes toward the wished velocity but never past the speed the jump already had (or `control`,
+ * for a jump from a standstill), so it bends and brakes a jump without making it longer.
+ */
+export function steerAir(vel, dirX, dirZ, amount, dt, { accel, control }) {
+  if (dt <= 0 || amount <= 0) return vel;
+  const before = Math.hypot(vel.x, vel.z);
+  const limit = Math.max(before, control * amount);
+  const along = vel.x * dirX + vel.z * dirZ;
+  const want = control * amount;
+  if (along < want) {
+    const push = Math.min(accel * amount * dt, want - along);
+    vel.x += dirX * push;
+    vel.z += dirZ * push;
+    const after = Math.hypot(vel.x, vel.z);
+    if (after > limit) {
+      vel.x *= limit / after;
+      vel.z *= limit / after;
+    }
+  }
+  return vel;
+}
+
+/** Metres between footfalls: short and careful crouched, long in a sprint. Cadence is speed over this. */
+export function strideLength(speed) {
+  return clamp(0.95 + speed * 0.19, 1.1, 2.65);
+}
+
+/** Gain on a touch look drag by finger speed (CSS px/s): slow is finer than 1:1 for aiming, a flick turns further. */
+export function touchLookAccel(speed) {
+  return speed < 320 ? lerp(0.78, 1, smoothstep01(speed / 320)) : lerp(1, 1.6, smoothstep01((speed - 320) / 1700));
+}
+
+/**
  * Frame-rate independent exponential speed decay (used for slide friction ramp).
  */
 export function applyExponentialFriction(vel, friction, dt) {

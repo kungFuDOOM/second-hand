@@ -44,8 +44,8 @@ try {
   });
   await page.goto(base + '?cutscenes=1', { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => window.__sh && window.__sh.ready === true, null, { timeout: 120000 });
-  await page.click('#play-overlay'); await page.waitForTimeout(300); await page.click('#play-overlay'); // two-step title: sound, then Play
-  await page.waitForFunction(() => window.__sh.cinematics.current === 'intro', null, { timeout: 60000 });
+  await page.click('#play-cta'); await page.waitForTimeout(300); await page.click('#play-cta'); // two-step title: sound, then Play. The middle of the overlay is a mission card.
+  await page.waitForFunction(() => window.__sh.cinematics.current === 'intro', null, { timeout: 240000 }); // Play loads the level first
   const mix = () => page.evaluate(() => window.__sh.getState().audio.mix);
   await page.evaluate(() => window.__sh.cinematics.advance(13.5));
   await page.waitForTimeout(1500);
@@ -100,7 +100,8 @@ try {
 
   // Renders the storm module offline with seeded noise, so the numbers repeat exactly.
   const stormSource = readFileSync(path.join(ROOT, 'src/world/stormAudio.js'), 'utf8');
-  const db = await page.evaluate(async ({ source, busGain, root }) => {
+  const gunSource = readFileSync(path.join(ROOT, 'src/fx/enemyGunfire.js'), 'utf8');
+  const db = await page.evaluate(async ({ source, gunSource, busGain, root }) => {
     const { createStormAudioBed, stormLevels } = await import(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
     const RATE = 48000;
     // RMS over the 50 ms windows within 30 dB of the loudest one, so pauses in speech do not count.
@@ -133,6 +134,22 @@ try {
       const buffer = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(raw);
       return activeRms(buffer.getChannelData(0)) + 20 * Math.log10(gain);
     };
+    // A carbine burst from 8 m, through the same code the game plays it with. Peaks are checked with nine rifles at once.
+    const { createEnemyGunfire } = await import(URL.createObjectURL(new Blob([gunSource], { type: 'text/javascript' })));
+    const guns = async (shots, gain) => {
+      const ctx = new OfflineAudioContext(2, RATE * 2, RATE);
+      const out = ctx.createGain();
+      out.gain.value = gain;
+      out.connect(ctx.destination);
+      const fire = createEnemyGunfire({ ctx, destination: out });
+      for (const [at, x, z, profile] of shots) fire.play({ x, y: 0, z }, { at, profile });
+      const sound = await ctx.startRendering();
+      let peak = 0;
+      for (let c = 0; c < 2; c++) for (const v of sound.getChannelData(c)) peak = Math.max(peak, Math.abs(v));
+      return { rms: activeRms(sound.getChannelData(0)), peak };
+    };
+    const burst = await guns([0, 1, 2, 3].map((i) => [0.05 + i * 0.12, 0, -8, 'carbine']), 0.36);
+    const crowd = await guns(Array.from({ length: 24 }, (_, i) => [0.05 + i * 0.015, (i % 7) - 3, -4, i % 2 ? 'heavy' : 'carbine']), 1);
     const max = stormLevels(1, 1.35);
     const min = stormLevels(0, 0.05);
     return {
@@ -143,13 +160,15 @@ try {
       voice: await file('voice/radio_wake', 1),
       music: await file('music/explore', 0.35 * 0.6),
       combat: await file('music/combat', 0.35 * 0.6),
-      enemyShot: await file('enemy-shot', 0.36),
+      enemyShot: burst.rms,
+      crowdPeak: crowd.peak,
     };
-  }, { source: stormSource, busGain: ambience.before ?? 1, root: base });
+  }, { source: stormSource, gunSource, busGain: ambience.before ?? 1, root: base });
   const dbText = JSON.stringify(db, (k, v) => (typeof v === 'number' ? Number(v.toFixed(1)) : v));
   console.log('storm mix, dB RMS ' + dbText);
   check(db.rainMax <= db.voice - 12 && db.rainMax <= -30, 'rain max at least 12 dB under voice', dbText);
   check(db.rainMax <= db.enemyShot - 6 && db.windMax <= db.enemyShot - 6, 'rain and wind max at least 6 dB under enemy gunfire', dbText);
+  check(db.crowdPeak > 0.1 && db.crowdPeak < 1, 'a crowd firing at once stays under full scale before the mix turns it down', dbText);
   check(db.rainMax > -60 && db.windMax > -70, 'storm bed is not silent', dbText);
   check(db.thunder <= db.voice - 12 && db.thunder <= db.enemyShot - 6, 'thunder under voice and gunfire', dbText);
 

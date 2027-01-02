@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp } from '../core/math.js';
-import { applyRecoilPullDown, stepRecoilState } from '../core/feelMath.js';
+import { applyRecoilPullDown, smoothstep01, stepRecoilState } from '../core/feelMath.js';
 import { PLAYER_TUNING } from './player.js';
 import { SecondOrderSpring } from '../viewmodel/feel.js';
 import { FEEL } from '../viewmodel/feelConfig.js';
@@ -28,7 +28,8 @@ export function verticalToHorizontalFov(vFovDeg, aspect = REF_ASPECT_16_9) {
 
 // Smooth eye height settle over PLAYER_TUNING.crouchTransitionTime (~0.35 s -> >98% settled).
 const EYE_DAMP_RATE = 4.0 / (PLAYER_TUNING.crouchTransitionTime || 0.35);
-const STEP_SMOOTH_RATE = 18;
+const STEP_SMOOTH_RATE = 11; // a single kerb glides; the further behind a stair run leaves the eye, the faster it catches up
+const STEP_SMOOTH_CATCH_UP = 12;
 const BOB_WEIGHT_RATE = 10;
 const LAND_DIP_TARGET_RATE = 7;
 const LAND_DIP_VIEW_RATE = 22;
@@ -299,14 +300,12 @@ export function createCameraRig({ camera, settings }) {
     if (player.lastStepDeltaY !== 0) {
       stepSmoothOffset = clamp(stepSmoothOffset - player.lastStepDeltaY, -0.45, 0.45);
     }
-    stepSmoothOffset = damp(stepSmoothOffset, 0, STEP_SMOOTH_RATE, dt);
+    stepSmoothOffset = damp(stepSmoothOffset, 0, STEP_SMOOTH_RATE + STEP_SMOOTH_CATCH_UP * (Math.abs(stepSmoothOffset) / 0.45), dt);
 
     // Grounded head bob (attenuated to 20% in ADS, suppressed during slide/air).
     const horizSpeed = player.horizSpeed;
     if (player.grounded && !player.sliding && horizSpeed > 0.25) {
-      const speedNorm = clamp(horizSpeed / PLAYER_TUNING.walkSpeed, 0.35, 1.65);
-      const freq = player.sprinting ? 10.6 : 7.8;
-      bobPhase = (bobPhase + dt * freq * speedNorm) % (Math.PI * 2);
+      bobPhase = player.stridePhase ?? bobPhase; // the player's own stride, so head, gun and footsteps agree
       const targetWeight =
         clamp(horizSpeed / PLAYER_TUNING.walkSpeed, 0, 1.35) *
         lerp(1.0, 0.2, player.adsBlend);
@@ -334,8 +333,9 @@ export function createCameraRig({ camera, settings }) {
     let targetMoveFov = 0;
     if (player.sliding) {
       targetMoveFov = SLIDE_FOV_DEG;
-    } else if (player.sprinting && horizSpeed > 3.5) {
-      targetMoveFov = SPRINT_FOV_DEG;
+    } else if (player.sprinting) {
+      // Opens with the speed itself, so running into a wall or off the mark never pops it.
+      targetMoveFov = SPRINT_FOV_DEG * smoothstep01((horizSpeed - 3.5) / 4.0);
     }
     moveFovOffset = damp(moveFovOffset, targetMoveFov, MOVE_FOV_RATE, dt);
 
@@ -385,7 +385,8 @@ export function createCameraRig({ camera, settings }) {
     damageRoll.step(0, dt);
 
     // Subtle camera roll on slide and strafe (suppressed during ADS).
-    const strafeRoll = -player.strafeInput * 0.014 * (1 - player.adsBlend);
+    const sideways = player.vel ? player.vel.x * Math.cos(player.yaw) - player.vel.z * Math.sin(player.yaw) : player.strafeInput * PLAYER_TUNING.walkSpeed;
+    const strafeRoll = -clamp(sideways / PLAYER_TUNING.walkSpeed, -1.2, 1.2) * 0.016 * (1 - player.adsBlend);
     const targetRoll = player.sliding ? -0.042 : strafeRoll;
     roll = damp(roll, targetRoll, ROLL_RATE, dt);
     punchPitch.step(0, dt);

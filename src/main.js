@@ -1311,6 +1311,8 @@ if (isFpsMode) {
 // Web Audio engine (preloaded shift/gun/hit/enemy samples, positional panners, dual ambience beds).
 const audio = createAudioEngine({ initialTimeline: appState.timeline, settings });
 
+events.on('footstep', (ev) => audio.playFootstep(ev));
+
 // Sexton-45 weapon state machine (30/240 ammo, hitscan, spread, 10-shot recoil, clip-synced reload).
 const weapon = createWeapon({
   player,

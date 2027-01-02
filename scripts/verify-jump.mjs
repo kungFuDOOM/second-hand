@@ -18,6 +18,8 @@ async function serve() {
   return { child, url: `http://127.0.0.1:${port}/` };
 }
 const ready = (p) => p.waitForFunction(() => window.__sh?.ready === true, null, { timeout: 120000 });
+// Play loads the level before it hands over control.
+const started = (p) => p.waitForFunction(() => window.__sh.getState().playing && document.getElementById('loading-screen').classList.contains('hidden'), null, { timeout: 240000 });
 async function frames(p, n) {
   const f = await p.evaluate(() => window.__sh.getState().telemetry.frameCount);
   await p.waitForFunction((t) => window.__sh.getState().telemetry.frameCount >= t, f + n, { timeout: 60000 });
@@ -71,9 +73,9 @@ try {
     await ready(page); await frames(page, 2);
     // Two step title: the first tap turns the sound on, the second one plays.
     const playing = () => page.evaluate(() => window.__sh.getState().playing);
-    await page.tap('#play-overlay'); await frames(page, 3);
+    await page.tap('#play-cta'); await frames(page, 3); // the middle of the overlay is a mission card
     const afterSound = await playing();
-    await page.tap('#play-overlay'); await frames(page, 5);
+    await page.tap('#play-cta'); await started(page); await frames(page, 5);
     const afterPlay = await playing();
     check(!afterSound && afterPlay, 'touch title: sound, then play', `playing ${afterSound} -> ${afterPlay}`);
     await page.evaluate(() => window.__sh.teleport(-14, 0, 0.8, -Math.PI / 2, 0));
@@ -97,7 +99,7 @@ try {
     await page.goto(`${url}?nocutscenes=1`, { waitUntil: 'domcontentloaded' });
     await ready(page); await frames(page, 2);
     const setA = (v) => page.evaluate((v) => { window.__fakePad.buttons[0] = { pressed: !!v, touched: !!v, value: v }; window.__fakePad.timestamp = performance.now(); }, v);
-    await setA(1); await frames(page, 2); await setA(0); await frames(page, 3); // starts the game
+    await setA(1); await frames(page, 2); await setA(0); await started(page); await frames(page, 3); // starts the game
     await page.evaluate(() => window.__sh.teleport(-14, 0, 0.8, -Math.PI / 2, 0));
     await frames(page, 20);
     const r = await peakAfter(page, () => setA(1), () => setA(0));

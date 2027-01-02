@@ -105,6 +105,15 @@ async function waitReady(page) {
   });
 }
 
+/** Play loads the level before it hands over control. */
+async function waitStarted(page) {
+  await page.waitForFunction(
+    () => window.__sh.getState().playing && document.getElementById('loading-screen').classList.contains('hidden'),
+    null,
+    { timeout: 120000 }
+  );
+}
+
 async function waitFrames(page, deltaFrames = 3) {
   const startFrames = await page.evaluate(() => window.__sh.getState().telemetry.frameCount);
   await page.waitForFunction(
@@ -380,6 +389,7 @@ async function runMobileCheck(browser, baseUrl, errors, failures) {
 
     // Second tap: play.
     await page.tap('#play-cta'); // the middle of the overlay is a mission card
+    await waitStarted(page);
     const framesBefore = await page.evaluate(() => window.__sh.getState().telemetry.frameCount);
     const framesAfter = await waitFrames(page, 4);
 
@@ -679,6 +689,7 @@ async function runGamepadCheck(browser, baseUrl, errors, failures) {
       window.__fakePad.buttons[0] = { pressed: false, touched: false, value: 0 };
       window.__fakePad.timestamp = performance.now();
     });
+    await waitStarted(page);
     await waitFrames(page, 2);
 
     const afterStart = await page.evaluate(() => ({

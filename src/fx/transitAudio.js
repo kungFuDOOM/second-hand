@@ -259,6 +259,7 @@ export function createTransitAudio({ audio, settings = null }) {
     hiss(s, 'bandpass', pos ? 1500 : 1300, 0.7, 0.13, 1);
   }
   function interceptorGun(pos) {
+    if (pos && audio?.playEnemyShot) return void audio.playEnemyShot(pos, { profile: 'turret' });
     const s = pos && shot(0.62, 0.16, { pos, ref: 12 });
     if (!s) return;
     tone(s, 'square', 260, 80, 0.07, 0.4);
