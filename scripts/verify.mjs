@@ -171,6 +171,8 @@ async function main() {
       failedRequests.push(`${req.url()} (${req.failure()?.errorText || 'failed'})`);
     });
 
+    // A screenshot waits for every frame still queued before it, and software WebGL can be minutes behind.
+    page.setDefaultTimeout(180000);
     await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
 
     // Generous wait for SwiftShader HDRI PMREM prefiltering, PBR upload, and shader warmup.
@@ -189,7 +191,18 @@ async function main() {
       { timeout: 60000 }
     );
 
-    // 1. Capture initial boot state (must start in THEN) and street-level THEN/NOW pair.
+    // Test mode boots into The Sealing since missions load lazily. Everything below is written for the Merrow
+    // sandbox with its six salvage soldiers, which is what is left once the mission is stopped.
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      const s = sh.level.spawn;
+      sh.mission.stop();
+      sh.setTimeline(0);
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      sh.resetCombat();
+    });
+
+    // 1. Capture the sandbox in THEN and the street-level THEN/NOW pair.
     const bootState = await page.evaluate(() => window.__sh.getState());
 
     await page.evaluate(() => {
@@ -901,7 +914,7 @@ async function main() {
         telegraphEventsCount: telegraphEvents.length,
       };
     });
-    await page.screenshot({ path: SHOT_U7_TELEGRAPH, type: 'png', timeout: 60000 });
+    await page.screenshot({ path: SHOT_U7_TELEGRAPH, type: 'png' });
 
     // Capture u7-combat.png: firing directly at now-salvage-1 with muzzle flash & tracer live.
     const u7bCombatShot = await page.evaluate(() => {
@@ -921,7 +934,7 @@ async function main() {
         fx: sh.getState().fx,
       };
     });
-    await page.screenshot({ path: SHOT_U7_COMBAT, type: 'png', timeout: 60000 });
+    await page.screenshot({ path: SHOT_U7_COMBAT, type: 'png' });
 
     // Run full U7b behavioral assertions.
     const u7bChecks = await page.evaluate(() => {
@@ -951,13 +964,21 @@ async function main() {
       const enemyShotsInNow = sh.enemies.find((e) => e.id === 'now-salvage-1')?.shotsFired || 0;
 
       // Shift away to THEN -> NOW enemies must stop damaging player!
+      // The THEN crew hunt on their own account, so the NOW crew's shots are what must stop.
+      const shotsBy = (era) => sh.enemies.filter((e) => e.timeline === era).reduce((n, e) => n + e.shotsFired, 0);
+      const nowShotsAtShift = shotsBy(1);
+      const thenShotsAtShift = shotsBy(0);
       sh.shift({ renderNow: false });
       const timelineAfterShiftAway = sh.timeline;
       sh.simulate({}, 2.4, 1 / 60, { renderNow: false });
       const healthAfterShiftAway = sh.player.health;
+      const nowShotsAway = shotsBy(1) - nowShotsAtShift;
+      const thenShotsAway = shotsBy(0) - thenShotsAtShift;
 
-      // Wait past the 4.0 s regen delay (2.4 s already elapsed + 2.8 s = 5.2 s -> +30 HP regen).
-      sh.simulate({}, 2.8, 1 / 60, { renderNow: false });
+      // With nobody left to shoot, wait past the 4.0 s regen delay, whenever the last hit was.
+      sh.killAllEnemies({ renderNow: false });
+      const healthBeforeRegen = sh.player.health;
+      sh.simulate({}, 4.2, 1 / 60, { renderNow: false });
       const healthAfterRegen = sh.player.health;
       sh.simulate({}, 3.0, 1 / 60, { renderNow: false });
       const healthAfterFullRegen = sh.player.health;
@@ -1092,6 +1113,9 @@ async function main() {
         damagedEventCount: damagedEvents.length,
         firstDamageEvent: damagedEvents[0] || null,
         timelineAfterShiftAway,
+        healthBeforeRegen,
+        nowShotsAway,
+        thenShotsAway,
         healthAfterShiftAway,
         healthAfterRegen,
         healthAfterFullRegen,
@@ -1501,7 +1525,7 @@ async function main() {
         shotHudState,
       };
     });
-    await page.screenshot({ path: SHOT_U8_HUD, type: 'png', timeout: 60000 });
+    await page.screenshot({ path: SHOT_U8_HUD, type: 'png' });
 
     await page.evaluate(() => {
       const sh = window.__sh;
@@ -1532,7 +1556,7 @@ async function main() {
         player: sh.player,
       };
     });
-    await page.screenshot({ path: SHOT_U13_SURGE, type: 'png', timeout: 60000 });
+    await page.screenshot({ path: SHOT_U13_SURGE, type: 'png' });
 
     // Trigger a trusted pointer gesture so navigator.vibrate gesture guard passes realistically.
     await page.mouse.click(640, 360);
@@ -1994,7 +2018,7 @@ async function main() {
       u12Elapsed = targetTime;
       if (sample.peakRoll > u12EmptyPeakRoll) u12EmptyPeakRoll = sample.peakRoll;
       if (sample.maxArmDeg > u12EmptyMaxLeftLagDeg) u12EmptyMaxLeftLagDeg = sample.maxArmDeg;
-      const pngBuffer = await page.screenshot({ type: 'png', timeout: 120000 });
+      const pngBuffer = await page.screenshot({ type: 'png' });
       reloadStripFrames.push({
         label: `${targetTime.toFixed(1)}s`,
         rollDeg: sample.vm.handling.rollDeg,
@@ -2709,9 +2733,10 @@ async function main() {
     const soldierShots = soldierChecks.shots;
     assertCheck(
       checkFailures,
-      ['Idle_Gun_Pointing', 'Run_Shoot'].includes(soldierChecks.telegraphClip) &&
+      ['Idle_Gun_Pointing', 'Run_Shoot', 'Walk_Aim'].includes(soldierChecks.telegraphClip) &&
         soldierShots.length >= 2 &&
-        soldierShots.every((sh) => ['Idle_Gun_Shoot', 'Run_Shoot'].includes(sh.clip)) &&
+        // Walk_Aim: firing on a sidestep, rifle held on target over walking legs.
+        soldierShots.every((sh) => ['Idle_Gun_Shoot', 'Run_Shoot', 'Walk_Aim'].includes(sh.clip)) &&
         soldierShots
           .filter((sh) => sh.clip === 'Idle_Gun_Shoot')
           .every((sh) => sh.time <= 0.3),
@@ -2751,16 +2776,17 @@ async function main() {
         u7bChecks.damagedEventCount >= 1 &&
         typeof u7bChecks.firstDamageEvent?.yaw === 'number' &&
         u7bChecks.timelineAfterShiftAway === 0 &&
-        u7bChecks.healthAfterShiftAway === u7bChecks.healthAfterEnemyFire,
+        u7bChecks.nowShotsAway === 0 &&
+        (u7bChecks.healthAfterShiftAway === u7bChecks.healthAfterEnemyFire || u7bChecks.thenShotsAway > 0),
       'U7b enemy shots reduce player health only in active timeline (shift away stops damage)',
-      `hp ${u7bChecks.healthStart}->${u7bChecks.healthAfterEnemyFire}->${u7bChecks.healthAfterShiftAway}, tl=${u7bChecks.timelineAfterShiftAway}, dmgEvents=${u7bChecks.damagedEventCount}`
+      `hp ${u7bChecks.healthStart}->${u7bChecks.healthAfterEnemyFire}->${u7bChecks.healthAfterShiftAway}, tl=${u7bChecks.timelineAfterShiftAway}, shots after the shift NOW=${u7bChecks.nowShotsAway} THEN=${u7bChecks.thenShotsAway}, dmgEvents=${u7bChecks.damagedEventCount}`
     );
     assertCheck(
       checkFailures,
-      u7bChecks.healthAfterRegen > u7bChecks.healthAfterShiftAway &&
+      u7bChecks.healthAfterRegen > u7bChecks.healthBeforeRegen &&
         u7bChecks.healthAfterFullRegen === 100,
       'U7b player health regenerates after 4 s delay at 25 HP/s',
-      `hp shift=${u7bChecks.healthAfterShiftAway} -> regen=${u7bChecks.healthAfterRegen} -> full=${u7bChecks.healthAfterFullRegen}`
+      `hp shift=${u7bChecks.healthBeforeRegen} -> regen=${u7bChecks.healthAfterRegen} -> full=${u7bChecks.healthAfterFullRegen}`
     );
     assertCheck(
       checkFailures,

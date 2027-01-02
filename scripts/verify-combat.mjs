@@ -102,14 +102,14 @@ async function play(browser) {
   const { page, close } = await open(browser, '?test=1&mission=sealing');
   const programs = await page.evaluate(() => {
     window.__sh.setPaused(true);
-    return window.__sh.programCount;
+    return window.__sh.getPrograms().map((p) => `${p.name} ${p.key.replace(/^\d+,\d+,/, '')}`);
   });
   const l1 = await page.evaluate(() => window.__sh.weapon.unlocked);
   check(l1.join() === 'pistol,smg', 'The Sealing starts with pistol and SMG', l1.join());
 
-  const l2 = await page.evaluate(() => {
+  const l2 = await page.evaluate(async () => {
     const sh = window.__sh;
-    sh.jump('scrubber:gallery_edge');
+    await sh.jump('scrubber:gallery_edge');
     const before = sh.weapon.unlocked;
     sh.teleport(429.4, 0, 0, -Math.PI / 2, 0);
     const short = __walk(432.2, 0);
@@ -162,18 +162,18 @@ async function play(browser) {
   check(bleed.near.cues.some((c) => c.kind === 'path' || c.kind === 'gap') && bleed.near.shown > 0, 'bleed: the broken catwalk shows the 2411 way across', bleed.near);
   check(bleed.calm === 0 && Math.max(...bleed.pulses) > 0.15 && bleed.after === 0, 'pushback: only hurried shifts, and it dies away', { calm: bleed.calm, pulses: bleed.pulses, after: bleed.after });
 
-  const m2 = await page.evaluate(() => {
+  const m2 = await page.evaluate(async () => {
     const sh = window.__sh;
-    sh.jump('scrubber:gallery_cross');
+    await sh.jump('scrubber:gallery_cross');
     __run(0.5);
     sh.setTimeline(0);
     return __lock('l2-gt4', 440, 0, -3);
   });
   check(m2.role === 'marksman' && m2.state === 'ATTACK' && m2.model === 'skinned', 'level 2: the marksman locks on from 22 m', m2);
 
-  const l3 = await page.evaluate(() => {
+  const l3 = await page.evaluate(async () => {
     const sh = window.__sh;
-    sh.jump('spine');
+    await sh.jump('spine');
     const before = sh.weapon.unlocked;
     __run(0.5);
     sh.killAllEnemies({ renderNow: false });
@@ -185,9 +185,9 @@ async function play(browser) {
   });
   check(l3.before.join() === 'pistol,smg,shotgun' && l3.w.active === 'carbine' && l3.w.ammo === 15 && /meridian/i.test(l3.toast), 'level 3: shotgun carried in, carbine found', { before: l3.before, active: l3.w.active, toast: l3.toast, short: l3.short });
 
-  const m3 = await page.evaluate(() => {
+  const m3 = await page.evaluate(async () => {
     const sh = window.__sh;
-    sh.jump('spine:spillway_fight');
+    await sh.jump('spine:spillway_fight');
     __run(1);
     sh.setTimeline(1);
     const lock = __lock('l3-sa3', 878, 12, 6, 0.45); // before the blink
@@ -214,13 +214,16 @@ async function play(browser) {
   check(m3.lock.role === 'marksman' && m3.fired === 1, 'level 3: he locks on, then fires a single round', m3);
   check(m3.muzzle > 0.95 && m3.muzzle < 1.7 && m3.red > m3.after + 15, 'level 3: rifle at the shoulder, and his laser shows from 26 m', { muzzle: m3.muzzle, red: m3.red, after: m3.after });
 
-  const l1Again = await page.evaluate(() => {
-    window.__sh.jump('sealing');
+  const l1Again = await page.evaluate(async () => {
+    await window.__sh.jump('sealing');
     return window.__sh.weapon.unlocked;
   });
   check(l1Again.join() === 'pistol,smg', 'The Sealing is clean again after both finds', l1Again.join());
-  const end = await page.evaluate(() => window.__sh.programCount);
-  check(end === programs, 'no new shader programs after loading', `${programs} -> ${end}`);
+  // Leaving a level frees its programs, so a smaller count is fine; a program not there before is a hitch.
+  // A custom shader gets new ids when its level loads again, so those are left out and its name stands in.
+  const end = await page.evaluate(() => window.__sh.getPrograms().map((p) => `${p.name} ${p.key.replace(/^\d+,\d+,/, '')}`));
+  const fresh = end.filter((key) => !programs.includes(key));
+  check(!fresh.length, 'no new shader programs after loading', `${programs.length} -> ${end.length}, ${fresh.length} new ${fresh.map((key) => key.slice(0, 60))}`);
   await close();
 }
 
@@ -228,7 +231,7 @@ async function menu(browser) {
   const { page, close } = await open(browser, '?quality=low');
   await page.evaluate(() => window.__sh.setPaused(true)); // the title needs no moving picture behind it
   const cards = await page.evaluate(() => [...document.querySelectorAll('[data-progress]')].map((el) => el.textContent));
-  check(cards.join() === 'Not cleared,Not cleared,Not cleared,Not cleared', 'campaign panel starts empty', cards.join());
+  check(cards.length >= 7 && cards.every((c) => c === 'Not cleared'), 'campaign panel starts empty', cards.join());
   await page.evaluate(() => {
     localStorage.setItem('sh-progress', JSON.stringify({ sealing: { completions: 2, bestSeconds: 754, bestKills: 31, bestAccuracy: 0.62 }, scrubber: { completions: 1, bestSeconds: null, bestKills: null, bestAccuracy: null } }));
   });
@@ -250,10 +253,10 @@ async function menu(browser) {
     count: document.getElementById('campaign-count').textContent,
     s: window.__sh.getState().settings ?? null,
   }));
-  check(back.cards.join('|') === '12:34 / 31 kills / 62% acc|Cleared|Not cleared|Not cleared|Not cleared' && back.count === '2 / 5', 'campaign panel shows the saved record', back.cards.join('|'));
+  check(back.cards[0] === '12:34 / 31 kills / 62% acc' && back.cards[1] === 'Cleared' && back.cards.slice(2).every((c) => c === 'Not cleared') && back.count === `2 / ${back.cards.length}`, 'campaign panel shows the saved record', back.cards.join('|'));
   for (const [width, height] of [[1280, 720], [844, 390], [667, 375]]) {
     await page.setViewportSize({ width, height });
-    const title = await page.evaluate(() => __clashes(['.brand-kicker', '.mission-option', '#campaign-progress', '#play-cta', '#play-controls', '#settings-toggle']).concat([...document.querySelectorAll('.mission-option')].filter((b) => b.scrollWidth > b.clientWidth).map((b) => `${b.dataset.mission} text is cut`)));
+    const title = await page.evaluate(() => __clashes(['#play-overlay .brand-kicker', '.mission-option', '#campaign-progress', '#play-cta', '#play-controls', '#settings-toggle']).concat([...document.querySelectorAll('.mission-option')].filter((b) => b.scrollWidth > b.clientWidth).map((b) => `${b.dataset.mission} text is cut`)));
     check(title.length === 0, `title fits ${width}x${height}`, title.join('; '));
     await page.click('#settings-toggle');
     const panel = await page.evaluate(() => {
@@ -275,10 +278,10 @@ async function menu(browser) {
 async function touch(browser) {
   for (const [width, height] of [[844, 390], [667, 375]]) {
     const { page, close } = await open(browser, '?test=1&mission=scrubber&low=1', { viewport: { width, height }, hasTouch: true, isMobile: true });
-    const got = await page.evaluate(() => {
+    const got = await page.evaluate(async () => {
       const sh = window.__sh;
       sh.setPaused(true);
-      sh.jump('scrubber:gallery_edge');
+      await sh.jump('scrubber:gallery_edge');
       __run(0.5);
       sh.teleport(429.4, 0, 0, -Math.PI / 2, 0);
       __walk(432.2, 0);
@@ -305,9 +308,9 @@ async function shots(browser) {
     console.log(name, JSON.stringify(info));
   };
   await page.evaluate(() => window.__sh.setPaused(true));
-  await shoot('combat-shotgun.png', () => {
+  await shoot('combat-shotgun.png', async () => {
     const sh = window.__sh;
-    sh.jump('scrubber:gallery_edge');
+    await sh.jump('scrubber:gallery_edge');
     __run(0.5);
     sh.teleport(429.4, 0, 0, -Math.PI / 2, 0);
     __walk(432.2, 0);
@@ -315,15 +318,15 @@ async function shots(browser) {
     sh.simulate({}, 1 / 60);
     return { weapon: sh.weapon.active, toast: sh.hud.unlockName };
   });
-  await shoot('combat-carbine.png', () => {
+  await shoot('combat-carbine.png', async () => {
     const sh = window.__sh;
-    sh.jump('spine');
+    await sh.jump('spine');
     __run(0.5);
     sh.killAllEnemies({ renderNow: false });
     sh.teleport(817.8, 0, 0, -Math.PI / 2, 0);
     __walk(820.4, 0);
     __run(1);
-    sh.jump('spine:spillway_fight');
+    await sh.jump('spine:spillway_fight');
     __run(1);
     sh.setTimeline(1);
     sh.simulate({ weapon4: true }, 1 / 60, 1 / 60, { renderNow: false });
@@ -334,7 +337,7 @@ async function shots(browser) {
     sh.simulate({}, 1 / 60);
     return { weapon: sh.weapon.active, lock };
   });
-  await shoot('combat-settings.png', () => {
+  await shoot('combat-settings.png', async () => {
     document.getElementById('settings-toggle').click();
     return window.__sh.hud.settingsOpen;
   });

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'];
+const LOW = '&low=1'; // the picture plays no part in how high he jumps, and software WebGL is slow: low tier, small window
 const failures = [];
 const errors = [];
 
@@ -18,6 +19,8 @@ async function serve() {
   return { child, url: `http://127.0.0.1:${port}/` };
 }
 const ready = (p) => p.waitForFunction(() => window.__sh?.ready === true, null, { timeout: 120000 });
+// Play loads the level before it hands over control.
+const started = (p) => p.waitForFunction(() => window.__sh.getState().playing && document.getElementById('loading-screen').classList.contains('hidden'), null, { timeout: 240000 });
 async function frames(p, n) {
   const f = await p.evaluate(() => window.__sh.getState().telemetry.frameCount);
   await p.waitForFunction((t) => window.__sh.getState().telemetry.frameCount >= t, f + n, { timeout: 60000 });
@@ -48,9 +51,9 @@ const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome'
 try {
   // Desktop: real keyboard Space after the game is playing (pointer lock cannot be granted headless, so use test mode).
   {
-    const page = await (await browser.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
+    const page = await (await browser.newContext({ viewport: { width: 640, height: 360 } })).newPage();
     track(page, 'desktop');
-    await page.goto(`${url}?test=1&nocutscenes=1`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${url}?test=1&nocutscenes=1${LOW}`, { waitUntil: 'domcontentloaded' });
     await ready(page); await frames(page, 3);
     await page.evaluate(() => window.__sh.teleport(-14, 0, 0.8, -Math.PI / 2, 0));
     await frames(page, 20);
@@ -63,17 +66,17 @@ try {
   }
   // Touch: real touch on the JUMP button.
   {
-    const ctx = await browser.newContext({ viewport: { width: 844, height: 390 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true,
+    const ctx = await browser.newContext({ viewport: { width: 844, height: 390 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true,
       userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' });
     const page = await ctx.newPage(); const cdp = await ctx.newCDPSession(page);
     track(page, 'touch');
-    await page.goto(`${url}?nocutscenes=1`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${url}?nocutscenes=1${LOW}`, { waitUntil: 'domcontentloaded' });
     await ready(page); await frames(page, 2);
     // Two step title: the first tap turns the sound on, the second one plays.
     const playing = () => page.evaluate(() => window.__sh.getState().playing);
-    await page.tap('#play-overlay'); await frames(page, 3);
+    await page.tap('#play-cta'); await frames(page, 3); // the middle of the overlay is a mission card
     const afterSound = await playing();
-    await page.tap('#play-overlay'); await frames(page, 5);
+    await page.tap('#play-cta'); await started(page); await frames(page, 5);
     const afterPlay = await playing();
     check(!afterSound && afterPlay, 'touch title: sound, then play', `playing ${afterSound} -> ${afterPlay}`);
     await page.evaluate(() => window.__sh.teleport(-14, 0, 0.8, -Math.PI / 2, 0));
@@ -87,17 +90,17 @@ try {
   }
   // Gamepad A.
   {
-    const page = await (await browser.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
+    const page = await (await browser.newContext({ viewport: { width: 640, height: 360 } })).newPage();
     track(page, 'pad');
     await page.addInitScript(() => {
       const pad = { id: 'Virtual', index: 0, connected: true, mapping: 'standard', timestamp: 0, axes: [0, 0, 0, 0],
         buttons: Array.from({ length: 18 }, () => ({ pressed: false, touched: false, value: 0 })), vibrationActuator: null };
       window.__fakePad = pad; navigator.getGamepads = () => [pad, null, null, null];
     });
-    await page.goto(`${url}?nocutscenes=1`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${url}?nocutscenes=1${LOW}`, { waitUntil: 'domcontentloaded' });
     await ready(page); await frames(page, 2);
     const setA = (v) => page.evaluate((v) => { window.__fakePad.buttons[0] = { pressed: !!v, touched: !!v, value: v }; window.__fakePad.timestamp = performance.now(); }, v);
-    await setA(1); await frames(page, 2); await setA(0); await frames(page, 3); // starts the game
+    await setA(1); await frames(page, 2); await setA(0); await started(page); await frames(page, 3); // starts the game
     await page.evaluate(() => window.__sh.teleport(-14, 0, 0.8, -Math.PI / 2, 0));
     await frames(page, 20);
     const r = await peakAfter(page, () => setA(1), () => setA(0));

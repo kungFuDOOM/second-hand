@@ -38,7 +38,7 @@ const FOOTING_REACH = 0.8; // floor needed this far out on every side
 // Pacing.
 const PATROL_SECONDS = 2.4; // from the pickup to the patrol hearing it
 const LOCK_REINF_ALIVE = 2;
-const LOCK_REINF_MIN = 9;
+const LOCK_REINF_MIN = 5;
 const LOCK_REINF_SECONDS = 60;
 const DRAIN_RUMBLE_SECONDS = 6;
 const BREACH_SECONDS = 5.5; // from the shift back to the charges going off

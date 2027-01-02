@@ -1,4 +1,6 @@
 import { clamp } from '../core/math.js';
+import { createEnemyGunfire } from './enemyGunfire.js';
+import { createFootsteps } from './footsteps.js';
 import { createMusicMixer } from './music.js';
 import { createStings } from './stings.js';
 
@@ -33,7 +35,6 @@ const WORLD_RATE_SLOW = 0.85;
 const MAX_SHIFT_VOICES = 2;
 const SHIFT_VOICE_FADE_SEC = 0.03;
 const MAX_GUN_VOICES = 6;
-const MAX_ENEMY_SHOT_VOICES = 8;
 const MAX_BODY_HIT_VOICES = 6;
 const MAX_RELOAD_VOICES = 4;
 
@@ -57,7 +58,6 @@ const VARIANT_URLS = Object.fromEntries(
   ].flatMap(([keys, file]) => keys.map((key, i) => [key, assetUrl(`assets/audio/${file}-${i + 1}.mp3`)])),
 );
 const BODY_HIT_URL = assetUrl('assets/audio/body-hit.mp3');
-const ENEMY_SHOT_URL = assetUrl('assets/audio/enemy-shot.mp3');
 const AMB_THEN_URL = assetUrl('assets/audio/amb-then.mp3');
 const RELOAD_MAG_OUT_URL = assetUrl('assets/audio/reload-mag-out.mp3');
 const RELOAD_MAG_IN_URL = assetUrl('assets/audio/reload-mag-in.mp3');
@@ -184,6 +184,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let worldBus = null;
   let worldLowpass = null;
   let worldSfxBus = null;
+  let footsteps = null;
+  let enemyGuns = null; // enemy gunfire voices and their bus (enemyGunfire.js)
   let ambienceBus = null;
   let ambienceDuck = null;
   let ambienceShotDuck = null; // short dip on every shot, on top of the fight duck
@@ -196,14 +198,13 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
   let whiteNoiseBuffer = null;
 
-  // Preloaded sample bank (shift-impact, smg-shot, body-hit, enemy-shot, amb-then, amb-now, reload foley).
+  // Preloaded sample bank (shift-impact, smg-shot, body-hit, amb-then, amb-now, reload foley).
   const sampleSpecs = {
     shift: { url: SHIFT_IMPACT_URL, raw: null, buffer: null, decodePromise: null },
     ...Object.fromEntries(
       Object.entries(VARIANT_URLS).map(([key, url]) => [key, { url, raw: null, buffer: null, decodePromise: null }]),
     ),
     bodyHit: { url: BODY_HIT_URL, raw: null, buffer: null, decodePromise: null },
-    enemyShot: { url: ENEMY_SHOT_URL, raw: null, buffer: null, decodePromise: null },
     ambThen: { url: AMB_THEN_URL, raw: null, buffer: null, decodePromise: null },
     reloadMagOut: { url: RELOAD_MAG_OUT_URL, raw: null, buffer: null, decodePromise: null },
     reloadMagIn: { url: RELOAD_MAG_IN_URL, raw: null, buffer: null, decodePromise: null },
@@ -213,7 +214,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
   const activeShiftVoices = [];
   const activeGunVoices = [];
-  const activeEnemyShotVoices = [];
   const activeBodyHitVoices = [];
   const activeReloadVoices = [];
 
@@ -253,7 +253,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   let bodyHitSoundCount = 0;
   let bodyHitSampleVoiceCount = 0;
   let enemyShotSoundCount = 0;
-  let enemyShotSampleVoiceCount = 0;
   let telegraphSoundCount = 0;
   let playerHurtSoundCount = 0;
   let armorPickupSoundCount = 0;
@@ -363,7 +362,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       loadSample('shift'),
       ...Object.keys(VARIANT_URLS).map((key) => loadSample(key)),
       loadSample('bodyHit'),
-      loadSample('enemyShot'),
       loadSample('ambThen'),
       loadSample('reloadMagOut'),
       loadSample('reloadMagIn'),
@@ -485,6 +483,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
     worldSfxBus = ctx.createGain();
     worldSfxBus.connect(worldBus);
+    footsteps = createFootsteps({ ctx, destination: sfxBus });
+    enemyGuns = createEnemyGunfire({ ctx, destination: worldSfxBus, isLow: isLowQuality });
     for (const [bus, level] of sfxBuses()) bus.gain.value = level * sfxVolume();
 
     ambienceBus = ctx.createGain();
@@ -565,12 +565,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     if (ambThenSource) {
       ambThenSource.playbackRate.setValueAtTime(worldPlaybackRate, now);
     }
-    for (let i = 0; i < activeEnemyShotVoices.length; i++) {
-      const v = activeEnemyShotVoices[i];
-      if (!v.cleaned && v.src) {
-        v.src.playbackRate.setValueAtTime(v.baseRate * worldPlaybackRate, now);
-      }
-    }
+    enemyGuns?.setRate(worldPlaybackRate);
     for (let i = 0; i < activeBodyHitVoices.length; i++) {
       const v = activeBodyHitVoices[i];
       if (!v.cleaned && v.src) {
@@ -984,6 +979,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
    */
   function updateListener(pos, forward, up) {
     if (!ctx || !ctx.listener || !pos || !forward) return;
+    enemyGuns?.setListener(pos, forward);
     const listener = ctx.listener;
     const now = ctx.currentTime;
     const ux = up ? up.x : 0;
@@ -1632,93 +1628,25 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
   }
 
   /**
-   * Plays positional enemy fire (`public/assets/audio/enemy-shot.mp3`) through a
-   * Web Audio PannerNode (HRTF on High, equalpower on Low) routed to `worldSfxBus`.
+   * One positional enemy round. `profile` names the weapon class (enemyGunfire.js). 2650 is sealed concrete and
+   * rings like it; 2411 is open streets.
    */
-  function playEnemyShot(worldPos, { timeline = activeTimeline, heavy = false } = {}) {
+  function playEnemyShot(worldPos, { timeline = activeTimeline, profile = 'carbine' } = {}) {
     enemyShotSoundCount += 1;
-    if (!unlock() || !ctx) return;
-
-    const now = ctx.currentTime;
-    const enemyBuffer = sampleSpecs.enemyShot.buffer;
-    const panner = createPositionalPanner(worldPos);
-    const outBus = worldSfxBus || sfxBus;
-    duckForShot(heavy ? 0.55 : 0.75, heavy ? 0.6 : 0.8);
-    if (heavy) {
-      // A marksman's round: the same rifle, slower and with a crack that carries.
-      const crack = synthOut(1.2, createPositionalPanner(worldPos));
-      gunNoise(crack, now, { type: 'highpass', f0: 2200, q: 0.7, peak: 1.0, dur: 0.045, attack: 0.0008 });
-      gunNoise(crack, now, { type: 'bandpass', f0: 800, f1: 180, q: 0.7, peak: 1.1, dur: 0.38 });
-    }
-
-    if (enemyBuffer) {
-      enforceVoiceCap(activeEnemyShotVoices, MAX_ENEMY_SHOT_VOICES, now);
-
-      const src = ctx.createBufferSource();
-      src.buffer = enemyBuffer;
-      const baseRate = (0.95 + Math.random() * 0.1) * (heavy ? 0.7 : 1);
-      src.playbackRate.setValueAtTime(baseRate * worldPlaybackRate, now);
-
-      const voiceGain = ctx.createGain();
-      voiceGain.gain.setValueAtTime(timeline === 1 ? 0.92 : 0.86, now);
-
-      const nodes = [src, voiceGain];
-      src.connect(voiceGain);
-      if (panner) {
-        voiceGain.connect(panner);
-        panner.connect(outBus);
-        nodes.push(panner);
-      } else {
-        voiceGain.connect(outBus);
-      }
-
-      const voice = { src, baseRate, nodes, cleaned: false };
-      activeEnemyShotVoices.push(voice);
-      enemyShotSampleVoiceCount += 1;
-
-      src.onended = () => {
-        cleanupPooledVoice(activeEnemyShotVoices, voice);
-      };
-      src.start(now, 0);
-      return;
-    }
-
-    // Clean dry click fallback if sample hasn't decoded yet.
-    const dur = 0.035;
-    const src = ctx.createBufferSource();
-    src.buffer = whiteNoiseBuffer;
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(980, now);
-    bp.Q.value = 1.2;
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.24, now);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-
-    src.connect(bp);
-    bp.connect(env);
-    if (panner) {
-      env.connect(panner);
-      panner.connect(outBus);
-    } else {
-      env.connect(outBus);
-    }
-    src.start(now, randomNoiseOffset(whiteNoiseBuffer, dur), dur + 0.004);
-    src.onended = () => {
-      src.disconnect();
-      bp.disconnect();
-      env.disconnect();
-      panner?.disconnect();
-    };
+    if (!unlock() || !ctx || !enemyGuns) return;
+    const big = profile === 'marksman' || profile === 'heavy';
+    duckForShot(big ? 0.55 : 0.75, big ? 0.6 : 0.8);
+    enemyGuns.play(worldPos, { profile, indoor: timeline === 1 });
   }
 
   /**
    * Short positional mechanical weapon-ready telegraph cue (bolt clack + safety click).
    * Grounded and dry: no sirens, no sweeps. Routed through `worldSfxBus`.
    */
-  function playEnemyTelegraph(worldPos) {
+  function playEnemyTelegraph(worldPos, { timeline = activeTimeline, profile = 'carbine' } = {}) {
     telegraphSoundCount += 1;
     if (!unlock() || !ctx || !whiteNoiseBuffer) return;
+    enemyGuns?.prepare(profile, timeline === 1); // the first round of a class must not wait for its buffers
 
     const now = ctx.currentTime;
     const panner = createPositionalPanner(worldPos);
@@ -1762,6 +1690,12 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
         }
       };
     }
+  }
+
+  /** Holt's own boots (the player's 'footstep' event). */
+  function playFootstep(ev) {
+    if (!ctx || ctx.state !== 'running' || away) return; // a step is never worth waking the context for
+    footsteps?.play(ev, { indoor: activeTimeline === 1 });
   }
 
   /** Positional breach warning: a latch clunk, then two short flat buzzer blips (no sweep). */
@@ -2143,7 +2077,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     const shiftImpactBuffer = sampleSpecs.shift.buffer;
     const smgShotBuffer = sampleSpecs[SMG_SHOT_KEYS[0]].buffer;
     const bodyHitBuffer = sampleSpecs.bodyHit.buffer;
-    const enemyShotBuffer = sampleSpecs.enemyShot.buffer;
     const ambThenBuffer = sampleSpecs.ambThen.buffer;
     const reloadMagOutBuffer = sampleSpecs.reloadMagOut.buffer;
     const reloadMagInBuffer = sampleSpecs.reloadMagIn.buffer;
@@ -2171,7 +2104,9 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       activeGunVoices: activeGunVoices.length,
       maxActiveGunVoices,
       bodyHitSampleLoaded: Boolean(bodyHitBuffer),
-      enemyShotSampleLoaded: Boolean(enemyShotBuffer),
+      enemyShotSampleLoaded: Boolean(enemyGuns),
+      enemyGuns: enemyGuns?.getState() ?? null,
+      footstepCount: footsteps?.played ?? 0,
       hrtfEnabled: !isLowQuality(),
       shiftSoundCount,
       denySoundCount,
@@ -2183,7 +2118,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
       bodyHitSoundCount,
       bodyHitSampleVoiceCount,
       enemyShotSoundCount,
-      enemyShotSampleVoiceCount,
       telegraphSoundCount,
       playerHurtSoundCount,
       armorPickupSoundCount,
@@ -2214,6 +2148,8 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
 
   function dispose() {
     stings.dispose();
+    enemyGuns?.dispose();
+    enemyGuns = null;
     document.removeEventListener('visibilitychange', onVisibility);
     document.removeEventListener('freeze', leave);
     window.removeEventListener('pagehide', leave);
@@ -2234,7 +2170,6 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     }
     for (const pool of [
       activeGunVoices,
-      activeEnemyShotVoices,
       activeBodyHitVoices,
       activeReloadVoices,
     ]) {
@@ -2311,6 +2246,7 @@ export function createAudioEngine({ initialTimeline = 0, settings = null } = {})
     playTetherArrive,
     playTetherSnap,
     playEnemyShot,
+    playFootstep,
     playEnemyTelegraph,
     playDoorWarning,
     playExplosion,

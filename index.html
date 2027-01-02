@@ -1296,9 +1296,32 @@
         height: 104px;
       }
 
+      /* One column that flows: era label, objective, radio. None of them can cover another, and it ends before the
+         message slot in the middle (27vw). The second row is never shorter than that slot is deep, so a radio line
+         always starts below it. */
       #hud.device-touch .hud-mission {
-        max-width: 150px;
-        gap: 4px;
+        --mission-left: calc(max(10px, env(safe-area-inset-left, 0px)) + 112px);
+        --mission-width: min(150px, calc(36.5vw - 6px - var(--mission-left)));
+        display: grid;
+        grid-template-rows: auto minmax(64px, auto) auto;
+        max-width: none;
+        gap: 6px;
+      }
+
+      #hud.device-touch .hud-shift {
+        grid-row: 1;
+      }
+
+      #hud.device-touch .hud-objective {
+        grid-row: 2;
+        align-self: start;
+      }
+
+      #hud.device-touch .hud-shift,
+      #hud.device-touch .hud-objective {
+        box-sizing: border-box;
+        justify-self: start;
+        max-width: var(--mission-width);
       }
 
       #hud.device-touch .hud-shift {
@@ -1340,26 +1363,18 @@
         font-size: 12px;
       }
 
-      /* Under the banner (25%, and 49px tall), right of the left fire button and the DRAG TO MOVE hint. */
+      /* Under the objective, pushed clear of the left fire button, and short of the crosshair. */
       #hud.device-touch .hud-radio {
-        position: fixed;
-        top: calc(25% + 56px);
-        left: calc(max(13%, env(safe-area-inset-left, 0px) + 40px) + 106px);
-        max-width: min(190px, 20vw);
-      }
-
-      /* A found weapon pushes the banner down: the radio follows, with room for its last line above the control prompt. */
-      #hud.device-touch.has-unlock .hud-radio {
-        top: calc(32% + 56px);
-      }
-
-      #hud.device-touch.has-unlock .hud-radio-line:nth-last-child(n + 2) {
-        display: none;
+        --radio-left: calc(max(13vw, env(safe-area-inset-left, 0px) + 40px) + 90px);
+        grid-row: 3;
+        margin-left: calc(var(--radio-left) - var(--mission-left));
+        max-width: min(200px, max(130px, calc(50vw - 70px - var(--radio-left))));
       }
 
       #hud.device-touch .hud-radio-line {
-        font-size: 12px;
-        padding: 3px 12px 3px 8px;
+        font-size: 11px;
+        line-height: 1.2;
+        padding: 3px 8px;
       }
 
       #hud.device-touch .hud-radio-line:nth-last-child(n + 3) {
@@ -1415,15 +1430,24 @@
         display: none;
       }
 
+      /* The message slot: under the progress bar, between the objective and the score, well above the crosshair.
+         The banner and a found weapon share it and take turns (hud.js). */
       #hud.device-touch .hud-banner {
-        top: 25%;
+        top: calc(60px + env(safe-area-inset-top, 0px));
+        left: 50%;
+        width: max-content;
+        max-width: 27vw;
+        box-sizing: border-box;
+        padding: 3px 10px;
+        transform: translate(-50%, -6px);
+        background: var(--hud-ink);
+        border-bottom: 2px solid var(--hud-orange);
       }
 
-      #hud.device-touch.has-unlock .hud-banner {
-        top: 32%;
+      #hud.device-touch .hud-banner.show {
+        transform: translate(-50%, 0);
       }
 
-      /* Between the compass and the crosshair, narrow enough to stay clear of the radar and the score */
       #hud.device-touch .hud-unlock {
         top: calc(62px + env(safe-area-inset-top, 0px));
         gap: 8px;
@@ -1453,11 +1477,32 @@
       }
 
       #hud.device-touch .hud-banner-title {
-        font-size: 30px;
+        font-size: 14px;
+        letter-spacing: 0.1em;
+        line-height: 1.1;
       }
 
       #hud.device-touch .hud-banner-sub {
-        font-size: 11px;
+        font-size: 9px;
+        letter-spacing: 0.12em;
+        line-height: 1.2;
+      }
+
+      /* iPhone SE class */
+      @media (max-width: 700px) {
+        #hud.device-touch .hud-timeline-sub {
+          font-size: 8px;
+          letter-spacing: 0;
+          white-space: nowrap;
+        }
+
+        #hud.device-touch .hud-objective-text {
+          font-size: 11px;
+        }
+
+        #hud.device-touch .hud-hint {
+          top: calc(50% + 78px); /* under the shift button's row */
+        }
       }
 
       #hud.device-touch .hud-hint {
@@ -2127,6 +2172,21 @@
         .mission-option b {
           font-size: 12px;
           letter-spacing: 0.03em;
+        }
+      }
+
+      /* iPhone SE class: two low rows of cards, clear of the settings button. */
+      @media (max-height: 420px) and (max-width: 700px) {
+        #play-overlay {
+          gap: 6px;
+        }
+
+        .mission-select {
+          width: calc(100vw - 48px);
+        }
+
+        .mission-option {
+          width: calc(25% - 5px); /* wide enough for a name on one line */
         }
       }
 

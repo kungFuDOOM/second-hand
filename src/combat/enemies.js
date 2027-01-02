@@ -15,6 +15,7 @@ import { createClipBlender } from './soldierClipBlend.js';
 import { approachVelocity, turnToward, pickStrafeSign } from './soldierMotion.js';
 import { createGait, stepGait, createLegRig, chooseLocomotion, WALK_CLIP_SPEED, RUN_CLIP_SPEED } from './soldierLocomotion.js';
 import { PLAYER_TUNING } from '../player/player.js';
+import { enemyGunFor } from '../fx/enemyGunfire.js';
 import { LAYER_NOW, LAYER_SHARED, LAYER_THEN } from '../world/layers.js';
 
 /**
@@ -40,6 +41,13 @@ export const ENEMY_TUNING = Object.freeze({
   sightRange: 38.0,
   sightHalfConeCos: Math.cos((55 * Math.PI) / 180), // ~110 deg total sight cone
   memoryDuration: 4.0,
+  alertSightRange: 60.0, // once he knows about Holt, or was shot from out there
+  noticeNear: 0.3, // seconds to notice somebody standing in the open outside the cone, close by
+  noticeFar: 1.5, // the same at the end of sightRange
+  sightGrace: 0.3, // a burst is not called off for a post passing through the line
+  hearingRange: 30.0, // Holt's gunfire
+  squadAlertRange: 24.0, // a soldier who has seen or felt something tells his own group this far out
+  shiftHearingRange: 16.0, // Holt stepping into his era
 
   // Movement & range
   patrolSpeed: 1.75,
@@ -67,6 +75,19 @@ export const ENEMY_TUNING = Object.freeze({
   coverWaitMax: 3.0,
   coverCooldown: 5.5,
 
+  // Movement between bursts: sidestep, take cover and lean out of it, or cross to another angle
+  strafeSpeed: 2.5,
+  firingWalkSpeed: 1.15, // sidestepping through the wind-up and, every other burst, through the burst
+  repositionChance: 0.7, // after a burst, unless enough of the squad is already on the move
+  repositionTime: 2.6, // he stops and fires from wherever this has taken him
+  tacticalCoverRange: 12.0,
+  tacticalWaitMin: 0.7,
+  tacticalWaitMax: 1.5,
+  burstsPerCover: 2, // then he looks for another place
+
+  // Being shot: how long he answers it before going back to a scripted walk
+  provokedSeconds: 6.0,
+
   // Death settle & fade
   corpseHoldDuration: 8.0,
   corpseFadeDuration: 1.5,
@@ -85,6 +106,8 @@ export const MARKSMAN_TUNING = Object.freeze({
   coverHitBurstCount: 1,
   coverEveryShots: 2,
   coverCooldown: 4.0,
+  firingWalkSpeed: 0, // he stands still to line up and fire
+  repositionChance: 0, // and moves every coverEveryShots instead
 });
 
 /**
@@ -1296,6 +1319,7 @@ export function createEnemies({
 
   function buildEnemy(spec, options = {}) {
     const marksman = spec.role === 'marksman';
+    const gun = enemyGunFor(spec);
     const tune = marksman ? MARKSMAN_TUNING : ENEMY_TUNING;
     const bandMid = (tune.preferredRangeMin + tune.preferredRangeMax) / 2;
     const bandHalf = (tune.preferredRangeMax - tune.preferredRangeMin) / 2;
@@ -1410,6 +1434,7 @@ export function createEnemies({
     let flinchDirX = 0;
     let flinchDirZ = 0;
     let flinchFront = -1;
+    let flinchPower = 1; // a hit he did not see coming rocks him harder
     let fallName = 'back';
     let deathPoseAge = 10;
     let deathSide = 1;
@@ -1428,10 +1453,20 @@ export function createEnemies({
     let memoryTimer = 0;
     let sightDuration = 0;
     let alertTimer = 0;
+    let alerted = false; // he has known about Holt at some point since the last reset
+    let noticeTime = 0;
+    let lostSightTime = 0;
+    let headOnly = false; // all he can see of Holt is the top of his head over cover
+    let sameEra = true; // Holt was in his era last tick
+    let hearTimer = 0; // > 0: word of Holt is on its way to him
+    const heardPos = new THREE.Vector3();
 
     // Patrol state
     let patrolIndex = 0;
     let patrolWaitTimer = 1.6;
+    let searchX = spec.x;
+    let searchZ = spec.z;
+    let searchTimer = 0;
     let wallAvoidSign = spec.timeline === 1 ? 1 : -1;
     let routeIndex = 0;
     let wallAvoidTimer = 0;
@@ -1458,6 +1493,20 @@ export function createEnemies({
     let coverCooldownTimer = 0;
     let elapsedTotal = 0;
     const recentHitTimes = [];
+    let provoked = 0; // > 0: shot a moment ago, which outranks any script
+    let routeHeld = false; // shot on his way in: he fights, and finishes the walk once he has lost Holt
+
+    // Moving between bursts
+    const goal = { x: 0, z: 0, time: 0 }; // time > 0: on his way there
+    const via = { x: 0, z: 0, on: false }; // the corner he goes round to get to cover
+    const vantage = { x: 0, z: 0, known: false }; // where he stood, half a second or more ago, with Holt in plain view
+    let vantageAge = 0;
+    const seenFrom = { x: 0, z: 0 };
+    let lastCover = null;
+    let coverBursts = 0; // fired from lastCover
+    let coverTactical = false; // in cover by choice, not hurt
+    let walkFire = false;
+    let movesSinceBurst = 0;
 
     // Presentation state (clips drive the body; these feed hit volumes, death fade and the mixer).
     let crouchBlend = 0;
@@ -1508,6 +1557,11 @@ export function createEnemies({
       state = nextState;
       stateTime = 0;
 
+      blockedTime = 0;
+      if (nextState !== ENEMY_STATES.CHASE) goal.time = 0;
+      if (nextState === ENEMY_STATES.IDLE) routeHeld = false;
+      else alerted = true;
+
       if (nextState === ENEMY_STATES.ALERT) {
         alertTimer = tune.alertReactionDelay;
         attackPhase = 'idle';
@@ -1516,7 +1570,9 @@ export function createEnemies({
         startTelegraph();
       } else if (nextState === ENEMY_STATES.COVER) {
         coverReached = false;
-        coverWaitTimer = lerp(tune.coverWaitMin, tune.coverWaitMax, Math.random());
+        coverWaitTimer = coverTactical
+          ? lerp(tune.tacticalWaitMin, tune.tacticalWaitMax, Math.random())
+          : lerp(tune.coverWaitMin, tune.coverWaitMax, Math.random());
         attackPhase = 'idle';
         telegraphTimer = 0;
       } else if (nextState === ENEMY_STATES.IDLE || nextState === ENEMY_STATES.CHASE) {
@@ -1680,7 +1736,7 @@ export function createEnemies({
 
       const muzzlePos = getMuzzleWorldPosition(_muzzleWorld);
       if (marksman) audio?.playMarksmanCharge?.(muzzlePos, tune.telegraphDuration);
-      else audio?.playEnemyTelegraph?.(muzzlePos);
+      else audio?.playEnemyTelegraph?.(muzzlePos, { timeline: era, profile: gun });
       events?.emit('enemyTelegraph', {
         enemyId: spec.id,
         timeline: era,
@@ -1693,7 +1749,7 @@ export function createEnemies({
       });
     }
 
-    function findBestCoverPoint(collision, threatPos) {
+    function findBestCoverPoint(collision, threatPos, tactical = false) {
       const candidates = getCoverPointsForTimeline(era);
       if (candidates.length === 0) return null;
 
@@ -1706,6 +1762,8 @@ export function createEnemies({
       for (let i = 0; i < candidates.length; i++) {
         const cp = candidates[i];
         const distFromSelf = Math.hypot(cp.x - pos.x, cp.z - pos.z);
+        if (collision?.testOverlap(cp.x, (cp.y ?? pos.y) + 0.05, cp.z, tune.radius * 0.9, tune.height)) continue; // inside a crate
+        if (tactical && (isLastCover(cp) || distFromSelf > tune.tacticalCoverRange)) continue;
         if (distFromSelf > 22 || Math.abs((cp.y ?? 0) - pos.y) > 1.5) continue; // not one on another floor
         // Walled-in groups opt out of cover on the far side of their walls, which they can never reach.
         if (spec.coverInBounds && (cp.x < area.minX || cp.x > area.maxX || cp.z < area.minZ || cp.z > area.maxZ)) {
@@ -1719,7 +1777,8 @@ export function createEnemies({
           if (other.id === spec.id || other.timeline !== era || other.state === ENEMY_STATES.DEAD) {
             continue;
           }
-          if (Math.hypot(other.pos.x - cp.x, other.pos.z - cp.z) < 1.2) {
+          const to = other.destination;
+          if (Math.hypot(other.pos.x - cp.x, other.pos.z - cp.z) < 1.2 || (to && Math.hypot(to.x - cp.x, to.z - cp.z) < 1.2)) {
             occupied = true;
             break;
           }
@@ -1736,6 +1795,7 @@ export function createEnemies({
 
         const distFromThreat = Math.hypot(cp.x - threatPos.x, cp.z - threatPos.z);
         if (distFromThreat < 3.5) continue;
+        if (tactical && (distFromThreat > tune.attackRange || !reachable(collision, cp.x, cp.z))) continue;
 
         // Prefer full-height cover that is nearby and not directly on top of the threat.
         const score = distFromSelf - (blocksStand ? 2.5 : 0);
@@ -1748,6 +1808,7 @@ export function createEnemies({
       return best;
     }
 
+    const distTo = (p) => Math.hypot(p.x - pos.x, p.z - pos.z);
     const mates = [];
     function squadPositions() {
       mates.length = 0;
@@ -1762,11 +1823,189 @@ export function createEnemies({
       if (state === ENEMY_STATES.DEAD || state === ENEMY_STATES.COVER || coverCooldownTimer > 0) {
         return false;
       }
-      const cp = findBestCoverPoint(collision, threatPos);
+      const cp = findBestCoverPoint(collision, threatPos) ?? findBoxCover(collision, threatPos);
       if (!cp) return false;
-      activeCoverPoint = cp;
-      enterState(ENEMY_STATES.COVER);
+      takeCover(cp, false);
       return true;
+    }
+
+    function takeCover(cp, tactical) {
+      if (!isLastCover(cp)) coverBursts = 0;
+      if (!reachable(getCollisionForTimeline(era), cp.x, cp.z)) via.on = false; // he steers along whatever is in the way
+      activeCoverPoint = lastCover = cp;
+      coverTactical = tactical;
+      if (state === ENEMY_STATES.COVER) state = ENEMY_STATES.ATTACK; // from one cover straight to the next
+      enterState(ENEMY_STATES.COVER);
+    }
+
+    /** A straight walk to (x, z) with room for his shoulders and floor all the way. There is no pathfinding. */
+    function pathClear(collision, x, z, fromX = pos.x, fromZ = pos.z) {
+      if (!collision) return true;
+      const dx = x - fromX;
+      const dz = z - fromZ;
+      const d = Math.hypot(dx, dz);
+      if (d < 0.05) return true;
+      for (let side = -1; side <= 1; side += 2) {
+        probe.set(fromX - (dz / d) * side * 0.34, pos.y + 0.5, fromZ + (dx / d) * side * 0.34);
+        if (collision.raycast(probe, _rayDir.set(dx / d, 0, dz / d), d)) return false;
+      }
+      for (let at = Math.min(1.2, d); ; at = Math.min(d, at + 1.2)) {
+        const floor = collision.floorAt(fromX + (dx / d) * at, fromZ + (dz / d) * at, pos.y + 0.4, 0.1, 1);
+        if (!(Math.abs(floor - pos.y) < 0.45)) return false;
+        if (at >= d) return true;
+      }
+    }
+
+    const isLastCover = (cp) => Boolean(lastCover) && Math.hypot(cp.x - lastCover.x, cp.z - lastCover.z) < 0.8;
+
+    /** Straight there or round one corner, which is left in `via`. */
+    function reachable(collision, x, z) {
+      via.on = false;
+      if (pathClear(collision, x, z)) return true;
+      const dx = x - pos.x;
+      const dz = z - pos.z;
+      const d = Math.hypot(dx, dz) || 1;
+      const area = zone();
+      for (const off of [1.6, -1.6, 3.2, -3.2]) {
+        const mx = pos.x + dx * 0.5 - (dz / d) * off;
+        const mz = pos.z + dz * 0.5 + (dx / d) * off;
+        if (area && (mx < area.minX || mx > area.maxX || mz < area.minZ || mz > area.maxZ)) continue;
+        if (!pathClear(collision, mx, mz) || !pathClear(collision, x, z, mx, mz)) continue;
+        via.x = mx;
+        via.z = mz;
+        via.on = true;
+        return true;
+      }
+      return false;
+    }
+
+    const boxes = [];
+    /** Cover nobody had to place: behind the nearest planter, crate or drum that stands between him and Holt. */
+    function findBoxCover(collision, threat) {
+      if (!collision?.boxes) return null;
+      const area = zone();
+      boxes.length = 0;
+      for (let i = 0; i < collision.boxes.length; i++) {
+        const b = collision.boxes[i];
+        const top = b.maxY - pos.y;
+        if (top < 0.95 || top > 3.2 || b.minY > pos.y + 0.3) continue;
+        const w = b.maxX - b.minX;
+        const l = b.maxZ - b.minZ;
+        if (Math.max(w, l) < 0.9 || Math.max(w, l) > 7) continue;
+        const cx = (b.minX + b.maxX) / 2;
+        const cz = (b.minZ + b.maxZ) / 2;
+        const far = Math.hypot(cx - threat.x, cz - threat.z);
+        if (Math.hypot(cx - pos.x, cz - pos.z) > tune.tacticalCoverRange || far < 5 || far > tune.attackRange) continue;
+        // Out of the far side of the box along the line from Holt, and a shoulder's width on.
+        const ux = (cx - threat.x) / far;
+        const uz = (cz - threat.z) / far;
+        const out = Math.min(w / 2 / Math.max(1e-3, Math.abs(ux)), l / 2 / Math.max(1e-3, Math.abs(uz))) + tune.radius + 0.25;
+        const x = cx + ux * out;
+        const z = cz + uz * out;
+        if (area && (x < area.minX || x > area.maxX || z < area.minZ || z > area.maxZ)) continue;
+        boxes.push({ x, y: pos.y, z, own: true, away: Math.hypot(x - pos.x, z - pos.z) });
+      }
+      boxes.sort((a, b) => a.away - b.away);
+      for (let i = 0; i < boxes.length && i < 5; i++) {
+        const cp = boxes[i];
+        if (isLastCover(cp) || collision.testOverlap(cp.x, pos.y + 0.05, cp.z, tune.radius * 0.9, tune.height)) continue;
+        if (enemies.some((e) => e.pos !== pos && e.active && e.timeline === era && e.state !== ENEMY_STATES.DEAD && Math.hypot((e.destination ?? e.pos).x - cp.x, (e.destination ?? e.pos).z - cp.z) < 1.4)) continue;
+        if (coverHides(collision, cp) && reachable(collision, cp.x, cp.z)) return cp;
+      }
+      return null;
+    }
+
+    /** Standing at (x, z) he could see and shoot at where Holt was last. */
+    function firesFrom(collision, x, z) {
+      _vecA.set(x, pos.y + tune.eyeHeight, z);
+      _vecB.set(lastKnownPos.x, lastKnownPos.y + (player.targetEyeHeight || PLAYER_TUNING.standEyeHeight) * 0.85, lastKnownPos.z);
+      return hasUnobstructedLOS(collision, _vecA, _vecB, 0.35);
+    }
+
+    function setGoal(x, z, seconds) {
+      goal.x = x;
+      goal.z = z;
+      goal.time = seconds;
+      blockedTime = 0;
+    }
+
+    /** Another firing position round Holt, on his own ground and clear of the squad. */
+    function findFiringSpot(collision) {
+      const area = zone();
+      const bearing = Math.atan2(pos.x - lastKnownPos.x, pos.z - lastKnownPos.z);
+      const range = Math.hypot(pos.x - lastKnownPos.x, pos.z - lastKnownPos.z);
+      const side = pickStrafeSign(pos, lastKnownPos, squadPositions(), Math.random() < 0.5 ? 1 : -1);
+      for (let i = 0; i < 6; i++) {
+        const turnBy = (i % 2 ? side : -side) * (0.25 + Math.random() * 0.6);
+        const reach = clamp(range + (Math.random() - 0.6) * 6, tune.preferredRangeMin * 0.8, Math.max(tune.preferredRangeMax, range));
+        let dx = lastKnownPos.x + Math.sin(bearing + turnBy) * reach - pos.x;
+        let dz = lastKnownPos.z + Math.cos(bearing + turnBy) * reach - pos.z;
+        const shorten = Math.min(1, 7 / Math.max(0.1, Math.hypot(dx, dz)));
+        dx *= shorten;
+        dz *= shorten;
+        let x = pos.x + dx;
+        let z = pos.z + dz;
+        if (area) {
+          x = clamp(x, Math.min(pos.x, area.minX + 0.4), Math.max(pos.x, area.maxX - 0.4));
+          z = clamp(z, Math.min(pos.z, area.minZ + 0.4), Math.max(pos.z, area.maxZ - 0.4));
+        }
+        if (Math.hypot(x - pos.x, z - pos.z) < 1.8) continue;
+        if (Math.hypot(x - lastKnownPos.x, z - lastKnownPos.z) < 4) continue;
+        if (enemies.some((e) => e.pos !== pos && e.active && e.timeline === era && e.state !== ENEMY_STATES.DEAD && Math.hypot((e.destination ?? e.pos).x - x, (e.destination ?? e.pos).z - z) < 2)) continue;
+        if (!pathClear(collision, x, z) || !firesFrom(collision, x, z)) continue;
+        setGoal(x, z, tune.repositionTime);
+        return true;
+      }
+      return false;
+    }
+
+    /** True while half the squad or more is already changing places: the rest keep Holt's head down. */
+    function squadMoving() {
+      let near = 0;
+      let moving = 0;
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i];
+        if (e.pos === pos || !e.active || e.timeline !== era || e.groupId !== groupId || e.state === ENEMY_STATES.DEAD) continue;
+        near += 1;
+        if (e.destination) moving += 1;
+      }
+      return moving > 0 && moving * 2 >= near + 1;
+    }
+
+    /** Cover close by or, failing that, another angle. True if he has gone into cover. */
+    function reposition(collision, preferCover = Math.random() < 0.6) {
+      movesSinceBurst += 1;
+      if (preferCover) {
+        const back = lastCover && coverBursts < tune.burstsPerCover && distTo(lastCover) < 4;
+        const cp = back ? lastCover : (findBestCoverPoint(collision, lastKnownPos, true) ?? findBoxCover(collision, lastKnownPos));
+        if (cp && !(back && !coverHides(collision, cp))) {
+          takeCover(cp, true);
+          return true;
+        }
+      }
+      findFiringSpot(collision);
+      return false;
+    }
+
+    function coverHides(collision, cp) {
+      _vecA.set(cp.x, (cp.y ?? pos.y) + 0.95, cp.z);
+      _vecB.set(lastKnownPos.x, lastKnownPos.y + 1.55, lastKnownPos.z);
+      return !hasUnobstructedLOS(collision, _vecA, _vecB, 0.3);
+    }
+
+    /** Out from behind cover he cannot shoot over: a step or two to whichever side sees Holt. */
+    function stepOut(collision) {
+      const a = Math.atan2(lastKnownPos.x - pos.x, lastKnownPos.z - pos.z);
+      const first = Math.random() < 0.5 ? 1 : -1;
+      const area = zone();
+      for (const d of [0.9, -0.9, 1.6, -1.6, 2.4, -2.4]) {
+        const x = pos.x + Math.cos(a) * d * first;
+        const z = pos.z - Math.sin(a) * d * first;
+        if (area && (x < area.minX || x > area.maxX || z < area.minZ || z > area.maxZ)) continue;
+        if (!firesFrom(collision, x, z) || !pathClear(collision, x, z)) continue;
+        setGoal(x, z, 1.6);
+        return;
+      }
     }
 
     /**
@@ -1780,7 +2019,7 @@ export function createEnemies({
 
       const muzzlePos = getMuzzleWorldPosition(_muzzleWorld);
       lastShotOrigin.copy(muzzlePos);
-      const targetEyeY = player.pos.y + (player.targetEyeHeight || PLAYER_TUNING.standEyeHeight) * 0.82;
+      const targetEyeY = player.pos.y + (player.targetEyeHeight || PLAYER_TUNING.standEyeHeight) * (headOnly ? 1 : 0.82);
       _vecA.set(player.pos.x, targetEyeY, player.pos.z);
 
       _rayDir.subVectors(_vecA, muzzlePos);
@@ -1815,7 +2054,7 @@ export function createEnemies({
       }
       _upVec.crossVectors(_rightVec, _rayDir).normalize();
 
-      const willHitPlayer = !directWallHit && Math.random() < hitChance;
+      const willHitPlayer = !directWallHit && Math.random() < hitChance * (headOnly ? 0.6 : 1);
       let hitPoint = null;
       let hitNormal = null;
       let didHitWorld = false;
@@ -1874,7 +2113,7 @@ export function createEnemies({
         decal: !hitDoor,
         timeline: era,
       });
-      audio?.playEnemyShot?.(muzzlePos, { timeline: era, heavy: marksman });
+      audio?.playEnemyShot?.(muzzlePos, { timeline: era, profile: gun });
     }
 
     /** Side with more room to slip past what is in the way: +1 or -1 for wall-tangent steering. */
@@ -1990,6 +2229,35 @@ export function createEnemies({
       }
     }
 
+    /** A clear line to Holt's chest or, over cover he is shooting across himself, to his eyes. */
+    function canSee(collision) {
+      const eye = player.targetEyeHeight || PLAYER_TUNING.standEyeHeight;
+      _vecA.set(pos.x, pos.y + tune.eyeHeight - crouchBlend * 0.34, pos.z);
+      _vecB.set(player.pos.x, player.pos.y + eye * 0.85, player.pos.z);
+      headOnly = false;
+      if (hasUnobstructedLOS(collision, _vecA, _vecB, 0.35)) return true;
+      _vecB.y = player.pos.y + eye;
+      headOnly = hasUnobstructedLOS(collision, _vecA, _vecB, 0.35);
+      return headOnly;
+    }
+
+    /** Word of Holt reaches him in `delay` seconds: a shot, a shout, a squad mate going down. */
+    function hear(at, delay) {
+      if (!active || state === ENEMY_STATES.DEAD || retreatRoute) return;
+      heardPos.set(at.x, at.y ?? 0, at.z);
+      if (hearTimer <= 0) hearTimer = Math.max(0.01, delay);
+    }
+
+    /** Tells the rest of his group. They do not pass it on, so one shot does not wake a whole level. */
+    function tellSquad() {
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i];
+        if (e.pos === pos || !e.active || e.groupId !== groupId || e.timeline !== era || e.state !== ENEMY_STATES.IDLE) continue;
+        const d = Math.hypot(e.pos.x - pos.x, e.pos.z - pos.z);
+        if (d <= tune.squadAlertRange) e.hear(lastKnownPos, 0.25 + d * 0.02 + Math.random() * 0.3);
+      }
+    }
+
     function updatePerception(dt, collision, activeTimeline) {
       if (state === ENEMY_STATES.DEAD) {
         hasLineOfSight = false;
@@ -2001,40 +2269,53 @@ export function createEnemies({
         hasLineOfSight = false;
         sightDuration = Math.max(0, sightDuration - dt * 2.0);
         memoryTimer = Math.max(0, memoryTimer - dt);
+        sameEra = era === activeTimeline;
+        hearTimer = 0;
         return;
       }
 
       const dx = player.pos.x - pos.x;
       const dz = player.pos.z - pos.z;
       const horizDist = Math.hypot(dx, dz);
-
-      let seesPlayer = false;
-      if (horizDist <= tune.sightRange) {
-        if (horizDist < 2.2) {
-          // Very close proximity peripheral awareness.
-          seesPlayer = true;
-        } else {
-          const fwdX = Math.sin(yaw);
-          const fwdZ = Math.cos(yaw);
-          const dot = (fwdX * dx + fwdZ * dz) / horizDist;
-          if (dot >= tune.sightHalfConeCos) {
-            seesPlayer = true;
-          }
-        }
-
-        if (seesPlayer) {
-          _vecA.set(pos.x, pos.y + tune.eyeHeight - crouchBlend * 0.34, pos.z);
-          _vecB.set(
-            player.pos.x,
-            player.pos.y + (player.targetEyeHeight || PLAYER_TUNING.standEyeHeight) * 0.85,
-            player.pos.z
-          );
-          seesPlayer = hasUnobstructedLOS(collision, _vecA, _vecB, 0.35);
+      if (!sameEra) {
+        // Holt has just stepped into this era. Whoever was after him picks it up again, and a surge close by is heard.
+        sameEra = true;
+        const near = horizDist <= tune.shiftHearingRange && Math.abs(player.pos.y - pos.y) < 3;
+        if (near || (alerted && horizDist <= tune.sightRange)) hear(player.pos, alerted ? 0.15 : 0.5);
+      }
+      if (hearTimer > 0) {
+        hearTimer -= dt;
+        if (hearTimer <= 0) {
+          hearTimer = 0;
+          alertToward(heardPos);
         }
       }
 
+      // The cone is for spotting Holt in the first place: with a clear view of him, somebody outside it only takes
+      // longer to notice. A soldier who is already fighting knows where to look.
+      const engaged = state !== ENEMY_STATES.IDLE;
+      let seesPlayer = false;
+      if ((provoked > 0 || horizDist <= (alerted ? tune.alertSightRange : tune.sightRange)) && canSee(collision)) {
+        const dot = Math.sin(yaw) * dx + Math.cos(yaw) * dz;
+        if (engaged || horizDist < 2.2 || dot >= tune.sightHalfConeCos * horizDist) seesPlayer = true;
+        else {
+          noticeTime += dt;
+          seesPlayer = noticeTime >= (alerted ? 0 : lerp(tune.noticeNear, tune.noticeFar, clamp(horizDist / tune.sightRange, 0, 1)));
+        }
+      } else noticeTime = Math.max(0, noticeTime - dt);
+
       hasLineOfSight = seesPlayer;
+      lostSightTime = seesPlayer ? 0 : lostSightTime + dt;
       if (seesPlayer) {
+        vantageAge += dt;
+        if (vantageAge > 0.5) {
+          vantageAge = 0;
+          vantage.x = seenFrom.x;
+          vantage.z = seenFrom.z;
+          vantage.known = vantage.x !== 0 || vantage.z !== 0;
+          seenFrom.x = pos.x;
+          seenFrom.z = pos.z;
+        }
         lastKnownPos.copy(player.pos);
         memoryTimer = tune.memoryDuration;
         sightDuration = Math.min(tune.aimFocusSeconds + 2.0, sightDuration + dt);
@@ -2055,6 +2336,42 @@ export function createEnemies({
       hitWallNow = false;
     }
 
+    /** Sets off for the last place he had Holt in plain view from. Once per loss: seeing him again renews it. */
+    function backToVantage(collision) {
+      if (!vantage.known || distTo(vantage) < 0.3 || !reachable(collision, vantage.x, vantage.z)) return false;
+      vantage.known = false;
+      setGoal(via.on ? via.x : vantage.x, via.on ? via.z : vantage.z, 4);
+      memoryTimer = Math.max(memoryTimer, 3);
+      return true;
+    }
+
+    /** Lost him: works his own ground in short moves, looking toward where Holt was last, until he turns up again. */
+    function search(dt, collision) {
+      searchTimer -= dt;
+      const arrived = Math.hypot(searchX - pos.x, searchZ - pos.z) < 0.5 || blockedTime > 0.6;
+      if (searchTimer <= 0) {
+        const area = zone();
+        for (let i = 0; i < 4; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const r = 2 + Math.random() * 3;
+          searchX = clamp(pos.x + Math.sin(a) * r, area.minX + 0.3, area.maxX - 0.3);
+          searchZ = clamp(pos.z + Math.cos(a) * r, area.minZ + 0.3, area.maxZ - 0.3);
+          if (Math.hypot(searchX - pos.x, searchZ - pos.z) > 1.5) break; // not a shuffle against the edge
+        }
+        searchTimer = 2.6 + Math.random() * 1.8;
+        blockedTime = 0;
+      } else if (arrived) {
+        searchX = pos.x;
+        searchZ = pos.z;
+        const sweep = Math.sin(stateTime * 1.3 + breathPhase) * 0.7;
+        yaw = turnBody(Math.atan2(lastKnownPos.x - pos.x, lastKnownPos.z - pos.z) + sweep, 4, dt);
+        moveTowards(pos.x, pos.z, 0, dt, collision);
+        return;
+      }
+      yaw = turnBody(Math.atan2(searchX - pos.x, searchZ - pos.z), 5, dt);
+      moveTowards(searchX, searchZ, tune.patrolSpeed, dt, collision);
+    }
+
     function fillAnimContext(dt) {
       animCtx.state = state;
       animCtx.attackPhase = attackPhase;
@@ -2067,7 +2384,7 @@ export function createEnemies({
       animCtx.crouch = shownCrouch();
       animCtx.deathAge = deathAge;
       // Hit stagger: a short shove along the bullet that the feet step to catch.
-      const shove = flinchAge < 0.5 && state !== ENEMY_STATES.DEAD ? Math.sin((flinchAge / 0.5) * Math.PI) : 0;
+      const shove = flinchAge < 0.5 && state !== ENEMY_STATES.DEAD ? Math.sin((flinchAge / 0.5) * Math.PI) * flinchPower : 0;
       const amp = shove * (flinchZone === 'torso' ? 0.24 : flinchZone === 'leg' ? 0.1 : 0.14);
       const g = animCtx.gait;
       g.x = pos.x + flinchDirX * amp;
@@ -2155,7 +2472,7 @@ export function createEnemies({
       // Directional flinch: snaps away from the bullet, then recovers.
       flinchAge += dt;
       const settle = 1 - smooth01((flinchAge - 0.4) / 0.2);
-      const f = Math.exp(-flinchAge * 6) * Math.min(1, flinchAge / 0.045) * settle * (speed > 0.6 ? 1.45 : 1.15);
+      const f = Math.exp(-flinchAge * 6) * Math.min(1, flinchAge / 0.045) * settle * (speed > 0.6 ? 1.45 : 1.15) * flinchPower;
       const head = flinchZone === 'head';
       const arm = flinchZone === 'arm';
       pose.flinchRoll = f * flinchSide * (flinchZone === 'leg' ? 0.3 : 0.16);
@@ -2306,6 +2623,9 @@ export function createEnemies({
         coverCooldownTimer = Math.max(0, coverCooldownTimer - dt);
       }
 
+      provoked = Math.max(0, provoked - dt);
+      if (goal.time > 0) goal.time = Math.max(0, goal.time - dt);
+
       const collision = getCollisionForTimeline(era);
 
       if (state === ENEMY_STATES.DEAD) {
@@ -2327,8 +2647,8 @@ export function createEnemies({
       updatePerception(dt, collision, activeTimeline);
       if (tether && tickTether(dt, activeTimeline)) return;
 
-      // Scripted fall back: no fighting, walk the points, then stand down on arrival.
-      if (retreatRoute) {
+      // Scripted fall back: no fighting unless he is shot, walk the points, then stand down on arrival.
+      if (retreatRoute && provoked <= 0) {
         attackPhase = 'idle';
         hasLineOfSight = false;
         const wp = retreatRoute[retreatIndex];
@@ -2349,13 +2669,19 @@ export function createEnemies({
       }
 
       // Scripted entry (spec.route): walk the waypoints before fighting, since there is no pathfinding.
-      // Once on the ground, sighting the player ends it early.
-      if (spec.route && routeIndex < spec.route.length) {
+      // Once on the ground, or with Holt right there, sighting him ends it early. So does being shot, anywhere: this
+      // returns before the state machine below, and a man who keeps walking his route while hit looks deaf.
+      if (!routeHeld && spec.route && routeIndex < spec.route.length) {
         const wp = spec.route[routeIndex];
-        if (hasLineOfSight && pos.y < 0.5) {
+        const beside = player && distTo(player.pos) < 8 && Math.abs(player.pos.y - pos.y) < 1;
+        if (hasLineOfSight && (pos.y < 0.5 || beside)) {
           routeIndex = spec.route.length;
         } else {
-          if (Math.hypot(wp.x - pos.x, wp.z - pos.z) < 0.7) routeIndex += 1;
+          // A point he cannot get to is skipped rather than walked at for ever.
+          if (Math.hypot(wp.x - pos.x, wp.z - pos.z) < 0.7 || blockedTime > 1.2) {
+            routeIndex += 1;
+            blockedTime = 0;
+          }
           yaw = turnBody(Math.atan2(wp.x - pos.x, wp.z - pos.z), tune.turnRate, dt);
           enterState(ENEMY_STATES.CHASE);
           moveTowards(wp.x, wp.z, tune.chaseSpeed, dt, collision);
@@ -2375,10 +2701,13 @@ export function createEnemies({
       if (state === ENEMY_STATES.IDLE) {
         if (hasLineOfSight) {
           enterState(ENEMY_STATES.ALERT);
+          tellSquad();
+        } else if (alerted && spec.bounds && !tether?.crossings) {
+          search(dt, collision);
         } else if (patrolPoints.length > 1 && !tether?.crossings) {
           const wp = patrolPoints[patrolIndex];
           const wpDist = Math.hypot(wp.x - pos.x, wp.z - pos.z);
-          if (wpDist < 0.45) {
+          if (wpDist < 0.45 || blockedTime > 1) {
             if (Math.hypot(vel.x, vel.z) > 0.02) moveTowards(pos.x, pos.z, 0, dt, collision);
             patrolWaitTimer -= dt;
             if (patrolWaitTimer <= 0) {
@@ -2398,7 +2727,7 @@ export function createEnemies({
         moveTowards(pos.x, pos.z, 0, dt, collision);
         alertTimer -= dt;
         if (alertTimer <= 0) {
-          if (hasLineOfSight && distToLastKnown <= tune.attackRange) {
+          if (hasLineOfSight && (provoked > 0 || distToLastKnown <= tune.attackRange)) {
             enterState(ENEMY_STATES.ATTACK);
           } else if (memoryTimer > 0) {
             enterState(ENEMY_STATES.CHASE);
@@ -2407,12 +2736,25 @@ export function createEnemies({
           }
         }
       } else if (state === ENEMY_STATES.CHASE) {
-        if (hasLineOfSight && distToLastKnown <= tune.preferredRangeMax) {
+        // He fires as soon as he can, closing in as he does, and from wherever he is when the edge of his ground or a
+        // crate keeps him from getting closer.
+        if (hasLineOfSight && (provoked > 0 || distToLastKnown <= tune.attackRange || blockedTime > 0.3)) {
           enterState(ENEMY_STATES.ATTACK);
-        } else if (memoryTimer <= 0) {
+        } else if (memoryTimer <= 0 && !(era === activeTimeline && !player?.dead && backToVantage(collision))) {
           enterState(ENEMY_STATES.IDLE);
-        } else if (distToLastKnown <= 1.25 && !hasLineOfSight) {
-          // Reached last known position without spotting player; scan until memory expires.
+        } else if (goal.time > 0) {
+          // Stepping out of cover, or crossing to another angle with something in between for a moment.
+          yaw = turnBody(yawToLastKnown, tune.turnRate, dt);
+          moveTowards(goal.x, goal.z, tune.strafeSpeed, dt, collision);
+          if (distTo(goal) < 0.35 || blockedTime > 0.4) goal.time = 0;
+        } else if (!hasLineOfSight && (distToLastKnown <= 1.25 || blockedTime > 0.9)) {
+          // Reached the last known position, or as near as he can get, without spotting Holt: back to where he last had
+          // him in his sights, or else scan until memory expires.
+          if (backToVantage(collision)) {
+            updateVisuals(dt);
+            return;
+          }
+          blockedTime = Math.max(blockedTime, distToLastKnown > 1.25 ? 1 : 0) + dt;
           moveTowards(pos.x, pos.z, 0, dt, collision);
           yaw = turnBody(yaw + Math.sin(stateTime * 2.5) * 0.6, 3.0, dt);
         } else {
@@ -2421,11 +2763,14 @@ export function createEnemies({
         }
       } else if (state === ENEMY_STATES.ATTACK) {
         // Abort attack if player left our timeline, died, or broke LOS.
-        if (!hasLineOfSight) {
+        if (!hasLineOfSight && (lostSightTime > tune.sightGrace || era !== activeTimeline || player.dead)) {
           attackPhase = 'idle';
           telegraphTimer = 0;
           if (memoryTimer > 0) {
             enterState(ENEMY_STATES.CHASE);
+            // Most often it is his own sidestep that put a post in the way: back where he could see, and the other way next.
+            strafeSign = -strafeSign;
+            if (goal.time <= 0 && era === activeTimeline && !player.dead) backToVantage(collision);
           } else {
             enterState(ENEMY_STATES.IDLE);
           }
@@ -2445,9 +2790,14 @@ export function createEnemies({
           let targetZ = pos.z;
           let moveSpd = 0;
           // A marksman stands still to line up and fire, rifle at the shoulder.
-          const planted = marksman && attackPhase !== 'cooldown';
+          const planted = marksman && attackPhase !== 'cooldown' && attackPhase !== 'idle';
           if (planted) {
             moveSpd = 0;
+          } else if (goal.time > 0) {
+            targetX = goal.x;
+            targetZ = goal.z;
+            moveSpd = tune.chaseSpeed;
+            if (distTo(goal) < 0.45 || blockedTime > 0.3) goal.time = 0;
           } else if (distToLastKnown > tune.preferredRangeMax) {
             targetX = lastKnownPos.x;
             targetZ = lastKnownPos.z;
@@ -2459,15 +2809,15 @@ export function createEnemies({
             targetX = pos.x + (awayX / len) * 3.0;
             targetZ = pos.z + (awayZ / len) * 3.0;
             moveSpd = tune.backpedalSpeed;
-          } else if (attackPhase === 'cooldown') {
-            // Light strafe between bursts while standing ground during telegraph/burst.
+          } else if (attackPhase !== 'burst' || walkFire) {
+            // Sidestep: quick between bursts, a slow walk with the rifle up while lining up and firing.
             const rightX = Math.cos(yaw);
             const rightZ = -Math.sin(yaw);
             // Drift back toward the middle of the band on the way, so squads do not bunch at its edges.
             const inward = clamp((distToLastKnown - bandMid) / bandHalf, -1, 1) * 0.9;
             targetX = pos.x + rightX * strafeSign * 2.0 + Math.sin(yaw) * inward;
             targetZ = pos.z + rightZ * strafeSign * 2.0 + Math.cos(yaw) * inward;
-            moveSpd = tune.patrolSpeed * 0.85;
+            moveSpd = attackPhase === 'cooldown' ? tune.strafeSpeed : tune.firingWalkSpeed;
           }
           moveTowards(targetX, targetZ, moveSpd, dt, collision);
 
@@ -2490,26 +2840,35 @@ export function createEnemies({
               burstShotsLeft -= 1;
               if (burstShotsLeft <= 0) {
                 attackPhase = 'cooldown';
+                coverBursts += 1;
+                movesSinceBurst = 0;
+                walkFire = Math.random() < 0.5;
                 burstCooldownTimer = lerp(
                   tune.burstCooldownMin,
                   tune.burstCooldownMax,
                   Math.random()
                 );
+                if (Math.random() < tune.repositionChance && !squadMoving() && reposition(collision)) {
+                  updateVisuals(dt);
+                  return;
+                }
               } else {
                 burstShotTimer = tune.burstShotInterval;
               }
             }
           } else if (attackPhase === 'cooldown') {
             burstCooldownTimer -= dt;
-            if (burstCooldownTimer <= 0) {
+            if (burstCooldownTimer <= 0 && goal.time <= 0) {
               const displace = tune.coverEveryShots > 0 && shotsFired % tune.coverEveryShots === 0;
               if ((health < tune.coverHealthThreshold || displace) && coverCooldownTimer <= 0) {
                 if (trySeekCover(collision, lastKnownPos)) {
                   updateVisuals(dt);
                   return;
                 }
+                // Nowhere to hide: at least not where Holt last saw him.
+                if (marksman && movesSinceBurst === 0) reposition(collision, false);
               }
-              startTelegraph();
+              if (goal.time <= 0) startTelegraph();
             }
           } else {
             startTelegraph();
@@ -2520,12 +2879,19 @@ export function createEnemies({
           enterState(hasLineOfSight ? ENEMY_STATES.ATTACK : ENEMY_STATES.CHASE);
         } else {
           const covDist = Math.hypot(activeCoverPoint.x - pos.x, activeCoverPoint.z - pos.z);
-          if (!coverReached && covDist > 0.65) {
-            const covYaw = Math.atan2(activeCoverPoint.x - pos.x, activeCoverPoint.z - pos.z);
+          if (!coverReached && covDist > 0.65 && (blockedTime > 0.7 || stateTime > 6)) {
+            // No way through to it: fight from here instead of running on the spot.
+            coverCooldownTimer = tune.coverCooldown;
+            activeCoverPoint = null;
+            enterState(hasLineOfSight ? ENEMY_STATES.ATTACK : ENEMY_STATES.CHASE);
+          } else if (!coverReached && covDist > 0.65) {
+            if (via.on && distTo(via) < 0.6) via.on = false;
+            const next = via.on ? via : activeCoverPoint;
+            const covYaw = Math.atan2(next.x - pos.x, next.z - pos.z);
             yaw = turnBody(covYaw, tune.turnRate, dt);
             moveTowards(
-              activeCoverPoint.x,
-              activeCoverPoint.z,
+              next.x,
+              next.z,
               tune.coverSpeed,
               dt,
               collision
@@ -2534,14 +2900,25 @@ export function createEnemies({
             coverReached = true;
             moveTowards(pos.x, pos.z, 0, dt, collision);
             yaw = turnBody(yawToLastKnown, tune.turnRate, dt);
-            coverWaitTimer -= dt;
+            // Cover that Holt can see into is no cover: get back to firing.
+            coverWaitTimer -= hasLineOfSight ? dt * 2.5 : dt;
             if (coverWaitTimer <= 0) {
-              coverCooldownTimer = tune.coverCooldown;
+              if (!coverTactical) coverCooldownTimer = tune.coverCooldown;
               activeCoverPoint = null;
-              if (hasLineOfSight) {
+              const flanked = hasLineOfSight && !coverHides(collision, lastCover);
+              if (flanked && movesSinceBurst < 2) {
+                // Holt has come round the side of it: somewhere else, and only then back to firing.
+                coverBursts = tune.burstsPerCover;
+                if (reposition(collision, true)) {
+                  updateVisuals(dt);
+                  return;
+                }
+                enterState(ENEMY_STATES.CHASE);
+              } else if (hasLineOfSight) {
                 enterState(ENEMY_STATES.ATTACK);
               } else if (memoryTimer > 0) {
                 enterState(ENEMY_STATES.CHASE);
+                if (!firesFrom(collision, pos.x, pos.z)) stepOut(collision);
               } else {
                 enterState(ENEMY_STATES.IDLE);
               }
@@ -2692,7 +3069,18 @@ export function createEnemies({
         deathBack = localZ >= 0 ? 1 : -1;
         fallName = pickFall(dirX, dirZ, localX, localZ);
         enterState(ENEMY_STATES.DEAD);
+        if (from) {
+          lastKnownPos.set(from.x, from.y ?? 0, from.z);
+          tellSquad();
+        }
       } else {
+        // Damage always gets through: no sight cone, distance, patrol or scripted walk keeps him from answering it.
+        const onRoute = Boolean(spec.route) && routeIndex < spec.route.length && !routeHeld;
+        const unaware = state === ENEMY_STATES.IDLE || onRoute || (retreatRoute && provoked <= 0);
+        provoked = tune.provokedSeconds;
+        if (onRoute) routeHeld = true;
+
+        flinchPower = unaware ? 1.6 : 1;
         flinchAge = 0;
         flinchSide = localX >= 0 ? 1 : -1;
         flinchFront = localZ >= 0 ? 1 : -1;
@@ -2711,15 +3099,16 @@ export function createEnemies({
           lastKnownPos.set(stimulus.x, stimulus.y ?? 0, stimulus.z);
           memoryTimer = tune.memoryDuration;
         }
-        if (state === ENEMY_STATES.IDLE) {
-          enterState(ENEMY_STATES.ALERT);
-        }
+        // Caught out, he staggers and turns on whoever shot him before anything else, cover included.
+        if (unaware) enterState(ENEMY_STATES.ALERT);
+        alerted = true;
+        tellSquad();
 
         // Seek cover when health drops below 50% or after taking 2 hits within 1 s.
         const collision = getCollisionForTimeline(era);
         const lowHpTrigger = health < tune.coverHealthThreshold;
         const burstHitTrigger = recentHitTimes.length >= tune.coverHitBurstCount;
-        if ((lowHpTrigger || burstHitTrigger) && stimulus) {
+        if (!unaware && state !== ENEMY_STATES.ALERT && (lowHpTrigger || burstHitTrigger) && stimulus) {
           trySeekCover(collision, stimulus);
         }
       }
@@ -2797,6 +3186,15 @@ export function createEnemies({
       deathPoseAge = 10;
       fallName = 'back';
       flinchZone = 'torso';
+      flinchPower = 1;
+      provoked = 0;
+      routeHeld = false;
+      goal.time = 0;
+      via.on = vantage.known = false;
+      vantageAge = seenFrom.x = seenFrom.z = 0;
+      lastCover = null;
+      coverBursts = movesSinceBurst = 0;
+      coverTactical = walkFire = false;
       peekAmount = 0;
       pose.death.active = false;
       grounded = true;
@@ -2808,6 +3206,11 @@ export function createEnemies({
       memoryTimer = 0;
       sightDuration = 0;
       alertTimer = 0;
+      alerted = false;
+      noticeTime = lostSightTime = hearTimer = 0;
+      headOnly = false;
+      sameEra = true;
+      searchTimer = 0;
 
       patrolPoints.forEach((p, i) => {
         p.x = spec.patrol?.[i]?.x ?? spec.x; // a ride may have carried them off
@@ -2891,6 +3294,15 @@ export function createEnemies({
       lastKnownPos.x += dx;
       lastKnownPos.y += dy;
       lastKnownPos.z += dz;
+      for (const p of [goal, via, vantage, seenFrom]) {
+        p.x += dx;
+        p.z += dz;
+      }
+      if (lastCover?.own) {
+        lastCover.x += dx;
+        lastCover.y += dy;
+        lastCover.z += dz;
+      }
       for (const p of patrolPoints) {
         p.x += dx;
         p.z += dz;
@@ -2903,6 +3315,7 @@ export function createEnemies({
       retreatRoute = points.map((p) => (Array.isArray(p) ? { x: p[0], z: p[1] } : { x: p.x, z: p.z }));
       retreatIndex = 0;
       routeIndex = spec.route ? spec.route.length : 0;
+      provoked = 0; // the order comes first; being shot on the way is another matter
       return true;
     }
 
@@ -2956,6 +3369,7 @@ export function createEnemies({
         },
         yaw: Number(yaw.toFixed(4)),
         hasLineOfSight,
+        flinch: Number((Math.abs(pose.flinchPitch) + Math.abs(pose.flinchRoll) + Math.abs(pose.flinchTwist)).toFixed(3)),
         retreating: Boolean(retreatRoute),
         attackPhase,
         telegraphActive: state === ENEMY_STATES.ATTACK && attackPhase === 'telegraph',
@@ -2992,6 +3406,10 @@ export function createEnemies({
       get arrival() {
         return tether?.phase === 'telegraph' ? arrival : null;
       },
+      /** Where he is running to between bursts, if anywhere. */
+      get destination() {
+        return state === ENEMY_STATES.COVER ? (coverReached ? null : activeCoverPoint) : goal.time > 0 ? goal : null;
+      },
       group,
       visualRoot: visual.root,
       rig: visual.rig || null,
@@ -3020,6 +3438,7 @@ export function createEnemies({
       },
       setActive,
       alertToward,
+      hear,
       orderRetreat,
       carry,
       getWorldAimPoint,
@@ -3147,6 +3566,16 @@ export function createEnemies({
       enemies[i].tick(dt, tl);
     }
     tetherGhosts.tick(dt);
+  }
+
+  /** Holt fired: everyone in earshot of `at` in that era comes looking, sooner the closer they are. */
+  function hearShot(at, timeline) {
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (!e.active || e.timeline !== timeline || e.state !== ENEMY_STATES.IDLE) continue;
+      const d = Math.hypot(e.pos.x - at.x, e.pos.z - at.z);
+      if (d <= ENEMY_TUNING.hearingRange && Math.abs(e.pos.y - at.y) < 8) e.hear(at, 0.2 + d * 0.015);
+    }
   }
 
   /** The next crossing gets the long telegraph, and runs alone. */
@@ -3426,6 +3855,7 @@ export function createEnemies({
     getGroup,
     raycast,
     tick,
+    hearShot,
     killAll,
     resetAll,
     armFirstCrossing,

@@ -61,19 +61,6 @@ body = fx(body, Pedalboard([LowShelfFilter(80, 3.0), Compressor(threshold_db=-20
                             LowpassFilter(12000)]))
 finish(body, 1.15, 220, 'shift-impact')
 
-# ---- Gunshot: crack + low body + mech + parallel saturation + short street slap
-shot = from_onset(load('shot_ZbJ9.mp3'))
-crack = from_onset(load('shot_7wtn.mp3'))[:int(0.05 * SR)]
-sat = fx(shot, Pedalboard([Distortion(drive_db=14), LowpassFilter(6500), Gain(-10)]))
-g = mix((shot, 0, 1.0), (crack, 0, 0.45), (sat, 0, 1.0), (sub(0.16, 120, 52, 0.05, 0.8), 0, 1.0))
-g = fx(g, Pedalboard([HighpassFilter(35), Compressor(threshold_db=-16, ratio=5, attack_ms=0.5, release_ms=80),
-                      Reverb(room_size=0.22, damping=0.55, wet_level=0.1, dry_level=0.95, width=0.0)]))
-# The player shot is now built by weapons.py; `g` only feeds the enemy variant below.
-
-# ---- Distant variant of the shot for enemy fire: lowpassed, more room, less transient
-d = fx(g, Pedalboard([LowpassFilter(2600), HighpassFilter(90), Reverb(room_size=0.6, damping=0.6, wet_level=0.35, dry_level=0.6, width=0.0), Gain(-4)]))
-finish(d, 0.75, 300, 'enemy-shot')
-
 # ---- Body hit confirm
 h = from_onset(load('hit_kLzr.mp3'))
 h = mix((h, 0, 1.0), (sub(0.09, 140, 70, 0.03, 0.6), 0, 1.0))

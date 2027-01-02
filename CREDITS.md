@@ -69,7 +69,8 @@ Shipped as 1K and 512 WebP pairs via `tools/textures/process.py`:
 
 ## Audio and Procedural Geometry
 
-- Time shift (`shift-impact.mp3`), enemy shot (`enemy-shot.mp3`), body hit (`body-hit.mp3`), reload foley (`reload-mag-out.mp3`, `reload-mag-in.mp3`, `reload-bolt.mp3`), and THEN/NOW ambience loops (`amb-then.mp3`, `amb-now.mp3`): source takes generated with ElevenLabs Sound Effects v3 for SECOND HAND, then sound designed offline with spotify/pedalboard (layering, distortion, compression, room reverb, limiting, seamless equal-power loop crossfades) and librosa (transient aligned to frame 0). Script: `tools/sound/design.py`.
+- Time shift (`shift-impact.mp3`), body hit (`body-hit.mp3`), reload foley (`reload-mag-out.mp3`, `reload-mag-in.mp3`, `reload-bolt.mp3`), and THEN/NOW ambience loops (`amb-then.mp3`, `amb-now.mp3`): source takes generated with ElevenLabs Sound Effects v3 for SECOND HAND, then sound designed offline with spotify/pedalboard (layering, distortion, compression, room reverb, limiting, seamless equal-power loop crossfades) and librosa (transient aligned to frame 0). Script: `tools/sound/design.py`.
+- Enemy gunfire (`src/fx/enemyGunfire.js`) and footsteps (`src/fx/footsteps.js`): original synthesis for SECOND HAND, rendered in the browser. No samples or third party audio.
 - Player gunshots (`smg-shot-1..4.mp3`, `pistol-shot-1..4.mp3`) and headshot confirm (`headshot-1..3.mp3`): original synthesis for SECOND HAND. Script: `tools/sound/weapons.py`.
 - Grid failure (`sfx-grid-down.mp3`) and archive copied (`sfx-copy-done.mp3`) of level 5: original synthesis for SECOND HAND, made offline with numpy, scipy and ffmpeg. No samples or third party audio.
 - Authored in-repo: Web Audio procedural synthesis, Three.js architectural extrusions and Escapement mesh, instanced foliage cluster cards, and canvas-generated signage, Authority notices, and bronze plaque textures.

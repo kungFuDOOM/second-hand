@@ -5,8 +5,10 @@ import {
   GAMEPAD_TUNING,
   applyExponentialFriction,
   smoothstep01,
+  steerAir,
   stepAdsProgress,
-  stepHorizontalVelocity,
+  stepGroundVelocity,
+  strideLength,
 } from '../core/feelMath.js';
 
 // SECOND HAND Source-style movement tuning (PLAN.md section 2, campaign section 13.2).
@@ -30,20 +32,27 @@ export const PLAYER_TUNING = Object.freeze({
   groundFriction: 6.0,
   stopSpeed: 2.5,
   groundAccel: 11.0,
-  groundAccelRate: 17.0, // crisp start acceleration (identical across 30/60/120 Hz)
-  groundStopRate: 16.0, // crisp stopping friction without mushy tail
+  ground: Object.freeze({
+    startRate: 16.0, // off the mark and into a walk
+    sprintRate: 7.5, // from a walk up to a sprint
+    stopRate: 13.0,
+    turnRate: 21.0, // pushing back against where he is going
+    crisp: 5.0, // m/s2 on top, which finishes the job
+    walkSpeed: 5.4,
+  }),
   adsInTime: 0.2,
   adsOutTime: 0.17,
 
   // Quake/Source air movement: zero air friction, low wish-speed cap for curved air strafes.
   airAccel: 11.5, // air acceleration multiplier (10 to 12 range)
   airWishSpeedCap: 0.75, // low air wish-speed cap enabling curved air strafing (m/s)
+  airControl: Object.freeze({ accel: 13.0, control: 4.2 }), // steering and braking in the air, up to this speed
   airSpeedCapMultiplier: 1.35, // hard air speed cap = sprintSpeed * 1.35 (~11.88 m/s)
 
   // Jump physics (~1.125 m apex), coyote grace window, and pre-land jump buffer.
   jumpSpeed: 6.0,
   gravity: 16.0,
-  coyoteTime: 0.1, // grace window after walking off a ledge (s)
+  coyoteTime: 0.11, // grace window after walking off a ledge (s)
   jumpBufferTime: 0.12, // pre-landing jump buffer window (s)
 
   // Crouch slide: one-time boost from >=90% sprint speed, ramping friction, downhill gain.
@@ -149,6 +158,30 @@ export function createPlayer({
   let speedCap = null;
   let braceHold = 0;
   let braceBlend = 0;
+  let stridePhase = 0; // 0..2 pi over a left and a right step; the head and the gun bob on it
+  let stepsTaken = 0;
+  const stepEvent = { kind: 'step', speed: 0, strength: 0, left: false };
+
+  /** A boot on the floor ('step', 'land' or 'slide'), for the sound of it. `strength` 0..1. */
+  function footfall(kind, strength) {
+    stepEvent.kind = kind;
+    stepEvent.speed = getHorizSpeed();
+    stepEvent.strength = clamp(strength, 0, 1);
+    stepEvent.left = stepsTaken % 2 === 0;
+    stepsTaken += 1;
+    events?.emit('footstep', stepEvent);
+  }
+
+  /** Steps fall by distance walked, so the cadence always fits the speed. The bob is lowest as the foot lands. */
+  function walkStride(dt) {
+    const speed = getHorizSpeed();
+    if (!grounded || sliding || speed < 0.5) return;
+    const foot = (phase) => Math.floor((phase - Math.PI * 0.75) / Math.PI);
+    const next = stridePhase + (Math.PI * speed * dt) / strideLength(speed);
+    const fell = foot(next) !== foot(stridePhase);
+    stridePhase = next % (Math.PI * 2);
+    if (fell) footfall('step', (crouching ? 0.3 : 0.55) * clamp(speed / PLAYER_TUNING.walkSpeed, 0.4, 1.6));
+  }
 
   function getHorizSpeed() {
     return Math.hypot(vel.x, vel.z);
@@ -264,6 +297,7 @@ export function createPlayer({
    */
   function beginSlide(currentSpeed, wishDirX, wishDirZ, wishLen, fwdX, fwdZ) {
     sliding = true;
+    footfall('slide', currentSpeed / PLAYER_TUNING.slideMaxSpeed);
     crouching = true;
     sprinting = false;
     ads = false;
@@ -538,9 +572,14 @@ export function createPlayer({
     let totalLookX = (input.lookX || 0) * lookSens;
     let totalLookY = (input.lookY || 0) * lookSens;
 
+    // A thumb on glass and a thumb on a stick both slow down over an enemy; a mouse never does.
+    const aimFriction = (input.touchLook || input.padX || input.padY) && helpers?.getAimFriction ? helpers.getAimFriction() : 1.0;
+    if (input.touchLook) {
+      totalLookX *= aimFriction;
+      totalLookY *= aimFriction;
+    }
     if (input.padX || input.padY) {
       const stickAds = lerp(1.0, GAMEPAD_TUNING.adsStickScale, adsBlend);
-      const aimFriction = helpers?.getAimFriction ? helpers.getAimFriction() : 1.0;
       const padScale = sensBase * stickAds * aimFriction;
       totalLookX += (input.padX || 0) * padScale;
       totalLookY += (input.padY || 0) * padScale;
@@ -735,12 +774,11 @@ export function createPlayer({
         vel.z = nextDirZ * spd;
       }
     } else if (grounded) {
-      // Frame-rate independent exponential horizontal velocity tracking (matches BVS feel).
       const wishSpeed = targetSpeed * wishScale;
-      const rate = wishScale > 1e-4 ? PLAYER_TUNING.groundAccelRate : PLAYER_TUNING.groundStopRate;
-      stepHorizontalVelocity(vel, wishDirX * wishSpeed, wishDirZ * wishSpeed, rate, dt);
+      stepGroundVelocity(vel, wishDirX * wishSpeed, wishDirZ * wishSpeed, dt, PLAYER_TUNING.ground);
     } else {
-      // Air: zero air friction, substepped low wish-speed cap enables curved air strafing.
+      // Air: steering that bends and brakes the jump, then the substepped low wish-speed cap for curved air strafes.
+      steerAir(vel, wishDirX, wishDirZ, wishScale, dt, PLAYER_TUNING.airControl);
       accelerateAir(wishDirX, wishDirZ, targetSpeed * wishScale, dt);
     }
 
@@ -796,6 +834,9 @@ export function createPlayer({
         grounded = false;
       }
     }
+
+    if (lastLandImpact > 0) footfall('land', lastLandImpact / 1.4);
+    walkStride(dt);
 
     // 9. Post-move slide updates: downhill ramp gain, slide exit, and deferred landing slide.
     if (sliding) {
@@ -917,6 +958,9 @@ export function createPlayer({
     },
     get adsBlend() {
       return adsBlend;
+    },
+    get stridePhase() {
+      return stridePhase;
     },
     get braceBlend() {
       return braceBlend;

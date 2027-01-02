@@ -1,13 +1,17 @@
 import { clamp } from '../core/math.js';
+import { shapeStick } from '../core/feelMath.js';
 
 const STICK_RADIUS = 46;
-const STICK_DEADZONE = 0.08;
+const STICK_DEADZONE = 0.1;
+const STICK_CURVE = 1.4; // a small push is a careful walk, the rim is full speed
+const STICK_LEASH = 1.6; // radii the thumb may wander before the stick comes along, so turning back is never a long way
 const MAX_TOUCH_LOOK_STEP = 400;
 const AMMO_INSPECT_HOLD_MS = 500;
 const AMMO_INSPECT_MOVE_TOLERANCE_PX = 20;
-// Sprint is the stick pushed fully forward, with hysteresis so a wobbling thumb does not flicker.
-const SPRINT_ON_THRESHOLD = 0.93;
-const SPRINT_OFF_THRESHOLD = 0.78;
+// Sprint is the stick pushed to the rim, forward or forward and to the side, with hysteresis so a wobbling thumb does
+// not flicker: [how far out, how much of it forward].
+const SPRINT_ON = [0.93, 0.74];
+const SPRINT_OFF = [0.78, 0.55];
 
 const HOLD_ACTIONS = ['fire', 'shift', 'jump', 'reload', 'pause', 'use'];
 const SWAP_HOLD_MS = 300;
@@ -84,6 +88,7 @@ export function createTouchControls({
   let moveX = 0;
   let moveZ = 0;
   let stickSprint = false;
+  const _stick = { x: 0, y: 0 };
 
   // Look drag state (right half).
   let lookPointerId = null;
@@ -340,9 +345,17 @@ export function createTouchControls({
     }
 
     if (event.pointerId === movePointerId) {
-      const dx = event.clientX - stickOriginX;
-      const dy = event.clientY - stickOriginY;
-      const dist = Math.hypot(dx, dy);
+      let dx = event.clientX - stickOriginX;
+      let dy = event.clientY - stickOriginY;
+      let dist = Math.hypot(dx, dy);
+      const leash = STICK_RADIUS * STICK_LEASH;
+      if (dist > leash) {
+        stickOriginX += dx * (1 - leash / dist);
+        stickOriginY += dy * (1 - leash / dist);
+        dx *= leash / dist;
+        dy *= leash / dist;
+        dist = leash;
+      }
       const clampedDist = Math.min(dist, STICK_RADIUS);
       const nx = dist > 1e-4 ? dx / dist : 0;
       const ny = dist > 1e-4 ? dy / dist : 0;
@@ -350,15 +363,11 @@ export function createTouchControls({
       const knobDy = ny * clampedDist;
 
       const norm = clampedDist / STICK_RADIUS;
-      if (norm <= STICK_DEADZONE) {
-        moveX = 0;
-        moveZ = 0;
-      } else {
-        const scaled = clamp((norm - STICK_DEADZONE) / (1 - STICK_DEADZONE), 0, 1);
-        moveX = clamp(nx * scaled, -1, 1);
-        moveZ = clamp(-ny * scaled, -1, 1); // dragging up (-Y) moves forward (+Z)
-      }
-      stickSprint = !toggles.crouch && moveZ > (stickSprint ? SPRINT_OFF_THRESHOLD : SPRINT_ON_THRESHOLD);
+      shapeStick(nx * norm, -ny * norm, STICK_DEADZONE, STICK_CURVE, _stick); // dragging up (-Y) moves forward (+Z)
+      moveX = _stick.x;
+      moveZ = _stick.y;
+      const [rim, forward] = stickSprint ? SPRINT_OFF : SPRINT_ON;
+      stickSprint = !toggles.crouch && norm > rim && -ny > forward;
       stickBaseEl?.classList.toggle('sprint', stickSprint);
 
       updateStickVisual(true, stickOriginX, stickOriginY, knobDx, knobDy);

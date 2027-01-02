@@ -1203,6 +1203,7 @@ export function createWeapon({
     const behaviour = module?.behaviour;
 
     setState(WEAPON_STATES.FIRING);
+    getEnemies?.()?.hearShot?.(player.pos, timeline);
 
     // Consume 1 round and advance burst/spread state.
     const shotIndex = burstIndex;

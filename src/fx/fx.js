@@ -1424,6 +1424,8 @@ export function createCombatFx({ scene, vmScene, camera, vmCamera, lighting, vie
    */
   function setWarmupVisible(visible, warmCam = camera) {
     isWarmupActive = Boolean(visible);
+    // The gun can be out of frame while warming up, and a culled flash would compile on the first shot.
+    muzzleSprite.frustumCulled = !isWarmupActive;
     if (visible) {
       muzzleSprite.visible = true;
       muzzleMat.opacity = 0.8;

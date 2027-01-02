@@ -1,9 +1,10 @@
-import { clamp } from './math.js';
+import { clamp, damp } from './math.js';
 import {
   GAMEPAD_TUNING,
   shapeStick,
   computeTriggerState,
   stepRimBoost,
+  touchLookAccel,
 } from './feelMath.js';
 import { detectTouchDevice } from './settings.js';
 import { createTouchControls } from '../ui/touchControls.js';
@@ -197,6 +198,7 @@ function createEmptyCommand() {
     lookY: 0,
     padX: 0,
     padY: 0,
+    touchLook: false, // lookX/lookY came from a thumb
     mouseDx: 0,
     mouseDy: 0,
     jump: false,
@@ -238,6 +240,7 @@ export function normalizeCommand(partial = {}, out = createEmptyCommand()) {
   out.lookY = Number(partial.lookY) || 0;
   out.padX = Number(partial.padX) || 0;
   out.padY = Number(partial.padY) || 0;
+  out.touchLook = Boolean(partial.touchLook);
   out.mouseDx = Number(partial.mouseDx) || 0;
   out.mouseDy = Number(partial.mouseDy) || 0;
 
@@ -278,6 +281,7 @@ export function createInput({
 } = {}) {
   let shiftHoldMode = false;
   const isTouchDevice = detectTouchDevice();
+  let touchSpeed = 0; // of a look drag, px/s
   let activeDevice = isTouchDevice ? 'touch' : 'kbm';
   let gameplayActive = Boolean(isTestMode);
   let pointerLocked = false;
@@ -393,6 +397,7 @@ export function createInput({
     target.lookY = 0;
     target.padX = 0;
     target.padY = 0;
+    target.touchLook = false;
     target.mouseDx = 0;
     target.mouseDy = 0;
     for (let i = 0; i < ACTIONS.length; i++) {
@@ -1069,7 +1074,11 @@ export function createInput({
       accumMouseY = 0;
 
       // player.js scales the whole look by the mouse sensitivity, so touch swaps that for its own here.
-      const touchRad = TOUCH_RAD_PER_PX * touchLookGain(settings?.state);
+      // Finger speed is smoothed over a few frames: touch events do not come in step with the display.
+      const moved = Math.hypot(touchLook.dx, touchLook.dy);
+      touchSpeed = damp(touchSpeed, moved / Math.max(dt, 1 / 240), 24, dt);
+      cmd.touchLook = moved > 0;
+      const touchRad = TOUCH_RAD_PER_PX * touchLookGain(settings?.state) * touchLookAccel(touchSpeed);
       cmd.lookX = cmd.mouseDx * MOUSE_RAD_PER_PX + touchLook.dx * touchRad;
       cmd.lookY = cmd.mouseDy * MOUSE_RAD_PER_PX + touchLook.dy * touchRad;
       cmd.padX = pad.padLookX;

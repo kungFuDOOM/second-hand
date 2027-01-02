@@ -35,7 +35,7 @@ const AMBUSH_X = ORIGIN_X + 7.0;
 const INTAKE_REINF_ALIVE = 1;
 const INTAKE_REINF_SECONDS = 32;
 const CORE_REINF_ALIVE = 2;
-const CORE_REINF_MIN = 9;
+const CORE_REINF_MIN = 5;
 const CORE_REINF_SECONDS = 55;
 const PURGE_DOOR_SECONDS = 2.6; // from the valve to the airlock slamming open
 const PURGE_FULL_SECONDS = 15;
@@ -73,7 +73,7 @@ const STEP_START = Object.freeze({
   relay_airlock: [SPAWNS.coreEast, 1],
 });
 /** Steps that save, with their checkpoint number. */
-const CHECKPOINTS = Object.freeze({ intake: 0, gallery_cross: 1, core_enter: 2, core_fight: 3, core_purge: 4, breach: 5, relay_airlock: 6 });
+const CHECKPOINTS = Object.freeze({ intake: 0, gallery_cross: 1, fan_override: 2, core_enter: 3, core_fight: 4, core_purge: 5, breach: 6, relay_airlock: 7 });
 
 const CALLOUTS = Object.freeze({
   intake: { banner: ['THE SCRUBBER HALLS', 'INTAKE SUMP, MERROW ARC 2650'] },
