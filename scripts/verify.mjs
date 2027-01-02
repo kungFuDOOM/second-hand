@@ -189,7 +189,18 @@ async function main() {
       { timeout: 60000 }
     );
 
-    // 1. Capture initial boot state (must start in THEN) and street-level THEN/NOW pair.
+    // Test mode boots into The Sealing since missions load lazily. Everything below is written for the Merrow
+    // sandbox with its six salvage soldiers, which is what is left once the mission is stopped.
+    await page.evaluate(() => {
+      const sh = window.__sh;
+      const s = sh.level.spawn;
+      sh.mission.stop();
+      sh.setTimeline(0);
+      sh.teleport(s.x, s.y, s.z, s.yaw, s.pitch);
+      sh.resetCombat();
+    });
+
+    // 1. Capture the sandbox in THEN and the street-level THEN/NOW pair.
     const bootState = await page.evaluate(() => window.__sh.getState());
 
     await page.evaluate(() => {

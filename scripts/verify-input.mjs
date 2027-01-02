@@ -105,12 +105,12 @@ async function waitReady(page) {
   });
 }
 
-/** Play loads the level before it hands over control. */
+/** Play loads the level before it hands over control; warming its shaders takes software WebGL a minute and more. */
 async function waitStarted(page) {
   await page.waitForFunction(
     () => window.__sh.getState().playing && document.getElementById('loading-screen').classList.contains('hidden'),
     null,
-    { timeout: 120000 }
+    { timeout: 240000 }
   );
 }
 
@@ -155,6 +155,13 @@ async function cdpTouchDrag(cdp, page, { startX, startY, endX, endY, steps = 8, 
     touchPoints: [],
   });
   await waitFrames(page, 1);
+}
+
+/** Software WebGL draws the high tier at 1280x720 about once a second. What the keys and sticks do is the same at the low one. */
+function lowTier(rawUrl) {
+  const u = new URL(rawUrl);
+  if (!u.searchParams.has('low')) u.searchParams.set('low', '1');
+  return u.toString();
 }
 
 async function runDesktopCheck(browser, baseUrl, errors, failures) {
@@ -228,12 +235,17 @@ async function runDesktopCheck(browser, baseUrl, errors, failures) {
     );
 
     // Verify desktop test-mode keyboard shift still behaves identically.
-    const testUrl = new URL(baseUrl);
+    const testUrl = new URL(lowTier(baseUrl));
     testUrl.searchParams.set('test', '1');
     await page.goto(testUrl.toString(), { waitUntil: 'domcontentloaded', timeout: 60000 });
     await waitReady(page);
     await waitFrames(page, 2);
 
+    // The Sealing opens with the Escapement locked, so the key is tried out on the block, where it is not.
+    await page.evaluate(() => {
+      window.__sh.teleport(-14, 0, 0.8, -Math.PI / 2, 0);
+      window.__sh.simulate({}, 1, 1 / 60, { renderNow: false });
+    });
     const startTimeline = await page.evaluate(() => window.__sh.timeline);
     await page.evaluate(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ', key: 'q', bubbles: true }));
@@ -642,9 +654,10 @@ async function runMobileCheck(browser, baseUrl, errors, failures) {
   }
 }
 
-async function runGamepadCheck(browser, baseUrl, errors, failures) {
+async function runGamepadCheck(browser, rawUrl, errors, failures) {
+  const baseUrl = lowTier(rawUrl);
   const context = await browser.newContext({
-    viewport: { width: 1280, height: 720 },
+    viewport: { width: 640, height: 360 }, // nothing here looks at the picture
     deviceScaleFactor: 1,
     hasTouch: false,
   });
@@ -949,13 +962,16 @@ async function main() {
       args: CHROME_ARGS,
     });
 
-    const desktop = await runDesktopCheck(browser, baseUrl, errors, failures);
-    const mobile = await runMobileCheck(browser, baseUrl, errors, failures);
-    const gamepad = await runGamepadCheck(browser, baseUrl, errors, failures);
+    // `node scripts/verify-input.mjs desktop|touch|pad` runs one part; without a name, all of them in turn.
+    const parts = process.argv.slice(2).filter((a) => ['desktop', 'touch', 'pad'].includes(a));
+    const wants = (part) => parts.length === 0 || parts.includes(part);
+    const desktop = wants('desktop') ? await runDesktopCheck(browser, baseUrl, errors, failures) : null;
+    const mobile = wants('touch') ? await runMobileCheck(browser, baseUrl, errors, failures) : null;
+    const gamepad = wants('pad') ? await runGamepadCheck(browser, baseUrl, errors, failures) : null;
 
     const report = {
       url: baseUrl,
-      desktop: {
+      desktop: desktop && {
         quality: desktop.desktopInfo.quality,
         activeDevice: desktop.desktopInfo.input.activeDevice,
         cta: desktop.desktopInfo.cta,

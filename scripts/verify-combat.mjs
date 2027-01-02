@@ -228,7 +228,7 @@ async function menu(browser) {
   const { page, close } = await open(browser, '?quality=low');
   await page.evaluate(() => window.__sh.setPaused(true)); // the title needs no moving picture behind it
   const cards = await page.evaluate(() => [...document.querySelectorAll('[data-progress]')].map((el) => el.textContent));
-  check(cards.join() === 'Not cleared,Not cleared,Not cleared,Not cleared', 'campaign panel starts empty', cards.join());
+  check(cards.length >= 7 && cards.every((c) => c === 'Not cleared'), 'campaign panel starts empty', cards.join());
   await page.evaluate(() => {
     localStorage.setItem('sh-progress', JSON.stringify({ sealing: { completions: 2, bestSeconds: 754, bestKills: 31, bestAccuracy: 0.62 }, scrubber: { completions: 1, bestSeconds: null, bestKills: null, bestAccuracy: null } }));
   });
@@ -250,10 +250,10 @@ async function menu(browser) {
     count: document.getElementById('campaign-count').textContent,
     s: window.__sh.getState().settings ?? null,
   }));
-  check(back.cards.join('|') === '12:34 / 31 kills / 62% acc|Cleared|Not cleared|Not cleared|Not cleared' && back.count === '2 / 5', 'campaign panel shows the saved record', back.cards.join('|'));
+  check(back.cards[0] === '12:34 / 31 kills / 62% acc' && back.cards[1] === 'Cleared' && back.cards.slice(2).every((c) => c === 'Not cleared') && back.count === `2 / ${back.cards.length}`, 'campaign panel shows the saved record', back.cards.join('|'));
   for (const [width, height] of [[1280, 720], [844, 390], [667, 375]]) {
     await page.setViewportSize({ width, height });
-    const title = await page.evaluate(() => __clashes(['.brand-kicker', '.mission-option', '#campaign-progress', '#play-cta', '#play-controls', '#settings-toggle']).concat([...document.querySelectorAll('.mission-option')].filter((b) => b.scrollWidth > b.clientWidth).map((b) => `${b.dataset.mission} text is cut`)));
+    const title = await page.evaluate(() => __clashes(['#play-overlay .brand-kicker', '.mission-option', '#campaign-progress', '#play-cta', '#play-controls', '#settings-toggle']).concat([...document.querySelectorAll('.mission-option')].filter((b) => b.scrollWidth > b.clientWidth).map((b) => `${b.dataset.mission} text is cut`)));
     check(title.length === 0, `title fits ${width}x${height}`, title.join('; '));
     await page.click('#settings-toggle');
     const panel = await page.evaluate(() => {

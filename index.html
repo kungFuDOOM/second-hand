@@ -2175,6 +2175,21 @@
         }
       }
 
+      /* iPhone SE class: two low rows of cards, clear of the settings button. */
+      @media (max-height: 420px) and (max-width: 700px) {
+        #play-overlay {
+          gap: 6px;
+        }
+
+        .mission-select {
+          width: calc(100vw - 48px);
+        }
+
+        .mission-option {
+          width: calc(25% - 5px); /* wide enough for a name on one line */
+        }
+      }
+
       .play-cta {
         margin-top: 8px;
         padding: 10px 24px;
