@@ -45,6 +45,7 @@ function reloadSeconds(id, wasEmpty, shells) {
 }
 const ENEMY_NAMES = Object.freeze({ asf: 'ASF TROOPER', salvage: 'SALVAGE CREW', marksman: 'RECOVERY MARKSMAN' });
 const UNLOCK_SECONDS = 5;
+const UNLOCK_SEEN_SECONDS = 1.8; // on a phone, with a banner waiting for its place
 const UNLOCK_NOTES = Object.freeze({
   shotgun: 'Breaching shotgun. Nine pellets, best inside 6 m.',
   carbine: 'Marksman carbine. One round to the head drops a trooper.',
@@ -950,11 +951,15 @@ export function createHud({
     elProgress.hidden = false;
   }
 
+  /** On a phone there is room for one message at the top: the banner waits its turn there, with its time intact. */
+  const bannerWaits = () =>
+    root.classList.contains('device-touch') && (unlockTimer > 0 || !elDenyBanner.hidden || !elAreaClear.hidden);
+
   function banner(title, sub = '', seconds = BANNER_SECONDS) {
     elBannerTitle.textContent = String(title || '');
     elBannerSub.textContent = String(sub || '');
     bannerTimer = Math.max(0.5, Number(seconds) || BANNER_SECONDS);
-    elBanner.classList.add('show');
+    elBanner.classList.toggle('show', !bannerWaits());
   }
 
   /** Takes the banner down early. `immediate` skips the fade, for a screen that is about to cover the HUD. */
@@ -1818,8 +1823,11 @@ export function createHud({
     if (dt > 0) {
       if (wasReloading) reloadElapsed += dt;
       if (bannerTimer > 0) {
-        bannerTimer = Math.max(0, bannerTimer - dt);
-        if (bannerTimer <= 0) elBanner.classList.remove('show');
+        const waits = bannerWaits();
+        if (!waits) bannerTimer = Math.max(0, bannerTimer - dt);
+        elBanner.classList.toggle('show', !waits && bannerTimer > 0);
+        // A found weapon has been seen after a moment, and does not hold up what to do next.
+        if (waits && unlockTimer > 0 && unlockTimer < UNLOCK_SECONDS - UNLOCK_SEEN_SECONDS) clearUnlock();
       }
       if (hintTimer > 0) {
         hintTimer = Math.max(0, hintTimer - dt);
@@ -2034,6 +2042,8 @@ export function createHud({
       elShift.dataset.meterState = meter.state ?? 'idle';
     },
     banner,
+    showUnlock,
+    clearUnlock,
     clearBanner,
     radio,
     hint,

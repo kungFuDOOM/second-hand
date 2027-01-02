@@ -745,8 +745,10 @@ export function createDebugHook({
     },
 
     /** Drives the HUD extras (banner, radio, hint, progress bar, radar ping) for layout checks and shots. */
-    hudShow({ banner = null, radio = null, hint = null, progress = null, waypoint = null } = {}) {
+    hudShow({ banner = null, radio = null, hint = null, progress = null, waypoint = null, unlock = null } = {}) {
       if (!hud) return null;
+      if (unlock) hud.showUnlock(unlock);
+      else if (unlock === false) hud.clearUnlock();
       if (banner) hud.banner(banner[0], banner[1] || '', banner[2]);
       if (Array.isArray(radio)) for (const [who, text] of radio) hud.radio(who, text, 60);
       if (hint) hud.hint(hint, 60);
